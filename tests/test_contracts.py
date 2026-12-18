@@ -1,3 +1,4 @@
+import ctypes
 import json
 from pathlib import Path
 import sys
@@ -100,6 +101,46 @@ class ProxyMemoryCodec:
             "toy.meta": json.dumps(dict(value["meta"]), indent=2).encode("utf-8"),
             "toy.body": bytes(value["body"]),
         })
+
+
+class StructuredMemoryCodec:
+    """Codec decoding to a writable, shaped, non-byte memoryview."""
+
+    codec_id = "toy.structured_memory"
+    api_version = API_VERSION
+
+    def decode(self, bundle):
+        return {"body": memoryview(bytearray(16)).cast("i", shape=(2, 2))}
+
+    def encode(self, value, original):
+        return original
+
+
+class CtypesMemoryCodec:
+    """Codec decoding to a standard ctypes memoryview with a '<l' format."""
+
+    codec_id = "toy.ctypes_memory"
+    api_version = API_VERSION
+
+    def decode(self, bundle):
+        values = (ctypes.c_int * 4)(1, 2, 3, 4)
+        return {"body": memoryview(values)}
+
+    def encode(self, value, original):
+        return original
+
+
+class StridedMemoryCodec:
+    """Codec decoding to a non-contiguous memoryview slice."""
+
+    codec_id = "toy.strided_memory"
+    api_version = API_VERSION
+
+    def decode(self, bundle):
+        return {"body": memoryview(bytearray(range(8)))[::2]}
+
+    def encode(self, value, original):
+        return original
 
 
 class UncopyableValue:
@@ -371,6 +412,32 @@ class ContractTests(unittest.TestCase):
         self.assertIsInstance(value["meta"], MappingProxyType)
         self.assertIsInstance(value["body"], memoryview)
         self.assertEqual(bytes(value["body"]), b"synthetic payload")
+        self.assertEqual(value["body"].format, "B")
+        self.assertEqual(value["body"].shape, (len(b"synthetic payload"),))
+        self.assertTrue(value["body"].readonly)
+
+    def test_memoryview_snapshot_preserves_format_shape_and_writability(self):
+        value = check_codec_roundtrip(
+            StructuredMemoryCodec(),
+            self.fixture,
+            semantic_compare=lambda left, right: left == right,
+        )
+        body = value["body"]
+        self.assertEqual(body.format, "i")
+        self.assertEqual(body.shape, (2, 2))
+        self.assertEqual(body.strides, (8, 4))
+        self.assertFalse(body.readonly)
+
+    def test_memoryview_snapshot_raises_when_properties_cannot_be_preserved(self):
+        for codec in (CtypesMemoryCodec(), StridedMemoryCodec()):
+            with self.subTest(codec=codec.codec_id):
+                with self.assertRaises(ConformanceError) as ctx:
+                    check_codec_roundtrip(
+                        codec,
+                        self.fixture,
+                        semantic_compare=lambda left, right: left == right,
+                    )
+                self.assertIn("memoryview", str(ctx.exception))
 
     def test_codec_snapshot_hook_used_for_semantic_comparison(self):
         codec = SnapshotCodec()

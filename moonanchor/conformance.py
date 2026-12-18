@@ -14,13 +14,37 @@ class ConformanceError(AssertionError):
 
 
 def _copy_memoryview(view: memoryview) -> memoryview:
-    """Return an independent memoryview with the same format and shape when possible."""
-    copied = memoryview(view.tobytes())
-    try:
-        if copied.format != view.format or copied.shape != view.shape:
+    """Return an independent memoryview preserving format, shape, strides, and writability.
+
+    Raises ``ConformanceError`` when the properties cannot be preserved instead
+    of silently returning a snapshot with different semantics.
+    """
+    data = view.tobytes()
+    backing = data if view.readonly else bytearray(data)
+    copied = memoryview(backing)
+    if copied.format != view.format or copied.shape != view.shape:
+        try:
             copied = copied.cast(view.format, shape=view.shape)
-    except (TypeError, ValueError):
-        pass
+        except (TypeError, ValueError) as exc:
+            raise ConformanceError(
+                "cannot snapshot memoryview while preserving format, shape, "
+                f"strides, and writability (format={view.format!r}, "
+                f"shape={view.shape!r}, readonly={view.readonly}): {exc}"
+            ) from exc
+    if (
+        copied.format != view.format
+        or copied.shape != view.shape
+        or copied.strides != view.strides
+        or copied.readonly != view.readonly
+        or copied.ndim != view.ndim
+        or copied.itemsize != view.itemsize
+        or copied.tobytes() != data
+    ):
+        raise ConformanceError(
+            "cannot snapshot memoryview while preserving format, shape, "
+            f"strides, and writability (format={view.format!r}, "
+            f"shape={view.shape!r}, readonly={view.readonly})"
+        )
     return copied
 
 
@@ -63,6 +87,8 @@ def _snapshot_for_comparison(codec: Codec, value: object) -> object:
     if snapshot is None:
         try:
             return _default_snapshot(value)
+        except ConformanceError:
+            raise
         except Exception as exc:
             raise ConformanceError(
                 f"codec {codec.codec_id!r} decode() returned a value that cannot be "
