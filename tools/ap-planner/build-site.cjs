@@ -51,16 +51,26 @@ function referencesRelativeData(html, dataName) {
 }
 
 function rewriteDataReference(html, dataName) {
-  const pattern = /(<script\b[^>]*\bsrc\s*=\s*)(["'])card-data\.js\2/gi;
+  const pattern = /(<script\b[^>]*\bsrc\s*=\s*)(["'])(\.\/)?card-data\.js\2/gi;
   let replacements = 0;
-  const out = html.replace(pattern, (match, prefix, quote) => {
+  const out = html.replace(pattern, (match, prefix, quote, relative) => {
     replacements++;
-    return prefix + quote + dataName + quote;
+    return prefix + quote + (relative || '') + dataName + quote;
   });
   if (replacements !== 1) {
     fail(`expected exactly one relative ${DATA_BASENAME} script reference in HTML, found ${replacements}`);
   }
   return out;
+}
+
+function cleanupStaleDataFiles(outDir, dataName) {
+  const stale = fs.readdirSync(outDir).filter((name) =>
+    name !== dataName && /^card-data\.[0-9a-f]{10}\.js$/.test(name)
+  );
+  for (const name of stale) {
+    fs.rmSync(path.join(outDir, name));
+  }
+  return stale;
 }
 
 function main() {
@@ -124,11 +134,20 @@ function main() {
   }
   assertFile(dataOut, 'copied data file');
 
+  const removed = cleanupStaleDataFiles(outDir, dataName);
+
   const htmlSize = fs.statSync(htmlOut).size;
   const dataSize = fs.statSync(dataOut).size;
+  if (removed.length) {
+    console.log(`build-site: removed ${removed.length} stale data file(s)`);
+  }
   console.log(`build-site: wrote ${htmlOut} (${htmlSize} bytes)`);
   console.log(`build-site: wrote ${dataOut} (${dataSize} bytes)`);
   console.log(`build-site: OK (2 files, no external dependencies)`);
 }
 
-main();
+if (require.main === module) {
+  main();
+}
+
+module.exports = { referencesRelativeData, rewriteDataReference, cleanupStaleDataFiles };

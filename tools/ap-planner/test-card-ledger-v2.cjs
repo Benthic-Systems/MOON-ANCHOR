@@ -1,5 +1,6 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict'),os=require('node:os'),childProcess=require('node:child_process'),crypto=require('node:crypto');
+const buildSite=require(path.join(__dirname,'build-site.cjs'));
 const html=fs.readFileSync(path.join(__dirname,'card-ledger-v2.html'),'utf8');
 const dataScript=fs.readFileSync(path.join(__dirname,'card-data.js'),'utf8');
 
@@ -506,6 +507,27 @@ test('build-site.cjs emits index.html and a content-hashed card-data.js',()=>{
 		const inlineIndex=builtHtml.search(/<script(?![^>]*\bsrc\s*=)[^>]*>/i);
 		assert.ok(dataIndex>=0&&inlineIndex>dataIndex,'built index.html must load the hashed data file before inline script');
 		assert.doesNotMatch(builtHtml,/<script\b[^>]*\bsrc=["'](?:https?:)?\/\//i);
+	}finally{
+		fs.rmSync(tempDir,{recursive:true,force:true});
+	}
+});
+test('build rewrite accepts ./card-data.js like the validator does',()=>{
+	const source='<script src="./card-data.js"></script>';
+	assert.equal(buildSite.referencesRelativeData(source,'card-data.js'),true);
+	assert.equal(buildSite.rewriteDataReference(source,'card-data.0123456789.js'),'<script src="./card-data.0123456789.js"></script>');
+	assert.equal(buildSite.rewriteDataReference('<script src="card-data.js"></script>','card-data.0123456789.js'),'<script src="card-data.0123456789.js"></script>');
+});
+test('build-site.cjs removes stale hashed data files on rebuild',()=>{
+	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-stale-'));
+	try{
+		const stale='card-data.0000000000.js';
+		fs.writeFileSync(path.join(tempDir,stale),'stale');
+		fs.writeFileSync(path.join(tempDir,'notes.txt'),'keep');
+		const result=childProcess.spawnSync(process.execPath,[path.join(__dirname,'build-site.cjs'),tempDir],{encoding:'utf8'});
+		assert.equal(result.status,0,'build-site.cjs failed: '+(result.stderr||result.stdout));
+		assert.equal(fs.existsSync(path.join(tempDir,stale)),false,'stale hashed data file should be removed');
+		assert.equal(fs.readFileSync(path.join(tempDir,'notes.txt'),'utf8'),'keep');
+		assert.match(result.stdout,/removed 1 stale data file/);
 	}finally{
 		fs.rmSync(tempDir,{recursive:true,force:true});
 	}
