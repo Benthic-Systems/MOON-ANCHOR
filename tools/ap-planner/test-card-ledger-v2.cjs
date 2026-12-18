@@ -674,6 +674,35 @@ test('what-if cap filters subsets',()=>{
 	assert.equal(els.summary.textContent,'2 matching sets');
 	assert.match(els.metrics.children[1].textContent,/What-if cap 1/);
 });
+test('same command copies are limited by bundled rules',()=>{
+	resetLibraryToSaber();
+	const max=DATA.rules.SameCommandMax;
+	calculate('100',Array.from({length:max+1},()=>'Slash | 1').join('\n'));
+	assert.equal(els.summary.textContent,((1<<(max+1))-2)+' matching sets');
+	for(const entry of els.results.children){
+		const text=entry.children[0].textContent;
+		assert.ok((text.match(/Slash/g)||[]).length<=max,'set exceeds SameCommandMax: '+text);
+	}
+});
+test('command and category limits ignore name casing',()=>{
+	resetLibraryToSaber();
+	calculate('100',['Slash','slash','SLASH','sLaSh','slasH'].map(n=>n+' | 1').join('\n'));
+	assert.equal(els.summary.textContent,'30 matching sets');
+	const attack=availableAt(DATA.servants[0].cards,1).filter(c=>c.category==='Attack');
+	const max=DATA.rules.DeckEditCommandMaxPerCategory;
+	const chosen=attack.slice(0,Math.floor(max/4)+1);
+	const lines=chosen.flatMap(c=>[c.name,c.name.toLowerCase(),c.name.toUpperCase(),c.name].slice(0,4).map(n=>n+' | 1')).slice(0,max+1);
+	calculate('100',lines.join('\n'));
+	assert.equal(els.summary.textContent,((1<<(max+1))-2)+' matching sets');
+});
+test('category limit is enforced from bundled rules',()=>{
+	resetLibraryToSaber();
+	const max=DATA.rules.DeckEditCommandMaxPerCategory;
+	const attack=availableAt(DATA.servants[0].cards,1).filter(c=>c.category==='Attack').slice(0,max+1);
+	assert.equal(attack.length,max+1,'need max+1 distinct Attack cards at level 1');
+	calculate('100',attack.map(c=>c.name+' | '+c.costByLevel['1']).join('\n'));
+	assert.equal(els.summary.textContent,((1<<attack.length)-2)+' matching sets');
+});
 test('invalid caps rejected',()=>{
 	for(const cap of ['0','13','1.5','-1','1e1']){
 		calculate('5','A | 1',cap);
@@ -1242,6 +1271,8 @@ test('library rendering, search, and filters treat HTML-like text as data',()=>{
 		assert.match(report,/Entered costs and subset rules only/i);
 		assert.match(report,/HandMax/i);
 		assert.match(report,/\b12\b/);
+		assert.match(report,/SameCommandMax is 4/);
+		assert.match(report,/DeckEditCommandMaxPerCategory is 8/);
 		assert.match(report,/stage-specific AP/i);
 		assert.match(report,/combo effects/i);
 		assert.doesNotMatch(report,/unverified/i);
