@@ -13,7 +13,7 @@
     },
     "servants": [
       {
-        "id": "SeNer",
+        "id": "saber-nero",
         "name": "Saber (Nero)",
         "cards": [
           {
@@ -605,74 +605,61 @@
           "slots": [
             {
               "name": "Slash",
-              "cost": 1,
-              "level": 1
+              "cost": 1
             },
             {
               "name": "Slash",
-              "cost": 1,
-              "level": 1
+              "cost": 1
             },
             {
               "name": "Slash",
-              "cost": 1,
-              "level": 1
+              "cost": 1
             },
             {
               "name": "Slash",
-              "cost": 1,
-              "level": 1
+              "cost": 1
             },
             {
               "name": "Hard Strike",
-              "cost": 2,
-              "level": 1
+              "cost": 2
             },
             {
               "name": "Flash Edge",
-              "cost": 0,
-              "level": 1
+              "cost": 0
             },
             {
               "name": "Tactical Guard",
-              "cost": 1,
-              "level": 1
+              "cost": 1
             },
             {
               "name": "Tactical Guard",
-              "cost": 1,
-              "level": 1
+              "cost": 1
             },
             {
               "name": "Rosa Shield",
-              "cost": 1,
-              "level": 1
+              "cost": 1
             },
             {
               "name": "Guard & Blast",
-              "cost": 1,
-              "level": 1
+              "cost": 1
             },
             {
               "name": "Rose Display",
-              "cost": 1,
-              "level": 1
+              "cost": 1
             },
             {
               "name": "Rose Display",
-              "cost": 1,
-              "level": 1
+              "cost": 1
             },
             {
               "name": "Spin Kick",
-              "cost": 0,
-              "level": 1
+              "cost": 0
             }
           ]
         }
       },
       {
-        "id": "SeEmi",
+        "id": "archer-emiya",
         "name": "Archer (Emiya)",
         "cards": [
           {
@@ -1243,74 +1230,61 @@
           "slots": [
             {
               "name": "Sword Slice",
-              "cost": 1,
-              "level": 1
+              "cost": 1
             },
             {
               "name": "Sword Slice",
-              "cost": 1,
-              "level": 1
+              "cost": 1
             },
             {
               "name": "Sword Slice",
-              "cost": 1,
-              "level": 1
+              "cost": 1
             },
             {
               "name": "Sword Slice",
-              "cost": 1,
-              "level": 1
+              "cost": 1
             },
             {
               "name": "Hurricane Slice",
-              "cost": 0,
-              "level": 1
+              "cost": 0
             },
             {
               "name": "Snipe",
-              "cost": 2,
-              "level": 1
+              "cost": 2
             },
             {
               "name": "Tactical Guard",
-              "cost": 1,
-              "level": 1
+              "cost": 1
             },
             {
               "name": "Tactical Guard",
-              "cost": 1,
-              "level": 1
+              "cost": 1
             },
             {
               "name": "Ironclad Protection",
-              "cost": 2,
-              "level": 1
+              "cost": 2
             },
             {
               "name": "Guard & Blast",
-              "cost": 1,
-              "level": 1
+              "cost": 1
             },
             {
               "name": "Projection: Blades",
-              "cost": 1,
-              "level": 1
+              "cost": 1
             },
             {
               "name": "Projection: Blades",
-              "cost": 1,
-              "level": 1
+              "cost": 1
             },
             {
               "name": "Mana Preservation",
-              "cost": 1,
-              "level": 1
+              "cost": 1
             }
           ]
         }
       },
       {
-        "id": "SeTam",
+        "id": "caster-tamamo",
         "name": "Caster (Tamamo)",
         "cards": [
           {
@@ -1869,68 +1843,55 @@
           "slots": [
             {
               "name": "Vital Strike",
-              "cost": 1,
-              "level": 1
+              "cost": 1
             },
             {
               "name": "Vital Strike",
-              "cost": 1,
-              "level": 1
+              "cost": 1
             },
             {
               "name": "Vital Strike",
-              "cost": 1,
-              "level": 1
+              "cost": 1
             },
             {
               "name": "Vital Strike",
-              "cost": 1,
-              "level": 1
+              "cost": 1
             },
             {
               "name": "Whirlwind Kick",
-              "cost": 2,
-              "level": 1
+              "cost": 2
             },
             {
               "name": "Quick Jab",
-              "cost": 0,
-              "level": 1
+              "cost": 0
             },
             {
               "name": "Tactical Guard",
-              "cost": 1,
-              "level": 1
+              "cost": 1
             },
             {
               "name": "Tactical Guard",
-              "cost": 1,
-              "level": 1
+              "cost": 1
             },
             {
               "name": "Wind's Protection",
-              "cost": 1,
-              "level": 1
+              "cost": 1
             },
             {
               "name": "Guard & Blast",
-              "cost": 1,
-              "level": 1
+              "cost": 1
             },
             {
               "name": "Alchemy Bomb Talisman",
-              "cost": 1,
-              "level": 1
+              "cost": 1
             },
             {
               "name": "Alchemy Bomb Talisman",
-              "cost": 1,
-              "level": 1
+              "cost": 1
             },
             {
               "name": "Instant Bomb Talisman",
-              "cost": 1,
-              "level": 1
+              "cost": 1
             }
           ]
         }
