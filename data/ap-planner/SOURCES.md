@@ -1,6 +1,13 @@
 # MOON ANCHOR AP planner sample data
 
-Paste the lines in `saber-level-1.txt` into the Card Ledger card slots field. Each line represents one card name and its AP cost. The file lists each name once. Duplicate slots can be entered separately when planning a hand.
+Paste these lines into the [Card Ledger](../../tools/ap-planner/card-ledger-v2.html) card slots field. Each line is one card name and its AP cost. Each name is listed once. Duplicate slots can be entered separately when planning a hand.
+
+```text
+Slash | 1
+Flower Storm | 1
+Hard Strike | 2
+Rosa Shield | 1
+```
 
 ## Evidence
 

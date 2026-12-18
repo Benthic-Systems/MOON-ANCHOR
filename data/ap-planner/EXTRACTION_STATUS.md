@@ -12,4 +12,4 @@ The tool is stored under the local Git exclusion `.local/`.
 Next, obtain an authorized key or supported export from the publisher before
 attempting to read packaged card tables. No key recovery, game modification,
 or bulk extraction was performed. The public showcase sample in
-`saber-level-1.txt` remains separate from the installed demo's data.
+`SOURCES.md` remains separate from the installed demo's data.
