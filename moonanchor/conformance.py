@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
+import copy
 
 from .contracts import API_VERSION, AssetBundle, AssetInfo, Codec, ContractError
 
@@ -20,8 +21,12 @@ def check_codec_roundtrip(
 
     By default the re-encoded bundle must be byte-for-byte identical. Codecs
     that intentionally normalize bytes (for example recompression) can pass a
-    ``semantic_compare`` callable; it receives the original and re-decoded
-    values and must return true. The decoded value is returned for convenience.
+    ``semantic_compare`` callable; it receives an independent baseline copy of
+    the decoded value and the re-decoded value and must return true. The
+    baseline is deep-copied before encoding so a mutating encoder cannot affect
+    it, even when a caching codec returns the same decoded object each time.
+    The baseline (or the decoded value for byte-for-byte checks) is returned for
+    convenience.
     """
     if getattr(codec, "api_version", None) != API_VERSION:
         raise ConformanceError(
@@ -30,9 +35,18 @@ def check_codec_roundtrip(
     if not isinstance(bundle, AssetBundle):
         raise TypeError("bundle must be an AssetBundle")
     value = codec.decode(bundle)
-    # Decode a separate baseline before encoding so an encoder that mutates
-    # its input cannot hide the mutation from semantic comparison.
-    baseline = codec.decode(bundle) if semantic_compare is not None else None
+    baseline = None
+    if semantic_compare is not None:
+        # Deep-copy the baseline before encoding so an encoder that mutates
+        # its input cannot hide the mutation, even if decode() returns a
+        # cached object shared with the value passed to encode().
+        try:
+            baseline = copy.deepcopy(value)
+        except Exception as exc:
+            raise ConformanceError(
+                f"codec {codec.codec_id!r} decode() returned a value that cannot be "
+                f"independently copied for semantic comparison: {exc}"
+            ) from exc
     rebuilt = codec.encode(value, bundle)
     if not isinstance(rebuilt, AssetBundle):
         raise ConformanceError(

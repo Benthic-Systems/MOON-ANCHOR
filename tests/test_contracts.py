@@ -68,6 +68,20 @@ class MutatingCodec(ToyPairCodec):
         })
 
 
+class CachingMutatingCodec(MutatingCodec):
+    """Caches and returns one decoded object, then mutates it during encoding."""
+
+    codec_id = "toy.caching_mutating"
+
+    def __init__(self):
+        self._cached = None
+
+    def decode(self, bundle):
+        if self._cached is None:
+            self._cached = super().decode(bundle)
+        return self._cached
+
+
 class SetTagOperation:
     op = "toy.set_tag"
     api_version = API_VERSION
@@ -277,6 +291,25 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(baseline["meta"], {"kind": "pair", "version": 1})
         self.assertEqual(baseline["body"], "synthetic payload")
         self.assertNotEqual(baseline, rebuilt_value)
+
+    def test_semantic_roundtrip_baseline_survives_caching_mutating_codec(self):
+        codec = CachingMutatingCodec()
+        seen = []
+
+        def compare(left, right):
+            seen.append((left, right))
+            return left == right
+
+        with self.assertRaises(ConformanceError):
+            check_codec_roundtrip(codec, self.fixture, semantic_compare=compare)
+        self.assertEqual(len(seen), 1)
+        baseline, rebuilt_value = seen[0]
+        self.assertEqual(baseline["meta"], {"kind": "pair", "version": 1})
+        self.assertEqual(baseline["body"], "synthetic payload")
+        self.assertNotEqual(baseline, rebuilt_value)
+        # The codec really did cache and mutate a single decoded object.
+        self.assertIs(codec.decode(self.fixture), codec.decode(self.fixture))
+        self.assertTrue(codec.decode(self.fixture)["meta"]["mutated"])
 
     def test_memory_asset_source_lists_and_reads_synthetic_assets(self):
         source = MemoryAssetSource({"Data/Example": self.fixture})
