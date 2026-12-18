@@ -23,7 +23,7 @@ select{font:inherit;width:100%;border:1px solid #506385;border-radius:4px;paddin
 <header>
 <div class="hero"><div><div class="stamp">AP planner</div><h1>Card Ledger</h1><p class="sub">Plan command card combinations within your AP budget.</p></div>
 </div></header>
-<p class="note"><strong>Planning assumptions.</strong> Sets are nonempty subsets of your entered card slots within the AP budget and optional card-count cap. The cap is a user-set what-if. Subset search covers entered slots only; card costs and limits come from the demo battle tables (<span id="rules-facts"></span>). Stage-specific AP (such as per-turn budgets), combo effects, and cost-changing status effects are not modeled.</p>
+<p class="note"><strong>Planning assumptions.</strong> Sets are nonempty subsets of your entered card slots within the AP budget and optional card-count cap. The cap is a user-set what-if. Subset search covers entered slots only; card costs and limits come from the demo battle tables (<span id="rules-facts"></span>). Stage-specific AP (such as per-turn budgets), combo effects, and cost-changing status effects are not modeled. Sets also respect the bundled per-command and per-category limits; names outside the library are exempt from the category limit.</p>
 <div class="layout">
 <section class="panel" aria-labelledby="input-title"><div class="section-head"><span class="number">01</span><h2 id="input-title">Set parameters</h2></div>
 <div class="field"><label for="budget">AP budget</label><input id="budget" type="number" min="0" max="100000" step="1" value="5"><p class="hint">Whole number from 0 to 100,000.</p></div>
@@ -70,11 +70,16 @@ const sortEl=$('#sort-order'),moreEl=$('#more');
 const servantEl=$('#servant-select'),levelEl=$('#level-select'),categoryEl=$('#category-filter'),keywordEl=$('#keyword-filter'),searchEl=$('#card-search'),libraryEl=$('#library'),librarySummaryEl=$('#library-summary'),libraryStatusEl=$('#library-status'),starterDeckEl=$('#starter-deck'),rulesFactsEl=$('#rules-facts'),slotCountEl=$('#slot-count');
 const data=(typeof window!=='undefined'&&window.AP_PLANNER_DATA)||null;
 const MAX_SLOTS=data&&data.rules&&Number.isInteger(data.rules.HandMax)?data.rules.HandMax:12;
+const SAME_COMMAND_MAX=data&&data.rules&&Number.isInteger(data.rules.SameCommandMax)&&data.rules.SameCommandMax>=0?data.rules.SameCommandMax:Infinity;
+const CATEGORY_MAX=data&&data.rules&&Number.isInteger(data.rules.DeckEditCommandMaxPerCategory)&&data.rules.DeckEditCommandMaxPerCategory>=0?data.rules.DeckEditCommandMaxPerCategory:Infinity;
+const CATEGORY_BY_NAME=new Map();
+if(data&&Array.isArray(data.servants))for(const servant of data.servants)if(servant&&Array.isArray(servant.cards))for(const card of servant.cards)if(card&&card.name&&!CATEGORY_BY_NAME.has(card.name))CATEGORY_BY_NAME.set(card.name,card.category);
 const starterSizes=data&&Array.isArray(data.servants)?data.servants.map(s=>s&&s.starterDeck&&Number.isInteger(s.starterDeck.size)?s.starterDeck.size:0):[];
 const STARTER_MAX=starterSizes.length?Math.max.apply(null,starterSizes):13;
 const capMaxEl=$('#cap-max'),slotMaxEl=$('#slot-max'),starterMaxEl=$('#starter-max'),libStarterEl=$('#library-starter-size'),libSlotMaxEl=$('#library-slot-max');
 const CATEGORIES=['all','Attack','Defense','Skill','Special','Disturb'],KEYWORDS=['all','Flame','Rose','NoblePhantasm','Fire','Ice','Wind','None'],RULE_KEYS=['HandMax','DrawNumber','DeckMax','SameCommandMax','DeckEditCommandMaxPerCategory'];
 const names=x=>x.slots.map(c=>c.name+' [slot '+c.slot+']').join(' + ');
+const limitLabel=x=>Number.isFinite(x)?String(x):'none';
 function nonemptyLines(){return cardsEl.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean).length}
 function updateSlotCount(){slotCountEl.textContent=nonemptyLines()+' / '+MAX_SLOTS+' slots'}
 function renderStaticLimits(){
@@ -181,9 +186,22 @@ function calculate(){
  try{
   const {budget,cap,cards}=parse(),sets=[];
   for(let mask=1;mask<(1<<cards.length);mask++){
-   const slots=[];let cost=0;
-   for(let i=0;i<cards.length;i++)if(mask&(1<<i)){slots.push(cards[i]);cost+=cards[i].cost}
-   if(cost>budget||(cap!==null&&slots.length>cap))continue;
+   const slots=[];let cost=0,overLimit=false;
+   const nameCounts=Object.create(null),categoryCounts=Object.create(null);
+   for(let i=0;i<cards.length;i++)if(mask&(1<<i)){
+    const card=cards[i];
+    slots.push(card);cost+=card.cost;
+    const copies=(nameCounts[card.name]||0)+1;
+    nameCounts[card.name]=copies;
+    if(copies>SAME_COMMAND_MAX)overLimit=true;
+    const category=CATEGORY_BY_NAME.get(card.name);
+    if(category){
+     const inCategory=(categoryCounts[category]||0)+1;
+     categoryCounts[category]=inCategory;
+     if(inCategory>CATEGORY_MAX)overLimit=true;
+    }
+   }
+   if(overLimit||cost>budget||(cap!==null&&slots.length>cap))continue;
    sets.push({slots,cost,left:budget-cost,mask});
   }
   const byCost=(a,b)=>a.cost-b.cost||a.slots.length-b.slots.length||a.mask-b.mask;
@@ -196,7 +214,7 @@ function calculate(){
    const empty=document.createElement('p');empty.className='empty';empty.textContent='No nonempty set fits these parameters.';resultsEl.append(empty);
   }
   viewSets=sets;viewBudget=budget;renderNext();
-  report='Card Ledger — AP-only combinations\nBudget: '+budget+' AP\nWhat-if cap: '+(cap===null?'none':cap)+'\n'+sets.length+' matching sets\n\n'+sets.map(s=>names(s)+' — '+s.cost+' AP used, '+s.left+' remaining').join('\n')+'\n\nEntered costs and subset rules only. Demo HandMax is '+MAX_SLOTS+'; stage-specific AP and combo effects are not modeled.';
+  report='Card Ledger — AP-only combinations\nBudget: '+budget+' AP\nWhat-if cap: '+(cap===null?'none':cap)+'\n'+sets.length+' matching sets\n\n'+sets.map(s=>names(s)+' — '+s.cost+' AP used, '+s.left+' remaining').join('\n')+'\n\nEntered costs and subset rules only. Demo HandMax is '+MAX_SLOTS+'; SameCommandMax is '+limitLabel(SAME_COMMAND_MAX)+'; DeckEditCommandMaxPerCategory is '+limitLabel(CATEGORY_MAX)+'; stage-specific AP and combo effects are not modeled.';
   copyEl.disabled=false;statusEl.textContent='Ledger updated.';
  }catch(e){summaryEl.textContent='Check the input before calculating.';statusEl.textContent=e.message}
 }

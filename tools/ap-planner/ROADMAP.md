@@ -7,14 +7,13 @@ scope; entries are grouped by theme and roughly ordered by value.
 
 - **Load starter deck into slots** - copy the selected servant's starter deck
   into the card slots, truncated to the bundled hand limit.
+- **Use the bundled rule limits** - the subset search enforces
+  `SameCommandMax` per command and `DeckEditCommandMaxPerCategory` per category.
 
 ## Next
 
 - **Turn-based planning** - support multiple turns with AP regen instead of one
   flat budget.
-- **Use the bundled rule limits** - `SameCommandMax` and
-  `DeckEditCommandMaxPerCategory` are shown in the rules facts but are not
-  enforced by the subset search.
 - **Shareable state** - encode parameters in the URL hash, and save/load presets
   in `localStorage`.
 - **Starter deck awareness in results** - flag which combinations are legal
