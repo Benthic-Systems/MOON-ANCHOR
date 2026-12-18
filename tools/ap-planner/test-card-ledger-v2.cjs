@@ -85,6 +85,7 @@ const ids=[
 	'budget','max-cards','cards','status','summary','results','metrics','copy','calculate','example','sort-order','more',
 	'servant-select','level-select','category-filter','keyword-filter','card-search',
 	'library-summary','library','library-status','starter-deck','rules-facts','slot-count',
+	'load-starter',
 	'cap-max','slot-max','starter-max','library-starter-size','library-slot-max'
 ];
 const DEFAULT_CARDS='Slash | 1\nFlower Storm | 1\nHard Strike | 2\nRosa Shield | 1';
@@ -289,6 +290,39 @@ test('starter deck summarizes Saber starter deck',()=>{
 	assert.match(text,/12 AP/);
 	assert.match(text,/Slash ×4 \(1 AP\)/);
 });
+test('load starter deck fills slots up to the hand limit',()=>{
+	prepareDefault();
+	const saber=DATA.servants[0];
+	els['load-starter'].dispatch('click');
+	const expected=saber.starterDeck.slots.slice(0,DATA.rules.HandMax);
+	assert.equal(els.cards.value,expected.map(s=>s.name+' | '+s.cost).join('\n'));
+	assert.equal(els['slot-count'].textContent,DATA.rules.HandMax+' / '+DATA.rules.HandMax+' slots');
+	assert.match(els['library-status'].textContent,new RegExp('Loaded '+expected.length+' of '+saber.starterDeck.slots.length+' starter cards'));
+	assert.match(els['library-status'].textContent,new RegExp('hand limit '+DATA.rules.HandMax));
+	assert.equal(els['library-status'].className,'hint');
+	assert.equal(els.summary.textContent,'Parameters changed. Calculate to refresh the ledger.');
+	assert.equal(els.results.children.length,0);
+	prepareDefault();
+});
+test('load starter deck follows the selected servant',()=>{
+	const archer=DATA.servants.find(s=>s.id==='archer-emiya');
+	changeServant('archer-emiya');
+	els['load-starter'].dispatch('click');
+	const expected=archer.starterDeck.slots.slice(0,DATA.rules.HandMax);
+	assert.equal(els.cards.value,expected.map(s=>s.name+' | '+s.cost).join('\n'));
+	prepareDefault();
+});
+test('load starter deck loads a full deck when the hand limit allows it',()=>{
+	const custom=createSandbox();
+	const customData=JSON.parse(JSON.stringify(DATA));
+	customData.rules.HandMax=20;
+	custom.win.AP_PLANNER_DATA=customData;
+	for(const code of inlineScripts)vm.runInContext(code,custom.sandbox,{filename:'card-ledger-v2.html (custom data)'});
+	custom.els['load-starter'].dispatch('click');
+	const saber=customData.servants[0];
+	assert.equal(custom.els.cards.value,saber.starterDeck.slots.map(s=>s.name+' | '+s.cost).join('\n'));
+	assert.match(custom.els['library-status'].textContent,/Loaded all 13 starter cards/);
+});
 test('slot count defaults to 4 / 12 slots',()=>{
 	assert.equal(els['slot-count'].textContent,'4 / 12 slots');
 });
@@ -411,6 +445,14 @@ test('missing card data falls back without throwing',()=>{
 	assert.equal(fallback.els['library-starter-size'].textContent,'13');
 	assert.equal(fallback.els['library-slot-max'].textContent,'12');
 	assert.equal(fallback.els['max-cards'].max,'12');
+});
+test('load starter deck reports missing card data without touching slots',()=>{
+	const fallback=createSandbox();
+	for(const code of inlineScripts)vm.runInContext(code,fallback.sandbox,{filename:'card-ledger-v2.html (missing data)'});
+	fallback.els['load-starter'].dispatch('click');
+	assert.equal(fallback.els['library-status'].textContent,'Starter deck unavailable.');
+	assert.equal(fallback.els['library-status'].className,'hint error');
+	assert.equal(fallback.els.cards.value,DEFAULT_CARDS);
 });
 test('build-site.cjs emits only index.html and card-data.js with relative data reference',()=>{
 	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-site-'));
