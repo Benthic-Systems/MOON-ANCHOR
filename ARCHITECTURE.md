@@ -1,4 +1,12 @@
-# MOON ANCHOR future self-owned Unreal sample
+# MOON ANCHOR architecture
+
+See [FRAMEWORK.md](FRAMEWORK.md) for the current framework-first plan: a
+stdlib-only core package, game-specific asset adapters behind versioned
+contracts, a declarative build pipeline, and explicit install/uninstall steps.
+The notes below describe the earlier self-owned Unreal sample idea and remain a
+possible future game-profile adapter.
+
+## Future self-owned Unreal sample
 
 Keep the manifest as data. The standalone Python importer validates the manifest and returns structured content records in memory. Its command line interface can emit JSON for inspection. The importer does not create engine objects or write content into a game.
 

@@ -1,4 +1,6 @@
 .local/
+.cache/
 __pycache__/
 *.pyc
 dist/
+data/reverse-engineering/

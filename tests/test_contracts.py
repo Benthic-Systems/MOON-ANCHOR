@@ -1,0 +1,214 @@
+import json
+from pathlib import Path
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from moonanchor import (
+    API_VERSION,
+    AdapterRegistry,
+    AssetBundle,
+    AssetInfo,
+    ConformanceError,
+    ContractError,
+    MemoryAssetSource,
+    ModOperation,
+    check_codec_roundtrip,
+)
+from moonanchor.contracts import validate_asset_path
+
+
+class ToyPairCodec:
+    """Synthetic two-file codec used to test the adapter contracts."""
+
+    codec_id = "toy.pair"
+    api_version = API_VERSION
+
+    def decode(self, bundle):
+        header = json.loads(bundle.read("toy.meta").decode("utf-8"))
+        return {"meta": header, "body": bundle.read("toy.body").decode("utf-8")}
+
+    def encode(self, value, original):
+        return AssetBundle({
+            "toy.meta": json.dumps(value["meta"], separators=(",", ":")).encode("utf-8"),
+            "toy.body": value["body"].encode("utf-8"),
+        })
+
+
+class BrokenCodec(ToyPairCodec):
+    codec_id = "toy.broken"
+
+    def encode(self, value, original):
+        return original.with_file("toy.body", value["body"].encode("utf-8") + b"!")
+
+
+class NormalizingCodec(ToyPairCodec):
+    codec_id = "toy.normalizing"
+
+    def encode(self, value, original):
+        return original.with_file(
+            "toy.meta",
+            json.dumps(value["meta"], indent=2).encode("utf-8"),
+        )
+
+
+class SetTagOperation:
+    op = "toy.set_tag"
+    api_version = API_VERSION
+
+    def validate(self, operation):
+        if not isinstance(operation.params.get("tag"), str):
+            raise ContractError("toy.set_tag requires a string tag")
+
+    def apply(self, value, operation):
+        updated = dict(value)
+        updated["meta"] = dict(value["meta"], tag=operation.params["tag"])
+        return updated
+
+
+class ContractTests(unittest.TestCase):
+    def setUp(self):
+        self.fixture = AssetBundle({
+            "toy.meta": b'{"kind":"pair","version":1}',
+            "toy.body": b"synthetic payload",
+        })
+
+    def test_asset_bundle_is_validated_immutable_and_ordered(self):
+        self.assertEqual(self.fixture.paths, ("toy.body", "toy.meta"))
+        with self.assertRaises(TypeError):
+            self.fixture.files["toy.body"] = b"changed"
+        updated = self.fixture.with_file("toy.body", b"new")
+        self.assertEqual(self.fixture.read("toy.body"), b"synthetic payload")
+        self.assertEqual(updated.read("toy.body"), b"new")
+        self.assertEqual(self.fixture.digest, AssetBundle({
+            "toy.meta": b'{"kind":"pair","version":1}',
+            "toy.body": b"synthetic payload",
+        }).digest)
+
+    def test_asset_paths_and_bundles_reject_unsafe_values(self):
+        for path in ("", "/abs", "../up", "a/../b", "a\\b", "C:/x", "con.txt", "a//b", "a/", "a:b"):
+            with self.subTest(path=path):
+                with self.assertRaises(ContractError):
+                    validate_asset_path(path)
+        with self.assertRaises(ContractError):
+            AssetBundle({})
+        with self.assertRaises(ContractError):
+            AssetBundle({"safe.txt": "not bytes"})
+        with self.assertRaises(ContractError):
+            self.fixture.read("missing.txt")
+
+    def test_asset_info_validation(self):
+        info = AssetInfo(path="a/b.uasset", size=10, stored_size=5, compression="zlib", encrypted=True)
+        self.assertEqual(info.path, "a/b.uasset")
+        for kwargs in (
+            {"path": "bad path/../../x"},
+            {"path": "ok", "size": -1},
+            {"path": "ok", "size": True},
+            {"path": "ok", "stored_size": -1},
+            {"path": "ok", "encrypted": 1},
+        ):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ContractError):
+                    AssetInfo(**kwargs)
+
+    def test_operation_validation_and_serialization(self):
+        operation = ModOperation("toy.set_tag", "Data/Example", {"tag": "demo"})
+        self.assertEqual(operation.to_dict(), {
+            "op": "toy.set_tag",
+            "target": "Data/Example",
+            "params": {"tag": "demo"},
+        })
+        for op, target, params in (
+            ("Bad Op", "Data/Example", {}),
+            ("toy.set_tag", "../Example", {}),
+            ("toy.set_tag", "Data/Example", []),
+            ("toy.set_tag", "Data/Example", {"bad": object()}),
+            ("toy.set_tag", "Data/Example", {"bad": float("nan")}),
+        ):
+            with self.subTest(op=op, target=target, params=params):
+                with self.assertRaises(ContractError):
+                    ModOperation(op, target, params)
+
+    def test_registry_registers_and_resolves_versioned_adapters(self):
+        registry = AdapterRegistry()
+        codec = ToyPairCodec()
+        handler = SetTagOperation()
+        fixture = self.fixture
+        profile = type("ToyProfile", (), {
+            "profile_id": "toy.profile",
+            "api_version": API_VERSION,
+            "asset_source": lambda profile_self: MemoryAssetSource({"Data/Example": fixture}),
+        })()
+        registry.register_profile(profile)
+        registry.register_codec(codec)
+        registry.register_operation(handler)
+        self.assertEqual(registry.profile_ids, ("toy.profile",))
+        self.assertEqual(registry.codec_ids, ("toy.pair",))
+        self.assertEqual(registry.operation_ids, ("toy.set_tag",))
+        self.assertIs(registry.codec("toy.pair"), codec)
+        self.assertIs(registry.operation("toy.set_tag"), handler)
+        self.assertIs(registry.profile("toy.profile"), profile)
+        operation = ModOperation("toy.set_tag", "Data/Example", {"tag": "demo"})
+        value = registry.apply_operation(codec.decode(self.fixture), operation)
+        self.assertEqual(value["meta"]["tag"], "demo")
+        with self.assertRaises(ContractError):
+            registry.apply_operation(codec.decode(self.fixture), ModOperation("toy.set_tag", "Data/Example", {}))
+        with self.assertRaises(ContractError):
+            registry.register_codec(codec)
+        with self.assertRaises(ContractError):
+            registry.codec("missing")
+        with self.assertRaises(ContractError):
+            registry.operation("Bad Op")
+
+    def test_registry_rejects_wrong_api_version_and_bad_plugins(self):
+        registry = AdapterRegistry()
+        old = ToyPairCodec()
+        old.api_version = API_VERSION + 1
+        with self.assertRaises(ContractError):
+            registry.register_codec(old)
+        missing_method = type("MissingMethod", (), {"codec_id": "toy.missing", "api_version": API_VERSION})()
+        with self.assertRaises(ContractError):
+            registry.register_codec(missing_method)
+        bad_id = type("BadId", (), {"codec_id": "Bad Id", "api_version": API_VERSION, "decode": lambda s, b: b, "encode": lambda s, v, o: o})()
+        with self.assertRaises(ContractError):
+            registry.register_codec(bad_id)
+        with self.assertRaises(ContractError):
+            AdapterRegistry(0)
+
+    def test_codec_roundtrip_conformance(self):
+        codec = ToyPairCodec()
+        value = check_codec_roundtrip(codec, self.fixture)
+        self.assertEqual(value["meta"]["kind"], "pair")
+        with self.assertRaises(ConformanceError):
+            check_codec_roundtrip(BrokenCodec(), self.fixture)
+
+        value = check_codec_roundtrip(
+            NormalizingCodec(),
+            self.fixture,
+            semantic_compare=lambda left, right: left == right,
+        )
+        self.assertEqual(value["meta"]["kind"], "pair")
+        with self.assertRaises(ConformanceError):
+            check_codec_roundtrip(
+                NormalizingCodec(),
+                self.fixture,
+                semantic_compare=lambda left, right: False,
+            )
+
+    def test_memory_asset_source_lists_and_reads_synthetic_assets(self):
+        source = MemoryAssetSource({"Data/Example": self.fixture})
+        infos = list(source.list_assets())
+        self.assertEqual(len(infos), 1)
+        self.assertEqual(infos[0].path, "Data/Example")
+        self.assertEqual(infos[0].size, len(self.fixture.read("toy.meta")) + len(self.fixture.read("toy.body")))
+        self.assertIs(source.read_asset("Data/Example"), self.fixture)
+        with self.assertRaises(ContractError):
+            source.read_asset("Data/Missing")
+        with self.assertRaises(ContractError):
+            MemoryAssetSource({})
+
+
+if __name__ == "__main__":
+    unittest.main()
