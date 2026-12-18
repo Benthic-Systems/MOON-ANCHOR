@@ -8,12 +8,12 @@
 :root{color-scheme:dark;--bg:#0b1022;--panel:#141d36;--surface:#10182e;--line:#354668;--ink:#f0f4ff;--muted:#abbcda;--cyan:#78e6ef;--violet:#a898ff;--gold:#f3c77a;--error:#ffacb9}
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 75% 0%,#243463 0,transparent 44%),linear-gradient(180deg,#10182e,var(--bg) 660px);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:100vh}
 main{max-width:1160px;margin:auto;padding:clamp(18px,4vw,48px)}h1,h2,p{margin:0}.stamp,.number,.tag{font:700 .75rem/1.4 ui-monospace,monospace;letter-spacing:.1em;text-transform:uppercase}
-header{margin-bottom:20px;position:relative}.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(180px,300px);gap:12px;align-items:center;min-height:215px;padding:16px 0 10px;border-bottom:1px solid var(--line)}.stamp{color:var(--cyan)}h1{font:750 clamp(2.6rem,7vw,5.4rem)/1.02 system-ui,sans-serif;letter-spacing:-.065em;margin:8px 0 12px}.sub,.hint{color:var(--muted)}.hint{font-size:.88rem;margin-top:6px}.lunar{width:100%;max-height:245px;display:block;overflow:visible}
+header{margin-bottom:20px;position:relative}.hero{padding:16px 0 18px;border-bottom:1px solid var(--line)}.stamp{color:var(--cyan)}h1{font:750 clamp(2.6rem,7vw,5.4rem)/1.02 system-ui,sans-serif;letter-spacing:-.065em;margin:8px 0 12px}.sub,.hint{color:var(--muted)}.hint{font-size:.88rem;margin-top:6px}
 .layout{display:grid;grid-template-columns:minmax(260px,.85fr) minmax(0,1.3fr);gap:20px;align-items:start}.panel{position:relative;border:1px solid var(--line);background:linear-gradient(145deg,#192440,var(--panel) 40%);padding:clamp(16px,2.5vw,26px);border-radius:2px 16px 2px 2px;min-width:0;box-shadow:0 8px 25px #05091a44}.panel:before{content:"";position:absolute;top:-1px;left:0;width:60px;height:2px;background:var(--cyan)}.section-head{display:flex;align-items:center;gap:12px;margin-bottom:18px}h2{font-size:clamp(1.25rem,2.5vw,1.65rem);font-weight:650;letter-spacing:-.035em}.number{display:grid;place-items:center;border:1px solid #52708b;background:#203753;color:var(--cyan);width:34px;height:34px;flex:none;letter-spacing:0;clip-path:polygon(0 0,100% 0,100% 75%,75% 100%,0 100%)}
 .field{margin-top:17px}label{display:block;font-weight:650;margin-bottom:5px;color:var(--ink)}input,textarea,button{font:inherit}input,textarea{width:100%;border:1px solid #506385;border-radius:4px;padding:10px;background:#0d162a;color:var(--ink)}textarea{min-height:155px;resize:vertical;font-family:ui-monospace,monospace;font-size:.9rem}button{border:1px solid var(--cyan);background:var(--cyan);color:#0d2031;border-radius:4px;padding:10px 14px;font-weight:750;cursor:pointer}button.secondary{background:transparent;color:var(--cyan);border-color:#537786}button:hover:not(:disabled){filter:brightness(1.13)}button:disabled{opacity:.5;cursor:default}:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
 .actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}.note{border-left:3px solid var(--gold);padding:10px 14px;background:#252536;margin:0 0 22px;font-size:.92rem;color:#e8e3dc;overflow-wrap:anywhere}.note strong{color:var(--gold)}.metrics{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 16px}.tag{background:#263452;color:var(--cyan);border:1px solid #3e5776;border-radius:3px;padding:5px 8px;letter-spacing:.03em}.results{display:grid;gap:10px;margin-top:16px}.entry{border:1px solid var(--line);border-left:3px solid var(--violet);padding:12px 14px;background:var(--surface);border-radius:3px}.entry strong{display:block;overflow-wrap:anywhere}.meter{height:5px;background:#283653;border-radius:5px;overflow:hidden;margin:9px 0 4px}.fill{height:100%;background:linear-gradient(90deg,var(--violet),var(--cyan))}.empty{padding:16px;border:1px dashed var(--line);color:var(--muted)}#status{min-height:1.5em;margin-top:12px;font-size:.9rem;color:var(--gold)}footer{border-top:1px solid var(--line);margin-top:25px;padding-top:12px;color:var(--muted);font-size:.85rem}
-@media(max-width:740px){.layout{grid-template-columns:1fr}.actions button{flex:1}.hero{grid-template-columns:minmax(0,1fr) 120px;min-height:150px}}
-@media(max-width:430px){.hero{grid-template-columns:1fr 82px;gap:4px}h1{font-size:2.35rem}}
+@media(max-width:740px){.layout{grid-template-columns:1fr}.actions button{flex:1}}
+@media(max-width:430px){h1{font-size:2.35rem}}
 select{font:inherit;width:100%;border:1px solid #506385;border-radius:4px;padding:10px;background:#0d162a;color:var(--ink)}
 .library-panel{margin-top:20px}.library-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-top:14px}.library-controls .field{margin-top:0}.library{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;margin:14px 0}.card-item{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 10px;border:1px solid var(--line);border-left:3px solid var(--cyan);padding:12px;background:var(--surface);border-radius:3px;min-width:0}.card-item strong{flex:1 1 100%;overflow-wrap:anywhere}.card-cost{color:var(--gold);font:700 .85rem/1.4 ui-monospace,monospace}.card-meta{color:var(--muted);font-size:.82rem}.card-add{margin-left:auto;padding:6px 10px;font-size:.85rem}#starter-deck{margin-top:14px}.hint.error{color:var(--error)}[hidden]{display:none!important}
 @media(prefers-contrast:more){:root{--line:#8998b5;--muted:#d9e4fa}}
@@ -22,17 +22,7 @@ select{font:inherit;width:100%;border:1px solid #506385;border-radius:4px;paddin
 <body><main>
 <header>
 <div class="hero"><div><div class="stamp">AP planner</div><h1>Card Ledger</h1><p class="sub">Plan command card combinations within your AP budget.</p></div>
-<svg class="lunar" viewBox="0 0 240 240" aria-hidden="true">
-<defs><radialGradient id="moon-shade"><stop stop-color="#344f79"/><stop offset="1" stop-color="#182c4c"/></radialGradient><clipPath id="moon-disc"><circle cx="120" cy="120" r="70"/></clipPath></defs>
-<g fill="none" stroke="#638baa" stroke-width="1" opacity=".8"><line x1="215.0" y1="120.0" x2="224.0" y2="120.0"/><line x1="218.6" y1="128.6" x2="223.6" y2="129.1"/><line x1="217.5" y1="137.2" x2="222.4" y2="138.1"/><line x1="215.6" y1="145.6" x2="220.5" y2="146.9"/><line x1="213.0" y1="153.9" x2="217.7" y2="155.6"/><line x1="209.7" y1="161.8" x2="214.3" y2="164.0"/><line x1="202.3" y1="167.5" x2="210.1" y2="172.0"/><line x1="201.1" y1="176.8" x2="205.2" y2="179.7"/><line x1="195.8" y1="183.6" x2="199.7" y2="186.8"/><line x1="190.0" y1="190.0" x2="193.5" y2="193.5"/><line x1="183.6" y1="195.8" x2="186.8" y2="199.7"/><line x1="176.8" y1="201.1" x2="179.7" y2="205.2"/><line x1="167.5" y1="202.3" x2="172.0" y2="210.1"/><line x1="161.8" y1="209.7" x2="164.0" y2="214.3"/><line x1="153.9" y1="213.0" x2="155.6" y2="217.7"/><line x1="145.6" y1="215.6" x2="146.9" y2="220.5"/><line x1="137.2" y1="217.5" x2="138.1" y2="222.4"/><line x1="128.6" y1="218.6" x2="129.1" y2="223.6"/><line x1="120.0" y1="215.0" x2="120.0" y2="224.0"/><line x1="111.4" y1="218.6" x2="110.9" y2="223.6"/><line x1="102.8" y1="217.5" x2="101.9" y2="222.4"/><line x1="94.4" y1="215.6" x2="93.1" y2="220.5"/><line x1="86.1" y1="213.0" x2="84.4" y2="217.7"/><line x1="78.2" y1="209.7" x2="76.0" y2="214.3"/><line x1="72.5" y1="202.3" x2="68.0" y2="210.1"/><line x1="63.2" y1="201.1" x2="60.3" y2="205.2"/><line x1="56.4" y1="195.8" x2="53.2" y2="199.7"/><line x1="50.0" y1="190.0" x2="46.5" y2="193.5"/><line x1="44.2" y1="183.6" x2="40.3" y2="186.8"/><line x1="38.9" y1="176.8" x2="34.8" y2="179.7"/><line x1="37.7" y1="167.5" x2="29.9" y2="172.0"/><line x1="30.3" y1="161.8" x2="25.7" y2="164.0"/><line x1="27.0" y1="153.9" x2="22.3" y2="155.6"/><line x1="24.4" y1="145.6" x2="19.5" y2="146.9"/><line x1="22.5" y1="137.2" x2="17.6" y2="138.1"/><line x1="21.4" y1="128.6" x2="16.4" y2="129.1"/><line x1="25.0" y1="120.0" x2="16.0" y2="120.0"/><line x1="21.4" y1="111.4" x2="16.4" y2="110.9"/><line x1="22.5" y1="102.8" x2="17.6" y2="101.9"/><line x1="24.4" y1="94.4" x2="19.5" y2="93.1"/><line x1="27.0" y1="86.1" x2="22.3" y2="84.4"/><line x1="30.3" y1="78.2" x2="25.7" y2="76.0"/><line x1="37.7" y1="72.5" x2="29.9" y2="68.0"/><line x1="38.9" y1="63.2" x2="34.8" y2="60.3"/><line x1="44.2" y1="56.4" x2="40.3" y2="53.2"/><line x1="50.0" y1="50.0" x2="46.5" y2="46.5"/><line x1="56.4" y1="44.2" x2="53.2" y2="40.3"/><line x1="63.2" y1="38.9" x2="60.3" y2="34.8"/><line x1="72.5" y1="37.7" x2="68.0" y2="29.9"/><line x1="78.2" y1="30.3" x2="76.0" y2="25.7"/><line x1="86.1" y1="27.0" x2="84.4" y2="22.3"/><line x1="94.4" y1="24.4" x2="93.1" y2="19.5"/><line x1="102.8" y1="22.5" x2="101.9" y2="17.6"/><line x1="111.4" y1="21.4" x2="110.9" y2="16.4"/><line x1="120.0" y1="25.0" x2="120.0" y2="16.0"/><line x1="128.6" y1="21.4" x2="129.1" y2="16.4"/><line x1="137.2" y1="22.5" x2="138.1" y2="17.6"/><line x1="145.6" y1="24.4" x2="146.9" y2="19.5"/><line x1="153.9" y1="27.0" x2="155.6" y2="22.3"/><line x1="161.8" y1="30.3" x2="164.0" y2="25.7"/><line x1="167.5" y1="37.7" x2="172.0" y2="29.9"/><line x1="176.8" y1="38.9" x2="179.7" y2="34.8"/><line x1="183.6" y1="44.2" x2="186.8" y2="40.3"/><line x1="190.0" y1="50.0" x2="193.5" y2="46.5"/><line x1="195.8" y1="56.4" x2="199.7" y2="53.2"/><line x1="201.1" y1="63.2" x2="205.2" y2="60.3"/><line x1="202.3" y1="72.5" x2="210.1" y2="68.0"/><line x1="209.7" y1="78.2" x2="214.3" y2="76.0"/><line x1="213.0" y1="86.1" x2="217.7" y2="84.4"/><line x1="215.6" y1="94.4" x2="220.5" y2="93.1"/><line x1="217.5" y1="102.8" x2="222.4" y2="101.9"/><line x1="218.6" y1="111.4" x2="223.6" y2="110.9"/><circle cx="120" cy="120" r="89" stroke-dasharray="2 5"/><circle cx="120" cy="120" r="78"/></g>
-<circle cx="120" cy="120" r="70" fill="url(#moon-shade)" stroke="#78e6ef" stroke-width="1.3"/>
-<g clip-path="url(#moon-disc)" fill="none" stroke="#77acc9" stroke-width=".8" opacity=".55">
-<ellipse cx="120" cy="120" rx="45" ry="70"/><ellipse cx="120" cy="120" rx="19" ry="70"/><path d="M50 120h140M53 98h134M53 142h134M65 78h110M65 162h110"/>
-</g>
-<path d="M132 52a70 70 0 0 1 1 136c-45-24-46-105-1-136Z" fill="#101a33" stroke="#a898ff" stroke-width="1.4"/>
-<path d="M27 149 211 89" stroke="#f3c77a" stroke-width="1.3" stroke-dasharray="6 4"/><circle cx="27" cy="149" r="3.5" fill="#f3c77a"/><circle cx="211" cy="89" r="3.5" fill="#f3c77a"/>
-<path d="M120 5v9m0 212v9M5 120h9m212 0h9" stroke="#78e6ef" stroke-width="1.5"/>
-</svg></div></header>
+</div></header>
 <p class="note"><strong>Planning assumptions.</strong> Sets are nonempty subsets of your entered card slots within the AP budget and optional card-count cap. The cap is a user-set what-if. Subset search covers entered slots only; card costs and limits come from the demo battle tables (<span id="rules-facts"></span>). Stage-specific AP (such as per-turn budgets), combo effects, and cost-changing status effects are not modeled.</p>
 <div class="layout">
 <section class="panel" aria-labelledby="input-title"><div class="section-head"><span class="number">01</span><h2 id="input-title">Set parameters</h2></div>
@@ -64,6 +54,7 @@ Rosa Shield | 1</textarea><p class="hint" id="card-help"><span id="slot-count" a
 <p id="library-status" class="hint" role="status" aria-live="polite"></p>
 <div id="library" class="library" role="region" aria-label="Card library"></div>
 <p id="starter-deck" class="hint" aria-live="polite"></p>
+<div class="actions"><button id="load-starter" class="secondary" type="button">Load starter deck</button></div>
 </section>
 <footer>Runs locally in your browser. No accounts, network requests, external libraries or game assets. Card reference data is bundled locally in <code>card-data.js</code>.</footer>
 </main>
@@ -114,6 +105,20 @@ function renderStarterDeck(){
  }
  const text=groups.map(g=>g.name+(g.count>1?' ×'+g.count:'')+' ('+g.cost+' AP)').join(', ');
  starterDeckEl.textContent='Starter deck ('+deck.size+' cards, '+deck.totalCost+' AP): '+text;
+}
+function loadStarterDeck(){
+ const servant=currentServant();
+ const slots=(servant&&servant.starterDeck&&Array.isArray(servant.starterDeck.slots)?servant.starterDeck.slots:[]).filter(slot=>slot&&typeof slot.name==='string'&&slot.name.trim()&&Number.isSafeInteger(slot.cost)&&slot.cost>=0);
+ if(!slots.length){setLibraryStatus('Starter deck unavailable.',true);return}
+ const loaded=slots.slice(0,MAX_SLOTS),skipped=slots.length-loaded.length;
+ const replacement=loaded.map(slot=>slot.name+' | '+slot.cost).join('\n');
+ const existing=cardsEl.value.trim();
+ if(existing&&existing!==demo.trim()&&existing!==replacement&&!window.confirm('Replace your current card slots with the starter deck?'))return;
+ cardsEl.value=replacement;
+ updateSlotCount();invalidate();
+ setLibraryStatus(skipped
+  ?'Loaded '+loaded.length+' of '+slots.length+' starter cards into card slots (hand limit '+MAX_SLOTS+'; '+skipped+' left out).'
+  :'Loaded all '+loaded.length+' starter cards into card slots.',false);
 }
 function renderLibrary(){
  const servant=currentServant(),level=currentLevel(),category=currentCategory(),keyword=currentKeyword(),query=(searchEl.value||'').trim().toLowerCase();
@@ -220,6 +225,7 @@ categoryEl.addEventListener('change',filterLibrary);
 keywordEl.addEventListener('change',filterLibrary);
 searchEl.addEventListener('input',filterLibrary);
 searchEl.addEventListener('search',filterLibrary);
+$('#load-starter').addEventListener('click',loadStarterDeck);
 $('#calculate').addEventListener('click',calculate);
 $('#example').addEventListener('click',()=>{budgetEl.value='5';capEl.value='';sortEl.value='low';cardsEl.value=demo;updateSlotCount();clearLibraryStatus();calculate()});
 copyEl.addEventListener('click',async()=>{
