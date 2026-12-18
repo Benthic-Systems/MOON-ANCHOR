@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 import sys
+from types import MappingProxyType
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -80,6 +81,56 @@ class CachingMutatingCodec(MutatingCodec):
         if self._cached is None:
             self._cached = super().decode(bundle)
         return self._cached
+
+
+class ProxyMemoryCodec:
+    """Valid codec decoding to MappingProxyType and memoryview values."""
+
+    codec_id = "toy.proxy_memory"
+    api_version = API_VERSION
+
+    def decode(self, bundle):
+        return {
+            "meta": MappingProxyType(json.loads(bundle.read("toy.meta").decode("utf-8"))),
+            "body": memoryview(bundle.read("toy.body")),
+        }
+
+    def encode(self, value, original):
+        return AssetBundle({
+            "toy.meta": json.dumps(dict(value["meta"]), indent=2).encode("utf-8"),
+            "toy.body": bytes(value["body"]),
+        })
+
+
+class UncopyableValue:
+    def __init__(self, text):
+        self.text = text
+
+    def __deepcopy__(self, memo):
+        raise TypeError("deepcopy intentionally unsupported")
+
+    def __eq__(self, other):
+        return isinstance(other, UncopyableValue) and self.text == other.text
+
+
+class SnapshotCodec:
+    """Codec providing its own snapshot for otherwise uncopyable values."""
+
+    codec_id = "toy.snapshot"
+    api_version = API_VERSION
+
+    def __init__(self):
+        self.snapshot_calls = 0
+
+    def decode(self, bundle):
+        return {"value": UncopyableValue(bundle.read("toy.body").decode("utf-8"))}
+
+    def snapshot(self, value):
+        self.snapshot_calls += 1
+        return {"value": UncopyableValue(value["value"].text)}
+
+    def encode(self, value, original):
+        return original.with_file("toy.body", value["value"].text.encode("utf-8"))
 
 
 class SetTagOperation:
@@ -310,6 +361,26 @@ class ContractTests(unittest.TestCase):
         # The codec really did cache and mutate a single decoded object.
         self.assertIs(codec.decode(self.fixture), codec.decode(self.fixture))
         self.assertTrue(codec.decode(self.fixture)["meta"]["mutated"])
+
+    def test_default_snapshot_supports_mappingproxy_and_memoryview(self):
+        value = check_codec_roundtrip(
+            ProxyMemoryCodec(),
+            self.fixture,
+            semantic_compare=lambda left, right: left == right,
+        )
+        self.assertIsInstance(value["meta"], MappingProxyType)
+        self.assertIsInstance(value["body"], memoryview)
+        self.assertEqual(bytes(value["body"]), b"synthetic payload")
+
+    def test_codec_snapshot_hook_used_for_semantic_comparison(self):
+        codec = SnapshotCodec()
+        value = check_codec_roundtrip(
+            codec,
+            self.fixture,
+            semantic_compare=lambda left, right: left == right,
+        )
+        self.assertEqual(codec.snapshot_calls, 1)
+        self.assertEqual(value["value"].text, "synthetic payload")
 
     def test_memory_asset_source_lists_and_reads_synthetic_assets(self):
         source = MemoryAssetSource({"Data/Example": self.fixture})

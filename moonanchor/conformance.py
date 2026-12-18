@@ -3,12 +3,84 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
 import copy
+from types import MappingProxyType
+from typing import Any
 
 from .contracts import API_VERSION, AssetBundle, AssetInfo, Codec, ContractError
 
 
 class ConformanceError(AssertionError):
     """Raised when an adapter fails a framework conformance check."""
+
+
+def _copy_memoryview(view: memoryview) -> memoryview:
+    """Return an independent memoryview with the same format and shape when possible."""
+    copied = memoryview(view.tobytes())
+    try:
+        if copied.format != view.format or copied.shape != view.shape:
+            copied = copied.cast(view.format, shape=view.shape)
+    except (TypeError, ValueError):
+        pass
+    return copied
+
+
+def _default_snapshot(value: Any) -> Any:
+    """Deep-copy a decoded value, with support for mappingproxy and memoryview."""
+    try:
+        return copy.deepcopy(value)
+    except Exception as exc:
+        copy_error = exc
+    if isinstance(value, dict):
+        return {
+            _default_snapshot(key): _default_snapshot(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, MappingProxyType):
+        return MappingProxyType({
+            _default_snapshot(key): _default_snapshot(item)
+            for key, item in value.items()
+        })
+    if isinstance(value, Mapping):
+        return MappingProxyType({
+            _default_snapshot(key): _default_snapshot(item)
+            for key, item in value.items()
+        })
+    if isinstance(value, list):
+        return [_default_snapshot(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_default_snapshot(item) for item in value)
+    if isinstance(value, (set, frozenset)):
+        return type(value)(_default_snapshot(item) for item in value)
+    if isinstance(value, memoryview):
+        return _copy_memoryview(value)
+    if isinstance(value, bytearray):
+        return bytearray(value)
+    raise copy_error
+
+
+def _snapshot_for_comparison(codec: Codec, value: object) -> object:
+    snapshot = getattr(codec, "snapshot", None)
+    if snapshot is None:
+        try:
+            return _default_snapshot(value)
+        except Exception as exc:
+            raise ConformanceError(
+                f"codec {codec.codec_id!r} decode() returned a value that cannot be "
+                f"independently copied for semantic comparison; define snapshot(value) "
+                f"on the codec: {exc}"
+            ) from exc
+    if not callable(snapshot):
+        raise ConformanceError(
+            f"codec {codec.codec_id!r} snapshot must be callable, got {type(snapshot).__name__}"
+        )
+    try:
+        return snapshot(value)
+    except ConformanceError:
+        raise
+    except Exception as exc:
+        raise ConformanceError(
+            f"codec {codec.codec_id!r} snapshot() failed: {exc}"
+        ) from exc
 
 
 def check_codec_roundtrip(
@@ -23,8 +95,14 @@ def check_codec_roundtrip(
     that intentionally normalize bytes (for example recompression) can pass a
     ``semantic_compare`` callable; it receives an independent baseline copy of
     the decoded value and the re-decoded value and must return true. The
-    baseline is deep-copied before encoding so a mutating encoder cannot affect
+    baseline is snapshotted before encoding so a mutating encoder cannot affect
     it, even when a caching codec returns the same decoded object each time.
+
+    By default the snapshot uses ``copy.deepcopy`` with structural support for
+    values such as ``MappingProxyType`` and ``memoryview``. A codec may provide
+    an optional ``snapshot(value)`` method when its decoded values need a
+    custom independent copy.
+
     The baseline (or the decoded value for byte-for-byte checks) is returned for
     convenience.
     """
@@ -37,16 +115,10 @@ def check_codec_roundtrip(
     value = codec.decode(bundle)
     baseline = None
     if semantic_compare is not None:
-        # Deep-copy the baseline before encoding so an encoder that mutates
+        # Snapshot the baseline before encoding so an encoder that mutates
         # its input cannot hide the mutation, even if decode() returns a
         # cached object shared with the value passed to encode().
-        try:
-            baseline = copy.deepcopy(value)
-        except Exception as exc:
-            raise ConformanceError(
-                f"codec {codec.codec_id!r} decode() returned a value that cannot be "
-                f"independently copied for semantic comparison: {exc}"
-            ) from exc
+        baseline = _snapshot_for_comparison(codec, value)
     rebuilt = codec.encode(value, bundle)
     if not isinstance(rebuilt, AssetBundle):
         raise ConformanceError(
