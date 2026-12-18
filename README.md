@@ -1,10 +1,10 @@
 # MOON ANCHOR
 
-MOON ANCHOR is a self-owned sample for defining and validating content-only mods. It includes a JSON manifest format, an original lantern example, and a local Python validator.
+MOON ANCHOR is a content modding project intended for Fate/EXTRA Record. Its current self-owned sample includes a JSON manifest format, an original lantern example, and a local Python validator.
 
 ## Project status
 
-The first milestone covers manifest validation and automated tests. An Unreal sample project and content importer are planned. The current scaffold does not load mods into a game or execute mod code. No Fate/EXTRA Record compatibility is claimed.
+The first milestone covers manifest validation and automated tests. An Unreal sample project and content importer are planned. The current scaffold does not load mods into a game or execute mod code. Fate/EXTRA Record compatibility remains unverified. Integration would require a supported route or written permission and safe, authorized validation.
 
 ## Getting started
 
