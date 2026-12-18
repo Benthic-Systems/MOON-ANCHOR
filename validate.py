@@ -42,7 +42,8 @@ def content_path(root, name):
     return path
 
 
-def validate(manifest):
+def read_validated_manifest(manifest):
+    """Read and validate a manifest and return its checked content in order."""
     manifest = Path(manifest).resolve()
     data = read_object(manifest)
     if set(data) != {"format_version", "id", "content"}:
@@ -55,6 +56,7 @@ def validate(manifest):
     if not isinstance(entries, list) or not 1 <= len(entries) <= 100:
         raise ValueError("content must contain 1 to 100 paths")
     seen = set()
+    content = []
     for name in entries:
         path = content_path(manifest.parent, name)
         if name in seen or path == manifest:
@@ -66,7 +68,13 @@ def validate(manifest):
             for value in item.values()
         ):
             raise ValueError("content must contain only title and description text")
-    return data["format_version"], len(seen)
+        content.append({"source": name, "title": item["title"], "description": item["description"]})
+    return {"format_version": data["format_version"], "id": data["id"], "content": content}
+
+
+def validate(manifest):
+    data = read_validated_manifest(manifest)
+    return data["format_version"], len(data["content"])
 
 
 def main():
