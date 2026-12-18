@@ -139,6 +139,54 @@ class AssetBundle:
         return AssetBundle(updated)
 
 
+def _to_plain_json(value: Any, seen: set[int]) -> Any:
+    """Copy a JSON-like value while rejecting non-string mapping keys."""
+    if isinstance(value, Mapping):
+        identifier = id(value)
+        if identifier in seen:
+            raise ContractError("operation params must not contain circular references")
+        seen.add(identifier)
+        try:
+            copied: dict[str, Any] = {}
+            for key, item in value.items():
+                if not isinstance(key, str):
+                    raise ContractError(
+                        f"operation param keys must be strings at every nesting level: {key!r}"
+                    )
+                copied[key] = _to_plain_json(item, seen)
+            return copied
+        finally:
+            seen.remove(identifier)
+    if isinstance(value, (list, tuple)):
+        identifier = id(value)
+        if identifier in seen:
+            raise ContractError("operation params must not contain circular references")
+        seen.add(identifier)
+        try:
+            return [_to_plain_json(item, seen) for item in value]
+        finally:
+            seen.remove(identifier)
+    return value
+
+
+def _freeze_json(value: Any) -> Any:
+    """Recursively freeze plain JSON data with read-only mappings and tuples."""
+    if isinstance(value, Mapping):
+        return MappingProxyType({key: _freeze_json(item) for key, item in value.items()})
+    if isinstance(value, list):
+        return tuple(_freeze_json(item) for item in value)
+    return value
+
+
+def _thaw_json(value: Any) -> Any:
+    """Return mutable plain JSON data with mappings and lists."""
+    if isinstance(value, Mapping):
+        return {key: _thaw_json(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_thaw_json(item) for item in value]
+    return value
+
+
 @dataclass(frozen=True)
 class ModOperation:
     """A declarative edit to one asset, interpreted by an operation handler."""
@@ -155,16 +203,19 @@ class ModOperation:
         if any(not isinstance(key, str) or not key for key in self.params):
             raise ContractError("operation param keys must be non-empty strings")
         try:
-            copied = json.loads(json.dumps(dict(self.params), allow_nan=False))
+            plain = _to_plain_json(self.params, set())
+            copied = json.loads(json.dumps(plain, allow_nan=False))
+        except ContractError:
+            raise
         except (TypeError, ValueError) as exc:
             raise ContractError(f"operation params must be JSON-compatible: {exc}") from exc
-        object.__setattr__(self, "params", MappingProxyType(copied))
+        object.__setattr__(self, "params", _freeze_json(copied))
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "op": self.op,
             "target": self.target,
-            "params": json.loads(json.dumps(dict(self.params))),
+            "params": _thaw_json(self.params),
         }
 
 

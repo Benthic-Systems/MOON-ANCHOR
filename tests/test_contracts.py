@@ -54,6 +54,20 @@ class NormalizingCodec(ToyPairCodec):
         )
 
 
+class MutatingCodec(ToyPairCodec):
+    """Mutates the decoded value in place while encoding it."""
+
+    codec_id = "toy.mutating"
+
+    def encode(self, value, original):
+        value["meta"]["mutated"] = True
+        value["body"] += "!"
+        return AssetBundle({
+            "toy.meta": json.dumps(value["meta"], separators=(",", ":")).encode("utf-8"),
+            "toy.body": value["body"].encode("utf-8"),
+        })
+
+
 class SetTagOperation:
     op = "toy.set_tag"
     api_version = API_VERSION
@@ -131,6 +145,58 @@ class ContractTests(unittest.TestCase):
                 with self.assertRaises(ContractError):
                     ModOperation(op, target, params)
 
+    def test_operation_params_are_deeply_immutable_and_serialize_as_json(self):
+        operation = ModOperation("toy.set_tag", "Data/Example", {
+            "tag": "demo",
+            "nested": {"enabled": True, "labels": ["a", "b"]},
+            "matrix": [{"count": 1}, ["x"]],
+        })
+        with self.assertRaises(TypeError):
+            operation.params["tag"] = "changed"
+        with self.assertRaises(TypeError):
+            operation.params["nested"]["enabled"] = False
+        with self.assertRaises(TypeError):
+            operation.params["nested"]["labels"] = []
+        with self.assertRaises(TypeError):
+            operation.params["nested"]["labels"][0] = "changed"
+        with self.assertRaises(TypeError):
+            operation.params["matrix"][1] = "changed"
+        self.assertFalse(hasattr(operation.params["matrix"], "append"))
+        with self.assertRaises(TypeError):
+            operation.params["matrix"][0]["count"] = 2
+        serialized = operation.to_dict()
+        self.assertEqual(serialized, {
+            "op": "toy.set_tag",
+            "target": "Data/Example",
+            "params": {
+                "tag": "demo",
+                "nested": {"enabled": True, "labels": ["a", "b"]},
+                "matrix": [{"count": 1}, ["x"]],
+            },
+        })
+        self.assertIsInstance(serialized["params"]["nested"]["labels"], list)
+        self.assertEqual(
+            json.loads(json.dumps(serialized)),
+            serialized,
+        )
+        serialized["params"]["nested"]["labels"].append("c")
+        self.assertEqual(operation.params["nested"]["labels"], ("a", "b"))
+
+    def test_operation_rejects_non_string_keys_at_every_nesting_level(self):
+        for params in (
+            {1: "top"},
+            {"nested": {1: "one"}},
+            {"items": [{2: "two"}]},
+            {"deep": {"more": [{"inner": {None: "none"}}]}},
+            {"deep": {"more": [{False: "bool"}]}},
+            {"nested": {("tuple",): "tuple"}},
+        ):
+            with self.subTest(params=params):
+                with self.assertRaises(ContractError):
+                    ModOperation("toy.set_tag", "Data/Example", params)
+        nested = ModOperation("toy.set_tag", "Data/Example", {"nested": {"value": [1, 2]}})
+        self.assertEqual(nested.to_dict()["params"], {"nested": {"value": [1, 2]}})
+
     def test_registry_registers_and_resolves_versioned_adapters(self):
         registry = AdapterRegistry()
         codec = ToyPairCodec()
@@ -196,6 +262,21 @@ class ContractTests(unittest.TestCase):
                 self.fixture,
                 semantic_compare=lambda left, right: False,
             )
+
+    def test_semantic_roundtrip_uses_independent_baseline(self):
+        seen = []
+
+        def compare(left, right):
+            seen.append((left, right))
+            return left == right
+
+        with self.assertRaises(ConformanceError):
+            check_codec_roundtrip(MutatingCodec(), self.fixture, semantic_compare=compare)
+        self.assertEqual(len(seen), 1)
+        baseline, rebuilt_value = seen[0]
+        self.assertEqual(baseline["meta"], {"kind": "pair", "version": 1})
+        self.assertEqual(baseline["body"], "synthetic payload")
+        self.assertNotEqual(baseline, rebuilt_value)
 
     def test_memory_asset_source_lists_and_reads_synthetic_assets(self):
         source = MemoryAssetSource({"Data/Example": self.fixture})

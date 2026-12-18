@@ -30,6 +30,9 @@ def check_codec_roundtrip(
     if not isinstance(bundle, AssetBundle):
         raise TypeError("bundle must be an AssetBundle")
     value = codec.decode(bundle)
+    # Decode a separate baseline before encoding so an encoder that mutates
+    # its input cannot hide the mutation from semantic comparison.
+    baseline = codec.decode(bundle) if semantic_compare is not None else None
     rebuilt = codec.encode(value, bundle)
     if not isinstance(rebuilt, AssetBundle):
         raise ConformanceError(
@@ -47,8 +50,9 @@ def check_codec_roundtrip(
                 f"codec {codec.codec_id!r} did not round-trip bytes for: {', '.join(mismatched)}"
             )
     else:
-        if not semantic_compare(value, codec.decode(rebuilt)):
+        if not semantic_compare(baseline, codec.decode(rebuilt)):
             raise ConformanceError(f"codec {codec.codec_id!r} failed semantic round-trip comparison")
+        return baseline
     return value
 
 
