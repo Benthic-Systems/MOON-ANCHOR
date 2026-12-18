@@ -1,93 +1,1217 @@
 'use strict';
-const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict'),os=require('node:os'),childProcess=require('node:child_process');
 const html=fs.readFileSync(path.join(__dirname,'card-ledger-v2.html'),'utf8');
-const script=html.match(/<script>([\s\S]*?)<\/script>/)[1];
-class Element {
- constructor(){this.value='';this.textContent='';this.children=[];this.events={};this.style={};this.disabled=false;this.validity={badInput:false}}
- append(...items){this.children.push(...items)}
- replaceChildren(...items){this.children=items}
- setAttribute(k,v){this[k]=v}
- addEventListener(k,fn){this.events[k]=fn}
- dispatch(k){return this.events[k]?.()}
- before(x){this.previous=x;x.parent=this}
- remove(){if(this.parent)this.parent.previous=undefined}
- focus(){} select(){}
+const dataScript=fs.readFileSync(path.join(__dirname,'card-data.js'),'utf8');
+
+function matchesSelector(el,selector){
+	const s=String(selector).trim();
+	if(s.startsWith('#'))return el.id===s.slice(1);
+	if(s.startsWith('.'))return String(el.className||'').split(/\s+/).includes(s.slice(1));
+	return String(el.tagName||'').toLowerCase()===s.toLowerCase();
 }
-const ids=['budget','max-cards','cards','status','summary','results','metrics','copy','calculate','example','sort-order','more'];
-const els=Object.fromEntries(ids.map(id=>[id,new Element()]));
-els.budget.value='5';
-els.cards.value='Quick Step | 0\nCopper Guard | 2\nMoonlit Feint | 3\nEmber Arc | 4';
-const document={querySelector:s=>els[s.slice(1)],createElement:()=>new Element()};
-vm.runInNewContext(script,{document,navigator:{},window:{isSecureContext:false}});
+class Element {
+	constructor(tag='DIV'){
+		this.tagName=String(tag).toUpperCase();
+		this.id='';this.className='';this.value='';this.textContent='';
+		this.children=[];this.events={};this.style={};this.disabled=false;this.hidden=false;
+		this.readOnly=false;this.validity={badInput:false};this.attributes={};this.dataset={};
+		this.parent=null;this.previous=undefined;
+		const self=this;
+		this.classList={
+			add(...cs){const set=new Set(String(self.className||'').split(/\s+/).filter(Boolean));for(const c of cs)set.add(c);self.className=[...set].join(' ');},
+			remove(...cs){const drop=new Set(cs);self.className=String(self.className||'').split(/\s+/).filter(c=>c&&!drop.has(c)).join(' ');},
+			contains(c){return String(self.className||'').split(/\s+/).includes(c);},
+			toggle(c,force){
+				const has=this.contains(c),on=force===undefined?!has:!!force;
+				if(on)this.add(c);else this.remove(c);
+				return on;
+			}
+		};
+	}
+	get textContent(){return this._textContent||'';}
+	set textContent(v){this._textContent=v==null?'':String(v);}
+	get innerHTML(){return this._innerHTML||'';}
+	set innerHTML(v){
+		const s=String(v);
+		if(s===''){this._innerHTML='';this.children=[];return;}
+		throw new Error('innerHTML must not be used to render card/search/filter data');
+	}
+	insertAdjacentHTML(){throw new Error('insertAdjacentHTML must not be used to render card/search/filter data');}
+	append(...items){
+		for(const item of items){
+			if(item&&typeof item==='object'){item.parent=this;this.children.push(item);}
+			else{const t=new Element('#text');t.textContent=String(item);t.parent=this;this.children.push(t);}
+		}
+	}
+	replaceChildren(...items){this.children=[];this.append(...items);}
+	setAttribute(k,v){this.attributes[k]=String(v);this[k]=v;}
+	getAttribute(k){return Object.prototype.hasOwnProperty.call(this.attributes,k)?this.attributes[k]:null;}
+	removeAttribute(k){delete this.attributes[k];delete this[k];}
+	addEventListener(k,fn){(this.events[k]||(this.events[k]=[])).push(fn);}
+	removeEventListener(k,fn){if(this.events[k])this.events[k]=this.events[k].filter(f=>f!==fn);}
+	dispatch(k,ev){
+		const event=Object.assign({type:k,target:this,currentTarget:this,preventDefault(){},stopPropagation(){}},ev||{});
+		const list=this.events[k]||[];
+		const results=list.map(fn=>fn.call(this,event));
+		if(results.some(r=>r&&typeof r.then==='function'))return Promise.all(results);
+		return results.length<=1?results[0]:results[results.length-1];
+	}
+	click(){return this.dispatch('click');}
+	before(x){this.previous=x;x.parent=this;}
+	remove(){
+		if(this.parent){
+			if(this.parent.previous===this)this.parent.previous=undefined;
+			const i=this.parent.children.indexOf(this);
+			if(i>=0)this.parent.children.splice(i,1);
+		}
+		this.parent=null;
+	}
+	focus(){} blur(){} select(){}
+	querySelectorAll(selector){
+		const out=[];
+		const walk=node=>{
+			for(const child of node.children||[]){
+				if(matchesSelector(child,selector))out.push(child);
+				walk(child);
+			}
+		};
+		walk(this);
+		return out;
+	}
+	querySelector(selector){return this.querySelectorAll(selector)[0]||null;}
+}
+
+const ids=[
+	'budget','max-cards','cards','status','summary','results','metrics','copy','calculate','example','sort-order','more',
+	'servant-select','level-select','category-filter','keyword-filter','card-search',
+	'library-summary','library','library-status','starter-deck','rules-facts','slot-count',
+	'cap-max','slot-max','starter-max','library-starter-size','library-slot-max'
+];
+const DEFAULT_CARDS='Slash | 1\nFlower Storm | 1\nHard Strike | 2\nRosa Shield | 1';
+function createSandbox(){
+	const els=Object.fromEntries(ids.map(id=>[id,new Element()]));
+	els.budget.value='5';
+	els['max-cards'].value='';
+	els.cards.value=DEFAULT_CARDS;
+	els['sort-order'].value='low';
+	els['servant-select'].value='saber-nero';
+	els['level-select'].value='1';
+	els['category-filter'].value='all';
+	els['keyword-filter'].value='all';
+	els['card-search'].value='';
+	const document={
+		querySelector(s){
+			if(typeof s==='string'&&s[0]==='#')return els[s.slice(1)]||null;
+			return null;
+		},
+		querySelectorAll(s){
+			const one=this.querySelector(s);
+			return one?[one]:[];
+		},
+		getElementById(id){return els[id]||null;},
+		createElement(tag){return new Element(tag);},
+		createTextNode(text){const e=new Element('#text');e.textContent=String(text);return e;}
+	};
+	const nav={};
+	const win={isSecureContext:false,document,navigator:nav};
+	const sandbox={document,navigator:nav,window:win,console,setTimeout,clearTimeout};
+	vm.createContext(sandbox);
+	return {els,document,nav,win,sandbox};
+}
+const mainCtx=createSandbox();
+const {els,document,nav,win,sandbox}=mainCtx;
+vm.runInContext(dataScript,sandbox,{filename:'card-data.js'});
+const inlineScripts=[...html.matchAll(/<script(?![^>]*\bsrc\s*=)[^>]*>([\s\S]*?)<\/script>/gi)].map(m=>m[1]).filter(s=>s.trim());
+assert.ok(inlineScripts.length>=1,'card-ledger-v2.html must contain an inline script');
+for(const code of inlineScripts)vm.runInContext(code,sandbox,{filename:'card-ledger-v2.html'});
+const inlineScript=inlineScripts.join('\n');
+const DATA=win.AP_PLANNER_DATA;
+
+function descendants(node){
+	const out=[];
+	for(const child of node.children||[]){out.push(child);out.push(...descendants(child));}
+	return out;
+}
+function ownTexts(node){
+	const out=[];
+	if(typeof node.textContent==='string'&&node.textContent.trim())out.push(node.textContent.trim());
+	for(const child of node.children||[])out.push(...ownTexts(child));
+	return out;
+}
+function allText(node){return ownTexts(node).join(' ').replace(/\s+/g,' ');}
+function hasOwn(o,k){return Object.prototype.hasOwnProperty.call(o,k);}
+function availableAt(cards,level){
+	const key=String(level);
+	return cards.filter(c=>c&&c.costByLevel&&hasOwn(c.costByLevel,key));
+}
+function cardByName(servant,name){return servant.cards.find(c=>c.name===name);}
+function expectedVisible(servant,level,category,keyword,search){
+	const q=String(search||'').toLowerCase();
+	return availableAt(servant.cards,level).filter(c=>
+		(category==='all'||c.category===category)&&
+		(keyword==='all'||c.keyword===keyword)&&
+		(!q||String(c.name).toLowerCase().includes(q))
+	);
+}
+function cardScore(item,name){
+	let score=0;
+	const aria=el=>String((el.getAttribute&&el.getAttribute('aria-label'))||el['aria-label']||'');
+	for(const node of [item,...descendants(item)]){
+		if(aria(node)==='Add '+name+' to card slots')score=Math.max(score,6);
+	}
+	for(const t of ownTexts(item)){
+		if(t===name)score=Math.max(score,5);
+		else if(t.startsWith(name)&&!/[A-Za-z0-9]/.test(t.charAt(name.length)||''))score=Math.max(score,4);
+		else if(t.includes(name))score=Math.max(score,1);
+	}
+	const joined=allText(item);
+	if(joined.includes(name))score=Math.max(score,0.5);
+	return score;
+}
+function findCard(name){
+	let best=null,bestScore=0;
+	for(const item of els.library.children){
+		const score=cardScore(item,name);
+		if(score>bestScore){best=item;bestScore=score;}
+	}
+	return best;
+}
+function isCardRendered(name){
+	return els.library.children.some(item=>cardScore(item,name)>=4);
+}
+function findAddButton(card){
+	const nodes=[card,...descendants(card)];
+	const labelled=nodes.find(n=>{
+		if(String(n.tagName).toUpperCase()!=='BUTTON')return false;
+		const label=String((n.getAttribute&&n.getAttribute('aria-label'))||n['aria-label']||'');
+		return label.startsWith('Add ')||/^Add$/i.test(String(n.textContent||'').trim());
+	});
+	return labelled||nodes.find(n=>String(n.tagName).toUpperCase()==='BUTTON')||null;
+}
+function countAddButtons(root){
+	return descendants(root).filter(n=>String(n.tagName).toUpperCase()==='BUTTON').length;
+}
+function clickAdd(name){
+	const card=findCard(name);
+	assert.ok(card,'card not rendered: '+name);
+	const button=findAddButton(card);
+	assert.ok(button,'Add button not found for '+name);
+	button.dispatch('click');
+}
+function displayedCost(name){
+	const item=findCard(name);
+	assert.ok(item,'card not rendered: '+name);
+	const m=allText(item).match(/(\d+)\s*AP\b/);
+	assert.ok(m,'cost label not found for '+name+' in: '+allText(item));
+	return Number(m[1]);
+}
+function assertCardCost(name,cost){assert.equal(displayedCost(name),cost,name+' should show '+cost+' AP');}
+function librarySummaryText(visibleCount,availableCount,totalCount,level){
+	return visibleCount===availableCount
+		?availableCount+' available at level '+level+' ('+totalCount+' total)'
+		:'Showing '+visibleCount+' of '+availableCount+' available at level '+level+' ('+totalCount+' total)';
+}
+function assertLibraryMatches(servant,level,expected){
+	const available=availableAt(servant.cards,level).length;
+	const total=servant.cards.length;
+	assert.equal(els.library.children.length,expected.length,'rendered card count');
+	assert.equal(els['library-summary'].textContent,librarySummaryText(expected.length,available,total,level));
+	for(const card of expected)assert.ok(findCard(card.name),'missing rendered card '+card.name);
+	if(expected.length<available){
+		const shown=new Set(expected.map(c=>c.name));
+		const missing=availableAt(servant.cards,level).find(c=>!shown.has(c.name));
+		if(missing)assert.equal(isCardRendered(missing.name),false,'unexpected card rendered: '+missing.name);
+	}
+}
+function changeServant(id){els['servant-select'].value=id;els['servant-select'].dispatch('change');}
+function changeLevel(level){els['level-select'].value=String(level);els['level-select'].dispatch('change');}
+function changeCategory(v){els['category-filter'].value=v;els['category-filter'].dispatch('change');}
+function changeKeyword(v){els['keyword-filter'].value=v;els['keyword-filter'].dispatch('change');}
+function typeSearch(v){els['card-search'].value=v;els['card-search'].dispatch('input');}
+function resetLibraryToSaber(){
+	changeServant(DATA.servants[0].id);
+	changeLevel('1');
+}
+function prepareDefault(){
+	resetLibraryToSaber();
+	els.budget.value='5';
+	els['max-cards'].value='';
+	els['sort-order'].value='low';
+	els.cards.value=DEFAULT_CARDS;
+	els.cards.dispatch('input');
+	els.calculate.dispatch('click');
+}
+
 let count=0;
-function test(name,fn){fn();count++;process.stdout.write('PASS '+name+'\n')}
-function calculate(b,c,cap=''){els.budget.value=b;els.cards.value=c;els['max-cards'].value=cap;els.calculate.dispatch('click')}
-test('synthetic example',()=>assert.equal(els.summary.textContent,'9 matching sets'));
-test('duplicate names remain distinct slots',()=>{calculate('2','A | 1\nA | 1');assert.equal(els.summary.textContent,'3 matching sets');assert.match(els.results.children[2].children[0].textContent,/slot 2/)});
-test('zero cost and exact budget',()=>{calculate('2','Free | 0\nCost | 2');assert.equal(els.summary.textContent,'3 matching sets')});
-test('what-if cap filters subsets',()=>{calculate('2','A | 1\nB | 1','1');assert.equal(els.summary.textContent,'2 matching sets');assert.match(els.metrics.children[1].textContent,/What-if cap 1/)});
-test('invalid caps rejected',()=>{for(const cap of ['0','13','1.5','-1','1e1']){calculate('5','A | 1',cap);assert.equal(els.copy.disabled,true);assert.match(els.status.textContent,/What-if maximum/)}});
-test('browser badInput on blank optional cap rejected',()=>{
- els['max-cards'].validity.badInput=true;
- try{
-  calculate('5','A | 1','');
-  assert.equal(els.copy.disabled,true);
-  assert.match(els.status.textContent,/What-if maximum/);
- }finally{els['max-cards'].validity.badInput=false}
+function test(name,fn){fn();count++;process.stdout.write('PASS '+name+'\n');}
+function calculate(b,c,cap=''){els.budget.value=b;els.cards.value=c;els['max-cards'].value=cap;els.calculate.dispatch('click');}
+function escapeRegExp(text){return String(text).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');}
+function countMatches(text,re){return (String(text).match(re)||[]).length;}
+function tagById(id){
+	const re=new RegExp(`<[a-z][a-z0-9-]*\\b[^>]*\\bid=["']${escapeRegExp(id)}["'][^>]*>`,'i');
+	const m=html.match(re);
+	assert.ok(m,'missing tag with id="'+id+'"');
+	return m[0];
+}
+function textareaValueById(id){
+	const re=new RegExp(`<textarea\\b[^>]*\\bid=["']${escapeRegExp(id)}["'][^>]*>([\\s\\S]*?)</textarea>`,'i');
+	const m=html.match(re);
+	assert.ok(m,'missing textarea with id="'+id+'"');
+	return m[1].replace(/\r\n/g,'\n');
+}
+function optionValues(selectId){
+	const re=new RegExp(`<select\\b[^>]*\\bid=["']${escapeRegExp(selectId)}["'][^>]*>([\\s\\S]*?)</select>`,'i');
+	const m=html.match(re);
+	assert.ok(m,'missing select with id="'+selectId+'"');
+	return [...m[1].matchAll(/<option\b[^>]*\bvalue=["']([^"']*)["'][^>]*>/gi)].map(x=>x[1]);
+}
+
+// Initial / bundled-data context
+test('default Saber sample produces 15 matching sets',()=>{
+	assert.equal(els.summary.textContent,'15 matching sets');
+	assert.equal(els.results.children.length,15);
+	assert.equal(els.copy.disabled,false);
 });
-test('invalid budgets rejected',()=>{for(const b of ['1.5','100001','-1','']){calculate(b,'A | 1');assert.equal(els.copy.disabled,true);assert.match(els.status.textContent,/AP budget/)}});
-test('invalid card input rejected',()=>{for(const c of ['A','A | -1','A | 1.5',' | 1','A | 1 | 2']){calculate('5',c);assert.equal(els.copy.disabled,true);assert.match(els.status.textContent,/Slot/)}});
-test('no affordable combinations',()=>{calculate('0','A | 1');assert.equal(els.summary.textContent,'0 matching sets');assert.match(els.results.children[0].textContent,/No nonempty/)});
-test('reset clears cap',()=>{calculate('2','A | 1','1');els.example.dispatch('click');assert.equal(els['max-cards'].value,'');assert.equal(els.summary.textContent,'9 matching sets')});
-test('editing invalidates stale results',()=>{els.cards.dispatch('input');assert.equal(els.copy.disabled,true);assert.equal(els.results.children.length,0)});
+test('rules facts are populated from bundled data',()=>{
+	const text=els['rules-facts'].textContent;
+	const tokens=['HandMax 12','DrawNumber 5','DeckMax 10','SameCommandMax 4','DeckEditCommandMaxPerCategory 8'];
+	let previous=-1;
+	for(const token of tokens){
+		const index=text.indexOf(token);
+		assert.ok(index>previous,'rules-facts should contain '+token+' in order; got: '+text);
+		previous=index;
+	}
+});
+test('starter deck summarizes Saber starter deck',()=>{
+	const text=els['starter-deck'].textContent;
+	assert.match(text,/Starter deck \(13 cards, 12 AP\):/);
+	assert.match(text,/13 cards/);
+	assert.match(text,/12 AP/);
+	assert.match(text,/Slash ×4 \(1 AP\)/);
+});
+test('slot count defaults to 4 / 12 slots',()=>{
+	assert.equal(els['slot-count'].textContent,'4 / 12 slots');
+});
+test('dynamic limit spans and max attribute initialize from data',()=>{
+	assert.equal(els['cap-max'].textContent,String(DATA.rules.HandMax));
+	assert.equal(els['slot-max'].textContent,String(DATA.rules.HandMax));
+	assert.equal(els['starter-max'].textContent,'13');
+	assert.equal(els['library-starter-size'].textContent,'13');
+	assert.equal(els['library-slot-max'].textContent,String(DATA.rules.HandMax));
+	assert.equal(els['max-cards'].max,String(DATA.rules.HandMax));
+});
+test('dynamic limit spans derive from injected data values',()=>{
+	const custom=createSandbox();
+	const customData=JSON.parse(JSON.stringify(DATA));
+	customData.rules.HandMax=7;
+	for(const servant of customData.servants)servant.starterDeck.size=9;
+	custom.win.AP_PLANNER_DATA=customData;
+	for(const code of inlineScripts)vm.runInContext(code,custom.sandbox,{filename:'card-ledger-v2.html (custom data)'});
+	assert.equal(custom.els['cap-max'].textContent,'7');
+	assert.equal(custom.els['slot-max'].textContent,'7');
+	assert.equal(custom.els['library-slot-max'].textContent,'7');
+	assert.equal(custom.els['starter-max'].textContent,'9');
+	assert.equal(custom.els['library-starter-size'].textContent,'9');
+	assert.equal(custom.els['max-cards'].max,'7');
+});
+test('library initially renders Saber level 1 cards with Add buttons',()=>{
+	const saber=DATA.servants[0];
+	const expected=availableAt(saber.cards,1);
+	assertLibraryMatches(saber,1,expected);
+	for(const card of expected){
+		const item=findCard(card.name);
+		const btn=findAddButton(item);
+		assert.ok(btn,'missing Add button for '+card.name);
+		assert.equal(btn.type,'button','Add button type for '+card.name);
+		const label=String((btn.getAttribute&&btn.getAttribute('aria-label'))||btn['aria-label']||'');
+		assert.equal(label,'Add '+card.name+' to card slots');
+		assert.match(allText(item),/\b\d+ AP\b/);
+		assert.ok(allText(item).includes(card.category),'card should show category '+card.category);
+	}
+});
+test('page loads card-data.js before inline script and uses updated caveat wording',()=>{
+	const dataTag=html.search(/<script\s+src=["']card-data\.js["']\s*><\/script>/i);
+	const inlineTag=html.search(/<script(?![^>]*\bsrc\s*=)[^>]*>/i);
+	assert.ok(dataTag>=0,'missing script src="card-data.js"');
+	assert.ok(inlineTag>dataTag,'card-data.js must load before inline script');
+	assert.match(html,/<script src="card-data\.js"><\/script>/);
+	assert.doesNotMatch(html,/Actual game AP and combo rules are unverified/i);
+	assert.match(html,/demo battle tables/i);
+	assert.match(html,/stage-specific AP/i);
+});
+test('static HTML: required IDs, script references, labels, buttons, and defaults',()=>{
+	const idSet=new Set();
+	for(const id of ids){
+		const count=countMatches(html,new RegExp(`\\bid=["']${escapeRegExp(id)}["']`,'g'));
+		assert.equal(count,1,'id="'+id+'" should appear exactly once in HTML');
+		idSet.add(id);
+	}
+	const referenced=new Set();
+	for(const m of inlineScript.matchAll(/\$\('#([^']+)'\)/g))referenced.add(m[1]);
+	assert.ok(referenced.size>0,'expected $(\'#...\') references in inline script');
+	for(const id of referenced)assert.ok(idSet.has(id),'inline script references missing id '+id);
+	const labelTargets=[...html.matchAll(/<label\b[^>]*\bfor=["']([^"']+)["'][^>]*>/gi)].map(m=>m[1]);
+	for(const target of labelTargets)assert.ok(idSet.has(target),'label for missing id '+target);
+	for(const required of ['budget','max-cards','cards','sort-order','servant-select','level-select','category-filter','keyword-filter','card-search'])
+		assert.ok(labelTargets.includes(required),'missing label for '+required);
+	const buttonTags=[...html.matchAll(/<button\b[^>]*>/gi)].map(m=>m[0]);
+	assert.ok(buttonTags.length>=4,'expected static buttons in HTML');
+	for(const tag of buttonTags)assert.match(tag,/\btype=["']button["']/, 'button must have type="button": '+tag);
+	assert.match(tagById('budget'),/\bvalue=["']5["']/);
+	assert.match(tagById('max-cards'),/\bmax=["']12["']/);
+	assert.equal(textareaValueById('cards'),DEFAULT_CARDS);
+	assert.match(html,/<span\b[^>]*\bid=["']slot-count["'][^>]*>4 \/ 12 slots<\/span>/);
+	assert.match(html,/<span\b[^>]*\bid=["']cap-max["'][^>]*>12<\/span>/);
+	assert.match(html,/<span\b[^>]*\bid=["']slot-max["'][^>]*>12<\/span>/);
+	assert.match(html,/<span\b[^>]*\bid=["']starter-max["'][^>]*>13<\/span>/);
+	assert.match(html,/<span\b[^>]*\bid=["']library-starter-size["'][^>]*>13<\/span>/);
+	assert.match(html,/<span\b[^>]*\bid=["']library-slot-max["'][^>]*>12<\/span>/);
+	assert.match(tagById('copy'),/\bdisabled\b/);
+	assert.match(tagById('more'),/\bhidden\b/);
+	const dataTag=html.search(/<script\s+src=["']card-data\.js["']\s*><\/script>/i);
+	const inlineTag=html.search(/<script(?![^>]*\bsrc\s*=)[^>]*>/i);
+	assert.ok(dataTag>=0&&inlineTag>dataTag,'card-data.js must load before inline script');
+	assert.doesNotMatch(html,/https?:\/\//i,'HTML must not reference external http(s) resources');
+	assert.doesNotMatch(html,/\b(?:fetch|XMLHttpRequest|WebSocket|EventSource)\b/i,'HTML must not use network APIs');
+	assert.doesNotMatch(html,/\b(?:innerHTML|insertAdjacentHTML)\b/i,'HTML must not use HTML injection APIs');
+	assert.doesNotMatch(dataScript,/\b(?:innerHTML|insertAdjacentHTML)\b/i,'card-data.js must not use HTML injection APIs');
+});
+test('static accessibility: live regions, labels, and select options match data',()=>{
+	const libraryTag=tagById('library');
+	assert.match(libraryTag,/\brole=["']region["']/);
+	assert.match(libraryTag,/\baria-label=["'][^"']+["']/);
+	assert.match(tagById('library-status'),/\brole=["']status["']/);
+	assert.match(tagById('library-status'),/\baria-live=["']polite["']/);
+	for(const id of ['slot-count','library-summary','starter-deck'])
+		assert.match(tagById(id),/\baria-live=["']polite["']/,id+' needs aria-live="polite"');
+	const servantOptions=optionValues('servant-select');
+	const categoryOptions=optionValues('category-filter');
+	const keywordOptions=optionValues('keyword-filter');
+	const levelOptions=optionValues('level-select');
+	for(const servant of DATA.servants)assert.ok(servantOptions.includes(servant.id),'missing servant option '+servant.id);
+	for(const level of ['1','2','3','4','5','6'])assert.ok(levelOptions.includes(level),'missing level option '+level);
+	const categories=new Set(),keywords=new Set();
+	for(const servant of DATA.servants)for(const card of servant.cards){categories.add(card.category);keywords.add(card.keyword);}
+	assert.ok(categoryOptions.includes('all'),'category filter needs all');
+	assert.ok(keywordOptions.includes('all'),'keyword filter needs all');
+	for(const category of categories)assert.ok(categoryOptions.includes(category),'missing category option '+category);
+	for(const keyword of keywords)assert.ok(keywordOptions.includes(keyword),'missing keyword option '+keyword);
+});
+test('missing card data falls back without throwing',()=>{
+	const fallback=createSandbox();
+	assert.doesNotThrow(()=>{
+		for(const code of inlineScripts)vm.runInContext(code,fallback.sandbox,{filename:'card-ledger-v2.html (missing data)'});
+	});
+	assert.equal(fallback.els['library-summary'].textContent,'Card data unavailable.');
+	assert.equal(fallback.els['starter-deck'].textContent,'Starter deck unavailable.');
+	assert.match(fallback.els['rules-facts'].textContent,/unavailable/i);
+	assert.equal(fallback.els['cap-max'].textContent,'12');
+	assert.equal(fallback.els['slot-max'].textContent,'12');
+	assert.equal(fallback.els['starter-max'].textContent,'13');
+	assert.equal(fallback.els['library-starter-size'].textContent,'13');
+	assert.equal(fallback.els['library-slot-max'].textContent,'12');
+	assert.equal(fallback.els['max-cards'].max,'12');
+});
+test('build-site.cjs emits only index.html and card-data.js with relative data reference',()=>{
+	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-site-'));
+	try{
+		const buildScript=path.join(__dirname,'build-site.cjs');
+		const result=childProcess.spawnSync(process.execPath,[buildScript,tempDir],{encoding:'utf8'});
+		assert.equal(result.status,0,'build-site.cjs failed: '+(result.stderr||result.stdout));
+		assert.deepEqual(fs.readdirSync(tempDir).sort(),['card-data.js','index.html']);
+		const builtHtml=fs.readFileSync(path.join(tempDir,'index.html'),'utf8');
+		const builtData=fs.readFileSync(path.join(tempDir,'card-data.js'),'utf8');
+		assert.equal(builtHtml,html);
+		assert.equal(builtData,dataScript);
+		const scriptSources=[...builtHtml.matchAll(/<script\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi)].map(m=>m[1]);
+		assert.deepEqual(scriptSources,['card-data.js']);
+		const dataIndex=builtHtml.indexOf('<script src="card-data.js"></script>');
+		const inlineIndex=builtHtml.search(/<script(?![^>]*\bsrc\s*=)[^>]*>/i);
+		assert.ok(dataIndex>=0&&inlineIndex>dataIndex,'built index.html must load card-data.js before inline script');
+		assert.doesNotMatch(builtHtml,/<script\b[^>]*\bsrc=["'](?:https?:)?\/\//i);
+	}finally{
+		fs.rmSync(tempDir,{recursive:true,force:true});
+	}
+});
+test('GitHub Pages workflow builds, tests, and deploys dist',()=>{
+	const workflowPath=path.resolve(__dirname,'..','..','.github','workflows','pages.yml');
+	assert.ok(fs.existsSync(workflowPath),'missing .github/workflows/pages.yml');
+	const workflow=fs.readFileSync(workflowPath,'utf8');
+	assert.match(workflow,/\bpush:[\s\S]*?branches:[\s\S]*?-\s*['"]?main['"]?\b/);
+	assert.match(workflow,/\bworkflow_dispatch:/);
+	assert.match(workflow,/permissions:[\s\S]*?\bpages:\s*write\b/);
+	assert.match(workflow,/permissions:[\s\S]*?\bid-token:\s*write\b/);
+	for(const action of ['actions/checkout@','actions/configure-pages@','actions/upload-pages-artifact@','actions/deploy-pages@'])
+		assert.ok(workflow.includes(action),'workflow missing '+action);
+	assert.match(workflow,/node\s+tools\/ap-planner\/build-site\.cjs\s+dist\b/);
+	assert.match(workflow,/node\s+tools\/ap-planner\/test-card-ledger-v2\.cjs\b/);
+	assert.match(workflow,/uses:\s*actions\/upload-pages-artifact@[\s\S]*?path:\s*dist\b/);
+});
+
+// Data sanity
+test('data sanity: servants, rules, and card counts',()=>{
+	assert.ok(DATA&&typeof DATA==='object','window.AP_PLANNER_DATA missing');
+	assert.equal(DATA.version,1);
+	assert.equal(typeof DATA.source,'string');
+	assert.ok(DATA.source.length>0);
+	assert.deepEqual({...DATA.rules},{HandMax:12,DrawNumber:5,DeckMax:10,SameCommandMax:4,DeckEditCommandMaxPerCategory:8});
+	assert.deepEqual(Object.keys(DATA).sort(),['rules','servants','source','version']);
+	assert.deepEqual(Array.from(DATA.servants,s=>s.id),['saber-nero','archer-emiya','caster-tamamo']);
+	assert.deepEqual(Array.from(DATA.servants,s=>s.name),['Saber (Nero)','Archer (Emiya)','Caster (Tamamo)']);
+	const counts=[[46,42],[44,41],[43,41]];
+	DATA.servants.forEach((servant,i)=>{
+		assert.equal(servant.cards.length,counts[i][0],servant.id+' total cards');
+		assert.equal(availableAt(servant.cards,1).length,counts[i][1],servant.id+' level 1 cards');
+	});
+});
+test('public servant IDs are neutral slugs with no internal codes',()=>{
+	const legacy=['Se'+'Ner','Se'+'Emi','Se'+'Tam','Se'+'Com'];
+	for(const servant of DATA.servants){
+		assert.match(servant.id,/^[a-z]+-[a-z]+$/,servant.id+' should be a neutral slug');
+		assert.equal(legacy.includes(servant.id),false,'servant id must not be an internal code');
+	}
+	for(const code of legacy){
+		assert.equal(dataScript.includes(code),false,'card-data.js must not contain internal code '+code);
+		assert.equal(html.includes(code),false,'card-ledger-v2.html must not contain internal code '+code);
+	}
+});
+test('data sanity: starter decks have 13 cards and expected total costs',()=>{
+	const totals=[12,14,13];
+	DATA.servants.forEach((servant,i)=>{
+		const deck=servant.starterDeck;
+		assert.ok(deck&&Array.isArray(deck.slots),'starterDeck missing for '+servant.id);
+		assert.deepEqual(Object.keys(deck).sort(),['size','slots','totalCost']);
+		assert.equal(deck.size,13,servant.id+' starter size');
+		assert.equal(deck.slots.length,13,servant.id+' starter slots');
+		assert.equal(deck.totalCost,totals[i],servant.id+' starter totalCost');
+		const sum=deck.slots.reduce((total,slot)=>total+slot.cost,0);
+		assert.equal(sum,deck.totalCost,servant.id+' totalCost should equal sum of slot costs');
+		for(const slot of deck.slots){
+			assert.deepEqual(Object.keys(slot).sort(),['cost','name']);
+			assert.equal(typeof slot.name,'string');
+			assert.ok(slot.name.length>0);
+			assert.ok(Number.isSafeInteger(slot.cost)&&slot.cost>=0);
+		}
+	});
+	const saberSlash=DATA.servants[0].starterDeck.slots.filter(s=>s.name==='Slash');
+	assert.equal(saberSlash.length,4);
+	assert.ok(saberSlash.every(s=>s.cost===1));
+});
+test('data sanity: starter slots resolve to cards and shared cards are complete',()=>{
+	const shared={
+		'Tactical Guard':{cost:1,category:'Defense',keyword:'None'},
+		'Instant Guard':{cost:0,category:'Defense',keyword:'None'},
+		'Attack Boost':{cost:0,category:'Skill',keyword:'None'},
+		'Conserve Mana':{cost:2,category:'Skill',keyword:'None'},
+		'Quick Draw':{cost:1,category:'Skill',keyword:'None'},
+		'Guard Supply':{cost:1,category:'Defense',keyword:'None'}
+	};
+	for(const servant of DATA.servants){
+		for(const slot of servant.starterDeck.slots){
+			const card=cardByName(servant,slot.name);
+			assert.ok(card,servant.id+' starter slot '+slot.name+' must exist in cards');
+			assert.ok(hasOwn(card.costByLevel,'1'),servant.id+' starter slot '+slot.name+' should resolve at level 1');
+			assert.equal(card.costByLevel['1'],slot.cost,servant.id+' starter slot '+slot.name+' level 1 cost');
+		}
+		for(const name of Object.keys(shared)){
+			const info=shared[name];
+			const matches=servant.cards.filter(c=>c.name===name);
+			assert.equal(matches.length,1,servant.id+' should contain exactly one '+name);
+			const card=matches[0];
+			for(const key of Object.keys(card.costByLevel))assert.equal(card.costByLevel[key],info.cost,servant.id+' '+name+' cost at level '+key);
+			assert.equal(card.category,info.category,servant.id+' '+name+' category');
+			assert.equal(card.keyword,info.keyword,servant.id+' '+name+' keyword');
+		}
+		const guardBlast=servant.cards.filter(c=>c.name==='Guard & Blast');
+		assert.equal(guardBlast.length,1,servant.id+' should contain exactly one Guard & Blast');
+		assert.equal(guardBlast[0].costByLevel['1'],1,servant.id+' Guard & Blast level 1 cost');
+		assert.equal(guardBlast[0].category,'Defense',servant.id+' Guard & Blast category');
+		assert.equal(guardBlast[0].keyword,'None',servant.id+' Guard & Blast keyword');
+	}
+});
+test('data sanity: card fields, sorting, and cost level structure',()=>{
+	const allowedCard=['category','costByLevel','keyword','name'];
+	const allowedServant=['cards','id','name','starterDeck'];
+	for(const servant of DATA.servants){
+		assert.deepEqual(Object.keys(servant).sort(),allowedServant,servant.id+' fields');
+		const seen=new Set();
+		let previousLower='';
+		for(const card of servant.cards){
+			assert.deepEqual(Object.keys(card).sort(),allowedCard,servant.id+' card '+card.name+' fields');
+			assert.equal(hasOwn(card,'rarity'),false,servant.id+' card '+card.name+' must not have rarity');
+			for(const key of Object.keys(card))assert.doesNotMatch(key,/desc|description|internal|effect|system|price|sort|rarity/i);
+			assert.equal(typeof card.name,'string');
+			assert.ok(card.name.length>0);
+			assert.ok(!seen.has(card.name),'duplicate card name '+card.name+' for '+servant.id);
+			seen.add(card.name);
+			const lower=card.name.toLowerCase();
+			assert.ok(lower>=previousLower,servant.id+' cards should be sorted case-insensitively: '+card.name+' after '+previousLower);
+			previousLower=lower;
+			assert.equal(typeof card.category,'string');
+			assert.equal(typeof card.keyword,'string');
+			assert.equal(typeof card.costByLevel,'object');
+			const keys=Object.keys(card.costByLevel);
+			assert.ok(keys.length>0,card.name+' needs costByLevel entries');
+			for(const key of keys){
+				assert.match(key,/^[1-6]$/,card.name+' invalid level key '+key);
+				const cost=card.costByLevel[key];
+				assert.ok(Number.isSafeInteger(cost)&&cost>=0,card.name+' cost at level '+key+' must be a nonnegative integer');
+			}
+			const levels=keys.map(Number).sort((a,b)=>a-b);
+			for(let i=0;i<levels.length;i++){
+				if(i>0)assert.equal(levels[i],levels[i-1]+1,card.name+' available levels should be contiguous');
+			}
+			assert.equal(levels[levels.length-1],6,card.name+' should be available through level 6');
+		}
+	}
+});
+test('data sanity: cost levels match expected rules',()=>{
+	const saber=DATA.servants[0],archer=DATA.servants[1],caster=DATA.servants[2];
+	const aestus=cardByName(saber,'Aestus Domus Aurea');
+	assert.ok(aestus);
+	for(const level of ['1','2','3','4','5'])assert.ok(!hasOwn(aestus.costByLevel,level),'Aestus should not be available at level '+level);
+	assert.ok(hasOwn(aestus.costByLevel,'6'));
+	for(const servant of [saber,archer]){
+		for(const card of servant.cards){
+			const costs=Object.values(card.costByLevel);
+			assert.equal(new Set(costs).size,1,servant.id+' '+card.name+' costs should be constant across levels');
+		}
+	}
+	const flameWheel=cardByName(caster,'Flame Wheel');
+	const flameProtection=cardByName(caster,"Flame's Protection");
+	const frigid=cardByName(caster,'Curse: Frigid Heaven');
+	assert.ok(flameWheel&&flameProtection&&frigid);
+	assert.equal(flameWheel.costByLevel['1'],1);
+	assert.equal(flameWheel.costByLevel['6'],0);
+	assert.equal(flameProtection.costByLevel['1'],1);
+	assert.equal(flameProtection.costByLevel['6'],0);
+	assert.equal(frigid.costByLevel['1'],1);
+	assert.equal(frigid.costByLevel['2'],0);
+	for(const level of ['3','4','5','6'])assert.equal(frigid.costByLevel[level],0);
+});
+
+// Core planner themes (adapted to the real default Saber sample)
+test('duplicate names remain distinct slots',()=>{
+	calculate('2','A | 1\nA | 1');
+	assert.equal(els.summary.textContent,'3 matching sets');
+	assert.match(els.results.children[2].children[0].textContent,/slot 2/);
+});
+test('zero cost and exact budget',()=>{
+	calculate('2','Free | 0\nCost | 2');
+	assert.equal(els.summary.textContent,'3 matching sets');
+});
+test('what-if cap filters subsets',()=>{
+	calculate('2','A | 1\nB | 1','1');
+	assert.equal(els.summary.textContent,'2 matching sets');
+	assert.match(els.metrics.children[1].textContent,/What-if cap 1/);
+});
+test('invalid caps rejected',()=>{
+	for(const cap of ['0','13','1.5','-1','1e1']){
+		calculate('5','A | 1',cap);
+		assert.equal(els.copy.disabled,true);
+		assert.match(els.status.textContent,/What-if maximum/);
+	}
+});
+test('browser badInput on blank optional cap rejected',()=>{
+	els['max-cards'].validity.badInput=true;
+	try{
+		calculate('5','A | 1','');
+		assert.equal(els.copy.disabled,true);
+		assert.match(els.status.textContent,/What-if maximum/);
+	}finally{els['max-cards'].validity.badInput=false;}
+});
+test('browser badInput on budget rejected',()=>{
+	const previous=els.budget.validity.badInput;
+	els.budget.validity.badInput=true;
+	try{
+		calculate('5','A | 1');
+		assert.equal(els.copy.disabled,true);
+		assert.match(els.status.textContent,/AP budget/);
+	}finally{els.budget.validity.badInput=previous;}
+});
+test('invalid budgets rejected',()=>{
+	for(const b of ['1.5','100001','-1','']){
+		calculate(b,'A | 1');
+		assert.equal(els.copy.disabled,true);
+		assert.match(els.status.textContent,/AP budget/);
+	}
+});
+test('invalid card input rejected',()=>{
+	for(const c of ['A','A | -1','A | 1.5',' | 1','A | 1 | 2']){
+		calculate('5',c);
+		assert.equal(els.copy.disabled,true);
+		assert.match(els.status.textContent,/Slot/);
+	}
+});
+test('no affordable combinations',()=>{
+	calculate('0','A | 1');
+	assert.equal(els.summary.textContent,'0 matching sets');
+	assert.match(els.results.children[0].textContent,/No nonempty/);
+});
+test('reset restores default Saber sample and clears cap',()=>{
+	calculate('2','A | 1','1');
+	els.example.dispatch('click');
+	assert.equal(els.budget.value,'5');
+	assert.equal(els['max-cards'].value,'');
+	assert.equal(els['sort-order'].value,'low');
+	assert.equal(els.cards.value,DEFAULT_CARDS);
+	assert.equal(els.summary.textContent,'15 matching sets');
+	assert.equal(els['slot-count'].textContent,'4 / 12 slots');
+});
+test('editing invalidates stale results',()=>{
+	calculate('5',DEFAULT_CARDS);
+	els.cards.dispatch('input');
+	assert.equal(els.copy.disabled,true);
+	assert.equal(els.results.children.length,0);
+	assert.equal(els.summary.textContent,'Parameters changed. Calculate to refresh the ledger.');
+});
 test('each parameter invalidates results',()=>{
- for(const field of ['budget','max-cards','cards']){
-  calculate('3','A | 1');
-  els[field].dispatch('input');
-  assert.equal(els.copy.disabled,true);
-  assert.equal(els.results.children.length,0);
- }
+	for(const field of ['budget','max-cards','cards']){
+		calculate('3','A | 1');
+		els[field].dispatch('input');
+		assert.equal(els.copy.disabled,true);
+		assert.equal(els.results.children.length,0);
+	}
 });
 test('empty and oversized hands rejected',()=>{
- for(const cards of ['', '  \n  ', Array.from({length:13},(_,i)=>'Card '+i+' | 0').join('\n')]){
-  calculate('0',cards);
-  assert.equal(els.copy.disabled,true);
-  assert.match(els.status.textContent,/1 to 12/);
- }
+	for(const cards of ['','  \n  ',Array.from({length:13},(_,i)=>'Card '+i+' | 0').join('\n')]){
+		calculate('0',cards);
+		assert.equal(els.copy.disabled,true);
+		assert.match(els.status.textContent,/1 to 12/);
+	}
 });
 test('maximum hand and cap include every zero-cost subset',()=>{
- const cards=Array.from({length:12},(_,i)=>'Card '+i+' | 0').join('\n');
- calculate('0',cards,'12');
- assert.equal(els.summary.textContent,'4095 matching sets');
- assert.equal(els.results.children.length,100);
- assert.equal(els.more.hidden,false);
- while(!els.more.hidden)els.more.dispatch('click');
- assert.equal(els.results.children.length,4095);
- calculate('0',cards,'1');
- assert.equal(els.summary.textContent,'12 matching sets');
+	const cards=Array.from({length:12},(_,i)=>'Card '+i+' | 0').join('\n');
+	els['sort-order'].value='low';
+	calculate('0',cards,'12');
+	assert.equal(els.summary.textContent,'4095 matching sets');
+	assert.equal(els.results.children.length,100);
+	assert.equal(els.more.hidden,false);
+	while(!els.more.hidden)els.more.dispatch('click');
+	assert.equal(els.results.children.length,4095);
+	calculate('0',cards,'1');
+	assert.equal(els.summary.textContent,'12 matching sets');
 });
 test('subset counts agree with independent recursive enumeration',()=>{
- const costs=[0,1,2,3,4,5],budget=6,cap=3;
- let count=0;
- function visit(index,sum,size){
-  if(sum>budget||size>cap)return;
-  if(index===costs.length){if(size)count++;return}
-  visit(index+1,sum,size);
-  visit(index+1,sum+costs[index],size+1);
- }
- visit(0,0,0);
- calculate(String(budget),costs.map((n,i)=>'Card '+i+' | '+n).join('\n'),String(cap));
- assert.equal(els.results.children.length,count);
+	const costs=[0,1,2,3,4,5],budget=6,cap=3;
+	let expected=0;
+	function visit(index,sum,size){
+		if(sum>budget||size>cap)return;
+		if(index===costs.length){if(size)expected++;return;}
+		visit(index+1,sum,size);
+		visit(index+1,sum+costs[index],size+1);
+	}
+	visit(0,0,0);
+	calculate(String(budget),costs.map((n,i)=>'Card '+i+' | '+n).join('\n'),String(cap));
+	assert.equal(els.results.children.length,expected);
 });
 test('sort order changes without losing sets',()=>{
- els['sort-order'].value='high';calculate('3','A | 1\nB | 2');
- assert.match(els.results.children[0].children[0].textContent,/A \[slot 1\] \+/);
- els['sort-order'].value='few';els['sort-order'].dispatch('change');
- assert.match(els.results.children[0].children[0].textContent,/A \[slot 1\]/);
- els.example.dispatch('click');
+	els['sort-order'].value='high';
+	calculate('3','A | 1\nB | 2');
+	assert.match(els.results.children[0].children[0].textContent,/A \[slot 1\] \+/);
+	els['sort-order'].value='few';
+	els['sort-order'].dispatch('change');
+	assert.match(els.results.children[0].children[0].textContent,/A \[slot 1\]/);
+	els.example.dispatch('click');
+	assert.equal(els.summary.textContent,'15 matching sets');
 });
 test('card names render as text',()=>{
- calculate('1','<img src=x onerror=alert(1)> | 1');
- assert.equal(els.results.children[0].children[0].textContent,'<img src=x onerror=alert(1)> [slot 1]');
+	calculate('1','<img src=x onerror=alert(1)> | 1');
+	assert.equal(els.results.children[0].children[0].textContent,'<img src=x onerror=alert(1)> [slot 1]');
 });
-(async()=>{calculate('2','A | 1','1');await els.copy.dispatch('click');test('offline copy includes what-if cap',()=>{assert.match(els.results.previous.value,/What-if cap: 1/);assert.match(els.status.textContent,/selected/)});els.budget.dispatch('input');test('copy fallback box cleared with stale results',()=>assert.equal(els.results.previous,undefined));console.log(count+' tests passed')})().catch(e=>{console.error(e);process.exitCode=1});
+test('slot count tracks input edits and reset',()=>{
+	els.cards.value='A | 1\n\n  \nB | 2';
+	els.cards.dispatch('input');
+	assert.equal(els['slot-count'].textContent,'2 / 12 slots');
+	els.example.dispatch('click');
+	assert.equal(els['slot-count'].textContent,'4 / 12 slots');
+	els.cards.value=Array.from({length:12},(_,i)=>'Card '+i+' | 0').join('\n');
+	els.cards.dispatch('input');
+	assert.equal(els['slot-count'].textContent,'12 / 12 slots');
+});
+
+// Library filtering / rendering
+test('library search narrows case-insensitively and clears cleanly',()=>{
+	const saber=DATA.servants[0];
+	const level1=availableAt(saber.cards,1);
+	resetLibraryToSaber();
+	const unique=level1.find(c=>level1.filter(other=>other.name.toLowerCase().includes(c.name.toLowerCase())).length===1);
+	assert.ok(unique,'expected at least one unique Saber level 1 card name');
+	const query=unique.name.toUpperCase();
+	const expected=expectedVisible(saber,1,'all','all',query);
+	assert.ok(expected.length>=1&&expected.length<level1.length);
+	typeSearch(query);
+	assertLibraryMatches(saber,1,expected);
+	els['library-status'].textContent='stale';
+	typeSearch('zzzz-no-such-card');
+	assert.equal(countAddButtons(els.library),0);
+	assert.equal(els['library-summary'].textContent,'Showing 0 of 42 available at level 1 (46 total)');
+	assert.equal(els['library-status'].textContent,'');
+	typeSearch('');
+	assertLibraryMatches(saber,1,level1);
+});
+test('library category filter shows only exact category',()=>{
+	const saber=DATA.servants[0];
+	const level1=availableAt(saber.cards,1);
+	const counts={};
+	for(const c of level1)counts[c.category]=(counts[c.category]||0)+1;
+	const category=Object.keys(counts).find(k=>counts[k]>0&&counts[k]<level1.length);
+	assert.ok(category,'expected at least one partial category filter');
+	resetLibraryToSaber();
+	changeCategory(category);
+	const expected=expectedVisible(saber,1,category,'all','');
+	assert.ok(expected.length>0&&expected.length<level1.length);
+	assertLibraryMatches(saber,1,expected);
+	for(const item of els.library.children)assert.ok(allText(item).includes(category));
+	changeCategory('all');
+	assertLibraryMatches(saber,1,level1);
+});
+test('library keyword filter supports exact keyword including None',()=>{
+	const saber=DATA.servants[0];
+	const level1=availableAt(saber.cards,1);
+	const counts={};
+	for(const c of level1)counts[c.keyword]=(counts[c.keyword]||0)+1;
+	const keyword=(counts['None']>0&&counts['None']<level1.length)?'None':Object.keys(counts).find(k=>counts[k]>0&&counts[k]<level1.length);
+	assert.ok(keyword,'expected at least one partial keyword filter');
+	resetLibraryToSaber();
+	changeKeyword(keyword);
+	const expected=expectedVisible(saber,1,'all',keyword,'');
+	assert.ok(expected.length>0&&expected.length<level1.length);
+	assertLibraryMatches(saber,1,expected);
+	const label=keyword==='None'?/(No keyword|\bNone\b)/:new RegExp(keyword.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'));
+	for(const item of els.library.children)assert.match(allText(item),label);
+	changeKeyword('all');
+	assertLibraryMatches(saber,1,level1);
+});
+test('library search combines with category and keyword filters',()=>{
+	const saber=DATA.servants[0];
+	const level1=availableAt(saber.cards,1);
+	const category=level1[0].category;
+	const keyword=level1[0].keyword;
+	const query=level1[0].name.charAt(0).toLowerCase();
+	resetLibraryToSaber();
+	changeCategory(category);
+	changeKeyword(keyword);
+	typeSearch(query);
+	const expected=expectedVisible(saber,1,category,keyword,query);
+	assert.ok(expected.length>0);
+	assertLibraryMatches(saber,1,expected);
+});
+test('library searches and filters find shared and starter cards',()=>{
+	const saber=DATA.servants[0],archer=DATA.servants[1],caster=DATA.servants[2];
+	resetLibraryToSaber();
+	changeCategory('Defense');
+	changeKeyword('None');
+	typeSearch('tactical');
+	assertLibraryMatches(saber,1,expectedVisible(saber,1,'Defense','None','tactical'));
+	assert.ok(findCard('Tactical Guard'));
+	assertCardCost('Tactical Guard',1);
+	changeCategory('all');
+	changeKeyword('all');
+	typeSearch('Guard Supply');
+	assertLibraryMatches(saber,1,expectedVisible(saber,1,'all','all','Guard Supply'));
+	assert.ok(findCard('Guard Supply'));
+	assertCardCost('Guard Supply',1);
+	els['category-filter'].value='Defense';
+	els['keyword-filter'].value='None';
+	typeSearch('guard supply');
+	assertLibraryMatches(saber,1,expectedVisible(saber,1,'Defense','None','guard supply'));
+	for(const [id,servant,available,total] of [['archer-emiya',archer,41,44],['caster-tamamo',caster,41,43]]){
+		changeServant(id);
+		changeLevel(1);
+		assert.equal(els['library-summary'].textContent,librarySummaryText(available,available,total,1));
+		typeSearch('Guard & Blast');
+		assert.equal(els['library-summary'].textContent,librarySummaryText(1,available,total,1));
+		assert.ok(findCard('Guard & Blast'),id+' should render Guard & Blast');
+		assertCardCost('Guard & Blast',1);
+		changeCategory('Defense');
+		changeKeyword('None');
+		assert.ok(findCard('Guard & Blast'),id+' Guard & Blast should match Defense/None filters');
+		changeCategory('all');
+		changeKeyword('all');
+		typeSearch('');
+		assert.ok(findCard('Tactical Guard'));
+		assert.ok(findCard('Guard Supply'));
+	}
+});
+test('library search event filters cards and clears status',()=>{
+	const saber=DATA.servants[0];
+	resetLibraryToSaber();
+	els['library-status'].textContent='stale';
+	els['library-status'].className='hint error';
+	els['card-search'].value='Tactical Guard';
+	els['card-search'].dispatch('search');
+	assertLibraryMatches(saber,1,expectedVisible(saber,1,'all','all','Tactical Guard'));
+	assert.ok(findCard('Tactical Guard'));
+	assert.equal(els['library-status'].textContent,'');
+	assert.equal(els['library-status'].className,'hint');
+	els['library-status'].textContent='stale';
+	els['library-status'].className='hint error';
+	els['card-search'].value='Guard Supply';
+	els['card-search'].dispatch('search');
+	assertLibraryMatches(saber,1,expectedVisible(saber,1,'all','all','Guard Supply'));
+	assert.ok(findCard('Guard Supply'));
+	assert.equal(els['library-status'].textContent,'');
+	assert.equal(els['library-status'].className,'hint');
+});
+test('servant change resets filters/search and updates library and starter deck',()=>{
+	const saber=DATA.servants[0],archer=DATA.servants[1],caster=DATA.servants[2];
+	resetLibraryToSaber();
+	changeCategory(availableAt(saber.cards,1)[0].category);
+	changeKeyword('None');
+	typeSearch('slash');
+	els['library-status'].textContent='stale message';
+	changeServant('caster-tamamo');
+	assert.equal(els['category-filter'].value,'all');
+	assert.equal(els['keyword-filter'].value,'all');
+	assert.equal(els['card-search'].value,'');
+	assert.equal(els['library-status'].textContent,'');
+	assertLibraryMatches(caster,1,availableAt(caster.cards,1));
+	assert.match(els['starter-deck'].textContent,/Starter deck \(13 cards, 13 AP\):/);
+	changeServant('archer-emiya');
+	assert.equal(els['category-filter'].value,'all');
+	assert.equal(els['keyword-filter'].value,'all');
+	assert.equal(els['card-search'].value,'');
+	assertLibraryMatches(archer,1,availableAt(archer.cards,1));
+	assert.match(els['starter-deck'].textContent,/Starter deck \(13 cards, 14 AP\):/);
+	changeServant('saber-nero');
+	assertLibraryMatches(saber,1,availableAt(saber.cards,1));
+	assert.match(els['starter-deck'].textContent,/Slash ×4 \(1 AP\)/);
+});
+test('library status clears on filter, search, level, and servant changes',()=>{
+	resetLibraryToSaber();
+	els['library-status'].textContent='Added X (1 AP) to card slots.';
+	changeCategory('all');
+	assert.equal(els['library-status'].textContent,'');
+	els['library-status'].textContent='Added X (1 AP) to card slots.';
+	changeKeyword('all');
+	assert.equal(els['library-status'].textContent,'');
+	els['library-status'].textContent='Added X (1 AP) to card slots.';
+	typeSearch('');
+	assert.equal(els['library-status'].textContent,'');
+	els['library-status'].textContent='Added X (1 AP) to card slots.';
+	changeLevel('1');
+	assert.equal(els['library-status'].textContent,'');
+	els['library-status'].textContent='Added X (1 AP) to card slots.';
+	changeServant('saber-nero');
+	assert.equal(els['library-status'].textContent,'');
+});
+
+// Level-dependent availability / costs
+test('Saber level change updates availability (Aestus Domus Aurea only at level 6)',()=>{
+	const saber=DATA.servants[0];
+	resetLibraryToSaber();
+	assert.equal(isCardRendered('Aestus Domus Aurea'),false);
+	changeLevel(6);
+	assert.equal(els['library-summary'].textContent,'46 available at level 6 (46 total)');
+	assert.equal(els.library.children.length,46);
+	assert.ok(findCard('Aestus Domus Aurea'));
+	assert.match(allText(findCard('Aestus Domus Aurea')),/\b\d+ AP\b/);
+	changeLevel(1);
+	assert.equal(isCardRendered('Aestus Domus Aurea'),false);
+	assertLibraryMatches(saber,1,availableAt(saber.cards,1));
+});
+test('level change keeps category, keyword, and search filters',()=>{
+	const saber=DATA.servants[0];
+	resetLibraryToSaber();
+	changeCategory(availableAt(saber.cards,1)[0].category);
+	changeKeyword('all');
+	typeSearch('s');
+	changeLevel(6);
+	assert.equal(els['category-filter'].value,availableAt(saber.cards,1)[0].category);
+	assert.equal(els['keyword-filter'].value,'all');
+	assert.equal(els['card-search'].value,'s');
+	const expected=expectedVisible(saber,6,availableAt(saber.cards,1)[0].category,'all','s');
+	assertLibraryMatches(saber,6,expected);
+	assert.match(els['library-summary'].textContent,/of 46 available at level 6 \(46 total\)$/);
+});
+test('level 6 counts include shared cards for all servants',()=>{
+	const cases=[['saber-nero',46],['archer-emiya',44],['caster-tamamo',43]];
+	const shared=['Tactical Guard','Instant Guard','Attack Boost','Conserve Mana','Quick Draw','Guard Supply','Guard & Blast'];
+	for(const [id,count] of cases){
+		changeServant(id);
+		changeLevel(6);
+		assert.equal(els['library-summary'].textContent,librarySummaryText(count,count,count,6));
+		assert.equal(els.library.children.length,count);
+		for(const name of shared)assert.ok(findCard(name),id+' level 6 should include '+name);
+	}
+});
+test('Caster level-dependent costs update in the library',()=>{
+	const caster=DATA.servants[2];
+	changeServant('caster-tamamo');
+	changeLevel(1);
+	assertLibraryMatches(caster,1,availableAt(caster.cards,1));
+	assertCardCost('Flame Wheel',1);
+	assertCardCost("Flame's Protection",1);
+	assertCardCost('Curse: Frigid Heaven',1);
+	changeLevel(2);
+	assertCardCost('Curse: Frigid Heaven',0);
+	changeLevel(6);
+	assert.equal(els['library-summary'].textContent,'43 available at level 6 (43 total)');
+	assertCardCost('Flame Wheel',0);
+	assertCardCost("Flame's Protection",0);
+	assertCardCost('Curse: Frigid Heaven',0);
+});
+test('Archer level 1 library and Doujigiri Yasutsuna cost',()=>{
+	const archer=DATA.servants[1];
+	changeServant('archer-emiya');
+	changeLevel(1);
+	assertLibraryMatches(archer,1,availableAt(archer.cards,1));
+	assert.equal(els['library-summary'].textContent,'41 available at level 1 (44 total)');
+	assertCardCost('Doujigiri Yasutsuna',3);
+});
+
+// Add button behavior
+test('Add button appends card line, updates slot count/status, and invalidates results',()=>{
+	prepareDefault();
+	assert.equal(els.summary.textContent,'15 matching sets');
+	assert.equal(els.copy.disabled,false);
+	assert.equal(els.status.textContent,'Ledger updated.');
+	clickAdd('Slash');
+	const lines=els.cards.value.split(/\r?\n/);
+	assert.equal(lines.length,5);
+	assert.deepEqual(lines.slice(0,4),DEFAULT_CARDS.split('\n'));
+	assert.equal(lines[4],'Slash | 1');
+	assert.equal(els['slot-count'].textContent,'5 / 12 slots');
+	assert.match(els['library-status'].textContent,/Added Slash \(1 AP\) to card slots\./);
+	assert.equal(els.results.children.length,0);
+	assert.equal(els.copy.disabled,true);
+	assert.equal(els.summary.textContent,'Parameters changed. Calculate to refresh the ledger.');
+	assert.equal(els.status.textContent,'');
+});
+test('Add button uses selected card cost and allows duplicate additions',()=>{
+	prepareDefault();
+	clickAdd('Hard Strike');
+	assert.equal(els.cards.value.split(/\r?\n/).slice(-1)[0],'Hard Strike | 2');
+	assert.equal(els['slot-count'].textContent,'5 / 12 slots');
+	assert.match(els['library-status'].textContent,/Added Hard Strike \(2 AP\) to card slots\./);
+	prepareDefault();
+	clickAdd('Slash');
+	clickAdd('Slash');
+	const lines=els.cards.value.split(/\r?\n/);
+	assert.equal(lines.length,6);
+	assert.equal(lines[4],'Slash | 1');
+	assert.equal(lines[5],'Slash | 1');
+	assert.equal(lines.filter(line=>line==='Slash | 1').length,3);
+	assert.equal(els['slot-count'].textContent,'6 / 12 slots');
+	assert.match(els['library-status'].textContent,/Added Slash \(1 AP\) to card slots\./);
+});
+test('Add rejects when 12 slots are full without changing textarea',()=>{
+	prepareDefault();
+	const full=Array.from({length:12},()=>'Slash | 1').join('\n');
+	els.budget.value='1';
+	els['max-cards'].value='';
+	els.cards.value=full;
+	els.cards.dispatch('input');
+	assert.equal(els['slot-count'].textContent,'12 / 12 slots');
+	els.calculate.dispatch('click');
+	assert.equal(els.summary.textContent,'12 matching sets');
+	assert.equal(els.results.children.length,12);
+	const before=els.cards.value;
+	clickAdd('Slash');
+	assert.equal(els.cards.value,before);
+	assert.equal(els['slot-count'].textContent,'12 / 12 slots');
+	assert.match(els['library-status'].textContent,/Hand is full/);
+	assert.match(els['library-status'].textContent,/12/);
+	assert.equal(els.library.children.length,42);
+	assert.equal(els.results.children.length,12);
+	assert.equal(els.summary.textContent,'12 matching sets');
+	assert.equal(els.copy.disabled,false);
+});
+test('Reset example clears stale full-hand library status',()=>{
+	prepareDefault();
+	els.cards.value=Array.from({length:12},()=>'Slash | 1').join('\n');
+	els.cards.dispatch('input');
+	els.budget.value='1';
+	els['max-cards'].value='';
+	els.calculate.dispatch('click');
+	clickAdd('Slash');
+	assert.match(els['library-status'].textContent,/Hand is full/);
+	assert.match(els['library-status'].className,/\berror\b/);
+	els.example.dispatch('click');
+	assert.equal(els['library-status'].textContent,'');
+	assert.equal(els['library-status'].className,'hint');
+	assert.equal(els['slot-count'].textContent,'4 / 12 slots');
+	assert.equal(els.summary.textContent,'15 matching sets');
+	assert.equal(els.cards.value,DEFAULT_CARDS);
+});
+test('Add rejects a pasted 13-line hand and reports count and limit',()=>{
+	prepareDefault();
+	const thirteen=Array.from({length:13},()=>'Slash | 1').join('\n');
+	els.cards.value=thirteen;
+	els.cards.dispatch('input');
+	assert.equal(els['slot-count'].textContent,'13 / 12 slots');
+	const before=els.cards.value;
+	clickAdd('Slash');
+	assert.equal(els.cards.value,before);
+	assert.equal(els['slot-count'].textContent,'13 / 12 slots');
+	assert.match(els['library-status'].textContent,/Hand is full \(13 nonempty slots; limit 12\)/);
+	assert.match(els['library-status'].textContent,/13/);
+	assert.match(els['library-status'].textContent,/12/);
+	assert.match(els['library-status'].className,/\berror\b/);
+	assert.equal(els.library.children.length,42);
+});
+test('manual textarea input clears stale library status and resets class',()=>{
+	prepareDefault();
+	els['library-status'].textContent='Hand is full (12 of 12 slots).';
+	els['library-status'].className='hint error';
+	els.cards.dispatch('input');
+	assert.equal(els['library-status'].textContent,'');
+	assert.equal(els['library-status'].className,'hint');
+});
+test('full-hand error sets error class and successful add resets it',()=>{
+	prepareDefault();
+	els.cards.value=Array.from({length:12},()=>'Slash | 1').join('\n');
+	els.cards.dispatch('input');
+	clickAdd('Slash');
+	assert.match(els['library-status'].textContent,/Hand is full/);
+	assert.match(els['library-status'].className,/\berror\b/);
+	els.cards.value=Array.from({length:11},()=>'Slash | 1').join('\n');
+	clickAdd('Slash');
+	assert.match(els['library-status'].textContent,/Added Slash \(1 AP\) to card slots\./);
+	assert.equal(els['library-status'].className,'hint');
+	assert.doesNotMatch(els['library-status'].className,/\berror\b/);
+	assert.equal(els['slot-count'].textContent,'12 / 12 slots');
+});
+test('Add on empty or whitespace textarea appends a clean line',()=>{
+	prepareDefault();
+	els.cards.value='';
+	els.cards.dispatch('input');
+	clickAdd('Slash');
+	assert.equal(els.cards.value,'Slash | 1');
+	assert.equal(els['slot-count'].textContent,'1 / 12 slots');
+	assert.match(els['library-status'].textContent,/Added Slash \(1 AP\) to card slots\./);
+	els.cards.value=' \n\t \n';
+	els.cards.dispatch('input');
+	clickAdd('Slash');
+	assert.equal(els.cards.value,'Slash | 1');
+	assert.equal(els['slot-count'].textContent,'1 / 12 slots');
+});
+test('budget 0 with a zero-cost card yields one matching set',()=>{
+	calculate('0','Free | 0');
+	assert.equal(els.summary.textContent,'1 matching set');
+	assert.equal(els.results.children.length,1);
+	assert.equal(els.results.children[0].children[0].textContent,'Free [slot 1]');
+});
+test('cost above MAX_SAFE_INTEGER is rejected',()=>{
+	calculate('5','A | 9007199254740992');
+	assert.equal(els.copy.disabled,true);
+	assert.match(els.status.textContent,/Slot 1/);
+	assert.match(els.status.textContent,/too large/);
+});
+test('empty or unknown servant/level values fall back safely',()=>{
+	const saber=DATA.servants[0];
+	resetLibraryToSaber();
+	for(const value of ['','Unknown']){
+		els['servant-select'].value=value;
+		els['servant-select'].dispatch('change');
+		assertLibraryMatches(saber,1,availableAt(saber.cards,1));
+		assert.match(els['starter-deck'].textContent,/Starter deck \(13 cards, 12 AP\):/);
+	}
+	for(const value of ['','0','9','x']){
+		els['level-select'].value=value;
+		els['level-select'].dispatch('change');
+		assertLibraryMatches(saber,1,availableAt(saber.cards,1));
+	}
+});
+
+// XSS safety
+test('library rendering, search, and filters treat HTML-like text as data',()=>{
+	const saber=DATA.servants[0];
+	const original=saber.cards;
+	const malicious='<img src=x onerror=alert(1)>';
+	const maliciousCard={name:malicious,costByLevel:{'1':1,'2':1,'3':1,'4':1,'5':1,'6':1},category:'Attack',keyword:'None'};
+	try{
+		saber.cards=original.concat([maliciousCard]);
+		els['servant-select'].value='saber-nero';
+		els['servant-select'].dispatch('change');
+		assert.equal(els.library.children.length,43);
+		assert.equal(els['library-summary'].textContent,'43 available at level 1 (47 total)');
+		els['card-search'].value=malicious;
+		els['card-search'].dispatch('input');
+		assert.equal(els.library.children.length,1);
+		assert.equal(els['library-summary'].textContent,'Showing 1 of 43 available at level 1 (47 total)');
+		const item=els.library.children[0];
+		assert.ok(allText(item).includes(malicious));
+		const btn=findAddButton(item);
+		assert.ok(btn);
+		const label=String((btn.getAttribute&&btn.getAttribute('aria-label'))||btn['aria-label']||'');
+		assert.ok(label.includes(malicious));
+		assert.equal(descendants(item).some(d=>String(d.tagName).toUpperCase()==='IMG'),false);
+		els['card-search'].value='<script>alert(1)</script>';
+		els['card-search'].dispatch('input');
+		assert.equal(countAddButtons(els.library),0);
+		assert.equal(els['library-summary'].textContent,'Showing 0 of 43 available at level 1 (47 total)');
+		els['card-search'].value='';
+		els['card-search'].dispatch('input');
+		els['category-filter'].value='<svg onload=alert(1)>';
+		els['category-filter'].dispatch('change');
+		assert.equal(els['library-summary'].textContent,'43 available at level 1 (47 total)');
+		assert.equal(els.library.children.length,43);
+		els['keyword-filter'].value='<b>None</b>';
+		els['keyword-filter'].dispatch('change');
+		assert.equal(els['library-summary'].textContent,'43 available at level 1 (47 total)');
+		assert.equal(descendants(els.library).some(d=>['IMG','SVG','SCRIPT'].includes(String(d.tagName).toUpperCase())),false);
+	}finally{
+		saber.cards=original;
+		changeServant('saber-nero');
+		changeLevel('1');
+	}
+});
+
+// Offline copy report
+(async()=>{
+	calculate('2','A | 1\nB | 1','1');
+	await els.copy.dispatch('click');
+	test('offline copy includes what-if cap and updated caveat',()=>{
+		assert.ok(els.results.previous,'copy fallback textarea should be inserted before results');
+		const report=els.results.previous.value;
+		assert.match(report,/Budget: 2 AP/);
+		assert.match(report,/What-if cap: 1/);
+		assert.match(report,/2 matching sets/);
+		assert.match(report,/A \[slot 1\]/);
+		assert.match(report,/Entered costs and subset rules only/i);
+		assert.match(report,/HandMax/i);
+		assert.match(report,/\b12\b/);
+		assert.match(report,/stage-specific AP/i);
+		assert.match(report,/combo effects/i);
+		assert.doesNotMatch(report,/unverified/i);
+		assert.match(els.status.textContent,/selected/i);
+	});
+	test('offline copy box is readOnly and labelled',()=>{
+		assert.equal(els.results.previous.readOnly,true);
+		const label=String((els.results.previous.getAttribute&&els.results.previous.getAttribute('aria-label'))||els.results.previous['aria-label']||'');
+		assert.match(label,/Results to copy/i);
+	});
+	els.budget.dispatch('input');
+	test('copy fallback box cleared with stale results',()=>{
+		assert.equal(els.results.previous,undefined);
+	});
+	calculate('2','A | 1\nB | 1','1');
+	await els.copy.dispatch('click');
+	assert.ok(els.results.previous,'expected fallback copy box before testing clipboard success');
+	let copiedText='';
+	const previousSecure=win.isSecureContext;
+	const hadClipboard=hasOwn(nav,'clipboard');
+	const previousClipboard=nav.clipboard;
+	try{
+		win.isSecureContext=true;
+		nav.clipboard={writeText:async text=>{copiedText=String(text);}};
+		await els.copy.dispatch('click');
+		test('clipboard success removes stale fallback box and reports copied',()=>{
+			assert.equal(els.results.previous,undefined);
+			assert.equal(els.status.textContent,'Results copied.');
+			assert.match(copiedText,/What-if cap: 1/);
+			assert.match(copiedText,/2 matching sets/);
+		});
+	}finally{
+		win.isSecureContext=previousSecure;
+		if(hadClipboard)nav.clipboard=previousClipboard;
+		else delete nav.clipboard;
+	}
+	test('clipboard state restored after success-path test',()=>{
+		assert.equal(win.isSecureContext,false);
+		assert.equal(hasOwn(nav,'clipboard'),false);
+	});
+	console.log(count+' tests passed');
+})().catch(e=>{console.error(e);process.exitCode=1;});
