@@ -72,8 +72,9 @@ const data=(typeof window!=='undefined'&&window.AP_PLANNER_DATA)||null;
 const MAX_SLOTS=data&&data.rules&&Number.isInteger(data.rules.HandMax)?data.rules.HandMax:12;
 const SAME_COMMAND_MAX=data&&data.rules&&Number.isInteger(data.rules.SameCommandMax)&&data.rules.SameCommandMax>=0?data.rules.SameCommandMax:Infinity;
 const CATEGORY_MAX=data&&data.rules&&Number.isInteger(data.rules.DeckEditCommandMaxPerCategory)&&data.rules.DeckEditCommandMaxPerCategory>=0?data.rules.DeckEditCommandMaxPerCategory:Infinity;
+const nameKey=name=>name.trim().toLowerCase();
 const CATEGORY_BY_NAME=new Map();
-if(data&&Array.isArray(data.servants))for(const servant of data.servants)if(servant&&Array.isArray(servant.cards))for(const card of servant.cards)if(card&&card.name&&!CATEGORY_BY_NAME.has(card.name))CATEGORY_BY_NAME.set(card.name,card.category);
+if(data&&Array.isArray(data.servants))for(const servant of data.servants)if(servant&&Array.isArray(servant.cards))for(const card of servant.cards)if(card&&card.name&&!CATEGORY_BY_NAME.has(nameKey(card.name)))CATEGORY_BY_NAME.set(nameKey(card.name),card.category);
 const starterSizes=data&&Array.isArray(data.servants)?data.servants.map(s=>s&&s.starterDeck&&Number.isInteger(s.starterDeck.size)?s.starterDeck.size:0):[];
 const STARTER_MAX=starterSizes.length?Math.max.apply(null,starterSizes):13;
 const capMaxEl=$('#cap-max'),slotMaxEl=$('#slot-max'),starterMaxEl=$('#starter-max'),libStarterEl=$('#library-starter-size'),libSlotMaxEl=$('#library-slot-max');
@@ -194,10 +195,10 @@ function calculate(){
    for(let i=0;i<cards.length;i++)if(mask&(1<<i)){
     const card=cards[i];
     slots.push(card);cost+=card.cost;
-    const copies=(nameCounts[card.name]||0)+1;
-    nameCounts[card.name]=copies;
+    const key=nameKey(card.name),copies=(nameCounts[key]||0)+1;
+    nameCounts[key]=copies;
     if(copies>SAME_COMMAND_MAX)overLimit=true;
-    const category=CATEGORY_BY_NAME.get(card.name);
+    const category=CATEGORY_BY_NAME.get(key);
     if(category){
      const inCategory=(categoryCounts[category]||0)+1;
      categoryCounts[category]=inCategory;
