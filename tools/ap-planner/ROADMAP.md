@@ -9,6 +9,12 @@ scope; entries are grouped by theme and roughly ordered by value.
   into the card slots, truncated to the bundled hand limit.
 - **Use the bundled rule limits** - the subset search enforces
   `SameCommandMax` per command and `DeckEditCommandMaxPerCategory` per category.
+- **Filter options from card data** - servant, level, category and keyword
+  options now come from `card-data.js` instead of hardcoded HTML.
+- **Content-Security-Policy** - restrictive CSP meta tag that still allows the
+  local data script when the page is opened from disk.
+- **Cache-busted data file** - the static build emits `card-data.<hash>.js` and
+  rewrites the page reference.
 
 ## Next
 
@@ -21,9 +27,6 @@ scope; entries are grouped by theme and roughly ordered by value.
 
 ## UX polish
 
-- **Generate filter options from `card-data.js`** - servant, category, keyword
-  and level options are currently hardcoded in the HTML and can drift from the
-  data.
 - **Slot editing** - remove a slot from a result card, edit costs per slot, drag
   cards from the library.
 - **Inline validation** - show per-field errors instead of only the shared
@@ -33,7 +36,5 @@ scope; entries are grouped by theme and roughly ordered by value.
 
 ## Robustness
 
-- **Content-Security-Policy** meta tag (the page is fully offline).
-- **Cache-busting** - hash `card-data.js` in the static build.
 - **Visual regression test** - screenshot coverage to complement the DOM tests.
 - **Hero mark** - optional anchor glyph if the header should have a mark again.
