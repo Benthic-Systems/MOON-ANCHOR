@@ -1,5 +1,6 @@
 'use strict';
-const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict'),os=require('node:os'),childProcess=require('node:child_process');
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict'),os=require('node:os'),childProcess=require('node:child_process'),crypto=require('node:crypto');
+const buildSite=require(path.join(__dirname,'build-site.cjs'));
 const html=fs.readFileSync(path.join(__dirname,'card-ledger-v2.html'),'utf8');
 const dataScript=fs.readFileSync(path.join(__dirname,'card-data.js'),'utf8');
 
@@ -266,6 +267,7 @@ function optionValues(selectId){
 	assert.ok(m,'missing select with id="'+selectId+'"');
 	return [...m[1].matchAll(/<option\b[^>]*\bvalue=["']([^"']*)["'][^>]*>/gi)].map(x=>x[1]);
 }
+function renderedOptionValues(id){return els[id].children.map(child=>child.value);}
 
 // Initial / bundled-data context
 test('default Saber sample produces 15 matching sets',()=>{
@@ -375,6 +377,23 @@ test('dynamic limit spans derive from injected data values',()=>{
 	assert.equal(custom.els['library-starter-size'].textContent,'9');
 	assert.equal(custom.els['max-cards'].max,'7');
 });
+test('filter options are generated from injected data',()=>{
+	const custom=createSandbox();
+	const customData=JSON.parse(JSON.stringify(DATA));
+	customData.servants[0].id='custom-id';
+	customData.servants[0].name='Custom Servant';
+	customData.servants[0].cards[0].category='Cosmic';
+	customData.servants[0].cards[0].keyword='Void';
+	customData.servants[0].cards[0].costByLevel={'9':1};
+	custom.win.AP_PLANNER_DATA=customData;
+	for(const code of inlineScripts)vm.runInContext(code,custom.sandbox,{filename:'card-ledger-v2.html (custom data)'});
+	const values=id=>custom.els[id].children.map(child=>child.value);
+	assert.equal(values('servant-select')[0],'custom-id');
+	assert.ok(values('servant-select').includes('custom-id'));
+	assert.ok(values('category-filter').includes('Cosmic'));
+	assert.ok(values('keyword-filter').includes('Void'));
+	assert.ok(values('level-select').includes('9'));
+});
 test('library initially renders Saber level 1 cards with Add buttons',()=>{
 	const saber=DATA.servants[0];
 	const expected=availableAt(saber.cards,1);
@@ -437,6 +456,17 @@ test('static HTML: required IDs, script references, labels, buttons, and default
 	assert.doesNotMatch(html,/\b(?:innerHTML|insertAdjacentHTML)\b/i,'HTML must not use HTML injection APIs');
 	assert.doesNotMatch(dataScript,/\b(?:innerHTML|insertAdjacentHTML)\b/i,'card-data.js must not use HTML injection APIs');
 });
+test('static HTML sets a restrictive CSP that still allows local data',()=>{
+	const match=html.match(/<meta\b[^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/i);
+	assert.ok(match,'missing Content-Security-Policy meta tag');
+	const contentMatch=match[0].match(/\bcontent=(?:"([^"]*)"|'([^']*)')/i);
+	const content=contentMatch&&(contentMatch[1]!==undefined?contentMatch[1]:contentMatch[2]);
+	assert.ok(content,'CSP meta tag needs content');
+	for(const token of ["default-src 'none'","base-uri 'none'","form-action 'none'","style-src 'unsafe-inline'","img-src data:"])assert.ok(content.includes(token),'CSP missing '+token);
+	const scriptSrc=(content.match(/script-src([^;]*)/)||[])[1]||'';
+	for(const token of ["'self'","'unsafe-inline'","file:"])assert.ok(scriptSrc.includes(token),'script-src missing '+token);
+	assert.doesNotMatch(content,/https?:/);
+});
 test('static accessibility: live regions, labels, and select options match data',()=>{
 	const libraryTag=tagById('library');
 	assert.match(libraryTag,/\brole=["']region["']/);
@@ -445,12 +475,16 @@ test('static accessibility: live regions, labels, and select options match data'
 	assert.match(tagById('library-status'),/\baria-live=["']polite["']/);
 	for(const id of ['slot-count','library-summary','starter-deck'])
 		assert.match(tagById(id),/\baria-live=["']polite["']/,id+' needs aria-live="polite"');
-	const servantOptions=optionValues('servant-select');
-	const categoryOptions=optionValues('category-filter');
-	const keywordOptions=optionValues('keyword-filter');
-	const levelOptions=optionValues('level-select');
+	const servantOptions=renderedOptionValues('servant-select');
+	const categoryOptions=renderedOptionValues('category-filter');
+	const keywordOptions=renderedOptionValues('keyword-filter');
+	const levelOptions=renderedOptionValues('level-select');
+	for(const id of ['servant-select','level-select','category-filter','keyword-filter'])
+		assert.deepEqual(optionValues(id),[],id+' options must be generated at runtime from card data');
 	for(const servant of DATA.servants)assert.ok(servantOptions.includes(servant.id),'missing servant option '+servant.id);
-	for(const level of ['1','2','3','4','5','6'])assert.ok(levelOptions.includes(level),'missing level option '+level);
+	const levels=new Set();
+	for(const servant of DATA.servants)for(const card of servant.cards)for(const level of Object.keys(card.costByLevel))levels.add(level);
+	for(const level of levels)assert.ok(levelOptions.includes(level),'missing level option '+level);
 	const categories=new Set(),keywords=new Set();
 	for(const servant of DATA.servants)for(const card of servant.cards){categories.add(card.category);keywords.add(card.keyword);}
 	assert.ok(categoryOptions.includes('all'),'category filter needs all');
@@ -481,23 +515,51 @@ test('load starter deck reports missing card data without touching slots',()=>{
 	assert.equal(fallback.els['library-status'].className,'hint error');
 	assert.equal(fallback.els.cards.value,DEFAULT_CARDS);
 });
-test('build-site.cjs emits only index.html and card-data.js with relative data reference',()=>{
+test('build-site.cjs emits index.html and a content-hashed card-data.js',()=>{
 	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-site-'));
 	try{
 		const buildScript=path.join(__dirname,'build-site.cjs');
 		const result=childProcess.spawnSync(process.execPath,[buildScript,tempDir],{encoding:'utf8'});
 		assert.equal(result.status,0,'build-site.cjs failed: '+(result.stderr||result.stdout));
-		assert.deepEqual(fs.readdirSync(tempDir).sort(),['card-data.js','index.html']);
+		const expectedDataName='card-data.'+crypto.createHash('sha256').update(dataScript).digest('hex').slice(0,10)+'.js';
+		assert.notEqual(expectedDataName,'card-data.js','data file name must be content-hashed');
+		assert.deepEqual(fs.readdirSync(tempDir).sort(),[expectedDataName,'index.html']);
 		const builtHtml=fs.readFileSync(path.join(tempDir,'index.html'),'utf8');
-		const builtData=fs.readFileSync(path.join(tempDir,'card-data.js'),'utf8');
-		assert.equal(builtHtml,html);
+		const builtData=fs.readFileSync(path.join(tempDir,expectedDataName),'utf8');
 		assert.equal(builtData,dataScript);
+		assert.equal(builtHtml,html.replace('<script src="card-data.js"></script>','<script src="'+expectedDataName+'"></script>'));
 		const scriptSources=[...builtHtml.matchAll(/<script\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi)].map(m=>m[1]);
-		assert.deepEqual(scriptSources,['card-data.js']);
-		const dataIndex=builtHtml.indexOf('<script src="card-data.js"></script>');
+		assert.deepEqual(scriptSources,[expectedDataName]);
+		const dataIndex=builtHtml.indexOf('<script src="'+expectedDataName+'"></script>');
 		const inlineIndex=builtHtml.search(/<script(?![^>]*\bsrc\s*=)[^>]*>/i);
-		assert.ok(dataIndex>=0&&inlineIndex>dataIndex,'built index.html must load card-data.js before inline script');
+		assert.ok(dataIndex>=0&&inlineIndex>dataIndex,'built index.html must load the hashed data file before inline script');
 		assert.doesNotMatch(builtHtml,/<script\b[^>]*\bsrc=["'](?:https?:)?\/\//i);
+	}finally{
+		fs.rmSync(tempDir,{recursive:true,force:true});
+	}
+});
+test('build rewrite accepts ./card-data.js like the validator does',()=>{
+	const source='<script src="./card-data.js"></script>';
+	assert.equal(buildSite.referencesRelativeData(source,'card-data.js'),true);
+	assert.equal(buildSite.rewriteDataReference(source,'card-data.0123456789.js'),'<script src="./card-data.0123456789.js"></script>');
+	assert.equal(buildSite.rewriteDataReference('<script src="card-data.js"></script>','card-data.0123456789.js'),'<script src="card-data.0123456789.js"></script>');
+});
+test('build-site.cjs removes only the previously referenced hashed data file',()=>{
+	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-stale-'));
+	try{
+		const stale='card-data.0000000000.js';
+		const unrelated='card-data.aaaaaaaaaa.js';
+		fs.writeFileSync(path.join(tempDir,stale),'stale');
+		fs.writeFileSync(path.join(tempDir,unrelated),'unrelated');
+		fs.writeFileSync(path.join(tempDir,'index.html'),'<script src="'+stale+'"></script>');
+		fs.writeFileSync(path.join(tempDir,'notes.txt'),'keep');
+		assert.deepEqual(buildSite.previousDataFiles(tempDir),[stale]);
+		const result=childProcess.spawnSync(process.execPath,[path.join(__dirname,'build-site.cjs'),tempDir],{encoding:'utf8'});
+		assert.equal(result.status,0,'build-site.cjs failed: '+(result.stderr||result.stdout));
+		assert.equal(fs.existsSync(path.join(tempDir,stale)),false,'previously referenced data file should be removed');
+		assert.equal(fs.existsSync(path.join(tempDir,unrelated)),true,'unrelated file with the same naming pattern must be kept');
+		assert.equal(fs.readFileSync(path.join(tempDir,'notes.txt'),'utf8'),'keep');
+		assert.match(result.stdout,/removed 1 stale data file/);
 	}finally{
 		fs.rmSync(tempDir,{recursive:true,force:true});
 	}

@@ -6,13 +6,14 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 
 const SOURCE_DIR = __dirname;
 const REPO_ROOT = path.resolve(SOURCE_DIR, '..', '..');
 const HTML_SOURCE = path.join(SOURCE_DIR, 'card-ledger-v2.html');
 const DATA_SOURCE = path.join(SOURCE_DIR, 'card-data.js');
 const HTML_NAME = 'index.html';
-const DATA_NAME = 'card-data.js';
+const DATA_BASENAME = 'card-data.js';
 
 function fail(message) {
   console.error(`build-site: ${message}`);
@@ -34,19 +35,63 @@ function assertFile(filePath, label) {
   }
 }
 
-function referencesRelativeData(html) {
+function referencesRelativeData(html, dataName) {
   const scriptSrcPattern = /<script\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>/gi;
   let found = false;
   let match;
   while ((match = scriptSrcPattern.exec(html)) !== null) {
     const src = match[1] !== undefined ? match[1] : match[2];
-    if (src === DATA_NAME || src === `./${DATA_NAME}`) {
+    if (src === dataName || src === `./${dataName}`) {
       found = true;
-    } else if (src.endsWith(DATA_NAME)) {
-      fail(`HTML references ${DATA_NAME} non-relatively: ${src}`);
+    } else if (src.endsWith(dataName)) {
+      fail(`HTML references ${dataName} non-relatively: ${src}`);
     }
   }
   return found;
+}
+
+function rewriteDataReference(html, dataName) {
+  const pattern = /(<script\b[^>]*\bsrc\s*=\s*)(["'])(\.\/)?card-data\.js\2/gi;
+  let replacements = 0;
+  const out = html.replace(pattern, (match, prefix, quote, relative) => {
+    replacements++;
+    return prefix + quote + (relative || '') + dataName + quote;
+  });
+  if (replacements !== 1) {
+    fail(`expected exactly one relative ${DATA_BASENAME} script reference in HTML, found ${replacements}`);
+  }
+  return out;
+}
+
+function previousDataFiles(outDir) {
+  const htmlPath = path.join(outDir, HTML_NAME);
+  let html;
+  try {
+    html = fs.readFileSync(htmlPath, 'utf8');
+  } catch {
+    return [];
+  }
+  const scriptSrcPattern = /<script\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>/gi;
+  const names = [];
+  let match;
+  while ((match = scriptSrcPattern.exec(html)) !== null) {
+    const src = match[1] !== undefined ? match[1] : match[2];
+    const name = src.replace(/^\.\//, '');
+    if (/^card-data\.[0-9a-f]{10}\.js$/.test(name)) {
+      names.push(name);
+    }
+  }
+  return names;
+}
+
+function removeStaleDataFiles(outDir, dataName, previousNames) {
+  const stale = [...new Set(previousNames)].filter((name) =>
+    name !== dataName && fs.existsSync(path.join(outDir, name))
+  );
+  for (const name of stale) {
+    fs.rmSync(path.join(outDir, name));
+  }
+  return stale;
 }
 
 function main() {
@@ -75,8 +120,14 @@ function main() {
   assertFile(DATA_SOURCE, 'data source');
 
   const html = fs.readFileSync(HTML_SOURCE, 'utf8');
-  if (!referencesRelativeData(html)) {
-    fail(`HTML source does not reference ${DATA_NAME} relatively: ${HTML_SOURCE}`);
+  if (!referencesRelativeData(html, DATA_BASENAME)) {
+    fail(`HTML source does not reference ${DATA_BASENAME} relatively: ${HTML_SOURCE}`);
+  }
+  const data = fs.readFileSync(DATA_SOURCE);
+  const dataName = `${DATA_BASENAME.replace(/\.js$/, '')}.${crypto.createHash('sha256').update(data).digest('hex').slice(0, 10)}.js`;
+  const builtHtml = rewriteDataReference(html, dataName);
+  if (!referencesRelativeData(builtHtml, dataName)) {
+    fail(`built ${HTML_NAME} does not reference ${dataName} relatively`);
   }
 
   try {
@@ -92,23 +143,33 @@ function main() {
   }
 
   const htmlOut = path.join(outDir, HTML_NAME);
-  const dataOut = path.join(outDir, DATA_NAME);
+  const dataOut = path.join(outDir, dataName);
+  const previousData = previousDataFiles(outDir);
 
-  fs.copyFileSync(HTML_SOURCE, htmlOut);
-  fs.copyFileSync(DATA_SOURCE, dataOut);
+  fs.writeFileSync(htmlOut, builtHtml);
+  fs.writeFileSync(dataOut, data);
 
   // Verify the copied output, not just the source.
   const copiedHtml = fs.readFileSync(htmlOut, 'utf8');
-  if (!referencesRelativeData(copiedHtml)) {
-    fail(`copied ${HTML_NAME} does not reference ${DATA_NAME} relatively: ${htmlOut}`);
+  if (!referencesRelativeData(copiedHtml, dataName)) {
+    fail(`copied ${HTML_NAME} does not reference ${dataName} relatively: ${htmlOut}`);
   }
   assertFile(dataOut, 'copied data file');
 
+  const removed = removeStaleDataFiles(outDir, dataName, previousData);
+
   const htmlSize = fs.statSync(htmlOut).size;
   const dataSize = fs.statSync(dataOut).size;
+  if (removed.length) {
+    console.log(`build-site: removed ${removed.length} stale data file(s)`);
+  }
   console.log(`build-site: wrote ${htmlOut} (${htmlSize} bytes)`);
   console.log(`build-site: wrote ${dataOut} (${dataSize} bytes)`);
   console.log(`build-site: OK (2 files, no external dependencies)`);
 }
 
-main();
+if (require.main === module) {
+  main();
+}
+
+module.exports = { referencesRelativeData, rewriteDataReference, previousDataFiles, removeStaleDataFiles };

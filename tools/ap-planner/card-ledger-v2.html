@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' file:; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <title>Card Ledger · AP Planner</title>
 <style>
 :root{color-scheme:dark;--bg:#0b1022;--panel:#141d36;--surface:#10182e;--line:#354668;--ink:#f0f4ff;--muted:#abbcda;--cyan:#78e6ef;--violet:#a898ff;--gold:#f3c77a;--error:#ffacb9}
@@ -44,10 +45,10 @@ Rosa Shield | 1</textarea><p class="hint" id="card-help"><span id="slot-count" a
 <section class="panel library-panel" aria-labelledby="library-title"><div class="section-head"><span class="number">03</span><h2 id="library-title">Demo card library</h2></div>
 <p class="hint">Reference costs, categories, keywords, starter decks and rule limits come from the local demo battle tables bundled in <code>card-data.js</code>. Starter decks hold <span id="library-starter-size">13</span> cards; this hand planner accepts up to <span id="library-slot-max">12</span> slots.</p>
 <div class="library-controls">
-<div class="field"><label for="servant-select">Servant</label><select id="servant-select"><option value="saber-nero" selected>Saber (Nero)</option><option value="archer-emiya">Archer (Emiya)</option><option value="caster-tamamo">Caster (Tamamo)</option></select></div>
-<div class="field"><label for="level-select">Level</label><select id="level-select"><option value="1" selected>Level 1</option><option value="2">Level 2</option><option value="3">Level 3</option><option value="4">Level 4</option><option value="5">Level 5</option><option value="6">Level 6</option></select></div>
-<div class="field"><label for="category-filter">Category</label><select id="category-filter"><option value="all" selected>All categories</option><option value="Attack">Attack</option><option value="Defense">Defense</option><option value="Skill">Skill</option><option value="Special">Special</option><option value="Disturb">Disturb</option></select></div>
-<div class="field"><label for="keyword-filter">Keyword</label><select id="keyword-filter"><option value="all" selected>All keywords</option><option value="Flame">Flame</option><option value="Rose">Rose</option><option value="NoblePhantasm">NoblePhantasm</option><option value="Fire">Fire</option><option value="Ice">Ice</option><option value="Wind">Wind</option><option value="None">No keyword</option></select></div>
+<div class="field"><label for="servant-select">Servant</label><select id="servant-select"></select></div>
+<div class="field"><label for="level-select">Level</label><select id="level-select"></select></div>
+<div class="field"><label for="category-filter">Category</label><select id="category-filter"></select></div>
+<div class="field"><label for="keyword-filter">Keyword</label><select id="keyword-filter"></select></div>
 <div class="field"><label for="card-search">Search cards</label><input id="card-search" type="search" value="" autocomplete="off" placeholder="Filter by name"></div>
 </div>
 <p id="library-summary" class="hint" aria-live="polite"></p>
@@ -78,7 +79,7 @@ if(data&&Array.isArray(data.servants))for(const servant of data.servants)if(serv
 const starterSizes=data&&Array.isArray(data.servants)?data.servants.map(s=>s&&s.starterDeck&&Number.isInteger(s.starterDeck.size)?s.starterDeck.size:0):[];
 const STARTER_MAX=starterSizes.length?Math.max.apply(null,starterSizes):13;
 const capMaxEl=$('#cap-max'),slotMaxEl=$('#slot-max'),starterMaxEl=$('#starter-max'),libStarterEl=$('#library-starter-size'),libSlotMaxEl=$('#library-slot-max');
-const CATEGORIES=['all','Attack','Defense','Skill','Special','Disturb'],KEYWORDS=['all','Flame','Rose','NoblePhantasm','Fire','Ice','Wind','None'],RULE_KEYS=['HandMax','DrawNumber','DeckMax','SameCommandMax','DeckEditCommandMaxPerCategory'];
+const CATEGORIES=['all'],KEYWORDS=['all'],LEVELS=[],RULE_KEYS=['HandMax','DrawNumber','DeckMax','SameCommandMax','DeckEditCommandMaxPerCategory'];
 const names=x=>x.slots.map(c=>c.name+' [slot '+c.slot+']').join(' + ');
 const limitLabel=x=>Number.isFinite(x)?String(x):'none';
 function nonemptyLines(){return cardsEl.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean).length}
@@ -87,11 +88,38 @@ function renderStaticLimits(){
  capEl.max=String(MAX_SLOTS);capMaxEl.textContent=MAX_SLOTS;slotMaxEl.textContent=MAX_SLOTS;
  starterMaxEl.textContent=STARTER_MAX;libStarterEl.textContent=STARTER_MAX;libSlotMaxEl.textContent=MAX_SLOTS;
 }
+function collectFilterOptions(){
+ if(!data)return;
+ const categories=new Set(),keywords=new Set(),levels=new Set();
+ for(const servant of data.servants||[])if(servant&&Array.isArray(servant.cards))for(const card of servant.cards){
+  if(!card)continue;
+  if(card.category)categories.add(card.category);
+  if(card.keyword)keywords.add(card.keyword);
+  if(card.costByLevel)for(const level of Object.keys(card.costByLevel))levels.add(level);
+ }
+ CATEGORIES.push(...[...categories].sort());
+ const orderedKeywords=[...keywords].filter(keyword=>keyword!=='None').sort();
+ if(keywords.has('None'))orderedKeywords.push('None');
+ KEYWORDS.push(...orderedKeywords);
+ LEVELS.push(...[...levels].sort((a,b)=>Number(a)-Number(b)));
+}
+function fillSelect(el,options){
+ const current=el.value;
+ el.replaceChildren(...options.map(([value,text])=>{const option=document.createElement('option');option.value=value;option.textContent=text;return option}));
+ el.value=options.some(([value])=>value===current)?current:(options.length?options[0][0]:'');
+}
+function renderFilters(){
+ const servants=data&&Array.isArray(data.servants)?data.servants.filter(servant=>servant&&servant.id):[];
+ fillSelect(servantEl,servants.map(servant=>[servant.id,servant.name||servant.id]));
+ fillSelect(levelEl,LEVELS.map(level=>[level,'Level '+level]));
+ fillSelect(categoryEl,CATEGORIES.map(category=>[category,category==='all'?'All categories':category]));
+ fillSelect(keywordEl,KEYWORDS.map(keyword=>[keyword,keyword==='all'?'All keywords':keyword==='None'?'No keyword':keyword]));
+}
 function currentServant(){
  if(!data||!Array.isArray(data.servants)||!data.servants.length)return null;
  return data.servants.find(s=>s&&s.id===servantEl.value)||data.servants[0];
 }
-function currentLevel(){return /^[1-6]$/.test(levelEl.value)?levelEl.value:'1'}
+function currentLevel(){return LEVELS.indexOf(levelEl.value)>=0?levelEl.value:(LEVELS[0]||'1')}
 function currentCategory(){return CATEGORIES.indexOf(categoryEl.value)>=0?categoryEl.value:'all'}
 function currentKeyword(){return KEYWORDS.indexOf(keywordEl.value)>=0?keywordEl.value:'all'}
 function clearLibraryStatus(){libraryStatusEl.textContent='';libraryStatusEl.className='hint'}
@@ -254,7 +282,7 @@ copyEl.addEventListener('click',async()=>{
  copyBox=document.createElement('textarea');copyBox.value=report;copyBox.readOnly=true;copyBox.setAttribute('aria-label','Results to copy');resultsEl.before(copyBox);copyBox.focus();copyBox.select();
  statusEl.textContent='Results selected. Use your device Copy command.';
 });
-renderStaticLimits();renderRules();renderLibraryPanel();updateSlotCount();
+collectFilterOptions();renderFilters();renderStaticLimits();renderRules();renderLibraryPanel();updateSlotCount();
 calculate();
 })();
 </script>
