@@ -72,3 +72,13 @@ node tools/ap-planner/test-card-ledger-v2.cjs
 
 See [data/ap-planner/SOURCES.md](data/ap-planner/SOURCES.md) for evidence and data provenance.
 
+### AP planner site
+
+The planner is published as a static site at <https://benthic-systems.github.io/MOON-ANCHOR/> from `main` by the GitHub Pages workflow in [.github/workflows/pages.yml](.github/workflows/pages.yml). To build the same static output locally, run:
+
+```powershell
+node tools/ap-planner/build-site.cjs
+```
+
+This writes `dist/index.html` and `dist/card-data.js` (only the planner files; `dist/` is gitignored). Run the planner tests with `node tools/ap-planner/test-card-ledger-v2.cjs`.
+
