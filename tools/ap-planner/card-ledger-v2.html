@@ -57,7 +57,7 @@ Ember Arc | 4</textarea><p class="hint" id="card-help">One name | cost per line.
 const $=s=>document.querySelector(s);
 const budgetEl=$('#budget'),capEl=$('#max-cards'),cardsEl=$('#cards'),statusEl=$('#status'),summaryEl=$('#summary'),resultsEl=$('#results'),metricsEl=$('#metrics'),copyEl=$('#copy');
 const demo=cardsEl.value;
-let report='',viewSets=[],viewBudget=0,visible=0;
+let report='',viewSets=[],viewBudget=0,visible=0,copyBox=null;
 const sortEl=$('#sort-order'),moreEl=$('#more');
 const names=x=>x.slots.map(c=>c.name+' [slot '+c.slot+']').join(' + ');
 function integer(raw,min,max,label){
@@ -71,7 +71,7 @@ function parse(){
  const lines=cardsEl.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
  if(!lines.length||lines.length>12)throw Error('Enter 1 to 12 card slots.');
  const cards=lines.map((line,i)=>{
-  const m=line.match(/^(.*?)\s*\|\s*(\d+)\s*$/);
+  const m=line.match(/^([^|]+?)\s*\|\s*(\d+)\s*$/);
   if(!m||!m[1].trim())throw Error('Slot '+(i+1)+': use name | nonnegative whole-number cost.');
   const cost=Number(m[2]);
   if(!Number.isSafeInteger(cost))throw Error('Slot '+(i+1)+': cost is too large.');
@@ -81,6 +81,7 @@ function parse(){
 }
 function clear(){
  report='';viewSets=[];visible=0;moreEl.hidden=true;copyEl.disabled=true;resultsEl.replaceChildren();metricsEl.replaceChildren();
+ if(copyBox){copyBox.remove();copyBox=null}
 }
 function calculate(){
  clear();
@@ -125,7 +126,8 @@ $('#example').addEventListener('click',()=>{budgetEl.value='5';capEl.value='';so
 copyEl.addEventListener('click',async()=>{
  if(!report)return;
  try{if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(report);statusEl.textContent='Results copied.';return}}catch(e){}
- const box=document.createElement('textarea');box.value=report;box.readOnly=true;box.setAttribute('aria-label','Results to copy');resultsEl.before(box);box.focus();box.select();
+ if(copyBox)copyBox.remove();
+ copyBox=document.createElement('textarea');copyBox.value=report;copyBox.readOnly=true;copyBox.setAttribute('aria-label','Results to copy');resultsEl.before(copyBox);copyBox.focus();copyBox.select();
  statusEl.textContent='Results selected. Use your device Copy command.';
 });
 calculate();

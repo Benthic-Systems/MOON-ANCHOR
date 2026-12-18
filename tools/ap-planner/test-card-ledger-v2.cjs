@@ -9,7 +9,8 @@ class Element {
  setAttribute(k,v){this[k]=v}
  addEventListener(k,fn){this.events[k]=fn}
  dispatch(k){return this.events[k]?.()}
- before(x){this.previous=x}
+ before(x){this.previous=x;x.parent=this}
+ remove(){if(this.parent)this.parent.previous=undefined}
  focus(){} select(){}
 }
 const ids=['budget','max-cards','cards','status','summary','results','metrics','copy','calculate','example','sort-order','more'];
@@ -35,7 +36,7 @@ test('browser badInput on blank optional cap rejected',()=>{
  }finally{els['max-cards'].validity.badInput=false}
 });
 test('invalid budgets rejected',()=>{for(const b of ['1.5','100001','-1','']){calculate(b,'A | 1');assert.equal(els.copy.disabled,true);assert.match(els.status.textContent,/AP budget/)}});
-test('invalid card input rejected',()=>{for(const c of ['A','A | -1','A | 1.5',' | 1']){calculate('5',c);assert.equal(els.copy.disabled,true);assert.match(els.status.textContent,/Slot/)}});
+test('invalid card input rejected',()=>{for(const c of ['A','A | -1','A | 1.5',' | 1','A | 1 | 2']){calculate('5',c);assert.equal(els.copy.disabled,true);assert.match(els.status.textContent,/Slot/)}});
 test('no affordable combinations',()=>{calculate('0','A | 1');assert.equal(els.summary.textContent,'0 matching sets');assert.match(els.results.children[0].textContent,/No nonempty/)});
 test('reset clears cap',()=>{calculate('2','A | 1','1');els.example.dispatch('click');assert.equal(els['max-cards'].value,'');assert.equal(els.summary.textContent,'9 matching sets')});
 test('editing invalidates stale results',()=>{els.cards.dispatch('input');assert.equal(els.copy.disabled,true);assert.equal(els.results.children.length,0)});
@@ -89,4 +90,4 @@ test('card names render as text',()=>{
  calculate('1','<img src=x onerror=alert(1)> | 1');
  assert.equal(els.results.children[0].children[0].textContent,'<img src=x onerror=alert(1)> [slot 1]');
 });
-(async()=>{calculate('2','A | 1','1');await els.copy.dispatch('click');test('offline copy includes what-if cap',()=>{assert.match(els.results.previous.value,/What-if cap: 1/);assert.match(els.status.textContent,/selected/)});console.log(count+' tests passed')})().catch(e=>{console.error(e);process.exitCode=1});
+(async()=>{calculate('2','A | 1','1');await els.copy.dispatch('click');test('offline copy includes what-if cap',()=>{assert.match(els.results.previous.value,/What-if cap: 1/);assert.match(els.status.textContent,/selected/)});els.budget.dispatch('input');test('copy fallback box cleared with stale results',()=>assert.equal(els.results.previous,undefined));console.log(count+' tests passed')})().catch(e=>{console.error(e);process.exitCode=1});
