@@ -63,9 +63,30 @@ function rewriteDataReference(html, dataName) {
   return out;
 }
 
-function cleanupStaleDataFiles(outDir, dataName) {
-  const stale = fs.readdirSync(outDir).filter((name) =>
-    name !== dataName && /^card-data\.[0-9a-f]{10}\.js$/.test(name)
+function previousDataFiles(outDir) {
+  const htmlPath = path.join(outDir, HTML_NAME);
+  let html;
+  try {
+    html = fs.readFileSync(htmlPath, 'utf8');
+  } catch {
+    return [];
+  }
+  const scriptSrcPattern = /<script\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>/gi;
+  const names = [];
+  let match;
+  while ((match = scriptSrcPattern.exec(html)) !== null) {
+    const src = match[1] !== undefined ? match[1] : match[2];
+    const name = src.replace(/^\.\//, '');
+    if (/^card-data\.[0-9a-f]{10}\.js$/.test(name)) {
+      names.push(name);
+    }
+  }
+  return names;
+}
+
+function removeStaleDataFiles(outDir, dataName, previousNames) {
+  const stale = [...new Set(previousNames)].filter((name) =>
+    name !== dataName && fs.existsSync(path.join(outDir, name))
   );
   for (const name of stale) {
     fs.rmSync(path.join(outDir, name));
@@ -123,6 +144,7 @@ function main() {
 
   const htmlOut = path.join(outDir, HTML_NAME);
   const dataOut = path.join(outDir, dataName);
+  const previousData = previousDataFiles(outDir);
 
   fs.writeFileSync(htmlOut, builtHtml);
   fs.writeFileSync(dataOut, data);
@@ -134,7 +156,7 @@ function main() {
   }
   assertFile(dataOut, 'copied data file');
 
-  const removed = cleanupStaleDataFiles(outDir, dataName);
+  const removed = removeStaleDataFiles(outDir, dataName, previousData);
 
   const htmlSize = fs.statSync(htmlOut).size;
   const dataSize = fs.statSync(dataOut).size;
@@ -150,4 +172,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { referencesRelativeData, rewriteDataReference, cleanupStaleDataFiles };
+module.exports = { referencesRelativeData, rewriteDataReference, previousDataFiles, removeStaleDataFiles };

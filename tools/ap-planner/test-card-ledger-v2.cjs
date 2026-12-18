@@ -517,15 +517,20 @@ test('build rewrite accepts ./card-data.js like the validator does',()=>{
 	assert.equal(buildSite.rewriteDataReference(source,'card-data.0123456789.js'),'<script src="./card-data.0123456789.js"></script>');
 	assert.equal(buildSite.rewriteDataReference('<script src="card-data.js"></script>','card-data.0123456789.js'),'<script src="card-data.0123456789.js"></script>');
 });
-test('build-site.cjs removes stale hashed data files on rebuild',()=>{
+test('build-site.cjs removes only the previously referenced hashed data file',()=>{
 	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-stale-'));
 	try{
 		const stale='card-data.0000000000.js';
+		const unrelated='card-data.aaaaaaaaaa.js';
 		fs.writeFileSync(path.join(tempDir,stale),'stale');
+		fs.writeFileSync(path.join(tempDir,unrelated),'unrelated');
+		fs.writeFileSync(path.join(tempDir,'index.html'),'<script src="'+stale+'"></script>');
 		fs.writeFileSync(path.join(tempDir,'notes.txt'),'keep');
+		assert.deepEqual(buildSite.previousDataFiles(tempDir),[stale]);
 		const result=childProcess.spawnSync(process.execPath,[path.join(__dirname,'build-site.cjs'),tempDir],{encoding:'utf8'});
 		assert.equal(result.status,0,'build-site.cjs failed: '+(result.stderr||result.stdout));
-		assert.equal(fs.existsSync(path.join(tempDir,stale)),false,'stale hashed data file should be removed');
+		assert.equal(fs.existsSync(path.join(tempDir,stale)),false,'previously referenced data file should be removed');
+		assert.equal(fs.existsSync(path.join(tempDir,unrelated)),true,'unrelated file with the same naming pattern must be kept');
 		assert.equal(fs.readFileSync(path.join(tempDir,'notes.txt'),'utf8'),'keep');
 		assert.match(result.stdout,/removed 1 stale data file/);
 	}finally{
