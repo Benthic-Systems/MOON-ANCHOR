@@ -1,10 +1,10 @@
 # MOON ANCHOR
 
-MOON ANCHOR is a content modding project intended for Fate/EXTRA Record. Its current self-owned sample includes a JSON manifest format, an original lantern example, and a local Python validator.
+MOON ANCHOR is a content modding project intended for Fate/EXTRA Record. Its self-owned sample includes a JSON manifest format, an original lantern example, a local Python validator, a data-only importer, and a terminal preview.
 
 ## Project status
 
-The first milestone covers manifest validation and automated tests. An Unreal sample project and content importer are planned. The current scaffold does not load mods into a game or execute mod code. Fate/EXTRA Record compatibility remains unverified. Integration would require a supported route or written permission and safe, authorized validation.
+The standalone importer validates and reads content into memory. It can also print the imported data as JSON. The terminal preview displays the original sample content locally. An Unreal sample project is planned and has not been built or tested. The scaffold does not load mods into a game or execute mod code. Fate/EXTRA Record compatibility remains unverified. Integration would require a supported route or written permission and safe, authorized validation.
 
 ## Getting started
 
@@ -16,13 +16,27 @@ From the repository root, validate the example.
 python -B validate.py examples/lantern/manifest.json
 ```
 
+Read the example as structured JSON.
+
+```powershell
+python -B importer.py examples/lantern/manifest.json
+```
+
+Preview the example in the terminal.
+
+```powershell
+python -B preview.py examples/lantern/manifest.json
+```
+
 Run the test suite.
 
 ```powershell
 python -B -m unittest discover -s tests
 ```
 
-Successful validation reports the format version and number of content files checked. Invalid input produces an error and a nonzero exit code.
+Successful validation reports the format version and number of content files checked. The importer writes JSON to standard output on success. The preview shows the mod ID, format version, content count, and each title, source path, and description in manifest order. It escapes control characters and non-ASCII text for terminal display. Invalid input produces an error and a nonzero exit code.
+
+For Python callers, `importer.load_mod(manifest)` returns a `LoadedMod` with a format version, ID, and a tuple of `ContentRecord` values. Each record contains its source path, title, and description.
 
 ## Manifest format
 
@@ -39,6 +53,8 @@ Content files contain only nonempty `title` and `description` strings, each up t
 ## Repository layout
 
 - [validate.py](validate.py) checks manifests and content files locally.
+- [importer.py](importer.py) reads validated content into memory or prints it as JSON.
+- [preview.py](preview.py) displays validated sample content in the terminal.
 - [examples/lantern](examples/lantern) contains the original sample mod.
 - [tests](tests) contains the automated validation tests.
 - [SCOPE.md](SCOPE.md) defines the milestone and boundaries.

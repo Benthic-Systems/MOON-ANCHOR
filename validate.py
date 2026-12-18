@@ -1,9 +1,19 @@
 """Validate MOON ANCHOR data without loading or executing it."""
 import argparse
 import json
+import os
 from pathlib import Path
 import re
+import stat
 import sys
+
+
+def terminal_text(value: str) -> str:
+    """Escape controls and non-ASCII characters before terminal display."""
+    return "".join(
+        char if " " <= char <= "~" and char != "\\" else char.encode("unicode_escape").decode("ascii")
+        for char in value
+    )
 
 
 def read_object(path):
@@ -15,9 +25,20 @@ def read_object(path):
             result[key] = value
         return result
 
-    if path.stat().st_size > 65536:
+    # Check before opening devices or pipes, then verify the opened file as well.
+    if not stat.S_ISREG(path.stat().st_mode):
+        raise ValueError("expected a regular JSON file")
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    with os.fdopen(os.open(path, flags), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("expected a regular JSON file")
+        if info.st_size > 65536:
+            raise ValueError("JSON file exceeds 64 KiB")
+        raw = stream.read(65537)
+    if len(raw) > 65536:
         raise ValueError("JSON file exceeds 64 KiB")
-    value = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_pairs)
+    value = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_pairs)
     if not isinstance(value, dict):
         raise ValueError("expected a JSON object")
     return value
@@ -42,7 +63,8 @@ def content_path(root, name):
     return path
 
 
-def validate(manifest):
+def read_validated_manifest(manifest):
+    """Read and validate a manifest and return its checked content in order."""
     manifest = Path(manifest).resolve()
     data = read_object(manifest)
     if set(data) != {"format_version", "id", "content"}:
@@ -55,6 +77,7 @@ def validate(manifest):
     if not isinstance(entries, list) or not 1 <= len(entries) <= 100:
         raise ValueError("content must contain 1 to 100 paths")
     seen = set()
+    content = []
     for name in entries:
         path = content_path(manifest.parent, name)
         if name in seen or path == manifest:
@@ -66,7 +89,13 @@ def validate(manifest):
             for value in item.values()
         ):
             raise ValueError("content must contain only title and description text")
-    return data["format_version"], len(seen)
+        content.append({"source": name, "title": item["title"], "description": item["description"]})
+    return {"format_version": data["format_version"], "id": data["id"], "content": content}
+
+
+def validate(manifest):
+    data = read_validated_manifest(manifest)
+    return data["format_version"], len(data["content"])
 
 
 def main():
@@ -76,7 +105,7 @@ def main():
     try:
         version, count = validate(args.manifest)
     except (ValueError, OSError, RecursionError) as exc:
-        print(f"Invalid: {exc}", file=sys.stderr)
+        print(f"Invalid: {terminal_text(str(exc))}", file=sys.stderr)
         return 1
     print(f"Valid format {version}; checked {count} content file(s)")
     return 0
