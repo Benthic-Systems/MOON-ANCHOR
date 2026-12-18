@@ -1,9 +1,12 @@
 # MOON ANCHOR AP data extraction status
 
-The installed Fate/EXTRA Record demo contains a packaged archive with an
-encrypted index. No card data was extracted, and no key recovery, game
-modification, or bulk extraction was performed.
+A local, read-only inspection of selected Fate/EXTRA Record demo battle tables and their English localization was performed to build the planner's card reference. The game was not launched, and no game files were modified.
 
-Next, obtain an authorized key or supported export from the publisher before
-attempting to read packaged card tables. The public showcase sample in
-`SOURCES.md` remains separate from the installed demo's data.
+Minimal derived planner data (card names, AP costs by level, category/keyword labels, starter decks, and rule constants) is bundled in [`tools/ap-planner/card-data.js`](../../tools/ap-planner/card-data.js). See [SOURCES.md](SOURCES.md) for the public showcase evidence and data summary.
+
+Raw tables, source assets, and extraction tooling are not included in this repository.
+
+## Planned / non-goals
+
+- The planner remains a local subset-sum ledger over entered card slots; stage-specific AP rules, combo effects, and cost-changing status effects are not modeled.
+- Additional card data or mechanics will only be added with an authorized, public-safe source.

@@ -57,6 +57,18 @@ Content files contain only nonempty `title` and `description` strings, each up t
 - [preview.py](preview.py) displays validated sample content in the terminal.
 - [examples/lantern](examples/lantern) contains the original sample mod.
 - [tests](tests) contains the automated validation tests.
+- [tools/ap-planner](tools/ap-planner) contains the browser-based AP card ledger and its bundled demo card library data.
+- [data/ap-planner](data/ap-planner) documents AP planner sources and extraction status.
 - [SCOPE.md](SCOPE.md) defines the milestone and boundaries.
 - [ARCHITECTURE.md](ARCHITECTURE.md) outlines the future self-owned Unreal sample.
+
+## AP planner
+
+Open [tools/ap-planner/card-ledger-v2.html](tools/ap-planner/card-ledger-v2.html) locally in a browser; no server, accounts, network, or external libraries are needed. The demo card library data is bundled in [tools/ap-planner/card-data.js](tools/ap-planner/card-data.js). Run the planner tests with:
+
+```powershell
+node tools/ap-planner/test-card-ledger-v2.cjs
+```
+
+See [data/ap-planner/SOURCES.md](data/ap-planner/SOURCES.md) for evidence and data provenance.
 
