@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Card Ledger · AP Planner</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1022;--panel:#141d36;--surface:#10182e;--line:#354668;--ink:#f0f4ff;--muted:#abbcda;--cyan:#78e6ef;--violet:#a898ff;--gold:#f3c77a;--error:#ffacb9}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 75% 0%,#243463 0,transparent 44%),linear-gradient(180deg,#10182e,var(--bg) 660px);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:100vh}
+main{max-width:1160px;margin:auto;padding:clamp(18px,4vw,48px)}h1,h2,p{margin:0}.stamp,.number,.tag{font:700 .75rem/1.4 ui-monospace,monospace;letter-spacing:.1em;text-transform:uppercase}
+header{margin-bottom:20px;position:relative}.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(180px,300px);gap:12px;align-items:center;min-height:215px;padding:16px 0 10px;border-bottom:1px solid var(--line)}.stamp{color:var(--cyan)}h1{font:750 clamp(2.6rem,7vw,5.4rem)/1.02 system-ui,sans-serif;letter-spacing:-.065em;margin:8px 0 12px}.sub,.hint{color:var(--muted)}.hint{font-size:.88rem;margin-top:6px}.lunar{width:100%;max-height:245px;display:block;overflow:visible}
+.layout{display:grid;grid-template-columns:minmax(260px,.85fr) minmax(0,1.3fr);gap:20px;align-items:start}.panel{position:relative;border:1px solid var(--line);background:linear-gradient(145deg,#192440,var(--panel) 40%);padding:clamp(16px,2.5vw,26px);border-radius:2px 16px 2px 2px;min-width:0;box-shadow:0 8px 25px #05091a44}.panel:before{content:"";position:absolute;top:-1px;left:0;width:60px;height:2px;background:var(--cyan)}.section-head{display:flex;align-items:center;gap:12px;margin-bottom:18px}h2{font-size:clamp(1.25rem,2.5vw,1.65rem);font-weight:650;letter-spacing:-.035em}.number{display:grid;place-items:center;border:1px solid #52708b;background:#203753;color:var(--cyan);width:34px;height:34px;flex:none;letter-spacing:0;clip-path:polygon(0 0,100% 0,100% 75%,75% 100%,0 100%)}
+.field{margin-top:17px}label{display:block;font-weight:650;margin-bottom:5px;color:var(--ink)}input,textarea,button{font:inherit}input,textarea{width:100%;border:1px solid #506385;border-radius:4px;padding:10px;background:#0d162a;color:var(--ink)}textarea{min-height:155px;resize:vertical;font-family:ui-monospace,monospace;font-size:.9rem}button{border:1px solid var(--cyan);background:var(--cyan);color:#0d2031;border-radius:4px;padding:10px 14px;font-weight:750;cursor:pointer}button.secondary{background:transparent;color:var(--cyan);border-color:#537786}button:hover:not(:disabled){filter:brightness(1.13)}button:disabled{opacity:.5;cursor:default}:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}.note{border-left:3px solid var(--gold);padding:10px 14px;background:#252536;margin:0 0 22px;font-size:.92rem;color:#e8e3dc}.note strong{color:var(--gold)}.metrics{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 16px}.tag{background:#263452;color:var(--cyan);border:1px solid #3e5776;border-radius:3px;padding:5px 8px;letter-spacing:.03em}.results{display:grid;gap:10px;margin-top:16px}.entry{border:1px solid var(--line);border-left:3px solid var(--violet);padding:12px 14px;background:var(--surface);border-radius:3px}.entry strong{display:block;overflow-wrap:anywhere}.meter{height:5px;background:#283653;border-radius:5px;overflow:hidden;margin:9px 0 4px}.fill{height:100%;background:linear-gradient(90deg,var(--violet),var(--cyan))}.empty{padding:16px;border:1px dashed var(--line);color:var(--muted)}#status{min-height:1.5em;margin-top:12px;font-size:.9rem;color:var(--gold)}footer{border-top:1px solid var(--line);margin-top:25px;padding-top:12px;color:var(--muted);font-size:.85rem}
+@media(max-width:740px){.layout{grid-template-columns:1fr}.actions button{flex:1}.hero{grid-template-columns:minmax(0,1fr) 120px;min-height:150px}}
+@media(max-width:430px){.hero{grid-template-columns:1fr 82px;gap:4px}h1{font-size:2.35rem}}
+select{font:inherit;width:100%;border:1px solid #506385;border-radius:4px;padding:10px;background:#0d162a;color:var(--ink)}[hidden]{display:none!important}
+@media(prefers-contrast:more){:root{--line:#8998b5;--muted:#d9e4fa}}
+</style>
+</head>
+<body><main>
+<header>
+<div class="hero"><div><div class="stamp">Fate/EXTRA Record · AP planner</div><h1>Card Ledger</h1><p class="sub">Plan command card combinations within your AP budget.</p></div>
+<svg class="lunar" viewBox="0 0 240 240" aria-hidden="true">
+<defs><radialGradient id="moon-shade"><stop stop-color="#344f79"/><stop offset="1" stop-color="#182c4c"/></radialGradient><clipPath id="moon-disc"><circle cx="120" cy="120" r="70"/></clipPath></defs>
+<g fill="none" stroke="#638baa" stroke-width="1" opacity=".8"><line x1="215.0" y1="120.0" x2="224.0" y2="120.0"/><line x1="218.6" y1="128.6" x2="223.6" y2="129.1"/><line x1="217.5" y1="137.2" x2="222.4" y2="138.1"/><line x1="215.6" y1="145.6" x2="220.5" y2="146.9"/><line x1="213.0" y1="153.9" x2="217.7" y2="155.6"/><line x1="209.7" y1="161.8" x2="214.3" y2="164.0"/><line x1="202.3" y1="167.5" x2="210.1" y2="172.0"/><line x1="201.1" y1="176.8" x2="205.2" y2="179.7"/><line x1="195.8" y1="183.6" x2="199.7" y2="186.8"/><line x1="190.0" y1="190.0" x2="193.5" y2="193.5"/><line x1="183.6" y1="195.8" x2="186.8" y2="199.7"/><line x1="176.8" y1="201.1" x2="179.7" y2="205.2"/><line x1="167.5" y1="202.3" x2="172.0" y2="210.1"/><line x1="161.8" y1="209.7" x2="164.0" y2="214.3"/><line x1="153.9" y1="213.0" x2="155.6" y2="217.7"/><line x1="145.6" y1="215.6" x2="146.9" y2="220.5"/><line x1="137.2" y1="217.5" x2="138.1" y2="222.4"/><line x1="128.6" y1="218.6" x2="129.1" y2="223.6"/><line x1="120.0" y1="215.0" x2="120.0" y2="224.0"/><line x1="111.4" y1="218.6" x2="110.9" y2="223.6"/><line x1="102.8" y1="217.5" x2="101.9" y2="222.4"/><line x1="94.4" y1="215.6" x2="93.1" y2="220.5"/><line x1="86.1" y1="213.0" x2="84.4" y2="217.7"/><line x1="78.2" y1="209.7" x2="76.0" y2="214.3"/><line x1="72.5" y1="202.3" x2="68.0" y2="210.1"/><line x1="63.2" y1="201.1" x2="60.3" y2="205.2"/><line x1="56.4" y1="195.8" x2="53.2" y2="199.7"/><line x1="50.0" y1="190.0" x2="46.5" y2="193.5"/><line x1="44.2" y1="183.6" x2="40.3" y2="186.8"/><line x1="38.9" y1="176.8" x2="34.8" y2="179.7"/><line x1="37.7" y1="167.5" x2="29.9" y2="172.0"/><line x1="30.3" y1="161.8" x2="25.7" y2="164.0"/><line x1="27.0" y1="153.9" x2="22.3" y2="155.6"/><line x1="24.4" y1="145.6" x2="19.5" y2="146.9"/><line x1="22.5" y1="137.2" x2="17.6" y2="138.1"/><line x1="21.4" y1="128.6" x2="16.4" y2="129.1"/><line x1="25.0" y1="120.0" x2="16.0" y2="120.0"/><line x1="21.4" y1="111.4" x2="16.4" y2="110.9"/><line x1="22.5" y1="102.8" x2="17.6" y2="101.9"/><line x1="24.4" y1="94.4" x2="19.5" y2="93.1"/><line x1="27.0" y1="86.1" x2="22.3" y2="84.4"/><line x1="30.3" y1="78.2" x2="25.7" y2="76.0"/><line x1="37.7" y1="72.5" x2="29.9" y2="68.0"/><line x1="38.9" y1="63.2" x2="34.8" y2="60.3"/><line x1="44.2" y1="56.4" x2="40.3" y2="53.2"/><line x1="50.0" y1="50.0" x2="46.5" y2="46.5"/><line x1="56.4" y1="44.2" x2="53.2" y2="40.3"/><line x1="63.2" y1="38.9" x2="60.3" y2="34.8"/><line x1="72.5" y1="37.7" x2="68.0" y2="29.9"/><line x1="78.2" y1="30.3" x2="76.0" y2="25.7"/><line x1="86.1" y1="27.0" x2="84.4" y2="22.3"/><line x1="94.4" y1="24.4" x2="93.1" y2="19.5"/><line x1="102.8" y1="22.5" x2="101.9" y2="17.6"/><line x1="111.4" y1="21.4" x2="110.9" y2="16.4"/><line x1="120.0" y1="25.0" x2="120.0" y2="16.0"/><line x1="128.6" y1="21.4" x2="129.1" y2="16.4"/><line x1="137.2" y1="22.5" x2="138.1" y2="17.6"/><line x1="145.6" y1="24.4" x2="146.9" y2="19.5"/><line x1="153.9" y1="27.0" x2="155.6" y2="22.3"/><line x1="161.8" y1="30.3" x2="164.0" y2="25.7"/><line x1="167.5" y1="37.7" x2="172.0" y2="29.9"/><line x1="176.8" y1="38.9" x2="179.7" y2="34.8"/><line x1="183.6" y1="44.2" x2="186.8" y2="40.3"/><line x1="190.0" y1="50.0" x2="193.5" y2="46.5"/><line x1="195.8" y1="56.4" x2="199.7" y2="53.2"/><line x1="201.1" y1="63.2" x2="205.2" y2="60.3"/><line x1="202.3" y1="72.5" x2="210.1" y2="68.0"/><line x1="209.7" y1="78.2" x2="214.3" y2="76.0"/><line x1="213.0" y1="86.1" x2="217.7" y2="84.4"/><line x1="215.6" y1="94.4" x2="220.5" y2="93.1"/><line x1="217.5" y1="102.8" x2="222.4" y2="101.9"/><line x1="218.6" y1="111.4" x2="223.6" y2="110.9"/><circle cx="120" cy="120" r="89" stroke-dasharray="2 5"/><circle cx="120" cy="120" r="78"/></g>
+<circle cx="120" cy="120" r="70" fill="url(#moon-shade)" stroke="#78e6ef" stroke-width="1.3"/>
+<g clip-path="url(#moon-disc)" fill="none" stroke="#77acc9" stroke-width=".8" opacity=".55">
+<ellipse cx="120" cy="120" rx="45" ry="70"/><ellipse cx="120" cy="120" rx="19" ry="70"/><path d="M50 120h140M53 98h134M53 142h134M65 78h110M65 162h110"/>
+</g>
+<path d="M132 52a70 70 0 0 1 1 136c-45-24-46-105-1-136Z" fill="#101a33" stroke="#a898ff" stroke-width="1.4"/>
+<path d="M27 149 211 89" stroke="#f3c77a" stroke-width="1.3" stroke-dasharray="6 4"/><circle cx="27" cy="149" r="3.5" fill="#f3c77a"/><circle cx="211" cy="89" r="3.5" fill="#f3c77a"/>
+<path d="M120 5v9m0 212v9M5 120h9m212 0h9" stroke="#78e6ef" stroke-width="1.5"/>
+</svg></div></header>
+<p class="note"><strong>Planning assumptions.</strong> Sets are nonempty subsets of your entered card slots within the AP budget and optional card-count cap. The cap is a user-set what-if. Actual game AP and combo rules are unverified.</p>
+<div class="layout">
+<section class="panel" aria-labelledby="input-title"><div class="section-head"><span class="number">01</span><h2 id="input-title">Set parameters</h2></div>
+<div class="field"><label for="budget">AP budget</label><input id="budget" type="number" min="0" max="100000" step="1" value="5"><p class="hint">Whole number from 0 to 100,000.</p></div>
+<div class="field"><label for="max-cards">What-if maximum cards per set</label><input id="max-cards" type="number" min="1" max="12" step="1" aria-describedby="cap-help"><p id="cap-help" class="hint">Optional, 1–12. Leave blank for no cap.</p></div>
+<div class="field"><label for="cards">Card slots</label><textarea id="cards" spellcheck="false" aria-describedby="card-help">Quick Step | 0
+Copper Guard | 2
+Moonlit Feint | 3
+Ember Arc | 4</textarea><p class="hint" id="card-help">One name | cost per line. Up to 12 slots. Repeated names and zero costs are allowed.</p></div>
+<div class="actions"><button id="calculate" type="button">Calculate sets</button><button id="example" class="secondary" type="button">Reset example</button></div>
+<p id="status" role="status" aria-live="polite"></p></section>
+<section class="panel" aria-labelledby="results-title"><div class="section-head"><span class="number">02</span><h2 id="results-title">Combination ledger</h2></div>
+<div class="field"><label for="sort-order">Sort combinations</label><select id="sort-order"><option value="low">Lowest AP first</option><option value="high">Highest AP first</option><option value="few">Fewest cards first</option></select></div>
+<p id="summary" class="sub"></p><div id="metrics" class="metrics"></div>
+<div class="actions"><button id="copy" class="secondary" type="button" disabled>Copy results</button></div>
+<div id="results" class="results" aria-live="polite"></div>
+<div class="actions"><button id="more" class="secondary" type="button" hidden>Show more</button></div></section>
+</div><footer>Runs locally in your browser. No accounts, network requests, external libraries or game assets.</footer>
+</main>
+<script>
+(()=>{
+'use strict';
+const $=s=>document.querySelector(s);
+const budgetEl=$('#budget'),capEl=$('#max-cards'),cardsEl=$('#cards'),statusEl=$('#status'),summaryEl=$('#summary'),resultsEl=$('#results'),metricsEl=$('#metrics'),copyEl=$('#copy');
+const demo=cardsEl.value;
+let report='',viewSets=[],viewBudget=0,visible=0;
+const sortEl=$('#sort-order'),moreEl=$('#more');
+const names=x=>x.slots.map(c=>c.name+' [slot '+c.slot+']').join(' + ');
+function integer(raw,min,max,label){
+ if(!/^\d+$/.test(raw)||!Number.isSafeInteger(Number(raw))||Number(raw)<min||Number(raw)>max)throw Error(label+' must be a whole number from '+min+' to '+max+'.');
+ return Number(raw);
+}
+function parse(){
+ if(capEl.validity && capEl.validity.badInput)throw Error('What-if maximum must be a whole number from 1 to 12.');
+ const budget=integer(budgetEl.value.trim(),0,100000,'AP budget');
+ const rawCap=capEl.value.trim(),cap=rawCap===''?null:integer(rawCap,1,12,'What-if maximum');
+ const lines=cardsEl.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+ if(!lines.length||lines.length>12)throw Error('Enter 1 to 12 card slots.');
+ const cards=lines.map((line,i)=>{
+  const m=line.match(/^(.*?)\s*\|\s*(\d+)\s*$/);
+  if(!m||!m[1].trim())throw Error('Slot '+(i+1)+': use name | nonnegative whole-number cost.');
+  const cost=Number(m[2]);
+  if(!Number.isSafeInteger(cost))throw Error('Slot '+(i+1)+': cost is too large.');
+  return {name:m[1].trim(),cost,slot:i+1};
+ });
+ return {budget,cap,cards};
+}
+function clear(){
+ report='';viewSets=[];visible=0;moreEl.hidden=true;copyEl.disabled=true;resultsEl.replaceChildren();metricsEl.replaceChildren();
+}
+function calculate(){
+ clear();
+ try{
+  const {budget,cap,cards}=parse(),sets=[];
+  for(let mask=1;mask<(1<<cards.length);mask++){
+   const slots=[];let cost=0;
+   for(let i=0;i<cards.length;i++)if(mask&(1<<i)){slots.push(cards[i]);cost+=cards[i].cost}
+   if(cost>budget||(cap!==null&&slots.length>cap))continue;
+   sets.push({slots,cost,left:budget-cost,mask});
+  }
+  const byCost=(a,b)=>a.cost-b.cost||a.slots.length-b.slots.length||a.mask-b.mask;
+  sets.sort((a,b)=>sortEl.value==='high'?b.cost-a.cost||byCost(a,b):sortEl.value==='few'?a.slots.length-b.slots.length||byCost(a,b):byCost(a,b));
+  summaryEl.textContent=sets.length+' matching '+(sets.length===1?'set':'sets');
+  for(const s of [budget+' AP budget',cap===null?'No card cap':'What-if cap '+cap]){
+   const tag=document.createElement('span');tag.className='tag';tag.textContent=s;metricsEl.append(tag);
+  }
+  if(!sets.length){
+   const empty=document.createElement('p');empty.className='empty';empty.textContent='No nonempty set fits these parameters.';resultsEl.append(empty);
+  }
+  viewSets=sets;viewBudget=budget;renderNext();
+  report='Card Ledger — AP-only combinations\nBudget: '+budget+' AP\nWhat-if cap: '+(cap===null?'none':cap)+'\n'+sets.length+' matching sets\n\n'+sets.map(s=>names(s)+' — '+s.cost+' AP used, '+s.left+' remaining').join('\n')+'\n\nEntered costs and subset rules only. Actual game rules are unverified.';
+  copyEl.disabled=false;statusEl.textContent='Ledger updated.';
+ }catch(e){summaryEl.textContent='Check the input before calculating.';statusEl.textContent=e.message}
+}
+function renderNext(){
+  for(const set of viewSets.slice(visible,visible+100)){
+   const entry=document.createElement('article'),title=document.createElement('strong'),meter=document.createElement('div'),fill=document.createElement('div'),detail=document.createElement('p');
+   entry.className='entry';title.textContent=names(set);meter.className='meter';meter.setAttribute('aria-hidden','true');fill.className='fill';
+   fill.style.width=(viewBudget?100*set.cost/viewBudget:0)+'%';meter.append(fill);
+   detail.className='hint';detail.textContent=set.cost+' AP used · '+set.left+' AP remaining';
+   entry.append(title,meter,detail);resultsEl.append(entry);
+  }
+ visible=Math.min(visible+100,viewSets.length);moreEl.hidden=visible>=viewSets.length;moreEl.textContent='Show more ('+(viewSets.length-visible)+' remaining)';
+}
+moreEl.addEventListener('click',renderNext);
+sortEl.addEventListener('change',()=>{if(report)calculate()});
+function invalidate(){clear();summaryEl.textContent='Parameters changed. Calculate to refresh the ledger.';statusEl.textContent=''}
+for(const el of [budgetEl,capEl,cardsEl])el.addEventListener('input',invalidate);
+$('#calculate').addEventListener('click',calculate);
+$('#example').addEventListener('click',()=>{budgetEl.value='5';capEl.value='';sortEl.value='low';cardsEl.value=demo;calculate()});
+copyEl.addEventListener('click',async()=>{
+ if(!report)return;
+ try{if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(report);statusEl.textContent='Results copied.';return}}catch(e){}
+ const box=document.createElement('textarea');box.value=report;box.readOnly=true;box.setAttribute('aria-label','Results to copy');resultsEl.before(box);box.focus();box.select();
+ statusEl.textContent='Results selected. Use your device Copy command.';
+});
+calculate();
+})();
+</script>
+</body></html>
