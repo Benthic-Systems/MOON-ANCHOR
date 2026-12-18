@@ -4,14 +4,7 @@ from pathlib import Path
 import sys
 
 from importer import LoadedMod, load_mod
-
-
-def terminal_text(value: str) -> str:
-    """Escape controls and non-ASCII characters before terminal display."""
-    return "".join(
-        char if " " <= char <= "~" and char != "\\" else char.encode("unicode_escape").decode("ascii")
-        for char in value
-    )
+from validate import terminal_text
 
 
 def render_preview(mod: LoadedMod) -> str:

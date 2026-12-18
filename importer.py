@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import sys
 
-from validate import read_validated_manifest
+from validate import read_validated_manifest, terminal_text
 
 
 @dataclass(frozen=True)
@@ -39,7 +39,7 @@ def main(argv=None):
     try:
         mod = load_mod(args.manifest)
     except (ValueError, OSError, RecursionError) as exc:
-        print(f"Invalid: {exc}", file=sys.stderr)
+        print(f"Invalid: {terminal_text(str(exc))}", file=sys.stderr)
         return 1
     print(json.dumps(asdict(mod), indent=2))
     return 0

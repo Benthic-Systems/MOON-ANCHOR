@@ -1,9 +1,19 @@
 """Validate MOON ANCHOR data without loading or executing it."""
 import argparse
 import json
+import os
 from pathlib import Path
 import re
+import stat
 import sys
+
+
+def terminal_text(value: str) -> str:
+    """Escape controls and non-ASCII characters before terminal display."""
+    return "".join(
+        char if " " <= char <= "~" and char != "\\" else char.encode("unicode_escape").decode("ascii")
+        for char in value
+    )
 
 
 def read_object(path):
@@ -15,9 +25,20 @@ def read_object(path):
             result[key] = value
         return result
 
-    if path.stat().st_size > 65536:
+    # Check before opening devices or pipes, then verify the opened file as well.
+    if not stat.S_ISREG(path.stat().st_mode):
+        raise ValueError("expected a regular JSON file")
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    with os.fdopen(os.open(path, flags), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("expected a regular JSON file")
+        if info.st_size > 65536:
+            raise ValueError("JSON file exceeds 64 KiB")
+        raw = stream.read(65537)
+    if len(raw) > 65536:
         raise ValueError("JSON file exceeds 64 KiB")
-    value = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_pairs)
+    value = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_pairs)
     if not isinstance(value, dict):
         raise ValueError("expected a JSON object")
     return value
@@ -84,7 +105,7 @@ def main():
     try:
         version, count = validate(args.manifest)
     except (ValueError, OSError, RecursionError) as exc:
-        print(f"Invalid: {exc}", file=sys.stderr)
+        print(f"Invalid: {terminal_text(str(exc))}", file=sys.stderr)
         return 1
     print(f"Valid format {version}; checked {count} content file(s)")
     return 0
