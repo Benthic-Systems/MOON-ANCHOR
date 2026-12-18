@@ -114,7 +114,7 @@ function createSandbox(){
 		createTextNode(text){const e=new Element('#text');e.textContent=String(text);return e;}
 	};
 	const nav={};
-	const win={isSecureContext:false,document,navigator:nav};
+	const win={isSecureContext:false,document,navigator:nav,confirm:()=>true};
 	const sandbox={document,navigator:nav,window:win,console,setTimeout,clearTimeout};
 	vm.createContext(sandbox);
 	return {els,document,nav,win,sandbox};
@@ -303,6 +303,33 @@ test('load starter deck fills slots up to the hand limit',()=>{
 	assert.equal(els.summary.textContent,'Parameters changed. Calculate to refresh the ledger.');
 	assert.equal(els.results.children.length,0);
 	prepareDefault();
+});
+test('loading a starter deck preserves edits when replacement is declined',()=>{
+	prepareDefault();
+	const previous=win.confirm;
+	let prompts=0;
+	try{
+		win.confirm=()=>{prompts++;return false;};
+		els.cards.value='Custom | 3';
+		els['load-starter'].dispatch('click');
+		assert.equal(prompts,1);
+		assert.equal(els.cards.value,'Custom | 3');
+			win.confirm=()=>{prompts++;return true;};
+		els['load-starter'].dispatch('click');
+		assert.equal(prompts,2);
+		assert.notEqual(els.cards.value,'Custom | 3');
+	}finally{win.confirm=previous;prepareDefault();}
+});
+test('loading into empty or default slots needs no confirmation',()=>{
+	prepareDefault();
+	const previous=win.confirm;
+	try{
+		win.confirm=()=>{throw Error('Unexpected confirmation');};
+		els['load-starter'].dispatch('click');
+		els.cards.value='';
+		els['load-starter'].dispatch('click');
+		assert.ok(els.cards.value.length);
+	}finally{win.confirm=previous;prepareDefault();}
 });
 test('load starter deck follows the selected servant',()=>{
 	const archer=DATA.servants.find(s=>s.id==='archer-emiya');

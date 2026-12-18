@@ -116,7 +116,10 @@ function loadStarterDeck(){
  const slots=(servant&&servant.starterDeck&&Array.isArray(servant.starterDeck.slots)?servant.starterDeck.slots:[]).filter(slot=>slot&&typeof slot.name==='string'&&slot.name.trim()&&Number.isSafeInteger(slot.cost)&&slot.cost>=0);
  if(!slots.length){setLibraryStatus('Starter deck unavailable.',true);return}
  const loaded=slots.slice(0,MAX_SLOTS),skipped=slots.length-loaded.length;
- cardsEl.value=loaded.map(slot=>slot.name+' | '+slot.cost).join('\n');
+ const replacement=loaded.map(slot=>slot.name+' | '+slot.cost).join('\n');
+ const existing=cardsEl.value.trim();
+ if(existing&&existing!==demo.trim()&&existing!==replacement&&!window.confirm('Replace your current card slots with the starter deck?'))return;
+ cardsEl.value=replacement;
  updateSlotCount();invalidate();
  setLibraryStatus(skipped
   ?'Loaded '+loaded.length+' of '+slots.length+' starter cards into card slots (hand limit '+MAX_SLOTS+'; '+skipped+' left out).'
