@@ -1,17 +1,46 @@
 # MOON ANCHOR
 
-MOON ANCHOR is a small, self-owned sample for describing content-only mods. It currently validates a manifest and an original example data file. It does not load mods into a game.
+MOON ANCHOR is a self-owned sample for defining and validating content-only mods. It includes a JSON manifest format, an original lantern example, and a local Python validator.
 
-## Run locally
+## Project status
 
-From this directory, run `python -B validate.py examples/lantern/manifest.json`.
-Run the tests with `python -B -m unittest discover -s tests`.
-Only Python's standard library is needed. A successful validation prints the declared version and checked content count. Errors return a nonzero exit code.
+The first milestone covers manifest validation and automated tests. An Unreal sample project and content importer are planned. The current scaffold does not load mods into a game or execute mod code. No Fate/EXTRA Record compatibility is claimed.
+
+## Getting started
+
+Use Python 3.12 or newer. No third-party packages are required.
+
+From the repository root, validate the example.
+
+```powershell
+python -B validate.py examples/lantern/manifest.json
+```
+
+Run the test suite.
+
+```powershell
+python -B -m unittest discover -s tests
+```
+
+Successful validation reports the format version and number of content files checked. Invalid input produces an error and a nonzero exit code.
 
 ## Manifest format
 
-The sample format uses exactly `format_version` (the string `1.0.0`), `id` (a lowercase slug), and `content` (1–100 relative JSON paths). Paths use lowercase letters, digits, underscores, hyphens and forward slashes. Absolute paths, traversal, links and reserved Windows names are rejected. Each content JSON object must contain only nonempty `title` and `description` strings, each up to 2,000 characters. JSON files are limited to 64 KiB.
+The sample manifest has three fields.
 
-The validator checks structure and local files. It does not execute content or establish game compatibility. Use Python 3.12 or newer.
+| Field | Requirements |
+| --- | --- |
+| `format_version` | The string `1.0.0` |
+| `id` | A lowercase slug starting with a letter |
+| `content` | 1 to 100 relative JSON paths |
 
-See [scope](SCOPE.md) for the milestone and [architecture](ARCHITECTURE.md) for the future Unreal sample design.
+Content files contain only nonempty `title` and `description` strings, each up to 2,000 characters. JSON files are limited to 64 KiB. The validator rejects unsafe paths, links, reserved Windows names, duplicate keys, and unsupported versions.
+
+## Repository layout
+
+- [validate.py](validate.py) checks manifests and content files locally.
+- [examples/lantern](examples/lantern) contains the original sample mod.
+- [tests](tests) contains the automated validation tests.
+- [SCOPE.md](SCOPE.md) defines the milestone and boundaries.
+- [ARCHITECTURE.md](ARCHITECTURE.md) outlines the future self-owned Unreal sample.
+
