@@ -134,9 +134,9 @@ footer{border-top:1px solid var(--border);margin-top:25px;padding-top:12px;color
 </section>
 <div class="layout">
 <section class="panel" aria-labelledby="input-title"><div class="section-head"><h2 id="input-title">Set parameters</h2></div>
-<div class="field"><label for="budget">AP per turn</label><div class="stepper-row"><button id="budget-dec" class="stepper" type="button" aria-label="Decrease AP per turn">−</button><input id="budget" type="number" min="0" max="100000" step="1" value="5"><button id="budget-inc" class="stepper" type="button" aria-label="Increase AP per turn">+</button></div><p class="hint">Whole number from 0 to 100,000.</p></div>
-<div class="field"><label for="turns">Turns</label><div class="stepper-row"><button id="turns-dec" class="stepper" type="button" aria-label="Decrease Turns">−</button><input id="turns" type="number" min="1" max="100" step="1" value="1"><button id="turns-inc" class="stepper" type="button" aria-label="Increase Turns">+</button></div><p class="hint">1–<span id="turn-max">100</span>. AP refreshes each turn; unspent AP does not carry over. No game rule limits turns; the planner caps at 100.</p></div>
-<div class="field"><label for="max-cards">What-if maximum cards per set</label><input id="max-cards" type="number" min="1" max="12" step="1" aria-describedby="cap-help"><p id="cap-help" class="hint">Optional, 1–<span id="cap-max">12</span>. Leave blank for no cap.</p></div>
+<div class="field"><label for="budget">AP per turn</label><div class="stepper-row"><button id="budget-dec" class="stepper" type="button" aria-label="Decrease AP per turn">−</button><input id="budget" type="number" min="0" max="100000" step="1" value="5" aria-describedby="budget-error"><button id="budget-inc" class="stepper" type="button" aria-label="Increase AP per turn">+</button></div><p class="hint">Whole number from 0 to 100,000.</p><p id="budget-error" class="hint error" role="status" aria-live="polite" hidden></p></div>
+<div class="field"><label for="turns">Turns</label><div class="stepper-row"><button id="turns-dec" class="stepper" type="button" aria-label="Decrease Turns">−</button><input id="turns" type="number" min="1" max="100" step="1" value="1" aria-describedby="turns-error"><button id="turns-inc" class="stepper" type="button" aria-label="Increase Turns">+</button></div><p class="hint">1–<span id="turn-max">100</span>. AP refreshes each turn; unspent AP does not carry over. No game rule limits turns; the planner caps at 100.</p><p id="turns-error" class="hint error" role="status" aria-live="polite" hidden></p></div>
+<div class="field"><label for="max-cards">What-if maximum cards per set</label><input id="max-cards" type="number" min="1" max="12" step="1" aria-describedby="cap-help cap-error"><p id="cap-help" class="hint">Optional, 1–<span id="cap-max">12</span>. Leave blank for no cap.</p><p id="cap-error" class="hint error" role="status" aria-live="polite" hidden></p></div>
 <div class="field"><label for="cards">Card slots</label><textarea id="cards" spellcheck="false" aria-describedby="card-help cards-error">Slash | 1
 Flower Storm | 1
 Hard Strike | 2
@@ -177,7 +177,7 @@ Rosa Shield | 1</textarea><p class="hint" id="card-help"><span id="slot-count" a
 (()=>{
 'use strict';
 const $=s=>document.querySelector(s);
-const budgetEl=$('#budget'),turnsEl=$('#turns'),capEl=$('#max-cards'),cardsEl=$('#cards'),cardsErrorEl=$('#cards-error'),statusEl=$('#status'),summaryEl=$('#summary'),resultsEl=$('#results'),metricsEl=$('#metrics'),copyEl=$('#copy');
+const budgetEl=$('#budget'),turnsEl=$('#turns'),capEl=$('#max-cards'),cardsEl=$('#cards'),cardsErrorEl=$('#cards-error'),budgetErrorEl=$('#budget-error'),turnsErrorEl=$('#turns-error'),capErrorEl=$('#cap-error'),statusEl=$('#status'),summaryEl=$('#summary'),resultsEl=$('#results'),metricsEl=$('#metrics'),copyEl=$('#copy');
 const demo=cardsEl.value;
 let report='',viewSets=[],viewBudget=0,viewTurns=0,visible=0,copyBox=null;
 const sortEl=$('#sort-order'),moreEl=$('#more');
@@ -216,6 +216,17 @@ function validateSlots(){
  cardsErrorEl.textContent=problems.length?'⚠ '+problems.slice(0,3).join(' ')+(problems.length>3?' …':''):'';
  cardsErrorEl.hidden=!problems.length;
  if(problems.length)cardsEl.setAttribute('aria-invalid','true');else cardsEl.removeAttribute('aria-invalid');
+}
+function setFieldError(el,errorEl,message){
+ errorEl.textContent=message||'';
+ errorEl.hidden=!message;
+ if(message)el.setAttribute('aria-invalid','true');else el.removeAttribute('aria-invalid');
+}
+function validateParams(){
+ const budgetRaw=budgetEl.value.trim(),turnsRaw=turnsEl.value.trim(),capRaw=capEl.value.trim();
+ setFieldError(budgetEl,budgetErrorEl,(budgetEl.validity&&budgetEl.validity.badInput)||!/^\d+$/.test(budgetRaw)||Number(budgetRaw)>100000?'AP per turn must be a whole number from 0 to 100,000.':'');
+ setFieldError(turnsEl,turnsErrorEl,(turnsEl.validity&&turnsEl.validity.badInput)||!/^\d+$/.test(turnsRaw)||Number(turnsRaw)<1||Number(turnsRaw)>MAX_TURNS?'Turns must be a whole number from 1 to '+MAX_TURNS+'.':'');
+ setFieldError(capEl,capErrorEl,(capEl.validity&&capEl.validity.badInput)||(capRaw!==''&&(!/^\d+$/.test(capRaw)||Number(capRaw)<1||Number(capRaw)>MAX_SLOTS))?'What-if maximum must be empty or a whole number from 1 to '+MAX_SLOTS+'.':'');
 }
 function setStatus(text,kind){statusEl.textContent=text;statusEl.className=kind||''}
 function renderStaticLimits(){
@@ -508,11 +519,12 @@ function stepNumber(el,delta,min,max){
  const raw=el.value.trim(),value=raw===''?min:Number(raw);
  if(!Number.isSafeInteger(value))return;
  el.value=String(Math.min(max,Math.max(min,value+delta)));
+ validateParams();
  invalidate();
 }
 function parse(){
  if(budgetEl.validity && budgetEl.validity.badInput)throw Error('AP per turn must be a whole number from 0 to 100000.');
- if(turnsEl.validity && turnsEl.validity.badInput)throw Error('Turns must be a whole number from 1 to '+MAX_SLOTS+'.');
+ if(turnsEl.validity && turnsEl.validity.badInput)throw Error('Turns must be a whole number from 1 to '+MAX_TURNS+'.');
  if(capEl.validity && capEl.validity.badInput)throw Error('What-if maximum must be a whole number from 1 to '+MAX_SLOTS+'.');
  const budget=integer(budgetEl.value.trim(),0,100000,'AP per turn');
  const turns=integer(turnsEl.value.trim(),1,MAX_TURNS,'Turns');
@@ -561,6 +573,7 @@ function isStarterDraw(slots,starterCounts){
 }
 function calculate(){
  clear();clearLibraryStatus();
+ validateParams();
  try{
   const {budget,turns,cap,cards}=parse(),sets=[];
   const totalBudget=budget*turns;
@@ -663,7 +676,7 @@ moreEl.addEventListener('click',renderNext);
 sortEl.addEventListener('change',()=>{if(report)calculate()});
 function invalidate(){clear();clearLibraryStatus();summaryEl.textContent='Parameters changed. Calculate to refresh the ledger.';setStatus('')}
 function filterLibrary(){renderLibrary();clearLibraryStatus()}
-for(const el of [budgetEl,turnsEl,capEl])el.addEventListener('input',invalidate);
+for(const el of [budgetEl,turnsEl,capEl])el.addEventListener('input',()=>{validateParams();invalidate()});
 cardsEl.addEventListener('input',()=>{updateSlotCount();invalidate()});
 cardsEl.addEventListener('dragover',event=>{
  if(!event||!event.dataTransfer)return;
@@ -704,7 +717,7 @@ copyEl.addEventListener('click',async()=>{
  copyBox=document.createElement('textarea');copyBox.value=report;copyBox.readOnly=true;copyBox.setAttribute('aria-label','Results to copy');resultsEl.before(copyBox);copyBox.focus();copyBox.select();
  setStatus('Results selected. Use your device Copy command.');
 });
-collectFilterOptions();renderFilters();renderStaticLimits();renderRules();renderLibraryPanel();updateSlotCount();renderPresets();applyState(readHashState());applyServantTheme();
+collectFilterOptions();renderFilters();renderStaticLimits();renderRules();renderLibraryPanel();updateSlotCount();renderPresets();applyState(readHashState());applyServantTheme();validateParams();
 calculate();
 })();
 </script>

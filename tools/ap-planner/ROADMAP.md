@@ -26,11 +26,8 @@ scope; entries are grouped by theme and roughly ordered by value.
   drag a card from the library into the card slots.
 - **Ranking** - a "Best cards per AP first" sort orders sets by cards per AP,
   with zero-cost sets first.
-
-## UX polish
-
-- **Inline validation** - show per-field errors instead of only the shared
-  status line.
+- **Inline validation** - numeric fields and card slots report errors next to
+  the field instead of only in the shared status line.
 
 ## Robustness
 
