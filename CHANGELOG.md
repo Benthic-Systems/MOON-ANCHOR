@@ -13,12 +13,15 @@ All notable changes to MOON ANCHOR are documented here.
   state-directory lock with regular-file and path-identity checks, concurrent
   directory creation is handled without losing shared-directory cleanup,
   read-only planning/verification use a read-only/shared lock and retry if a
-  lock appears, and Windows extended-length paths are normalized during
-  containment checks across installer, patch-pak, and profile paths.
+  lock appears, extended-length path prefixes are normalized for roots and
+  records, and Windows extended-length paths are normalized during containment
+  checks across installer, patch-pak, and profile paths.
 - Centralized mod-ID validation rejects reserved Windows device names across
-  manifests, staged builds, patch paks, and the installer; `plan_install`
-  rejects casefolded file/directory prefix collisions in and between install
-  payloads and installed records.
+  manifests, staged builds, patch paks, and the installer while legacy
+  records with reserved IDs remain loadable, verifiable, and uninstallable;
+  `plan_install` rejects casefolded file/directory prefix collisions in and
+  between install payloads and installed records, and canonicalizes existing
+  paths so Windows short-name aliases cannot bypass ownership checks.
 - Installer planning rejects destinations beneath existing non-directory
   parents and casefolded file/directory prefix collisions; failed installs
   prune stored backup blobs only after a successful rollback, and rollback

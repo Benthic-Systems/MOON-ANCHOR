@@ -1131,13 +1131,15 @@ class InstallPayloadCoreTests(unittest.TestCase):
         target.parent.mkdir(parents=True)
         target.write_bytes(b"original")
         state = self.base / "proc-state"
+        start_file = self.base / "proc-go"
         script = (
-            "import hashlib, pathlib, sys\n"
+            "import hashlib, pathlib, sys, time\n"
             f"sys.path.insert(0, {str(ROOT)!r})\n"
             "from moonanchor import InstallError, Installer, InstallPayload, InstallPayloadFile\n"
             "root = pathlib.Path(sys.argv[1])\n"
             "state = pathlib.Path(sys.argv[2])\n"
             "mod_id = sys.argv[3]\n"
+            "start_file = pathlib.Path(sys.argv[4])\n"
             "data = mod_id.encode()\n"
             "payload = InstallPayload(\n"
             "    mod_id,\n"
@@ -1147,6 +1149,9 @@ class InstallPayloadCoreTests(unittest.TestCase):
             "    ),),\n"
             "    allow_replace=True,\n"
             ")\n"
+            "print('ready', flush=True)\n"
+            "while not start_file.exists():\n"
+            "    time.sleep(0.01)\n"
             "try:\n"
             "    Installer(root, state).apply_install(payload)\n"
             "    print('installed', mod_id)\n"
@@ -1163,6 +1168,7 @@ class InstallPayloadCoreTests(unittest.TestCase):
                     str(root),
                     str(state),
                     mod_id,
+                    str(start_file),
                 ],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -1170,6 +1176,9 @@ class InstallPayloadCoreTests(unittest.TestCase):
             )
             for mod_id in ("proc-mod-a", "proc-mod-b")
         ]
+        for process in processes:
+            self.assertEqual(process.stdout.readline().strip(), "ready")
+        start_file.write_bytes(b"go")
         outcomes = []
         for process in processes:
             stdout, stderr = process.communicate(timeout=30)
@@ -1430,6 +1439,129 @@ class InstallPayloadCoreTests(unittest.TestCase):
         self.assertFalse((self.root / "Record/Content/New/a.bin").exists())
         self.assertFalse((self.root / "Record/Content/New/b.bin").exists())
 
+    @unittest.skipUnless(os.name == "nt", "Windows short-name semantics")
+    def test_short_alias_cannot_bypass_owned_destination(self):
+        import ctypes
+
+        target = self.root / "Record/Content/Paks/verylongmodname_P.pak"
+        target.parent.mkdir(parents=True)
+        data = b"owned"
+        self.installer.apply_install(
+            InstallPayload(
+                "owner-mod",
+                (
+                    InstallPayloadFile(
+                        path="Record/Content/Paks/verylongmodname_P.pak",
+                        data=data,
+                        sha256=sha256(data),
+                        size=len(data),
+                    ),
+                ),
+                allow_replace=False,
+            )
+        )
+        buffer = ctypes.create_unicode_buffer(1024)
+        length = ctypes.windll.kernel32.GetShortPathNameW(
+            str(target), buffer, len(buffer)
+        )
+        if not length:
+            self.skipTest("GetShortPathNameW unavailable")
+        short_name = Path(buffer.value).name
+        if short_name.casefold() == target.name.casefold():
+            self.skipTest("8.3 short names unavailable")
+        alias_data = b"alias"
+        alias_payload = InstallPayload(
+            "alias-mod",
+            (
+                InstallPayloadFile(
+                    path=f"Record/Content/Paks/{short_name}",
+                    data=alias_data,
+                    sha256=sha256(alias_data),
+                    size=len(alias_data),
+                ),
+            ),
+            allow_replace=True,
+        )
+        with self.assertRaises(InstallError) as ctx:
+            self.installer.plan_install(alias_payload)
+        self.assertIn("already managed", str(ctx.exception))
+
+    @unittest.skipUnless(os.name == "nt", "Windows extended-length path semantics")
+    def test_extended_root_spelling_matches_normal_root(self):
+        root = self.root.resolve()
+        extended_root = Path("\\\\?\\" + str(root))
+        extended_state = Path(
+            "\\\\?\\" + str(self.state.resolve(strict=False))
+        )
+        extended_installer = Installer(extended_root, extended_state)
+        extended_installer.apply_install(self.payload)
+        self.assertEqual(
+            self.installer.verify_install("payload-mod").mod_id,
+            "payload-mod",
+        )
+        self.assertEqual(
+            self.installer.apply_uninstall("payload-mod").mod_id,
+            "payload-mod",
+        )
+
+    @unittest.skipIf(os.name == "nt", "Reserved filenames cannot exist on Windows")
+    def test_legacy_reserved_mod_id_record_can_be_verified_and_uninstalled(self):
+        target_relative = "Record/Content/Legacy/file.bin"
+        target = self.root.joinpath(*target_relative.split("/"))
+        target.parent.mkdir(parents=True)
+        installed = b"installed"
+        original = b"original"
+        target.write_bytes(installed)
+        state = self.base / "legacy-state"
+        blobs = state / "blobs"
+        blobs.mkdir(parents=True)
+        (blobs / sha256(original)).write_bytes(original)
+        installs = state / "installs"
+        installs.mkdir()
+        record = {
+            "version": 1,
+            "root": str(self.root.resolve()),
+            "mod_id": "aux",
+            "files": [
+                {
+                    "path": target_relative,
+                    "sha256": sha256(installed),
+                    "size": len(installed),
+                    "existed_before": True,
+                    "original_sha256": sha256(original),
+                    "original_size": len(original),
+                }
+            ],
+            "created_dirs": [],
+        }
+        (installs / "aux.json").write_text(
+            json.dumps(record), encoding="utf-8"
+        )
+        installer = Installer(self.root, state)
+        self.assertEqual(installer._all_records()[0].mod_id, "aux")
+        self.assertEqual(installer.verify_install("aux").mod_id, "aux")
+        self.assertEqual(
+            installer.plan_install(self.payload).mod_id, "payload-mod"
+        )
+        new_reserved = InstallPayload(
+            "aux",
+            (
+                InstallPayloadFile(
+                    path="Record/Content/New/other.bin",
+                    data=b"other",
+                    sha256=sha256(b"other"),
+                    size=5,
+                ),
+            ),
+        )
+        with self.assertRaises(InstallError):
+            installer.plan_install(new_reserved)
+        plan = installer.plan_uninstall("aux")
+        self.assertEqual(plan.files[0].action, "restore")
+        installer.apply_uninstall("aux")
+        self.assertEqual(target.read_bytes(), original)
+        self.assertFalse((installs / "aux.json").exists())
+
     def test_plan_install_rejects_existing_parent_file(self):
         parent_file = self.root / "Record/Content/New"
         parent_file.parent.mkdir(parents=True)
@@ -1525,10 +1657,10 @@ class InstallPayloadCoreTests(unittest.TestCase):
         )
         real_safe = install_module._safe_below
 
-        def failing_safe(root, relative, label):
+        def failing_safe(root, relative, label, **kwargs):
             if relative.endswith("a.bin"):
                 raise InstallError("simulated resolution failure")
-            return real_safe(root, relative, label)
+            return real_safe(root, relative, label, **kwargs)
 
         with mock.patch.object(install_module, "_safe_below", failing_safe):
             rollback_ok = self.installer._rollback_applied([
@@ -1626,10 +1758,10 @@ class InstallPayloadCoreTests(unittest.TestCase):
                 raise OSError("uninstall write failure")
             return real_write(path, data)
 
-        def failing_safe(root, relative, label):
+        def failing_safe(root, relative, label, **kwargs):
             if state["fail_safe"] and relative.endswith("a.bin"):
                 raise InstallError("rollback resolution failure")
-            return real_safe(root, relative, label)
+            return real_safe(root, relative, label, **kwargs)
 
         with (
             mock.patch.object(

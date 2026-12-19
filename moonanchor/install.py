@@ -48,6 +48,7 @@ _STATE_LOCK_FILE = ".lock"
 _STATE_LOCK_TIMEOUT = 60.0
 _MAX_RECORD_BYTES = 4 * 1024 * 1024
 _MAX_RECORD_FILES = 100_000
+_LEGACY_MOD_ID_RE = re.compile(r"[a-z][a-z0-9-]{0,63}\Z")
 _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
 _STATE_THREAD_LOCKS: dict[str, threading.Lock] = {}
 _STATE_THREAD_LOCKS_GUARD = threading.Lock()
@@ -113,9 +114,15 @@ def _check_path_links(path: Path, label: str) -> None:
         raise InstallError(f"cannot inspect {label} {path}: {exc}") from exc
 
 
-def _safe_below(root: Path, relative: str, label: str) -> Path:
+def _safe_below(
+    root: Path,
+    relative: str,
+    label: str,
+    *,
+    allow_reserved: bool = False,
+) -> Path:
     try:
-        validate_asset_path(relative)
+        validate_asset_path(relative, allow_reserved=allow_reserved)
     except ContractError as exc:
         raise InstallError(f"unsafe {label} path {relative!r}: {exc}") from exc
     _check_path_links(root, label)
@@ -280,13 +287,15 @@ class Installer:
         raw_root = Path(root)
         if raw_root.is_symlink() or not raw_root.is_dir():
             raise InstallError(f"game root must be an existing directory: {raw_root}")
-        self.root = raw_root.resolve()
+        self.root = strip_extended_path_prefix(raw_root.resolve())
         self._root_key = str(self.root)
         raw_state = Path(state_dir)
         _check_path_links(raw_state, "state directory")
         if raw_state.exists() and not raw_state.is_dir():
             raise InstallError(f"state path is not a directory: {raw_state}")
-        self.state_root = raw_state.resolve(strict=False)
+        self.state_root = strip_extended_path_prefix(
+            raw_state.resolve(strict=False)
+        )
         if _is_within(self.state_root, self.root) or _is_within(
             self.root, self.state_root
         ):
@@ -295,12 +304,19 @@ class Installer:
     def __repr__(self) -> str:
         return f"Installer(root={str(self.root)!r}, state_dir={str(self.state_root)!r})"
 
-    def _record_path(self, mod_id: str) -> Path:
-        mod_id = _validate_mod_id(mod_id)
+    def _record_path(
+        self, mod_id: str, *, allow_legacy_reserved: bool = False
+    ) -> Path:
+        if allow_legacy_reserved:
+            if not isinstance(mod_id, str) or not _LEGACY_MOD_ID_RE.fullmatch(mod_id):
+                raise InstallError(f"invalid mod id: {mod_id!r}")
+        else:
+            mod_id = _validate_mod_id(mod_id)
         return _safe_below(
             self.state_root / _RECORD_DIR,
             f"{mod_id}.json",
             "install record",
+            allow_reserved=allow_legacy_reserved,
         )
 
     def _blob_path(self, digest: str) -> Path:
@@ -454,7 +470,7 @@ class Installer:
         return data
 
     def _load_record(self, mod_id: str) -> InstallRecord:
-        path = self._record_path(mod_id)
+        path = self._record_path(mod_id, allow_legacy_reserved=True)
         if path.is_symlink() or not path.is_file():
             raise InstallError(f"mod is not installed: {mod_id!r}")
         try:
@@ -737,6 +753,16 @@ class Installer:
             lambda: self._plan_install_unlocked(staged)
         )
 
+    def _canonical_path_key(self, relative: str) -> str:
+        path = self.root.joinpath(*relative.split("/"))
+        try:
+            resolved = strip_extended_path_prefix(path.resolve(strict=False))
+            root = strip_extended_path_prefix(self.root.resolve(strict=False))
+            canonical = resolved.relative_to(root)
+        except (OSError, ValueError):
+            return _path_key(relative)
+        return canonical.as_posix().casefold()
+
     def _plan_install_unlocked(
         self, staged: StagedBuild | InstallPayload
     ) -> InstallPlan:
@@ -753,7 +779,7 @@ class Installer:
             if record.mod_id == mod_id:
                 raise InstallError(f"mod is already installed: {mod_id!r}")
             for owned_item in record.files:
-                owned[_path_key(owned_item.path)] = (
+                owned[self._canonical_path_key(owned_item.path)] = (
                     owned_item.path,
                     record.mod_id,
                 )
@@ -768,7 +794,7 @@ class Installer:
         new_prefixes: dict[str, str] = {}
         for file_item in files:
             self._check_install_file(file_item)
-            key = _path_key(file_item.path)
+            key = self._canonical_path_key(file_item.path)
             if key in new_keys:
                 raise InstallError(
                     f"duplicate staged output path: {file_item.path!r}"
@@ -789,7 +815,7 @@ class Installer:
         seen_paths: set[str] = set()
         for planned_item in sorted(files, key=lambda value: value.path):
             path = planned_item.path
-            key = _path_key(path)
+            key = self._canonical_path_key(path)
             if key in seen_paths:
                 raise InstallError(f"duplicate staged output path: {path!r}")
             seen_paths.add(key)
@@ -814,6 +840,10 @@ class Installer:
                         f"path {path!r} is beneath installed file "
                         f"{installed_path!r} managed by mod {owner!r}"
                     )
+            if key != _path_key(path):
+                raise InstallError(
+                    f"install path must use its canonical name: {path!r}"
+                )
             destination = self._ensure_destination_absent_or_file(path)
             if destination.exists():
                 if not allow_replace:
@@ -1032,7 +1062,6 @@ class Installer:
 
     def verify_install(self, mod_id: str) -> InstallRecord:
         """Verify installed files and backup blobs match the install record."""
-        mod_id = _validate_mod_id(mod_id)
         return self._read_operation(lambda: self._verify_install_locked(mod_id))
 
     def _verify_install_locked(self, mod_id: str) -> InstallRecord:
@@ -1055,7 +1084,6 @@ class Installer:
 
     def plan_uninstall(self, mod_id: str) -> UninstallPlan:
         """Validate and describe restoring an installed mod without writing."""
-        mod_id = _validate_mod_id(mod_id)
         return self._read_operation(
             lambda: self._plan_uninstall_unlocked(mod_id)
         )
@@ -1114,7 +1142,6 @@ class Installer:
 
     def apply_uninstall(self, mod_id: str) -> InstallRecord:
         """Restore original files and remove the install record."""
-        mod_id = _validate_mod_id(mod_id)
         self.plan_uninstall(mod_id)
         with self._state_lock():
             return self._apply_uninstall_locked(mod_id)
@@ -1188,7 +1215,9 @@ class Installer:
                     )
                     destination.unlink()
                 restored.append(planned)
-            self._record_path(mod_id).unlink()
+            self._record_path(
+                mod_id, allow_legacy_reserved=True
+            ).unlink()
         except BaseException as exc:
             for planned in reversed(restored):
                 try:

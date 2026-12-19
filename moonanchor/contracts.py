@@ -48,7 +48,7 @@ def validate_mod_id(value: object) -> str:
     return value
 
 
-def validate_asset_path(path: object) -> str:
+def validate_asset_path(path: object, *, allow_reserved: bool = False) -> str:
     """Validate a relative, portable virtual asset path.
 
     Paths use forward slashes, have no empty/``.``/``..`` segments, and avoid
@@ -67,7 +67,10 @@ def validate_asset_path(path: object) -> str:
             raise ContractError(f"asset path contains an unsafe segment: {path!r}")
         if part.endswith((" ", ".")):
             raise ContractError(f"asset path segment has a trailing space or dot: {path!r}")
-        if part.split(".", 1)[0].upper() in _RESERVED_WINDOWS_NAMES:
+        if (
+            not allow_reserved
+            and part.split(".", 1)[0].upper() in _RESERVED_WINDOWS_NAMES
+        ):
             raise ContractError(f"asset path uses a reserved Windows name: {path!r}")
     return path
 
