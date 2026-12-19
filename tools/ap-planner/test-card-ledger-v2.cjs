@@ -303,6 +303,24 @@ test('starter deck summarizes Saber starter deck',()=>{
 	assert.match(text,/12 AP/);
 	assert.match(text,/Slash ×4 \(1 AP\)/);
 });
+test('results flag starter-deck draws',()=>{
+	resetLibraryToSaber();
+	calculate('100','Slash | 1\nHard Strike | 2');
+	for(const entry of els.results.children)assert.match(allText(entry),/Starter draw/);
+	calculate('100','Not a starter card | 0');
+	assert.doesNotMatch(allText(els.results.children[0]),/Starter draw/);
+});
+test('starter draws respect starter deck copy counts',()=>{
+	resetLibraryToSaber();
+	calculate('100','Hard Strike | 2\nHard Strike | 2');
+	assert.equal(els.summary.textContent,'3 matching sets');
+	const flagged=els.results.children.filter(entry=>/Starter draw/.test(allText(entry)));
+	assert.equal(flagged.length,2,'only the single-copy sets are legal draws');
+});
+test('starter draw metric counts flagged sets',()=>{
+	prepareDefault();
+	assert.match(allText(els.metrics),/7 starter draws/);
+});
 test('load starter deck fills slots up to the hand limit',()=>{
 	prepareDefault();
 	const saber=DATA.servants[0];
