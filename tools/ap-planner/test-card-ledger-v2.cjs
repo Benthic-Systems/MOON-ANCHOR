@@ -972,6 +972,9 @@ test('static design: disclosure, live summary, and responsive a11y rules',()=>{
 	assert.match(html,/@media\(pointer:coarse\)\{\.card-add\{min-height:44px/);
 	assert.match(html,/@media\(prefers-reduced-motion:reduce\)/);
 	assert.match(html,/-webkit-line-clamp:2/);
+	assert.match(tagById('cards'),/aria-describedby=["'][^"']*\bcards-error\b/);
+	assert.match(html,/\.results\{[^}]*grid-template-columns:minmax\(0,1fr\)/);
+	assert.match(html,/\.pill\{[^}]*overflow-wrap:anywhere/);
 });
 // Shareable state
 test('calculate writes shareable state to the URL hash',()=>{
