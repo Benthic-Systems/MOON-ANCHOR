@@ -355,6 +355,34 @@ class PatchPakInstallTests(unittest.TestCase):
             patch_pak_install_payload(missing_snapshot)
         self.assertIn("verified snapshot is missing", str(ctx.exception))
 
+    def test_verify_and_payload_accept_symlinked_ancestor_path(self):
+        real_dir = self.base / "real-dir"
+        real_dir.mkdir()
+        self.pak_path = real_dir / "ancestor-mod.pak"
+        self.pak_path.write_bytes(self.pak_bytes)
+        link_dir = self.base / "link-dir"
+        try:
+            link_dir.symlink_to(real_dir, target_is_directory=True)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"Symbolic links unavailable: {exc}")
+        linked_path = link_dir / "ancestor-mod.pak"
+        patch_pak = verify_patch_pak(
+            linked_path, self.make_repak(), mod_id="ancestor-mod"
+        )
+        self.assertEqual(patch_pak.sha256, sha256(self.pak_bytes))
+        payload = patch_pak_install_payload(patch_pak)
+        self.assertEqual(payload.files[0].data, self.pak_bytes)
+
+        file_link = self.base / "linked-pak.pak"
+        try:
+            file_link.symlink_to(self.pak_path)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"Symbolic links unavailable: {exc}")
+        with self.assertRaises(PatchPakError):
+            verify_patch_pak(
+                file_link, self.make_repak(), mod_id="ancestor-mod"
+            )
+
     def test_patch_pak_install_payload_requires_verified_provenance(self):
         forged = PatchPak(
             path=self.pak_path,
@@ -584,6 +612,40 @@ class InstallPayloadCoreTests(unittest.TestCase):
             if path.name.startswith(".moonanchor-")
         ]
         self.assertEqual(leftovers, [])
+
+    def test_plan_install_wraps_destination_stat_failure(self):
+        from moonanchor import install as install_module
+
+        destination = self.root / "Record/Content/New/data.bin"
+        destination.parent.mkdir(parents=True)
+        destination.write_bytes(b"original")
+        real_sha = install_module._sha256_file
+
+        def racing_sha(path):
+            digest, size = real_sha(path)
+            if path == destination:
+                path.unlink()
+            return digest, size
+
+        with mock.patch.object(
+            install_module, "_sha256_file", side_effect=racing_sha
+        ):
+            with self.assertRaises(InstallError) as ctx:
+                self.installer.plan_install(self.payload)
+        self.assertIn("cannot inspect existing destination", str(ctx.exception))
+
+    def test_all_records_skips_record_removed_during_listing(self):
+        self.installer.apply_install(self.payload)
+        real_load = self.installer._load_record
+
+        def racing_load(mod_id):
+            self.installer._record_path(mod_id).unlink()
+            return real_load(mod_id)
+
+        with mock.patch.object(
+            self.installer, "_load_record", side_effect=racing_load
+        ):
+            self.assertEqual(self.installer._all_records(), ())
 
     def test_payload_without_replace_rejects_existing_file(self):
         destination = self.root / "Record/Content/New/data.bin"
@@ -1094,7 +1156,12 @@ class InstallPayloadCoreTests(unittest.TestCase):
             with mock.patch.object(install_module, "_STATE_LOCK_TIMEOUT", 0.2):
                 with self.assertRaises(InstallError) as ctx:
                     parent_installer.apply_install(self.payload)
+                with self.assertRaises(InstallError) as plan_ctx:
+                    parent_installer.plan_install(self.payload)
             self.assertIn("timed out waiting for state lock", str(ctx.exception))
+            self.assertIn(
+                "timed out waiting for state lock", str(plan_ctx.exception)
+            )
             self.assertFalse(destination.exists())
             stdout, stderr = process.communicate(timeout=15)
             self.assertEqual(process.returncode, 0, stderr)

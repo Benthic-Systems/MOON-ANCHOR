@@ -35,6 +35,7 @@ from moonanchor.adapters.record import (
     RepakError,
     build_patch_pak,
     record_registry,
+    verify_patch_pak,
 )
 from tests.test_record_datatable import build_fixture
 
@@ -430,6 +431,28 @@ class PatchPakBuilderTests(unittest.TestCase):
                 patch_pak_module._validate_output_path(staged, output_outside),
                 output_outside,
             )
+
+    def test_bool_file_count_is_rejected_by_build_and_verify(self):
+        staged = self.manual_staged([
+            self.manual_file("Record/Content/A.uasset", b"a")
+        ])
+        listing = {"Record/Content/A.uasset": sha256(b"a")}
+        repak = FakeRepakCli(
+            info=PakInfo(
+                RECORD_PAK_MOUNT_POINT,
+                RECORD_PAK_VERSION,
+                True,
+            ),
+            listing=listing,
+        )
+        with self.assertRaises(PatchPakError) as ctx:
+            build_patch_pak(staged, self.base / "bool-count.pak", repak)
+        self.assertIn("file count", str(ctx.exception))
+        real_pak = self.base / "real-count.pak"
+        real_pak.write_bytes(b"fake pak bytes")
+        with self.assertRaises(PatchPakError) as ctx:
+            verify_patch_pak(real_pak, repak, mod_id="bool-count")
+        self.assertIn("file count", str(ctx.exception))
 
     def test_publication_primitive_rejects_existing_destination(self):
         source = self.base / "source.pak"

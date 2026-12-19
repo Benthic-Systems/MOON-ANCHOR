@@ -18,6 +18,7 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import stat
 import tempfile
 
 from ...build import STAGED_BUILD_VERSION, StagedBuild, StagedFile
@@ -287,10 +288,56 @@ def _validate_pak_file_path(pak_path: object) -> Path:
     path = Path(pak_path)
     if path.suffix.casefold() != ".pak":
         raise PatchPakError("patch pak must use a .pak extension")
-    _assert_no_link_components(path, "patch pak")
     if _is_link(path, "patch pak") or not path.is_file():
         raise PatchPakError(f"patch pak is missing or not a regular file: {path}")
     return path
+
+
+def _read_pak_file(path: Path) -> bytes:
+    """Read a regular pak file without following a final-component link."""
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+    )
+    try:
+        descriptor = os.open(path, flags)
+    except FileNotFoundError as exc:
+        raise PatchPakError(
+            f"patch pak is missing or not a regular file: {path}"
+        ) from exc
+    except OSError as exc:
+        raise PatchPakError(f"cannot read patch pak {path}: {exc}") from exc
+    try:
+        opened = os.fstat(descriptor)
+        if not stat.S_ISREG(opened.st_mode):
+            raise PatchPakError(
+                f"patch pak is missing or not a regular file: {path}"
+            )
+        try:
+            path_stat = os.stat(path, follow_symlinks=False)
+        except OSError as exc:
+            raise PatchPakError(f"cannot inspect patch pak {path}: {exc}") from exc
+        if (
+            not stat.S_ISREG(path_stat.st_mode)
+            or (opened.st_dev, opened.st_ino)
+            != (path_stat.st_dev, path_stat.st_ino)
+        ):
+            raise PatchPakError(f"patch pak changed while opening: {path}")
+        chunks: list[bytes] = []
+        while True:
+            chunk = os.read(descriptor, 1024 * 1024)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return b"".join(chunks)
+    except OSError as exc:
+        raise PatchPakError(f"cannot read patch pak {path}: {exc}") from exc
+    finally:
+        try:
+            os.close(descriptor)
+        except OSError:
+            pass
 
 
 def _verify_patch_pak_snapshot(
@@ -348,10 +395,7 @@ def verify_patch_pak(
         raise PatchPakError("repak backend must be a RepakCli")
     patch_pak_install_path(mod_id)
     path = _validate_pak_file_path(pak_path)
-    try:
-        data = path.read_bytes()
-    except OSError as exc:
-        raise PatchPakError(f"cannot read patch pak {path}: {exc}") from exc
+    data = _read_pak_file(path)
     digest = _sha256(data)
     size = len(data)
     info, hashes = _verify_patch_pak_snapshot(
@@ -405,10 +449,7 @@ def verify_patch_pak(
                 "patch pak verification failed: "
                 f"file count {info.file_count!r} does not match {len(hashes)}"
             )
-    try:
-        current = path.read_bytes()
-    except OSError as exc:
-        raise PatchPakError(f"cannot re-read patch pak {path}: {exc}") from exc
+    current = _read_pak_file(path)
     if current != data:
         raise PatchPakError("patch pak changed during verification")
     return _make_verified_patch_pak(
@@ -491,7 +532,6 @@ def patch_pak_install_payload(patch_pak: PatchPak) -> InstallPayload:
     source = Path(patch_pak.path)
     if source.suffix.casefold() != ".pak":
         raise PatchPakError("patch pak must use a .pak extension")
-    _assert_no_link_components(source, "patch pak")
     if _is_link(source, "patch pak") or not source.is_file():
         raise PatchPakError(f"patch pak is missing or not a regular file: {source}")
     if (
@@ -507,10 +547,7 @@ def patch_pak_install_payload(patch_pak: PatchPak) -> InstallPayload:
         raise PatchPakError("patch pak verified snapshot is missing")
     if len(verified_data) != patch_pak.size or _sha256(verified_data) != patch_pak.sha256:
         raise PatchPakError("patch pak verified snapshot is invalid")
-    try:
-        data = source.read_bytes()
-    except OSError as exc:
-        raise PatchPakError(f"cannot read patch pak {source}: {exc}") from exc
+    data = _read_pak_file(source)
     if len(data) != patch_pak.size or _sha256(data) != patch_pak.sha256:
         raise PatchPakError("patch pak changed after verification")
     if data != verified_data:
@@ -607,11 +644,16 @@ def build_patch_pak(
                     "patch pak verification failed: "
                     f"version {info.version!r} does not match {version!r}"
                 )
-            if info.file_count is not None and info.file_count != len(selected):
-                raise PatchPakError(
-                    "patch pak verification failed: "
-                    f"file count {info.file_count} does not match {len(selected)}"
-                )
+            if info.file_count is not None:
+                if (
+                    not isinstance(info.file_count, int)
+                    or isinstance(info.file_count, bool)
+                    or info.file_count != len(selected)
+                ):
+                    raise PatchPakError(
+                        "patch pak verification failed: "
+                        f"file count {info.file_count!r} does not match {len(selected)}"
+                    )
             try:
                 actual = repak.hash_list(temporary_pak)
             except (ContractError, RepakError) as exc:

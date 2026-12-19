@@ -11,18 +11,20 @@ All notable changes to MOON ANCHOR are documented here.
   concurrently created files. Installer files require immutable `bytes`,
   mutating install/uninstall operations serialize on a region-locked
   state-directory lock with regular-file and path-identity checks, concurrent
-  directory creation is handled without losing shared-directory cleanup, and
+  directory creation is handled without losing shared-directory cleanup,
+  read-only planning/verification coordinate with an existing state lock, and
   Windows extended-length paths are normalized during containment checks
   across installer, patch-pak, and profile paths.
 - Fixed `moonanchor.adapters.record.__all__` to export module attribute names
   correctly for wildcard imports and added export/wildcard regression tests.
 - Record patch-pak installation: `verify_patch_pak` re-checks an immutable
   snapshot of an existing pak through `repak info`/`hash-list` and rejects
-  source changes during or after verification; `patch_pak_install_path` places
-  it at `Record/Content/Paks/<mod-id>_P.pak` for UE4.27 patch priority; and
-  `patch_pak_install_payload` accepts only verified patch paks from
-  `verify_patch_pak`/`build_patch_pak` and produces a no-overwrite installer
-  payload.
+  source changes during or after verification, accepts input paks beneath
+  symlinked ancestors while safely opening only a regular final file;
+  `patch_pak_install_path` places it at `Record/Content/Paks/<mod-id>_P.pak`
+  for UE4.27 patch priority; and `patch_pak_install_payload` accepts only
+  verified patch paks from `verify_patch_pak`/`build_patch_pak` and produces a
+  no-overwrite installer payload.
 - CLI command `install-pak` with dry-run/apply, `--mod-id` (defaulting to the
   file stem with a conventional trailing `_P` stripped), `--repak` or
   `MOONANCHOR_REPAK`, and integration with `verify-install` and `uninstall`.

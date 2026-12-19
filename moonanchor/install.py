@@ -608,7 +608,12 @@ class Installer:
             if not entry.is_file() or not entry.name.endswith(".json"):
                 continue
             mod_id = entry.name[: -len(".json")]
-            record = self._load_record(mod_id)
+            try:
+                record = self._load_record(mod_id)
+            except InstallError:
+                if not entry.exists() and not entry.is_symlink():
+                    continue
+                raise
             records.append(record)
         return tuple(records)
 
@@ -656,8 +661,31 @@ class Installer:
             )
         return destination
 
+    @contextmanager
+    def _read_state_lock(self) -> Iterator[None]:
+        """Coordinate read-only planning with an already-created state lock."""
+        if not self.state_root.exists():
+            yield
+            return
+        lock_path = self.state_root / _STATE_LOCK_FILE
+        if not (
+            lock_path.exists()
+            or lock_path.is_symlink()
+            or lock_path.is_junction()
+        ):
+            yield
+            return
+        with self._state_lock():
+            yield
+
     def plan_install(self, staged: StagedBuild | InstallPayload) -> InstallPlan:
         """Validate preconditions and describe an install without writing."""
+        with self._read_state_lock():
+            return self._plan_install_unlocked(staged)
+
+    def _plan_install_unlocked(
+        self, staged: StagedBuild | InstallPayload
+    ) -> InstallPlan:
         mod_id, allow_replace, files = self._install_source(staged)
         if self._record_path(mod_id).exists():
             raise InstallError(f"mod is already installed: {mod_id!r}")
@@ -696,7 +724,13 @@ class Installer:
                     raise InstallError(
                         f"cannot read existing destination {item.path!r}: {exc}"
                     ) from exc
-                if current_size != destination.stat().st_size:
+                try:
+                    current_stat_size = destination.stat().st_size
+                except OSError as exc:
+                    raise InstallError(
+                        f"cannot inspect existing destination {item.path!r}: {exc}"
+                    ) from exc
+                if current_size != current_stat_size:
                     raise InstallError(
                         f"destination changed while reading: {item.path!r}"
                     )
@@ -799,7 +833,7 @@ class Installer:
         self, staged: StagedBuild | InstallPayload
     ) -> InstallRecord:
         _mod_id, _allow_replace, files = self._install_source(staged)
-        plan = self.plan_install(staged)
+        plan = self._plan_install_unlocked(staged)
         staged_by_path = {item.path: item for item in files}
         managed_dirs = {
             _path_key(directory)
@@ -885,6 +919,10 @@ class Installer:
     def verify_install(self, mod_id: str) -> InstallRecord:
         """Verify installed files and backup blobs match the install record."""
         mod_id = _validate_mod_id(mod_id)
+        with self._read_state_lock():
+            return self._verify_install_locked(mod_id)
+
+    def _verify_install_locked(self, mod_id: str) -> InstallRecord:
         record = self._load_record(mod_id)
         for item in record.files:
             destination = _safe_below(self.root, item.path, "installed file")
@@ -905,6 +943,10 @@ class Installer:
     def plan_uninstall(self, mod_id: str) -> UninstallPlan:
         """Validate and describe restoring an installed mod without writing."""
         mod_id = _validate_mod_id(mod_id)
+        with self._read_state_lock():
+            return self._plan_uninstall_unlocked(mod_id)
+
+    def _plan_uninstall_unlocked(self, mod_id: str) -> UninstallPlan:
         record = self._load_record(mod_id)
         planned: list[UninstallPlannedFile] = []
         for item in record.files:
@@ -964,7 +1006,7 @@ class Installer:
             return self._apply_uninstall_locked(mod_id)
 
     def _apply_uninstall_locked(self, mod_id: str) -> InstallRecord:
-        plan = self.plan_uninstall(mod_id)
+        plan = self._plan_uninstall_unlocked(mod_id)
         record = self._load_record(mod_id)
         record_by_path = {item.path: item for item in record.files}
         before: dict[str, bytes] = {}
