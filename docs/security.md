@@ -60,7 +60,8 @@ auto-detects the Record root from `MOONANCHOR_RECORD_DIR` or Steam library
 metadata, and `repak` is resolved from `--repak`, `MOONANCHOR_REPAK`, or
 `PATH`. Applying changes refuses while a visible process runs from the game
 root (Windows Toolhelp32; Linux `/proc` including Wine/Proton cmdline/maps;
-unsupported platforms and enumeration failures fail closed). Patch paks are
+macOS `libproc` executable paths via `ctypes`; unsupported platforms and
+enumeration failures fail closed). Patch paks are
 installed only as a new `Record/Content/Paks/<mod-id>_P.pak` and never replace
 existing files. `list` is read-only and summarizes validated install records;
 `status` additionally verifies installed files and backup blobs.
@@ -77,7 +78,7 @@ documented domain errors rather than unexpected exceptions. Installer tests
 cover per-game-root state isolation, symlink/link/overlap/collision rejection,
 state-lock serialization, no-overwrite publication, verification, rollback,
 and byte-exact uninstall. CI runs the Python suite and wheel build/install
-verification on Linux and Windows with Python 3.12 and 3.14.
+verification on Linux, Windows, and macOS with Python 3.12 and 3.14.
 
 ## Reporting
 

@@ -2,6 +2,21 @@
 
 All notable changes to MOON ANCHOR are documented here.
 
+## [0.18.0] - 2026-12-19
+
+### Added
+- macOS running-game guard provider using `libproc` (`proc_listallpids` and
+  `proc_pidpath`) through `ctypes`, failing closed when libproc cannot be
+  loaded or enumeration fails.
+- Synthetic macOS process-provider tests covering PID filtering, growing PID
+  buffers, absolute path filtering, game-root matching, and fail-closed errors.
+
+### Changed
+- CI Python and package matrices now include `macos-latest` in addition to
+  Ubuntu and Windows, and the package matrix verifies sdists as well as wheels.
+- Version bumped to `0.18.0`; README, API, SCOPE, FRAMEWORK, compatibility,
+  security, and releasing docs updated for macOS apply support.
+
 ## [0.17.0] - 2026-12-19
 
 ### Added

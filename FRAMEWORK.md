@@ -229,8 +229,9 @@ to a per-user directory scoped to the detected game root and outside it
 (`MOONANCHOR_STATE_DIR` override), resolves `repak` from `--repak`,
 `MOONANCHOR_REPAK`, or `PATH`, lists and verifies installed mods and backups
 with `list`/`status`, and refuses `--apply` while a visible process runs from
-the game root (including Linux Wine/Proton cmdline/maps; unsupported platforms
-and enumeration failures fail closed). For an explicit live check, a user can run `install-pak --apply` against their own
+the game root (including Linux Wine/Proton cmdline/maps; macOS uses libproc
+executable paths through ctypes; unsupported platforms and enumeration failures
+fail closed). For an explicit live check, a user can run `install-pak --apply` against their own
 game install with the game closed, launch the game to confirm the edited value
 appears, then run `uninstall --apply`; automated tests use synthetic packages
 and stand-in roots and never modify an installed game.
@@ -268,7 +269,8 @@ creates the GitHub Release only when the repository variable
 `RELEASE_AUTHORIZED` is `true` and the protected `release` environment
 approves it; tag pushes otherwise just build and upload artifacts. Workflow
 actions are pinned to commit SHAs on Node 24-supporting majors. The PR test
-workflow builds and verifies wheels on Linux and Windows. `docs/releasing.md`
+workflow builds and verifies wheels and sdists on Linux, Windows, and macOS.
+`docs/releasing.md`
 documents the gates and procedure; PyPI publishing is not enabled. Public
 tagging remains gated on the distribution requirements in `SCOPE.md` and the
 live Record acceptance check.
@@ -326,8 +328,8 @@ live Record acceptance check.
    discovery from flag/environment/PATH with actionable errors, `list`/`status`
    commands for installed mods and backups, running-game detection before
    `--apply` (Windows Toolhelp32; Linux `/proc` including Wine/Proton
-   cmdline/maps; fail-closed on unavailable enumeration), clearer dry-run
-   output, and synthetic stand-in-root tests.
+   cmdline/maps; macOS `libproc` executable paths; fail-closed on unavailable
+   enumeration), clearer dry-run output, and synthetic stand-in-root tests.
 8. **Portable mod bundles and author publishing** (done for repository scope):
    added deterministic `.moonmod` bundle reading/writing/verification with
    strict archive member, path, size, checksum, manifest/content consistency,
@@ -338,8 +340,8 @@ live Record acceptance check.
    release-candidate/1.0 publishing remains gated on the live Record check and
    distribution authorization): added deterministic mutation/fuzz robustness
    tests for DataTable/LocRes/MCPK codecs, manifest containers, and `.moonmod`
-   archives plus public-API stability checks; expanded CI to Linux and Windows
-   on Python 3.12 and 3.14 with wheel package verification on both platforms;
+   archives plus public-API stability checks; expanded CI to Linux, Windows, and
+   macOS on Python 3.12 and 3.14 with wheel/sdist package verification;
    published `docs/compatibility.md` (support matrix, formats, operation
    coverage, API stability, known limitations) and documented the release
    candidate/1.0 gate in `docs/releasing.md`.
@@ -355,6 +357,11 @@ live Record acceptance check.
     `catalog build` / `catalog verify` CLI commands, strict schema/size/path
     validation, local bundle checksum and metadata verification, catalog
     exports, and optional `install <bundle> --sha256` pinning.
+12. **macOS running-game guard** (done for repository scope): added a
+    stdlib-only macOS process provider using `libproc` (`proc_listallpids` and
+    `proc_pidpath`) via `ctypes`, with fail-closed loading/enumeration errors,
+    synthetic provider tests, native child-process scan coverage, and macOS CI
+    test/package matrix coverage.
 
 ## Roadmap to public download and install
 

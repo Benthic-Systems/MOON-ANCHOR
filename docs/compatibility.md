@@ -8,10 +8,10 @@ synthetic fixtures and tests are supported.
 
 | Area | Supported | Notes |
 | --- | --- | --- |
-| Python | 3.12+ | Core has no third-party runtime dependencies; CI tests Python 3.12 and 3.14 on Linux and Windows, including wheel build/install verification |
+| Python | 3.12+ | Core has no third-party runtime dependencies; CI tests Python 3.12 and 3.14 on Linux, Windows, and macOS, including wheel and sdist build/install verification |
 | Windows | Yes | Primary desktop target; default state under `%LOCALAPPDATA%\MOON ANCHOR\roots\<digest>`; running-game guard uses Toolhelp32/QueryFullProcessImageNameW |
 | Linux | Yes | Default state under `$XDG_STATE_HOME/moonanchor/roots/<digest>` (or `~/.local/state/...`); running-game guard uses `/proc` plus Wine/Proton cmdline/maps scanning |
-| macOS | CLI/package/read-only commands | Default state under `~/Library/Application Support/MOON ANCHOR/roots/<digest>`; the running-game guard is unavailable and fails closed, so `--apply` refuses until a native process provider is added |
+| macOS | Yes | Default state under `~/Library/Application Support/MOON ANCHOR/roots/<digest>`; running-game guard uses `libproc` (`proc_listallpids`/`proc_pidpath`) via `ctypes` and fails closed if libproc is unavailable |
 | Node.js | 24 (optional) | Only for the browser AP planner build/tests |
 | `repak` | Optional external binary | Required for patch-pak packaging, `bundle`, `install-pak`, and bundle installation; resolved from `--repak`, `MOONANCHOR_REPAK`, or `PATH` |
 

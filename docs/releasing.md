@@ -64,7 +64,7 @@ The `Release` workflow in `.github/workflows/release.yml` then:
 - runs `tools/verify_wheel.py dist`, which installs the wheel into a fresh
   temporary virtual environment and checks the installed module path/version,
   the `moonanchor --version` console script, and sample validation (the PR
-  test workflow also runs this wheel check on Linux and Windows);
+  test workflow also runs this wheel check on Linux, Windows, and macOS);
 - runs `tools/verify_sdist.py dist`, which builds and installs the sdist into a
   fresh temporary virtual environment and checks the same installed CLI;
 - verifies every `SHA256SUMS` entry and required artifact type with
@@ -85,7 +85,7 @@ Before tagging the final `1.0.0` release:
 
 1. resolve distribution authorization and complete the user-local live Record
    acceptance check, recording the result;
-2. confirm the full CI matrix (Linux/Windows, Python 3.12 and 3.14), wheel
+2. confirm the full CI matrix (Linux/Windows/macOS, Python 3.12 and 3.14), wheel
    package verification, and the AP planner suite are green;
 3. update `docs/compatibility.md`, `API.md`, `FRAMEWORK.md`, `SCOPE.md`, and
    `CHANGELOG.md` for 1.0.0;

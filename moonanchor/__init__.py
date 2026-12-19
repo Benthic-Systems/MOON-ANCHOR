@@ -59,7 +59,7 @@ from .processes import (
 )
 from .registry import AdapterRegistry
 
-__version__ = "0.17.0"
+__version__ = "0.18.0"
 
 __all__ = [
     "API_VERSION",

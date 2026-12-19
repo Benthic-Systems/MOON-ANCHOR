@@ -10,7 +10,7 @@ from moonanchor import LoadedMod, ContentRecord
 
 ## Version
 
-- `moonanchor.__version__` - package version string (currently `0.17.0`).
+- `moonanchor.__version__` - package version string (currently `0.18.0`).
 - `moonanchor.API_VERSION` - adapter contract version (currently `1`).
 
 ## Stability policy
@@ -69,8 +69,9 @@ from moonanchor import LoadedMod, ContentRecord
   `MOONANCHOR_STATE_DIR` and overrides verbatim).
 - `find_running_game_processes(game_root, *, processes=None)` -
   `RunningProcess` entries whose executable/mappings are below the game root
-  (Windows Toolhelp32, Linux `/proc` including Wine/Proton cmdline/maps;
-  unsupported platforms and enumeration failures fail closed).
+  (Windows Toolhelp32, Linux `/proc` including Wine/Proton cmdline/maps,
+  macOS `libproc` via `ctypes`; unsupported platforms and enumeration failures
+  fail closed).
 - `ensure_game_not_running(game_root, *, processes=None)` -
   `ProcessCheckError` when a visible game process is running.
 - `RunningProcess`, `ProcessCheckError`.

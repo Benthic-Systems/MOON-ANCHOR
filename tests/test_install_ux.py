@@ -451,7 +451,7 @@ class ProcessCheckTests(unittest.TestCase):
         self.assertIn("cannot check running processes", str(ctx.exception))
 
         with mock.patch.object(
-            processes_module.sys, "platform", "darwin"
+            processes_module.sys, "platform", "plan9"
         ):
             with self.assertRaises(ProcessCheckError) as ctx:
                 list(processes_module.iter_running_processes())
@@ -473,8 +473,12 @@ class ProcessCheckTests(unittest.TestCase):
         self.assertIn("close the game", message)
 
     def test_native_process_scan_observes_a_child_process(self):
-        if sys.platform != "win32" and not sys.platform.startswith("linux"):
-            self.skipTest("native process scan is Windows/Linux only")
+        if (
+            sys.platform != "win32"
+            and not sys.platform.startswith("linux")
+            and sys.platform != "darwin"
+        ):
+            self.skipTest("native process scan is Windows/Linux/macOS only")
         child = subprocess.Popen(
             [sys.executable, "-B", "-c", "import time; time.sleep(30)"]
         )
@@ -491,7 +495,7 @@ class ProcessCheckTests(unittest.TestCase):
                     break
                 time.sleep(0.02)
             self.assertIn(child.pid, pids)
-            if sys.platform.startswith("linux"):
+            if sys.platform.startswith("linux") or sys.platform == "darwin":
                 self.assertNotIn(os.getpid(), pids)
         finally:
             child.terminate()
