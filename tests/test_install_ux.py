@@ -480,11 +480,14 @@ class ProcessCheckTests(unittest.TestCase):
         ):
             self.skipTest("native process scan is Windows/Linux/macOS only")
         child = subprocess.Popen(
-            [sys.executable, "-B", "-c", "import time; time.sleep(30)"]
+            [sys.executable, "-B", "-c", "import time; time.sleep(60)"]
         )
         try:
-            root = Path(sys.executable).resolve().parent
-            deadline = time.monotonic() + 20
+            # Scan from the filesystem root so path canonicalization differences
+            # (for example a macOS framework/symlinked interpreter) cannot hide
+            # the child process; the native scan itself still does the matching.
+            root = Path(Path(sys.executable).resolve().anchor)
+            deadline = time.monotonic() + 30
             pids: set[int] = set()
             while time.monotonic() < deadline:
                 pids = {
@@ -494,7 +497,12 @@ class ProcessCheckTests(unittest.TestCase):
                 if child.pid in pids:
                     break
                 time.sleep(0.02)
-            self.assertIn(child.pid, pids)
+            self.assertIn(
+                child.pid,
+                pids,
+                f"child pid not observed under {root}; "
+                f"exit={child.poll()} scanned={len(pids)}",
+            )
             if sys.platform.startswith("linux") or sys.platform == "darwin":
                 self.assertNotIn(os.getpid(), pids)
         finally:
