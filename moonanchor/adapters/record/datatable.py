@@ -625,17 +625,24 @@ class _Package:
         index = self.name_to_index.get(display)
         if index is not None:
             return index, 0
-        if display[-1].isdigit():
+        if "0" <= display[-1] <= "9":
             cursor = len(display) - 1
-            while cursor > 1 and display[cursor].isdigit():
+            while cursor > 1 and "0" <= display[cursor] <= "9":
                 cursor -= 1
             if display[cursor] == "_":
                 suffix = display[cursor + 1 :]
-                if suffix and (len(suffix) == 1 or suffix[0] != "0"):
+                if (
+                    suffix
+                    and (len(suffix) == 1 or suffix[0] != "0")
+                    and len(suffix) <= 10
+                    and all("0" <= char <= "9" for char in suffix)
+                ):
                     base = display[:cursor]
                     base_index = self.name_to_index.get(base)
                     if base_index is not None:
-                        return base_index, int(suffix) + 1
+                        number = int(suffix) + 1
+                        if number <= 0x7FFFFFFF:
+                            return base_index, number
         raise DataTableError(
             f"{kind} {display!r} is not present in the package name map"
         )

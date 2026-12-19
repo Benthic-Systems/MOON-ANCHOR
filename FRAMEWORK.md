@@ -100,6 +100,15 @@ The initial Record adapter package lives in `moonanchor/adapters/record/`:
   `DataTableRemoveMapEntryHandler` (`datatable.remove_map_entry`) removes one
   existing entry; FName/object-reference and complex maps remain opaque and
   malformed or duplicate-key map bodies are rejected;
+- `DataTableAddRowHandler` (`datatable.add_row`) appends a new row cloned from
+  an existing prototype row, preserving copied properties and wire metadata;
+  `DataTableRemoveRowHandler` (`datatable.remove_row`) removes one existing
+  row while preserving the order and wire metadata of remaining rows;
+  `DataTableRenameRowHandler` (`datatable.rename_row`) renames a row in place
+  while preserving its position, properties, and property wire metadata
+  (renaming to the current name is a no-op); new names must resolve in the
+  package FName map during encoding, and duplicate destinations, missing
+  rows/prototypes, and malformed names are rejected;
 - `LocResReplaceStringHandler` (`locres.replace_string`) replaces one
   localized string by namespace and key in a decoded `LocResFile`, preserving
   untouched entries and rejecting missing or ambiguous entries;
@@ -111,9 +120,9 @@ The initial Record adapter package lives in `moonanchor/adapters/record/`:
   keeping unrelated string indices/encodings stable and decrementing a
   consistent `ref_count`;
 - `OperationConflictHandler` is an optional handler capability whose
-  `conflict_key()` identifies the logical edit location (for example one cell
-  or key) so the build pipeline rejects conflicting operations on one target
-  with both operation indexes before applying either;
+  `conflict_key()` identifies the logical edit location (for example one cell,
+  map key, or row) so the build pipeline rejects conflicting operations on one
+  target with both operation indexes before applying either;
 - `OperationDiagnosticHandler` is an optional handler capability whose
   `describe_change(operation, before, after)` returns a short resolved edit
   description (for example old and new values) that build and preflight
@@ -255,6 +264,29 @@ synthetic packages and stand-in roots and never modify an installed game.
    operations are covered by synthetic round-trip, validation, conflict,
    report, preflight, and build tests; in-game load/override confirmation
    remains user-local because automated tests never touch an installed game.
+5. **DataTable row lifecycle operations** (done for repository scope): added
+   `datatable.add_row`, `datatable.remove_row`, and `datatable.rename_row`
+   with prototype-based cloning, explicit name/schema validation, row-level
+   conflict keys, resolved change descriptions, wire preservation for
+   untouched rows, zero-row table encoding, no-op same-name rename identity,
+   and synthetic round-trip, validation, registry, conflict, build, and
+   preflight coverage.
+
+## Next steps
+
+1. **Complete the live Record acceptance check** when local game access is
+   available: package and install the prepared single-cell patch, confirm the
+   edited value appears in-game, then uninstall and verify restoration.
+   Automated tests use synthetic fixtures and never modify an installed game.
+2. **Reconcile documentation and public API references:** finish the pending
+   documentation audit, correct stale scope/milestone text, and keep the
+   mod-author, adapter-author, and security guides aligned with released
+   behavior as operations grow.
+3. **Evaluate broader, higher-risk operations before committing to them:**
+   opaque/raw asset replacement, MCPK/script editing, and additional map or
+   array inner types each need explicit format, safety, and compatibility
+   decisions. The self-owned Unreal sample project remains possible future
+   work behind the existing `ARCHITECTURE.md` notes.
 
 ## Non-goals for now
 

@@ -214,6 +214,41 @@ bodies, non-finite floats, and unsupported map types are rejected.
 }
 ```
 
+### `datatable.add_row`, `datatable.remove_row`, and `datatable.rename_row`
+
+Add, remove, or rename whole DataTable rows.
+
+| Operation | Required parameters | Meaning |
+| --- | --- | --- |
+| `datatable.add_row` | `row`, `prototype` | Append a new row copied from an existing prototype row |
+| `datatable.remove_row` | `row` | Remove one existing row |
+| `datatable.rename_row` | `row`, `new_name` | Rename one existing row in place |
+
+`datatable.add_row` appends the new row at the end of the row list and copies
+the prototype's decoded properties and wire metadata. Existing rows stay
+untouched. Applying later cell, struct, array, or map operations with the new
+`row` name customizes the copied values. The new row must not already exist,
+the prototype must exist, and the new row name must resolve in the package
+FName map when encoded (an existing name, or an existing base name with a
+canonical ASCII `Name_N` instance suffix in the signed 32-bit instance range).
+The codec does not add new names to the package name map.
+
+`datatable.remove_row` removes the named row while keeping the order, values,
+and original wire metadata of every remaining row; removing the last row is
+allowed and produces a zero-row table. `datatable.rename_row` keeps the row's
+position, properties, and property wire metadata; renaming a row to its
+current name is a no-op returning the original value unchanged. Duplicate
+destination rows, missing source rows or prototypes, and malformed names
+(empty strings, NUL, or surrogate characters) are rejected.
+
+```json
+{
+  "op": "datatable.add_row",
+  "target": "Record/Content/Example/DT_Example.uasset",
+  "params": {"row": "ExampleRow2", "prototype": "ExampleRow"}
+}
+```
+
 ### `locres.replace_string`
 
 Replaces the text of one entry in a UE4 `.locres` localization table.
@@ -283,6 +318,17 @@ rejecting two edits to the same key. The locres handlers
 (`locres.replace_string`, `locres.add_string`, and `locres.remove_string`)
 share the namespace/key location, so adding, replacing, and removing the same
 entry conflict with one another.
+
+The row lifecycle handlers (`datatable.add_row`, `datatable.remove_row`, and
+`datatable.rename_row`) use a row-level conflict location (`row 'Name'`):
+`add_row` uses its new row name, while `remove_row` and `rename_row` use their
+existing source row name. Two lifecycle operations with the same location
+conflict before either is applied (for example renaming and removing the same
+source row, or adding and removing a row with the same name). Row names are
+resolved in manifest order: later cell operations may edit a row after
+`add_row` or `rename_row` introduces its new name, or before `remove_row` or
+`rename_row` changes an existing name. Duplicate destinations and missing rows
+or prototypes are rejected when operations are applied.
 
 Use one operation per edited cell, field, map key, or localization entry so
 the build and preflight reports and patch contents describe every change
