@@ -20,8 +20,9 @@ from moonanchor import LoadedMod, ContentRecord
 - Additive optional capabilities (such as `conflict_key` and
   `describe_change`) stay within `API_VERSION = 1`; breaking protocol changes
   require a version bump and compatibility tests.
-- Public package exports are the documented names in `moonanchor.__all__` and
-  adapter `__all__` lists, checked by compatibility and robustness tests.
+- Public package exports are `moonanchor.__all__`; Record adapter exports are
+  `moonanchor.adapters.record.__all__`. Compatibility and robustness tests check
+  that these exports resolve.
 - Package releases follow `0.x` semantic versioning while alpha; 1.0 requires
   the release gates in `docs/releasing.md` and the support matrix in
   `docs/compatibility.md`.

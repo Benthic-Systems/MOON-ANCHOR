@@ -352,6 +352,9 @@ and content into a portable `.moonmod` archive. Players install the bundle with
 uses the usual backup, lock, running-game guard, and uninstall record flow.
 Bundles are deterministic stored ZIP archives; treat them as untrusted input,
 validate them before sharing, and never include keys or extracted game assets.
+Writer and loader enforce these limits: archive at most 256 MiB, pak payload
+at most 128 MiB, `bundle.json` at most 4 MiB, source manifest/content JSON at
+most 64 KiB each, 1-100 source content files, and at most 128 archive members.
 
 `preflight` runs the same manifest, conflict, asset-source, codec, edit, and
 structural checks as `build` without writing build or stage artifacts, then

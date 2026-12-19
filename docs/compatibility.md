@@ -8,7 +8,7 @@ synthetic fixtures and tests are supported.
 
 | Area | Supported | Notes |
 | --- | --- | --- |
-| Python | 3.12+ | Core has no third-party runtime dependencies; CI runs Python 3.12 and 3.14 on Linux and Windows |
+| Python | 3.12+ | Core has no third-party runtime dependencies; CI tests Python 3.12 and 3.14 on Linux and Windows, including wheel build/install verification |
 | Windows | Yes | Primary desktop target; default state under `%LOCALAPPDATA%\MOON ANCHOR\roots\<digest>`; running-game guard uses Toolhelp32/QueryFullProcessImageNameW |
 | Linux | Yes | Default state under `$XDG_STATE_HOME/moonanchor/roots/<digest>` (or `~/.local/state/...`); running-game guard uses `/proc` plus Wine/Proton cmdline/maps scanning |
 | macOS | CLI/package/read-only commands | Default state under `~/Library/Application Support/MOON ANCHOR/roots/<digest>`; the running-game guard is unavailable and fails closed, so `--apply` refuses until a native process provider is added |
@@ -37,7 +37,10 @@ synthetic fixtures and tests are supported.
 - **Install records:** state format version 1, always bound to the canonical
   game root.
 - **Mod bundles:** `.moonmod` bundle format version 1, profile `record.pc`,
-  containing a verified V11 patch pak and validated source provenance.
+  containing a verified V11 patch pak and validated source provenance. Enforced
+  limits (writer and loader): archive at most 256 MiB, pak payload at most
+  128 MiB, `bundle.json` at most 4 MiB, source manifest/content JSON at most
+  64 KiB each, 1-100 source content files, and at most 128 archive members.
 
 ## Operation support
 
@@ -61,8 +64,10 @@ schemas, and conflict rules. In summary:
 - Additive optional capabilities (for example `conflict_key` and
   `describe_change`) stay within `API_VERSION = 1`; breaking protocol changes
   require a version bump and compatibility tests.
-- Public package exports are listed in [API.md](../API.md) and checked by the
-  compatibility and robustness test suites.
+- Public package exports are `moonanchor.__all__`; Record adapter exports are
+  `moonanchor.adapters.record.__all__` (see [API.md](../API.md)). Compatibility
+  and robustness tests verify that these documented exports resolve and that
+  the plugin protocols remain compatible under `API_VERSION = 1`.
 - Package releases follow `0.x` semantic versioning while alpha; 1.0 requires
   the release gates in [docs/releasing.md](releasing.md), including the
   user-local live Record acceptance check and distribution authorization.

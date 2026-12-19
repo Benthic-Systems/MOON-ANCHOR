@@ -6,17 +6,20 @@ All notable changes to MOON ANCHOR are documented here.
 
 ### Added
 - Deterministic robustness/fuzz tests (`tests/test_robustness.py`) covering
-  mutated and random DataTable/LocRes/MCPK inputs, mutated/random `.moonmod`
-  archives, manifest container fuzzing, and public API/export stability checks.
+  mutated and random DataTable/LocRes/MCPK inputs (with baseline decode
+  assertions), mutated/random `.moonmod` archives, manifest schema/size/depth
+  and byte-mutation fuzzing, and public API/export stability checks.
 - `docs/compatibility.md` documenting the runtime support matrix, Record
-  format compatibility, operation coverage, API/format stability policy, and
-  known limitations.
+  format compatibility, enforced `.moonmod` limits, operation coverage,
+  API/format stability policy, and known limitations.
 - API stability policy in `API.md` and the release-candidate/1.0 gate in
   `docs/releasing.md`; security docs now describe the robustness checks.
-- CI Python test matrix now runs on Linux and Windows with Python 3.12 and
-  3.14, alongside wheel build/install verification on both platforms.
+- CI test and wheel package matrices now run on Linux and Windows with Python
+  3.12 and 3.14.
 
 ### Changed
+- Manifest JSON parsing converts excessive nesting recursion into `ValueError`
+  for consistent validation errors.
 - Normalized temporary test roots in installer/profile tests so the full suite
   passes on Windows runners with 8.3 short temp paths.
 - Version bumped to `0.15.0`; README, API, SCOPE, and FRAMEWORK updated with

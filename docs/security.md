@@ -73,7 +73,7 @@ documented domain errors rather than unexpected exceptions. Installer tests
 cover per-game-root state isolation, symlink/link/overlap/collision rejection,
 state-lock serialization, no-overwrite publication, verification, rollback,
 and byte-exact uninstall. CI runs the Python suite and wheel build/install
-verification on Linux and Windows across supported Python versions.
+verification on Linux and Windows with Python 3.12 and 3.14.
 
 ## Reporting
 

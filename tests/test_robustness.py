@@ -20,7 +20,6 @@ except ImportError:  # unittest discover -s tests imports test modules directly
 
 import moonanchor
 from moonanchor import API_VERSION
-from moonanchor import adapters
 from moonanchor.adapters import record as record_adapter
 from moonanchor.adapters.record import (
     BundleError,
@@ -67,6 +66,7 @@ class CodecRobustnessTests(unittest.TestCase):
     def assert_decode_only_raises_domain_error(self, decode, cases, error):
         rng = random.Random(20261219)
         for source in cases:
+            self.assertIsNotNone(decode(source))
             for _ in range(160):
                 mutated = _mutate_bytes(rng, source)
                 try:
@@ -85,7 +85,7 @@ class CodecRobustnessTests(unittest.TestCase):
         codec = DataTableCodec()
 
         def decode(payload):
-            codec.decode(
+            return codec.decode(
                 AssetBundle(
                     {"DT_Test.uasset": payload, "DT_Test.uexp": uexp}
                 )
@@ -96,7 +96,7 @@ class CodecRobustnessTests(unittest.TestCase):
         )
 
         def decode_uexp(payload):
-            codec.decode(
+            return codec.decode(
                 AssetBundle(
                     {"DT_Test.uasset": uasset, "DT_Test.uexp": payload}
                 )
@@ -108,7 +108,7 @@ class CodecRobustnessTests(unittest.TestCase):
 
     def test_locres_and_mcpk_mutations_fail_as_domain_errors(self):
         def decode_locres(payload):
-            LocResCodec().decode(AssetBundle({"Game.locres": payload}))
+            return LocResCodec().decode(AssetBundle({"Game.locres": payload}))
 
         self.assert_decode_only_raises_domain_error(
             decode_locres,
@@ -121,7 +121,7 @@ class CodecRobustnessTests(unittest.TestCase):
         )
 
         def decode_mcpk(payload):
-            McpkCodec().decode(AssetBundle({"Script.uep": payload}))
+            return McpkCodec().decode(AssetBundle({"Script.uep": payload}))
 
         self.assert_decode_only_raises_domain_error(
             decode_mcpk,
@@ -203,24 +203,109 @@ class BundleRobustnessTests(unittest.TestCase):
             with self.assertRaises(BundleError):
                 load_mod_bundle(target)
 
-    def test_manifest_container_fuzz_is_bounded(self):
+    def test_manifest_schema_size_depth_and_mutation_fuzz(self):
+        source = self.base / "manifest-fuzz"
+        content = source / "content" / "notes.json"
+        content.parent.mkdir(parents=True)
+        content.write_text(
+            '{"title":"Title","description":"Description"}',
+            encoding="utf-8",
+        )
+        target = source / "manifest.json"
+        valid_1_0 = {
+            "format_version": "1.0.0",
+            "id": "fuzz-mod",
+            "content": ["content/notes.json"],
+        }
+        valid_1_1 = {
+            "format_version": "1.1.0",
+            "id": "fuzz-mod",
+            "content": ["content/notes.json"],
+            "operations": [
+                {
+                    "op": "datatable.set_cell",
+                    "target": "Record/Content/Test/New.uasset",
+                    "params": {},
+                }
+            ],
+        }
+        for expected, document in (
+            (("1.0.0", 1), valid_1_0),
+            (("1.1.0", 1), valid_1_1),
+        ):
+            target.write_text(json.dumps(document), encoding="utf-8")
+            self.assertEqual(moonanchor.validate(target), expected)
+
+        invalid = (
+            ("extra-field", {**valid_1_0, "extra": True}),
+            ("bad-version", {**valid_1_0, "format_version": "9.9.9"}),
+            ("bad-id", {**valid_1_0, "id": "Bad Id"}),
+            ("empty-content", {**valid_1_0, "content": []}),
+            ("bad-content", {**valid_1_0, "content": "bad"}),
+            (
+                "missing-operations",
+                {k: v for k, v in valid_1_1.items() if k != "operations"},
+            ),
+            (
+                "bad-operation",
+                {
+                    **valid_1_1,
+                    "operations": [
+                        {
+                            "op": "BAD OP!",
+                            "target": "Record/Content/Test/New.uasset",
+                            "params": {},
+                        }
+                    ],
+                },
+            ),
+        )
+        for label, document in invalid:
+            with self.subTest(label=label):
+                target.write_text(json.dumps(document), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    moonanchor.validate(target)
+
+        raw_invalid = (
+            ("malformed", b"{"),
+            (
+                "duplicate-key",
+                b'{"format_version":"1.0.0","format_version":"1.0.0",'
+                b'"id":"fuzz-mod","content":["content/notes.json"]}',
+            ),
+            (
+                "deep-nesting",
+                b'{"format_version":"1.0.0","id":"fuzz-mod",'
+                b'"content":["content/notes.json"],"x":'
+                + b"[" * 1500
+                + b"]" * 1500
+                + b"}",
+            ),
+            (
+                "oversized",
+                b'{"format_version":"1.0.0","id":"fuzz-mod",'
+                b'"content":["content/notes.json"],"x":"'
+                + b"a" * 65536
+                + b'"}',
+            ),
+        )
+        for label, raw in raw_invalid:
+            with self.subTest(label=label):
+                target.write_bytes(raw)
+                with self.assertRaises(ValueError):
+                    moonanchor.validate(target)
+
         rng = random.Random(7)
-        target = self.base / "manifest-fuzz.json"
-        for _ in range(120):
-            value = {
-                "format_version": rng.choice(
-                    ("1.0.0", "1.1.0", "2.0.0", "bad")
-                ),
-                "id": rng.choice(("fuzz", "../bad", "", "fuzz-mod")),
-                "content": rng.choice(
-                    (["content/notes.json"], [], "bad", [1, 2])
-                ),
-            }
-            target.write_text(json.dumps(value), encoding="utf-8")
-            with self.assertRaises((ValueError, OSError)):
-                # The fuzz manifest has no matching content file yet; the
-                # validator must reject it without executing or leaking.
-                moonanchor.validate(target)
+        valid_raw = json.dumps(valid_1_0, indent=2).encode("utf-8")
+        for _ in range(80):
+            target.write_bytes(_mutate_bytes(rng, valid_raw))
+            try:
+                result = moonanchor.validate(target)
+            except (ValueError, OSError):
+                continue
+            except Exception as exc:  # noqa: BLE001
+                self.fail(f"unexpected {type(exc).__name__}: {exc}")
+            self.assertIn(result, (("1.0.0", 1), ("1.1.0", 1)))
 
 
 class PublicApiStabilityTests(unittest.TestCase):
@@ -229,7 +314,14 @@ class PublicApiStabilityTests(unittest.TestCase):
         for name in moonanchor.__all__:
             with self.subTest(name=name):
                 self.assertTrue(hasattr(moonanchor, name))
-        self.assertIsNotNone(adapters)
+        self.assertRegex(moonanchor.__version__, r"^[0-9]+\.[0-9]+\.[0-9]+$")
+
+    def test_public_docs_match_export_policy(self):
+        for relative in ("API.md", "docs/compatibility.md"):
+            text = (ROOT / relative).read_text(encoding="utf-8")
+            with self.subTest(document=relative):
+                self.assertIn("`moonanchor.__all__`", text)
+                self.assertIn("`moonanchor.adapters.record.__all__`", text)
 
     def test_record_adapter_star_exports_resolve(self):
         namespace = {}
@@ -238,12 +330,12 @@ class PublicApiStabilityTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertIn(name, namespace)
 
-    def test_loaded_wheel_style_docs_match_runtime_version(self):
-        self.assertRegex(moonanchor.__version__, r"^[0-9]+\.[0-9]+\.[0-9]+$")
+    def test_record_registry_uses_api_version(self):
         from moonanchor.adapters.record import record_registry
 
         registry = record_registry()
         self.assertEqual(registry.api_version, API_VERSION)
+        self.assertIn("record.datatable", registry.codec_ids)
 
 
 if __name__ == "__main__":
