@@ -525,10 +525,32 @@ class Installer:
             self._ensure_state_root()
         lock_path = _safe_below(self.state_root, _STATE_LOCK_FILE, "state lock")
         key = os.path.normcase(str(self.state_root))
+        try:
+            existing = os.stat(lock_path, follow_symlinks=False)
+        except FileNotFoundError:
+            existing = None
+        except OSError as exc:
+            raise InstallError(
+                f"cannot inspect state lock {lock_path}: {exc}"
+            ) from exc
+        if existing is not None and not stat.S_ISREG(existing.st_mode):
+            raise InstallError(
+                f"state lock is not a regular file: {lock_path}"
+            )
+        nonblock = getattr(os, "O_NONBLOCK", 0)
         if read_only:
-            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+            flags = (
+                os.O_RDONLY
+                | getattr(os, "O_NOFOLLOW", 0)
+                | nonblock
+            )
         else:
-            flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+            flags = (
+                os.O_RDWR
+                | os.O_CREAT
+                | getattr(os, "O_NOFOLLOW", 0)
+                | nonblock
+            )
         deadline = time.monotonic() + _STATE_LOCK_TIMEOUT
         thread_lock = _state_thread_lock(key)
         remaining = deadline - time.monotonic()
@@ -559,6 +581,10 @@ class Installer:
             if (opened.st_dev, opened.st_ino) != (
                 path_stat.st_dev,
                 path_stat.st_ino,
+            ) or (
+                existing is not None
+                and (opened.st_dev, opened.st_ino)
+                != (existing.st_dev, existing.st_ino)
             ):
                 raise InstallError(
                     f"state lock changed while opening: {lock_path}"
@@ -870,8 +896,12 @@ class Installer:
             records.append(record)
         return tuple(records)
 
-    def _check_install_file(self, item: StagedFile | InstallPayloadFile) -> None:
-        if not isinstance(item, (StagedFile, InstallPayloadFile)):
+    def _check_install_file(
+        self,
+        item: StagedFile | InstallPayloadFile,
+        expected_type: type[StagedFile] | type[InstallPayloadFile],
+    ) -> None:
+        if not isinstance(item, expected_type):
             raise InstallError("install source contains an invalid file record")
         try:
             validate_asset_path(item.path)
@@ -890,13 +920,20 @@ class Installer:
 
     def _install_source(
         self, staged: StagedBuild | InstallPayload
-    ) -> tuple[str, bool, tuple[StagedFile | InstallPayloadFile, ...]]:
+    ) -> tuple[
+        str,
+        bool,
+        tuple[StagedFile | InstallPayloadFile, ...],
+        type[StagedFile] | type[InstallPayloadFile],
+    ]:
         if isinstance(staged, StagedBuild):
             mod_id = staged.mod_id
             allow_replace = True
+            file_type: type[StagedFile] | type[InstallPayloadFile] = StagedFile
         elif isinstance(staged, InstallPayload):
             mod_id = staged.mod_id
             allow_replace = staged.allow_replace
+            file_type = InstallPayloadFile
         else:
             raise InstallError("staged must be a StagedBuild or InstallPayload")
         if not isinstance(allow_replace, bool):
@@ -904,7 +941,7 @@ class Installer:
         _validate_mod_id(mod_id)
         if not isinstance(staged.files, tuple) or not staged.files:
             raise InstallError("staged build has no files")
-        return mod_id, allow_replace, staged.files
+        return mod_id, allow_replace, staged.files, file_type
 
     def _ensure_destination_absent_or_file(self, relative: str) -> Path:
         destination = _safe_below(self.root, relative, "destination")
@@ -1030,7 +1067,7 @@ class Installer:
     def _plan_install_unlocked(
         self, staged: StagedBuild | InstallPayload
     ) -> InstallPlan:
-        mod_id, allow_replace, files = self._install_source(staged)
+        mod_id, allow_replace, files, expected_type = self._install_source(staged)
         if len(files) > _MAX_RECORD_FILES:
             raise InstallError(
                 f"install has too many files: {len(files)} > {_MAX_RECORD_FILES}"
@@ -1068,7 +1105,7 @@ class Installer:
         new_prefixes: dict[str, str] = {}
         new_dir_prefixes: dict[str, str] = {}
         for file_item in files:
-            self._check_install_file(file_item)
+            self._check_install_file(file_item, expected_type)
             key = self._canonical_path_key(file_item.path)
             if key in new_keys:
                 raise InstallError(
@@ -1326,13 +1363,18 @@ class Installer:
     def apply_install(self, staged: StagedBuild | InstallPayload) -> InstallRecord:
         """Apply a planned install transactionally and write an install record."""
         self._install_source(staged)
+        lock_path = _safe_below(self.state_root, _STATE_LOCK_FILE, "state lock")
+        if not lock_path.exists() and not lock_path.is_symlink():
+            self.plan_install(staged)
         with self._state_lock():
             return self._apply_install_locked(staged)
 
     def _apply_install_locked(
         self, staged: StagedBuild | InstallPayload
     ) -> InstallRecord:
-        _mod_id, _allow_replace, files = self._install_source(staged)
+        _mod_id, _allow_replace, files, expected_type = self._install_source(
+            staged
+        )
         plan = self._plan_install_unlocked(staged)
         staged_by_path = {item.path: item for item in files}
         managed_dirs = {
@@ -1370,7 +1412,7 @@ class Installer:
 
             for planned in plan.files:
                 item = staged_by_path[planned.path]
-                self._check_install_file(item)
+                self._check_install_file(item, expected_type)
                 destination = _safe_below(self.root, planned.path, "destination")
                 if planned.action == "replace":
                     if not destination.is_file():

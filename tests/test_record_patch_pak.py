@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import tempfile
@@ -573,6 +574,13 @@ class PatchPakBuilderTests(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "POSIX hard-link fallback")
     def test_publish_falls_back_when_links_unsupported(self):
+        normal_source = self.base / "normal-source.pak"
+        normal_destination = self.base / "normal-destination.pak"
+        normal_source.write_bytes(b"normal")
+        patch_pak_module._publish_no_overwrite(
+            normal_source, normal_destination
+        )
+        expected_mode = stat.S_IMODE(normal_destination.stat().st_mode)
         link_errors = list(
             dict.fromkeys(
                 (
@@ -595,6 +603,9 @@ class PatchPakBuilderTests(unittest.TestCase):
                 ):
                     patch_pak_module._publish_no_overwrite(source, destination)
                 self.assertEqual(destination.read_bytes(), b"pakbytes")
+                self.assertEqual(
+                    stat.S_IMODE(destination.stat().st_mode), expected_mode
+                )
                 self.assertFalse(source.exists())
                 source.write_bytes(b"loser")
                 destination.write_bytes(b"winner")
@@ -621,6 +632,35 @@ class PatchPakBuilderTests(unittest.TestCase):
                     destination, b"partial"
                 )
         self.assertFalse(destination.exists())
+
+    @unittest.skipIf(os.name == "nt", "POSIX FIFO semantics")
+    def test_read_pak_file_rejects_fifo_without_blocking(self):
+        fifo = self.base / "fifo.pak"
+        try:
+            os.mkfifo(fifo)
+        except (AttributeError, OSError) as exc:
+            self.skipTest(f"FIFOs unavailable: {exc}")
+        script = (
+            "import pathlib, sys\n"
+            f"sys.path.insert(0, {str(ROOT)!r})\n"
+            "from moonanchor.adapters.record.patch_pak import (\n"
+            "    PatchPakError, _read_pak_file,\n"
+            ")\n"
+            "try:\n"
+            "    _read_pak_file(pathlib.Path(sys.argv[1]))\n"
+            "except PatchPakError as exc:\n"
+            "    print(str(exc))\n"
+            "else:\n"
+            "    print('NO ERROR')\n"
+        )
+        completed = subprocess.run(
+            [sys.executable, "-B", "-c", script, str(fifo)],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("not a regular file", completed.stdout)
 
     def test_concurrent_publication_has_one_atomic_winner(self):
         staged = self.make_staged()

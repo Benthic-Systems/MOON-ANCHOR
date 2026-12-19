@@ -1562,10 +1562,9 @@ class InstallPayloadCoreTests(unittest.TestCase):
         ):
             self.installer.plan_install(self.payload)
             record = self.installer.apply_install(self.payload)
-        self.assertEqual(len(captured), 3)
-        self.assertEqual(captured[0], record)
-        self.assertEqual(captured[1], record)
-        self.assertEqual(captured[2], record)
+        self.assertEqual(len(captured), 4)
+        for captured_record in captured:
+            self.assertEqual(captured_record, record)
 
     @unittest.skipIf(os.name == "nt", "POSIX hard-link fallback")
     def test_atomic_write_new_falls_back_when_links_unsupported(self):
@@ -1693,12 +1692,12 @@ class InstallPayloadCoreTests(unittest.TestCase):
         with mock.patch.object(install_module, "_MAX_RECORD_BYTES", 10**9):
             predicted_length = len(real_encode(predicted[0]))
         real_plan = self.installer._plan_install_unlocked
-        removed = {"done": False}
+        plan_calls = []
 
         def racing_plan(staged):
             result = real_plan(staged)
-            if not removed["done"]:
-                removed["done"] = True
+            plan_calls.append(1)
+            if len(plan_calls) == 2:
                 other_dir.rmdir()
             return result
 
@@ -1709,6 +1708,7 @@ class InstallPayloadCoreTests(unittest.TestCase):
         ):
             with self.assertRaises(InstallError) as ctx:
                 self.installer.apply_install(payload)
+        self.assertEqual(len(plan_calls), 2)
         self.assertIn("too large", str(ctx.exception))
         self.assertEqual(existing.read_bytes(), b"original")
         self.assertFalse((other_dir / "new.bin").exists())
@@ -1767,6 +1767,63 @@ class InstallPayloadCoreTests(unittest.TestCase):
                 read_label="test file",
             )
         self.assertIn("missing regular file", str(ctx.exception))
+
+    def test_rejected_apply_install_does_not_create_state(self):
+        existing = self.root / "Record/Content/New/data.bin"
+        existing.parent.mkdir(parents=True)
+        existing.write_bytes(b"original")
+        data = b"replacement"
+        payload = InstallPayload(
+            "no-replace-mod",
+            (
+                InstallPayloadFile(
+                    path="Record/Content/New/data.bin",
+                    data=data,
+                    sha256=sha256(data),
+                    size=len(data),
+                ),
+            ),
+            allow_replace=False,
+        )
+        with self.assertRaises(InstallError) as ctx:
+            self.installer.apply_install(payload)
+        self.assertIn("must not replace", str(ctx.exception))
+        self.assertFalse(self.state.exists())
+        self.assertEqual(existing.read_bytes(), b"original")
+
+    def test_install_source_rejects_cross_type_file_records(self):
+        data = b"payload"
+        staged_file = StagedFile(
+            path="Record/Content/New/data.bin",
+            target="Record/Content/New/data.bin",
+            data=data,
+            sha256=sha256(data),
+            size=len(data),
+        )
+        payload = InstallPayload(
+            "cross-type-mod", (staged_file,), allow_replace=False
+        )
+        staged = StagedBuild(
+            root=self.base / "cross-stage",
+            mod_id="cross-type-mod",
+            format_version="1.1.0",
+            files=(
+                InstallPayloadFile(
+                    path="Record/Content/New/data.bin",
+                    data=data,
+                    sha256=sha256(data),
+                    size=len(data),
+                ),
+            ),
+        )
+        for source in (payload, staged):
+            with self.subTest(source=type(source).__name__):
+                with self.assertRaises(InstallError) as ctx:
+                    self.installer.plan_install(source)
+                self.assertIn("invalid file record", str(ctx.exception))
+                with self.assertRaises(InstallError):
+                    self.installer.apply_install(source)
+        self.assertFalse(self.state.exists())
 
     def test_plan_install_rejects_too_many_files(self):
         from moonanchor import install as install_module
@@ -2493,6 +2550,50 @@ class InstallPayloadCoreTests(unittest.TestCase):
             with self.assertRaises(InstallError) as ctx:
                 self.installer.apply_install(self.payload)
         self.assertIn("not a regular file", str(ctx.exception))
+
+    @unittest.skipIf(os.name == "nt", "POSIX FIFO semantics")
+    def test_read_only_state_lock_rejects_fifo_without_blocking(self):
+        self.installer.apply_install(self.payload)
+        lock_path = self.state / ".lock"
+        lock_path.unlink()
+        try:
+            os.mkfifo(lock_path)
+        except (AttributeError, OSError) as exc:
+            lock_path.unlink(missing_ok=True)
+            self.skipTest(f"FIFOs unavailable: {exc}")
+        script = (
+            "import pathlib, sys\n"
+            f"sys.path.insert(0, {str(ROOT)!r})\n"
+            "from moonanchor import InstallError, Installer\n"
+            "root = pathlib.Path(sys.argv[1])\n"
+            "state = pathlib.Path(sys.argv[2])\n"
+            "try:\n"
+            "    Installer(root, state).verify_install('payload-mod')\n"
+            "except InstallError as exc:\n"
+            "    print(str(exc))\n"
+            "else:\n"
+            "    print('NO ERROR')\n"
+        )
+        try:
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    "-c",
+                    script,
+                    str(self.root),
+                    str(self.state),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+        finally:
+            lock_path.unlink(missing_ok=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn(
+            "state lock is not a regular file", completed.stdout
+        )
 
     def test_mkdirs_handles_concurrently_created_directory(self):
         from moonanchor import install as install_module

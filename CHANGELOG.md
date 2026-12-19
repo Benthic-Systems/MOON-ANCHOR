@@ -17,7 +17,10 @@ All notable changes to MOON ANCHOR are documented here.
   read-only planning/verification use a read-only/shared lock (including
   Windows shared byte-range locks) and retry if a lock appears (thread lock
   waits also honor the lock timeout), unlocked read paths reject linked state
-  directories, install records and backup blobs are read from checked regular
+  directories, state-lock opens reject non-regular files without blocking on
+  FIFOs, apply preflights payloads before creating state scaffolding, source
+  record types match their StagedBuild/InstallPayload contract, install records
+  and backup blobs are read from checked regular
   files with strict size bounds, extended-length
   path prefixes are normalized for roots and records, and Windows
   extended-length paths are normalized during containment checks across
@@ -56,7 +59,8 @@ All notable changes to MOON ANCHOR are documented here.
   validate returned `hash_list` mappings and re-check their immutable packed
   snapshots before publishing/returning; output publication uses atomic
   no-overwrite rename/link with an exclusive create/write fallback on POSIX
-  without hard links; `stage_build` validates
+  without hard links (preserving snapshot mode), and pak reads reject
+  non-regular paths without blocking on FIFOs; `stage_build` validates
   `result.mod_id` before creating a stage directory; and manifest content
   containment normalizes Windows extended-length paths.
 - CLI command `install-pak` with dry-run/apply, `--mod-id` (defaulting to the

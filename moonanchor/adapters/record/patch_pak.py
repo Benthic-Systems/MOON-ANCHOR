@@ -158,7 +158,9 @@ def _is_within(candidate: Path, root: Path) -> bool:
     return True
 
 
-def _write_exclusive_file(destination: Path, data: bytes) -> None:
+def _write_exclusive_file(
+    destination: Path, data: bytes, mode: int = 0o600
+) -> None:
     """Publish with exclusive creation, not crash atomicity."""
     flags = (
         os.O_WRONLY
@@ -166,7 +168,7 @@ def _write_exclusive_file(destination: Path, data: bytes) -> None:
         | os.O_EXCL
         | getattr(os, "O_BINARY", 0)
     )
-    descriptor = os.open(destination, flags, 0o600)
+    descriptor = os.open(destination, flags, mode)
     try:
         with os.fdopen(descriptor, "wb") as handle:
             handle.write(data)
@@ -206,8 +208,9 @@ def _publish_no_overwrite(source: Path, destination: Path) -> None:
                 errno.ENOSYS,
             ):
                 raise
+            source_mode = stat.S_IMODE(source.stat().st_mode)
             data = source.read_bytes()
-            _write_exclusive_file(destination, data)
+            _write_exclusive_file(destination, data, source_mode)
     except FileExistsError as exc:
         raise PatchPakError(
             f"patch pak output already exists: {destination}"
@@ -384,10 +387,23 @@ def _validate_pak_file_path(pak_path: object) -> Path:
 
 def _read_pak_file(path: Path) -> bytes:
     """Read a regular pak file without following a final-component link."""
+    try:
+        before = os.stat(path, follow_symlinks=False)
+    except FileNotFoundError as exc:
+        raise PatchPakError(
+            f"patch pak is missing or not a regular file: {path}"
+        ) from exc
+    except OSError as exc:
+        raise PatchPakError(f"cannot inspect patch pak {path}: {exc}") from exc
+    if not stat.S_ISREG(before.st_mode):
+        raise PatchPakError(
+            f"patch pak is missing or not a regular file: {path}"
+        )
     flags = (
         os.O_RDONLY
         | getattr(os, "O_BINARY", 0)
         | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
     )
     try:
         descriptor = os.open(path, flags)
@@ -407,10 +423,11 @@ def _read_pak_file(path: Path) -> bytes:
             path_stat = os.stat(path, follow_symlinks=False)
         except OSError as exc:
             raise PatchPakError(f"cannot inspect patch pak {path}: {exc}") from exc
+        identity = (opened.st_dev, opened.st_ino)
         if (
             not stat.S_ISREG(path_stat.st_mode)
-            or (opened.st_dev, opened.st_ino)
-            != (path_stat.st_dev, path_stat.st_ino)
+            or identity != (path_stat.st_dev, path_stat.st_ino)
+            or identity != (before.st_dev, before.st_ino)
         ):
             raise PatchPakError(f"patch pak changed while opening: {path}")
         chunks: list[bytes] = []
