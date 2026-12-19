@@ -518,6 +518,7 @@ function stepNumber(el,delta,min,max){
  const raw=el.value.trim(),value=raw===''?min:Number(raw);
  if(!Number.isSafeInteger(value))return;
  el.value=String(Math.min(max,Math.max(min,value+delta)));
+ validateParams();
  invalidate();
 }
 function parse(){
@@ -571,6 +572,7 @@ function isStarterDraw(slots,starterCounts){
 }
 function calculate(){
  clear();clearLibraryStatus();
+ validateParams();
  try{
   const {budget,turns,cap,cards}=parse(),sets=[];
   const totalBudget=budget*turns;

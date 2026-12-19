@@ -1215,8 +1215,11 @@ test('saved plans persist, load, and delete',()=>{
 	assert.equal(stored['My plan'].servant,'saber-nero');
 	assert.equal(els['preset-select'].children.length,1);
 	els.budget.value='1';els.turns.value='3';els['max-cards'].value='1';els.cards.value='A | 1';els['sort-order'].value='high';
+	els['max-cards'].value='13';els['max-cards'].dispatch('input');
+	assert.equal(els['cap-error'].hidden,false);
 	els['preset-select'].value='My plan';
 	els['preset-load'].dispatch('click');
+	assert.equal(els['cap-error'].hidden,true);
 	assert.equal(els.budget.value,'5');
 	assert.equal(els.turns.value,'1');
 	assert.equal(els['max-cards'].value,'');
@@ -1331,6 +1334,20 @@ test('numeric fields show inline errors',()=>{
 	els['max-cards'].value='13';els['max-cards'].dispatch('input');
 	assert.equal(els['cap-error'].hidden,false);
 	els['max-cards'].value='';els['max-cards'].dispatch('input');
+	assert.equal(els['cap-error'].hidden,true);
+});
+test('programmatic changes clear stale validation errors',()=>{
+	els.budget.value='';els.budget.dispatch('input');
+	assert.equal(els['budget-error'].hidden,false);
+	els['budget-inc'].dispatch('click');
+	assert.equal(els['budget-error'].hidden,true);
+	els.turns.value='0';els.turns.dispatch('input');
+	assert.equal(els['turns-error'].hidden,false);
+	els['turns-inc'].dispatch('click');
+	assert.equal(els['turns-error'].hidden,true);
+	els['max-cards'].value='13';els['max-cards'].dispatch('input');
+	assert.equal(els['cap-error'].hidden,false);
+	els.example.dispatch('click');
 	assert.equal(els['cap-error'].hidden,true);
 });
 test('card names render as text',()=>{
