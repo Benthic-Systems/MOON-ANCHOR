@@ -18,31 +18,7 @@ const PLANNER_DIR = 'AP-PLANNER';
 const FONTS_SOURCE = path.join(SOURCE_DIR, 'fonts');
 const IMAGES_SOURCE = path.join(SOURCE_DIR, 'images');
 const ICONS_SCRIPT = path.join(SOURCE_DIR, 'card-icons.js');
-const LANDING_HTML = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MOON ANCHOR</title>
-<style>
-:root{color-scheme:dark}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b1022;color:#f0f4ff;font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
-main{max-width:34rem;padding:2rem}h1{margin:0 0 .5rem;letter-spacing:-.04em}p{color:#b9c9e4;margin:0 0 1rem}a{color:#78e6ef}a:focus-visible{outline:3px solid #f0f4ff;outline-offset:3px}
-</style>
-</head>
-<body><main>
-<h1>MOON ANCHOR</h1>
-<p>Content modding tools for Fate/EXTRA Record.</p>
-<p><a id="planner-link" href="AP-PLANNER/">AP Planner</a> - plan command card combinations within your AP budget.</p>
-</main>
-<script>
-(() => {
-  const link = document.getElementById('planner-link');
-  if (link && location.hash) link.setAttribute('href', link.getAttribute('href') + location.hash);
-})();
-</script>
-</body>
-</html>
-`;
+const LANDING_HTML = fs.readFileSync(path.join(SOURCE_DIR, 'landing.html'), 'utf8');
 
 function fail(message) {
   console.error(`build-site: ${message}`);
