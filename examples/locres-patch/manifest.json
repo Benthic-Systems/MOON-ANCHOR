@@ -1,0 +1,16 @@
+{
+  "format_version": "1.1.0",
+  "id": "locres-patch-example",
+  "content": ["content/notes.json"],
+  "operations": [
+    {
+      "op": "locres.replace_string",
+      "target": "Record/Content/Localization/Game/en/Game.locres",
+      "params": {
+        "namespace": "NS",
+        "key": "K3",
+        "value": "Synthetic replacement"
+      }
+    }
+  ]
+}

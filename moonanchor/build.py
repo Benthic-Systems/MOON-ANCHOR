@@ -204,6 +204,29 @@ def _operation_key(operation: ModOperation) -> str:
     )
 
 
+def _operation_conflict_key(handler, operation: ModOperation, index: int) -> str | None:
+    method = getattr(handler, "conflict_key", None)
+    if method is None:
+        return None
+    if not callable(method):
+        raise BuildError(
+            f"operation {index} handler {operation.op!r} conflict_key must be callable"
+        )
+    try:
+        location = method(operation)
+    except Exception as exc:
+        raise BuildError(
+            f"operation {index} handler {operation.op!r} cannot identify its "
+            f"edit location: {exc}"
+        ) from exc
+    if not isinstance(location, str) or not location:
+        raise BuildError(
+            f"operation {index} handler {operation.op!r} conflict_key must return "
+            "a non-empty string"
+        )
+    return location
+
+
 def _output_file_path(target: str, bundle_path: str) -> str:
     directory, separator, _ = target.rpartition("/")
     combined = f"{directory}/{bundle_path}" if separator else bundle_path
@@ -239,6 +262,7 @@ def build_mod(
         raise BuildError(f"cannot list asset source: {exc}") from exc
 
     seen_operations: dict[str, int] = {}
+    seen_locations: dict[tuple[str, str], int] = {}
     target_order: list[str] = []
     target_codecs: dict[str, str] = {}
     target_operations: dict[str, list[ModOperation]] = {}
@@ -275,6 +299,17 @@ def build_mod(
                 f"conflicting codecs for target {operation.target!r}: "
                 f"{previous_codec!r} and {codec_id!r}"
             )
+        location = _operation_conflict_key(handler, operation, index)
+        if location is not None:
+            location_key = (operation.target, location)
+            previous_index = seen_locations.get(location_key)
+            if previous_index is not None:
+                raise BuildError(
+                    f"conflicting operations {previous_index} and {index} edit the "
+                    f"same location ({location}) on target {operation.target!r}; "
+                    "combine them into one operation"
+                )
+            seen_locations[location_key] = index
         if previous_codec is None:
             target_order.append(operation.target)
             target_codecs[operation.target] = codec_id

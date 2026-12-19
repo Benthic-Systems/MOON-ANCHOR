@@ -1,0 +1,51 @@
+# Security rules
+
+MOON ANCHOR is local-first and declarative. Its trust boundaries are designed
+so inspecting or building a mod never requires running untrusted code or
+modifying a game installation.
+
+## Trust boundaries
+
+- Mod manifests and content are untrusted JSON. Parsing bounds file sizes,
+  rejects duplicate keys, unsafe paths, links, reserved names, and unsupported
+  schema fields.
+- Mod operations are data, not programs. Validation, inspection, preview, and
+  build interpret known operation handlers only; mod packages never contain
+  scripts or executables that the framework runs.
+- Game assets and external tools are untrusted inputs. Adapters validate
+  paths, check regular files, bound collection/string sizes, reject unsafe
+  links or escapes, and verify hashes before trusting decoded data or packaged
+  snapshots.
+- The game installation is write-protected unless the user explicitly asks
+  for an apply step after a dry-run plan.
+
+## Prohibited repository content
+
+Never commit:
+
+- encryption, decryption, or signing keys;
+- extracted game assets or decompiled game scripts;
+- private installation paths, catalogs, or user-specific configuration;
+- build caches, installed state directories, or packaged game-derived paks.
+
+Keep local caches and build artifacts in gitignored paths outside the game
+install. Automated tests use synthetic fixtures and stand-in directories only.
+
+## Installation safety
+
+`install`, `install-pak`, and `uninstall` are dry-run by default. Mutating
+operations require `--apply`, serialize through a state-directory lock, create
+records without overwriting, snapshot immutable inputs, verify hashes, roll
+back on failure, and keep backup blobs in a state directory outside the game
+root. Patch paks are installed only as a new
+`Record/Content/Paks/<mod-id>_P.pak` and never replace existing files.
+
+Live checks against a real game install are explicit user-local opt-in steps:
+show the exact change, obtain approval, close the game before applying, verify
+the change in game, then uninstall and confirm restoration.
+
+## Reporting
+
+Report suspected vulnerabilities privately as described in
+[SECURITY.md](../SECURITY.md). Do not include personal keys, extracted assets,
+or private game files in public reports.

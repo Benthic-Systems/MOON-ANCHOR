@@ -2,6 +2,24 @@
 
 All notable changes to MOON ANCHOR are documented here.
 
+## [0.7.0] - 2026-12-19
+
+### Added
+- `locres.replace_string` operation handler for editing one localized string
+  by optional namespace and key in decoded UE4 `.locres` files; shared string
+  table indices are cloned so only the selected entry changes (repointing the
+  entry and maintaining the original `ref_count` when consistent), missing or
+  ambiguous entries are rejected, unrelated entries keep their indices and
+  text, and no-op replacements stay unchanged.
+- Optional `OperationConflictHandler` plugin protocol and `conflict_key`
+  diagnostics. Built-in DataTable and locres handlers report their logical cell
+  or key, and the build pipeline rejects conflicting operations on the same
+  target before applying either, reporting both operation indexes. Handlers
+  without `conflict_key` remain compatible with `API_VERSION = 1`.
+- Synthetic `examples/locres-patch` manifest example.
+- Mod-author, adapter-author, and security guides under `docs/`, linked from
+  the README, FRAMEWORK, and CONTRIBUTING docs.
+
 ## [0.6.0] - 2026-12-19
 
 ### Added

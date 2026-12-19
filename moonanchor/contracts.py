@@ -292,6 +292,22 @@ class OperationHandler(Protocol):
 
 
 @runtime_checkable
+class OperationConflictHandler(Protocol):
+    """Optional handler extension describing one logical edit location.
+
+    A handler may implement ``conflict_key(operation)`` returning a stable,
+    non-empty string that identifies the edited location inside the
+    operation's target (for example one DataTable cell). The build pipeline
+    rejects two operations with the same target and conflict key before
+    applying either, even when their parameters differ. Handlers without this
+    method remain valid ``OperationHandler`` adapters.
+    """
+
+    def conflict_key(self, operation: ModOperation) -> str:
+        ...
+
+
+@runtime_checkable
 class GameProfile(Protocol):
     """Configured game installation adapter."""
 

@@ -1,4 +1,5 @@
 """Adapters for the Fate/EXTRA Record demo profile (UE4.27, pak V11, MCPK)."""
+from ...contracts import OperationConflictHandler
 from .catalog import AssetCatalog, CatalogEntry, CatalogError
 from .datatable import (
     DataTable,
@@ -18,7 +19,12 @@ from .datatable import (
 )
 from .locres import LocResCodec, LocResEntry, LocResError, LocResFile, LocResNamespace, LocResString
 from .mcpk import McpkArchive, McpkCodec, McpkDirectory, McpkError, McpkFile
-from .operations import DataTableOperationError, DataTableSetCellHandler
+from .operations import (
+    DataTableOperationError,
+    DataTableSetCellHandler,
+    LocResOperationError,
+    LocResReplaceStringHandler,
+)
 from .patch_pak import (
     PatchPak,
     PatchPakError,
@@ -62,12 +68,15 @@ __all__ = [
     "LocResError",
     "LocResFile",
     "LocResNamespace",
+    "LocResOperationError",
+    "LocResReplaceStringHandler",
     "LocResString",
     "McpkArchive",
     "McpkCodec",
     "McpkDirectory",
     "McpkError",
     "McpkFile",
+    "OperationConflictHandler",
     "PakInfo",
     "PatchPak",
     "PatchPakError",
@@ -96,6 +105,7 @@ def record_registry(profile=None):
     registry.register_codec(LocResCodec())
     registry.register_codec(McpkCodec())
     registry.register_operation(DataTableSetCellHandler())
+    registry.register_operation(LocResReplaceStringHandler())
     if profile is not None:
         registry.register_profile(profile)
     return registry
