@@ -86,6 +86,46 @@ operation's `[changed]` or `[unchanged]` state. Non-callable hooks, empty or
 non-string results, and exceptions raised by `describe_change` are reported as
 build errors with the operation index and target.
 
+## Compatibility checklist and example plugin
+
+A complete runnable third-party plugin lives in
+[`examples/sample-plugin/sample_plugin.py`](../examples/sample-plugin/sample_plugin.py).
+It defines a profile, a codec, and an operation handler using only the public
+`moonanchor` imports, then checks codec conformance and runs preflight/build
+against a temporary synthetic manifest. Run it from the repository root:
+
+```powershell
+python -B examples\sample-plugin\sample_plugin.py
+```
+
+When contributing an adapter, verify this checklist:
+
+- Import only the documented public API (`moonanchor` and, for optional
+  Record helpers, `moonanchor.adapters.record`); do not depend on private
+  modules or attributes.
+- Declare `api_version = API_VERSION`, a lowercase valid identifier, and every
+  required attribute/method for the adapter kind (`profile_id`/`asset_source`,
+  `codec_id`/`decode`/`encode`, `op`/`codec_id`/`validate`/`apply`).
+- Keep `decode()` and `encode()` lossless for unchanged values and prove it
+  with `check_codec_roundtrip()`; provide an optional `snapshot(value)` method
+  if decoded values cannot be copied with `copy.deepcopy`.
+- Treat `validate()` as schema-only and `apply()` as immutable: do not mutate
+  the decoded input value. Return equal structures for no-op edits so reports
+  mark them `[unchanged]`.
+- Optional capabilities are independent. Handlers without `conflict_key()`,
+  `describe_change()`, or both remain valid; implement only what you need and
+  always satisfy the full `OperationHandler` contract.
+- Return deterministic, non-empty strings from `conflict_key()` and
+  `describe_change()`. Raise `ContractError`/`ValueError` subclasses with
+  actionable context for invalid parameters or unsupported decoded targets.
+- Test with synthetic fixtures and `MemoryAssetSource`; never commit game
+  assets, extracted data, encryption keys, or decompiled scripts.
+
+The built-in compatibility tests cover every optional-capability combination,
+version mismatches, incomplete or non-callable adapters, invalid identifiers,
+duplicate registration, public runtime protocols, and end-to-end
+build/preflight with the example plugin.
+
 ## Security rules
 
 - Never execute mod content during validation, inspection, building, or

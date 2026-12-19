@@ -78,6 +78,17 @@ The initial Record adapter package lives in `moonanchor/adapters/record/`:
 - `DataTableSetCellHandler` (`datatable.set_cell`) applies typed scalar cell
   edits (`Int`, `Float`, `Bool`, `Str`, `Name`, `Enum`, and `Byte` properties)
   immutably while preserving wire metadata for untouched fields;
+- `DataTableSetTextHandler` (`datatable.set_text`) replaces one decoded FText
+  cell using declarative `none`, `base`, `string_table`, or `raw` history
+  fields with optional unsigned 32-bit flags, preserving existing flags by
+  default;
+- `DataTableSetStructHandler` (`datatable.set_struct`) replaces native
+  `Vector`, `Rotator`, `Quat`, `LinearColor`, and `Color` struct cells from
+  typed JSON objects, canonicalizing float components to float32;
+- `DataTableSetStructFieldHandler` (`datatable.set_struct_field`) edits one
+  scalar, FText, or native-struct field inside a tagged `DataTableStruct` by
+  a field-name path, traversing nested tagged structs without adding or
+  removing fields and rejecting missing or ambiguous fields;
 - `LocResReplaceStringHandler` (`locres.replace_string`) replaces one
   localized string by namespace and key in a decoded `LocResFile`, preserving
   untouched entries and rejecting missing or ambiguous entries;
@@ -183,6 +194,10 @@ synthetic packages and stand-in roots and never modify an installed game.
   optional capabilities such as `conflict_key` and `describe_change` are
   additive within `API_VERSION = 1`, while breaking protocol changes require a
   version bump;
+- a runnable synthetic third-party plugin example
+  ([examples/sample-plugin](examples/sample-plugin)) and compatibility tests
+  covering public protocols, registration failures, and every optional
+  capability combination;
 - synthetic fixture harness and unit tests runnable without the game;
 - opt-in integration tests enabled by a local environment variable pointing at
   the user's own game install;
@@ -211,12 +226,13 @@ synthetic packages and stand-in roots and never modify an installed game.
    round trip, including safe `Record/Content/Paks/<mod_id>_P.pak` placement and
    no-overwrite behavior, is covered by automated tests. The slice is an
    acceptance test for the architecture, not the architecture itself.
-4. **Community beta (in progress):** added the `locres.replace_string`
-   operation, optional handler conflict-location diagnostics, resolved
-   per-operation build/preflight change descriptions, a no-staging `preflight`
-   check, and mod-author, adapter-author, and security guides; expanded
-   remaining work includes more operations and continued plugin API
-   compatibility coverage.
+4. **Community beta (in progress):** added `locres.replace_string`, tagged
+   DataTable FText/native-struct/struct-field operations, optional handler
+   conflict-location and resolved-change diagnostics, a no-staging `preflight`
+   check, mod-author/adapter-author/security guides, and a runnable
+   third-party plugin compatibility suite with expanded public API coverage.
+   Remaining work is continued operation breadth (for example more collection
+   or archive edit handlers) and the explicit user-local in-game check.
 
 ## Non-goals for now
 
