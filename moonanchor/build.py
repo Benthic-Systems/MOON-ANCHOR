@@ -1,0 +1,505 @@
+"""Deterministic declarative build pipeline and staged artifact format.
+
+The pipeline validates a mod manifest, resolves targets and operation handlers,
+loads pristine assets through an ``AssetSource``, applies declarative edits,
+verifies no-op and structural codec invariants, and stages deterministic
+outputs plus a human-readable report. It never executes mod content and never
+writes to the game installation.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+from typing import Any
+
+from .conformance import ConformanceError, check_codec_roundtrip
+from .contracts import (
+    AssetBundle,
+    AssetSource,
+    ContractError,
+    ModOperation,
+    validate_asset_path,
+)
+from .importer import load_mod
+from .manifest import SUPPORTED_FORMAT_VERSIONS
+from .registry import AdapterRegistry
+from .terminal import terminal_text
+
+
+class BuildError(ValueError):
+    """Raised when a mod cannot be validated, built, or staged safely."""
+
+
+_BUILD_FORMAT_VERSION = 1
+_MAX_BUILD_JSON = 4 * 1024 * 1024
+_MAX_STAGED_FILES = 10_000
+_MOD_ID_RE = re.compile(r"[a-z][a-z0-9-]{0,63}\Z")
+_SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _validate_install_paths(paths: list[str]) -> None:
+    seen: set[str] = set()
+    prefixes: set[str] = set()
+    for path in paths:
+        validate_asset_path(path)
+        if path in seen:
+            raise BuildError(f"duplicate staged output path: {path!r}")
+        parts = path.split("/")
+        for index in range(1, len(parts)):
+            prefixes.add("/".join(parts[:index]))
+        seen.add(path)
+    for path in seen:
+        if path in prefixes:
+            raise BuildError(f"staged output path collides with a directory: {path!r}")
+
+
+@dataclass(frozen=True)
+class BuildFile:
+    """One file staged from a built asset bundle."""
+
+    path: str
+    data: bytes = field(repr=False)
+    sha256: str
+    size: int
+    target: str
+
+    @classmethod
+    def from_bytes(cls, path: str, data: bytes, target: str) -> "BuildFile":
+        return cls(
+            path=validate_asset_path(path),
+            data=bytes(data),
+            sha256=_sha256(data),
+            size=len(data),
+            target=validate_asset_path(target),
+        )
+
+
+@dataclass(frozen=True)
+class BuildOutput:
+    """One built target asset and its staged files."""
+
+    target: str
+    codec_id: str
+    changed: bool
+    files: tuple[BuildFile, ...]
+
+
+@dataclass(frozen=True)
+class BuildResult:
+    """Verified in-memory result of building one declarative mod."""
+
+    format_version: str
+    mod_id: str
+    operations: tuple[ModOperation, ...]
+    outputs: tuple[BuildOutput, ...]
+
+    @property
+    def files(self) -> tuple[BuildFile, ...]:
+        return tuple(item for output in self.outputs for item in output.files)
+
+    def report(self) -> str:
+        lines = [
+            "MOON ANCHOR build report",
+            f"Mod: {self.mod_id}",
+            f"Format: {self.format_version}",
+            f"Operations: {len(self.operations)}",
+            f"Targets: {len(self.outputs)}",
+            f"Files: {len(self.files)}",
+            "Operations:",
+        ]
+        for index, operation in enumerate(self.operations, start=1):
+            lines.append(
+                f"  {index}. {operation.op} -> {terminal_text(operation.target)}"
+            )
+        for output in self.outputs:
+            state = "changed" if output.changed else "unchanged"
+            lines.append(
+                f"Target: {terminal_text(output.target)} "
+                f"[{state}, codec={output.codec_id}]"
+            )
+            for item in output.files:
+                lines.append(
+                    f"  {terminal_text(item.path)} "
+                    f"sha256={item.sha256} size={item.size}"
+                )
+        return "\n".join(lines) + "\n"
+
+
+@dataclass(frozen=True)
+class StagedFile:
+    """Verified staged output file ready for installation."""
+
+    path: str
+    target: str
+    data: bytes = field(repr=False)
+    sha256: str
+    size: int
+
+
+@dataclass(frozen=True)
+class StagedBuild:
+    """Validated staged build loaded from a stage directory."""
+
+    root: Path
+    mod_id: str
+    format_version: str
+    files: tuple[StagedFile, ...]
+
+
+def _operation_key(operation: ModOperation) -> str:
+    return json.dumps(
+        operation.to_dict(), sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
+
+
+def _output_file_path(target: str, bundle_path: str) -> str:
+    directory, separator, _ = target.rpartition("/")
+    combined = f"{directory}/{bundle_path}" if separator else bundle_path
+    try:
+        return validate_asset_path(combined)
+    except ContractError as exc:
+        raise BuildError(
+            f"invalid output path derived from target {target!r} and bundle file "
+            f"{bundle_path!r}: {exc}"
+        ) from exc
+
+
+def build_mod(
+    manifest: str | os.PathLike[str],
+    source: AssetSource,
+    registry: AdapterRegistry,
+) -> BuildResult:
+    """Build one manifest through the verified declarative pipeline."""
+    if not isinstance(registry, AdapterRegistry):
+        raise BuildError("registry must be an AdapterRegistry")
+    if not isinstance(source, AssetSource):
+        raise BuildError("source must implement the AssetSource contract")
+    try:
+        mod = load_mod(manifest)
+    except (ValueError, OSError, RecursionError, ContractError) as exc:
+        raise BuildError(f"invalid manifest: {exc}") from exc
+    if not mod.operations:
+        raise BuildError("manifest has no operations to build")
+
+    try:
+        available = {info.path for info in source.list_assets()}
+    except (ContractError, ValueError, OSError) as exc:
+        raise BuildError(f"cannot list asset source: {exc}") from exc
+
+    seen_operations: dict[str, int] = {}
+    target_order: list[str] = []
+    target_codecs: dict[str, str] = {}
+    target_operations: dict[str, list[ModOperation]] = {}
+    for index, operation in enumerate(mod.operations, start=1):
+        key = _operation_key(operation)
+        if key in seen_operations:
+            raise BuildError(
+                f"duplicate operation {index} matches operation {seen_operations[key]}"
+            )
+        seen_operations[key] = index
+        try:
+            handler = registry.validate_operation(operation)
+        except ContractError as exc:
+            raise BuildError(f"operation {index} is invalid: {exc}") from exc
+        codec_id = getattr(handler, "codec_id", None)
+        if not isinstance(codec_id, str) or not codec_id:
+            raise BuildError(
+                f"operation handler {operation.op!r} does not declare a codec_id"
+            )
+        try:
+            registry.codec(codec_id)
+        except ContractError as exc:
+            raise BuildError(
+                f"operation {index} references an unknown codec {codec_id!r}: {exc}"
+            ) from exc
+        if operation.target not in available:
+            raise BuildError(
+                f"operation {index} target is not present in the asset source: "
+                f"{operation.target!r}"
+            )
+        previous_codec = target_codecs.get(operation.target)
+        if previous_codec is not None and previous_codec != codec_id:
+            raise BuildError(
+                f"conflicting codecs for target {operation.target!r}: "
+                f"{previous_codec!r} and {codec_id!r}"
+            )
+        if previous_codec is None:
+            target_order.append(operation.target)
+            target_codecs[operation.target] = codec_id
+            target_operations[operation.target] = []
+        target_operations[operation.target].append(operation)
+
+    outputs: list[BuildOutput] = []
+    staged_paths: list[str] = []
+    for target in target_order:
+        codec_id = target_codecs[target]
+        codec = registry.codec(codec_id)
+        try:
+            bundle = source.read_asset(target)
+        except (ContractError, ValueError, OSError) as exc:
+            raise BuildError(f"cannot read target asset {target!r}: {exc}") from exc
+        if not isinstance(bundle, AssetBundle):
+            raise BuildError(
+                f"asset source returned a non-AssetBundle for target {target!r}"
+            )
+        try:
+            value = check_codec_roundtrip(codec, bundle)
+        except (ConformanceError, ContractError, ValueError, AssertionError) as exc:
+            raise BuildError(
+                f"codec {codec_id!r} failed no-op round-trip verification for "
+                f"{target!r}: {exc}"
+            ) from exc
+        for operation in target_operations[target]:
+            try:
+                value = registry.apply_operation(value, operation)
+            except (ContractError, ValueError) as exc:
+                raise BuildError(
+                    f"operation {operation.op!r} failed on target {target!r}: {exc}"
+                ) from exc
+        try:
+            rebuilt = codec.encode(value, bundle)
+        except (ContractError, ValueError) as exc:
+            raise BuildError(
+                f"codec {codec_id!r} cannot encode edited target {target!r}: {exc}"
+            ) from exc
+        if not isinstance(rebuilt, AssetBundle):
+            raise BuildError(
+                f"codec {codec_id!r} returned a non-AssetBundle for {target!r}"
+            )
+        if set(rebuilt.files) != set(bundle.files):
+            raise BuildError(
+                f"codec {codec_id!r} changed the bundle file set for {target!r}"
+            )
+        try:
+            redecoded = codec.decode(rebuilt)
+        except (ContractError, ValueError) as exc:
+            raise BuildError(
+                f"codec {codec_id!r} produced undecodable output for {target!r}: {exc}"
+            ) from exc
+        if redecoded != value:
+            raise BuildError(
+                f"codec {codec_id!r} failed structural verification after editing "
+                f"{target!r}"
+            )
+        files: list[BuildFile] = []
+        for bundle_path in rebuilt.paths:
+            output_path = _output_file_path(target, bundle_path)
+            files.append(
+                BuildFile.from_bytes(
+                    output_path, rebuilt.files[bundle_path], target
+                )
+            )
+            staged_paths.append(output_path)
+        outputs.append(
+            BuildOutput(
+                target=target,
+                codec_id=codec_id,
+                changed=rebuilt.digest != bundle.digest,
+                files=tuple(files),
+            )
+        )
+
+    _validate_install_paths(staged_paths)
+    return BuildResult(
+        format_version=mod.format_version,
+        mod_id=mod.id,
+        operations=mod.operations,
+        outputs=tuple(outputs),
+    )
+
+
+def _atomic_write(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(prefix=".tmp-", dir=path.parent)
+    temporary_path = Path(temporary)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary_path, path)
+    except BaseException:
+        try:
+            temporary_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def _safe_child(root: Path, relative: str) -> Path:
+    validate_asset_path(relative)
+    path = root
+    for part in relative.split("/"):
+        path = path / part
+        if path.is_symlink() or path.is_junction():
+            raise BuildError(f"staged path traverses a link: {relative!r}")
+    return path
+
+
+def stage_build(result: BuildResult, stage_dir: str | os.PathLike[str]) -> Path:
+    """Write deterministic artifacts and a report into an empty directory."""
+    if not isinstance(result, BuildResult):
+        raise BuildError("result must be a BuildResult")
+    stage = Path(stage_dir)
+    if stage.is_symlink() or (
+        stage.exists() and (not stage.is_dir() or any(stage.iterdir()))
+    ):
+        raise BuildError("stage directory must be empty and must not be a link")
+    stage.mkdir(parents=True, exist_ok=True)
+    files = result.files
+    _validate_install_paths([item.path for item in files])
+    for item in files:
+        destination = _safe_child(stage / "files", item.path)
+        if destination.exists() or destination.is_symlink():
+            raise BuildError(f"staged path already exists: {item.path!r}")
+        _atomic_write(destination, item.data)
+    document = {
+        "version": _BUILD_FORMAT_VERSION,
+        "mod_id": result.mod_id,
+        "format_version": result.format_version,
+        "files": [
+            {
+                "path": item.path,
+                "target": item.target,
+                "sha256": item.sha256,
+                "size": item.size,
+            }
+            for item in files
+        ],
+    }
+    encoded = (
+        json.dumps(document, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+    ).encode("utf-8")
+    _atomic_write(stage / "build.json", encoded)
+    _atomic_write(stage / "build-report.txt", result.report().encode("utf-8"))
+    return stage
+
+
+def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise BuildError(f"duplicate key in staged build metadata: {key!r}")
+        result[key] = value
+    return result
+
+
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def load_staged_build(stage_dir: str | os.PathLike[str]) -> StagedBuild:
+    """Load and verify a staged build produced by :func:`stage_build`."""
+    stage = Path(stage_dir)
+    if stage.is_symlink() or not stage.is_dir():
+        raise BuildError("staged build directory is missing or linked")
+    metadata_path = stage / "build.json"
+    if metadata_path.is_symlink() or not metadata_path.is_file():
+        raise BuildError("staged build is missing build.json")
+    try:
+        raw = metadata_path.read_bytes()
+    except OSError as exc:
+        raise BuildError(f"cannot read staged build metadata: {exc}") from exc
+    if len(raw) > _MAX_BUILD_JSON:
+        raise BuildError("staged build metadata is too large")
+    try:
+        document = json.loads(
+            raw.decode("utf-8"), object_pairs_hook=_reject_duplicate_keys
+        )
+    except BuildError:
+        raise
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise BuildError(f"invalid staged build metadata JSON: {exc}") from exc
+    if not isinstance(document, dict) or set(document) != {
+        "version",
+        "mod_id",
+        "format_version",
+        "files",
+    }:
+        raise BuildError("staged build metadata has unexpected fields")
+    if (
+        not _is_int(document["version"])
+        or document["version"] != _BUILD_FORMAT_VERSION
+    ):
+        raise BuildError("unsupported staged build version")
+    mod_id = document["mod_id"]
+    if not isinstance(mod_id, str) or not _MOD_ID_RE.fullmatch(mod_id):
+        raise BuildError("invalid staged build mod id")
+    format_version = document["format_version"]
+    if format_version not in SUPPORTED_FORMAT_VERSIONS:
+        raise BuildError("unsupported staged build format version")
+    raw_files = document["files"]
+    if not isinstance(raw_files, list) or not 1 <= len(raw_files) <= _MAX_STAGED_FILES:
+        raise BuildError("invalid staged build file list")
+    files: list[StagedFile] = []
+    paths: list[str] = []
+    for index, record in enumerate(raw_files, start=1):
+        if not isinstance(record, dict) or set(record) != {
+            "path",
+            "target",
+            "sha256",
+            "size",
+        }:
+            raise BuildError(f"staged build file record {index} is malformed")
+        try:
+            path = validate_asset_path(record["path"])
+            target = validate_asset_path(record["target"])
+        except ContractError as exc:
+            raise BuildError(f"staged build file record {index}: {exc}") from exc
+        digest = record["sha256"]
+        if not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest):
+            raise BuildError(f"staged build file record {index} has invalid sha256")
+        size = record["size"]
+        if not _is_int(size) or size < 0:
+            raise BuildError(f"staged build file record {index} has invalid size")
+        artifact = _safe_child(stage / "files", path)
+        if artifact.is_symlink() or not artifact.is_file():
+            raise BuildError(f"staged artifact is missing or linked: {path!r}")
+        try:
+            data = artifact.read_bytes()
+        except OSError as exc:
+            raise BuildError(f"cannot read staged artifact {path!r}: {exc}") from exc
+        if len(data) != size or _sha256(data) != digest:
+            raise BuildError(f"staged artifact failed integrity check: {path!r}")
+        paths.append(path)
+        files.append(
+            StagedFile(
+                path=path,
+                target=target,
+                data=data,
+                sha256=digest,
+                size=size,
+            )
+        )
+    try:
+        _validate_install_paths(paths)
+    except BuildError as exc:
+        raise BuildError(f"invalid staged build file list: {exc}") from exc
+    return StagedBuild(
+        root=stage,
+        mod_id=mod_id,
+        format_version=format_version,
+        files=tuple(files),
+    )
+
+
+__all__ = [
+    "BuildError",
+    "BuildFile",
+    "BuildOutput",
+    "BuildResult",
+    "StagedBuild",
+    "StagedFile",
+    "build_mod",
+    "load_staged_build",
+    "stage_build",
+]

@@ -2,6 +2,28 @@
 
 All notable changes to MOON ANCHOR are documented here.
 
+## [0.4.0] - 2026-12-19
+
+### Added
+- Manifest format `1.1.0` with declarative `operations` validated without
+  executing mod content.
+- `DataTableSetCellHandler` (`datatable.set_cell`) for typed scalar DataTable
+  cell edits.
+- Deterministic `build.py` pipeline with no-op/structural codec verification
+  and staged `build.json` + report artifacts.
+- `Installer` with dry-run planning, backup blobs, transactional replacement,
+  install verification, and byte-exact uninstall/restore.
+- CLI commands `build`, `install`, `uninstall`, and `verify-install`;
+  install/uninstall are dry-run unless `--apply` is passed.
+- Synthetic vertical-slice acceptance tests covering build, staging,
+  installation, verification, rollback, and restore.
+
+## [0.3.0] - 2026-12-19
+
+### Added
+- UE4.27 DataTable `.uasset`/`.uexp` codec with byte-exact no-op round trips,
+  cross-package provenance checks, and preserve-empty FText handling.
+
 ## [0.2.0] - 2026-12-18
 
 ### Added

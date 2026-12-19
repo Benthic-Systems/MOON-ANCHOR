@@ -5,6 +5,12 @@ from pathlib import Path
 import re
 import stat
 
+from .contracts import ContractError, ModOperation
+
+
+SUPPORTED_FORMAT_VERSIONS = ("1.0.0", "1.1.0")
+OPERATIONS_FORMAT_VERSION = "1.1.0"
+
 
 def read_object(path):
     def unique_pairs(pairs):
@@ -53,14 +59,37 @@ def content_path(root, name):
     return path
 
 
+def _parse_operations(entries):
+    if not isinstance(entries, list) or not 1 <= len(entries) <= 100:
+        raise ValueError("operations must contain 1 to 100 entries")
+    operations = []
+    for index, entry in enumerate(entries, start=1):
+        if not isinstance(entry, dict) or set(entry) != {"op", "target", "params"}:
+            raise ValueError(
+                f"operation {index} must contain only op, target, and params"
+            )
+        try:
+            operations.append(
+                ModOperation(entry["op"], entry["target"], entry["params"])
+            )
+        except ContractError as exc:
+            raise ValueError(f"invalid operation {index}: {exc}") from exc
+    return tuple(operations)
+
+
 def read_validated_manifest(manifest):
     """Read and validate a manifest and return its checked content in order."""
     manifest = Path(manifest).resolve()
     data = read_object(manifest)
-    if set(data) != {"format_version", "id", "content"}:
-        raise ValueError("unexpected or missing manifest fields")
-    if data["format_version"] != "1.0.0":
+    version = data.get("format_version")
+    if version == "1.0.0":
+        expected = {"format_version", "id", "content"}
+    elif version == OPERATIONS_FORMAT_VERSION:
+        expected = {"format_version", "id", "content", "operations"}
+    else:
         raise ValueError("unsupported format version")
+    if set(data) != expected:
+        raise ValueError("unexpected or missing manifest fields")
     if not isinstance(data["id"], str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,63}", data["id"]):
         raise ValueError("invalid mod id")
     entries = data["content"]
@@ -80,7 +109,10 @@ def read_validated_manifest(manifest):
         ):
             raise ValueError("content must contain only title and description text")
         content.append({"source": name, "title": item["title"], "description": item["description"]})
-    return {"format_version": data["format_version"], "id": data["id"], "content": content}
+    result = {"format_version": version, "id": data["id"], "content": content}
+    if version == OPERATIONS_FORMAT_VERSION:
+        result["operations"] = _parse_operations(data["operations"])
+    return result
 
 
 def validate(manifest):

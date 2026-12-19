@@ -1,0 +1,16 @@
+{
+  "format_version": "1.1.0",
+  "id": "datatable-patch-example",
+  "content": ["content/notes.json"],
+  "operations": [
+    {
+      "op": "datatable.set_cell",
+      "target": "Record/Content/Example/DT_Example.uasset",
+      "params": {
+        "row": "ExampleRow",
+        "property": "Level",
+        "value": 9
+      }
+    }
+  ]
+}

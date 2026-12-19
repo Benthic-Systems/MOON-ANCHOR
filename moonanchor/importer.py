@@ -17,7 +17,19 @@ def load_mod(manifest: str | Path) -> LoadedMod:
         format_version=data["format_version"],
         id=data["id"],
         content=tuple(ContentRecord(**item) for item in data["content"]),
+        operations=tuple(data.get("operations", ())),
     )
+
+
+def _serialize_mod(mod: LoadedMod) -> dict[str, object]:
+    result: dict[str, object] = {
+        "format_version": mod.format_version,
+        "id": mod.id,
+        "content": [asdict(item) for item in mod.content],
+    }
+    if mod.operations:
+        result["operations"] = [item.to_dict() for item in mod.operations]
+    return result
 
 
 def main(argv=None):
@@ -29,7 +41,7 @@ def main(argv=None):
     except (ValueError, OSError, RecursionError) as exc:
         print(f"Invalid: {terminal_text(str(exc))}", file=sys.stderr)
         return 1
-    print(json.dumps(asdict(mod), indent=2))
+    print(json.dumps(_serialize_mod(mod), indent=2))
     return 0
 
 

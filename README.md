@@ -4,7 +4,7 @@ MOON ANCHOR is a content modding project intended for Fate/EXTRA Record. Its sel
 
 ## Project status
 
-MOON ANCHOR is now a local-first framework core (`moonanchor`, v0.2.0): a stdlib-only manifest validator/importer/preview, versioned adapter contracts (`API_VERSION`), an in-process `AdapterRegistry`, and codec round-trip conformance checks with synthetic fixtures. The AP planner is a static, offline browser tool with bundled demo card data, rule-limit enforcement, data-driven filters, and a CSP-protected build. An Unreal sample project, asset codecs, and install/uninstall pipeline remain future work. The scaffold does not load mods into a game or execute mod code. Fate/EXTRA Record compatibility remains unverified; integration requires a supported route or written permission and safe, authorized validation.
+MOON ANCHOR is now a local-first framework core (`moonanchor`, v0.4.0): a stdlib-only manifest validator/importer/preview, versioned adapter contracts (`API_VERSION`), an in-process `AdapterRegistry`, codec round-trip conformance checks, a deterministic declarative build pipeline, and a dry-run-first transactional installer with verified uninstall/restore. The AP planner is a static, offline browser tool with bundled demo card data, rule-limit enforcement, data-driven filters, and a CSP-protected build. Record patch-pak packaging, live game load/override verification, and an Unreal sample project remain future work. The scaffold does not load mods into a game or execute mod code. Fate/EXTRA Record compatibility remains unverified; integration requires a supported route or written permission and safe, authorized validation.
 
 ## Getting started
 
@@ -58,6 +58,39 @@ The sample manifest has three fields.
 
 Content files contain only nonempty `title` and `description` strings, each up to 2,000 characters. JSON files are limited to 64 KiB. The validator rejects unsafe paths, links, reserved Windows names, duplicate keys, and unsupported versions.
 
+## Build and install pipeline
+
+Manifest format `1.1.0` adds declarative operations. The example
+`examples/datatable-patch/manifest.json` describes one typed DataTable cell
+edit:
+
+```powershell
+python -B -m moonanchor validate examples/datatable-patch/manifest.json
+python -B -m moonanchor inspect examples/datatable-patch/manifest.json
+```
+
+Builds read pristine assets through the Record profile environment
+(`MOONANCHOR_RECORD_DIR`, `MOONANCHOR_RECORD_CACHE`,
+`MOONANCHOR_RECORD_CATALOG`, and optional `MOONANCHOR_REPAK` /
+`MOONANCHOR_RECORD_PAK_KEY`). The pipeline verifies each codec's no-op round
+trip, applies operations to an isolated copy, checks the re-decoded structure,
+and stages deterministic output plus `build.json` and `build-report.txt`:
+
+```powershell
+python -B -m moonanchor build path\to\manifest.json --stage stage\my-mod
+```
+
+Installation and uninstallation are dry-run by default and keep backups and
+install records in a state directory outside the game root. Pass `--apply`
+only after reviewing the plan:
+
+```powershell
+python -B -m moonanchor install stage\my-mod --game-root <game-dir> --state-dir .cache\installs
+python -B -m moonanchor install stage\my-mod --game-root <game-dir> --state-dir .cache\installs --apply
+python -B -m moonanchor verify-install <mod-id> --game-root <game-dir> --state-dir .cache\installs
+python -B -m moonanchor uninstall <mod-id> --game-root <game-dir> --state-dir .cache\installs --apply
+```
+
 ## Repository layout
 
 - [moonanchor](moonanchor) is the stdlib-only framework core package and CLI.
@@ -66,6 +99,8 @@ Content files contain only nonempty `title` and `description` strings, each up t
 - [preview.py](preview.py) displays validated sample content in the terminal.
 - [FRAMEWORK.md](FRAMEWORK.md) describes the framework-first architecture and milestones.
 - [examples/lantern](examples/lantern) contains the original sample mod.
+- [examples/datatable-patch](examples/datatable-patch) contains the synthetic
+  format `1.1.0` declarative DataTable operation example.
 - [tests](tests) contains the automated validation tests.
 - [tools/ap-planner](tools/ap-planner) contains the browser-based AP card ledger and its bundled demo card library data.
 - [data/ap-planner](data/ap-planner) documents AP planner sources and extraction status.
