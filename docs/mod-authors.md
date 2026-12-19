@@ -179,18 +179,55 @@ cells stay untouched.
 }
 ```
 
+### `datatable.insert_array_element`, `datatable.remove_array_element`, and `datatable.move_array_element`
+
+Edit one `ArrayProperty` cell by inserting, removing, or moving one element
+instead of replacing the whole array. Parameters are `row`, `property`,
+optional `array_index` (default `0`), and:
+
+| Operation | Required parameters | Meaning |
+| --- | --- | --- |
+| `datatable.insert_array_element` | `index`, `value` | Insert one element before zero-based `index`; `index == length` appends |
+| `datatable.remove_array_element` | `index` | Remove the existing element at `index` |
+| `datatable.move_array_element` | `from_index`, `to_index` | Move the element at `from_index` to end at `to_index`; both refer to the original array |
+
+Supported element types and value schemas match `datatable.set_array`:
+scalar/FText/native-struct/tagged-struct arrays. New `TextProperty` elements
+use default flags `0` unless the value object supplies `flags`. Tagged-struct
+inserts need an existing element template; inserting into an empty
+tagged-struct array is rejected because fields cannot be inferred. Indexes must
+be nonnegative signed 32-bit integers, insert requires
+`0 <= index <= length`, remove/move require existing elements, and out-of-range,
+`None`, unsupported-inner-type, and oversized-array edits are rejected. A
+no-op move (`from_index == to_index`) leaves the target unchanged. All
+array-cell operations share the cell-level conflict location, so two edits to
+the same array cell in one build conflict before either is applied.
+
+```json
+{
+  "op": "datatable.insert_array_element",
+  "target": "Record/Content/Example/DT_Example.uasset",
+  "params": {
+    "row": "ExampleRow",
+    "property": "Numbers",
+    "index": 1,
+    "value": 9
+  }
+}
+```
+
 ### `datatable.set_map_entry` and `datatable.remove_map_entry`
 
 Edit one entry in a decoded `MapProperty` DataTable cell whose key and value
-types are both self-contained scalars: `BoolProperty`, `FloatProperty`,
-`IntProperty`, or `StrProperty`. Keys and values follow those scalar types
-(int32 integers, finite float32 numbers, booleans, and strings without NUL or
-surrogate code points). For `FloatProperty` maps, integer keys must be exactly
-representable as 32-bit floats; distinct int32 keys keep distinct conflict
-locations. Maps using FName-backed types (`NameProperty`, `EnumProperty`,
-byte-enum `ByteProperty`, FText string-table ids, soft objects) or object
-references, structs, arrays, or other complex types stay opaque and are
-rejected.
+types are both self-contained scalars: `BoolProperty`, `ByteProperty`,
+`FloatProperty`, `IntProperty`, or `StrProperty`. Keys and values follow
+those scalar types (int32 integers, unsigned bytes 0-255, finite float32
+numbers, booleans, and strings without NUL or surrogate code points). For
+`FloatProperty` maps, integer keys must be exactly representable as 32-bit
+floats; distinct int32 keys keep distinct conflict locations. Maps using
+FName-backed types (`NameProperty`, `EnumProperty`, FText string-table ids,
+soft objects) or object references, structs, arrays, or other complex types
+stay opaque and are rejected.
 
 | Operation | Required parameters | Meaning |
 | --- | --- | --- |
@@ -307,9 +344,11 @@ implicit versus explicit default `array_index`, or two values for the same
 locale key). Different cells or keys on the same target are allowed. Exact
 duplicate operations are also rejected.
 
-`datatable.set_cell`, `datatable.set_text`, `datatable.set_struct`, and
-`datatable.set_array` share the same row/property/array-index edit location,
-so they conflict with one another on one cell. `datatable.set_struct_field`
+`datatable.set_cell`, `datatable.set_text`, `datatable.set_struct`,
+`datatable.set_array`, `datatable.insert_array_element`,
+`datatable.remove_array_element`, and `datatable.move_array_element` share
+the same row/property/array-index edit location, so they conflict with one
+another on one cell. `datatable.set_struct_field`
 adds its path to that location, allowing different fields of the same tagged
 struct to be edited together while rejecting two edits to the same field.
 `datatable.set_map_entry` and `datatable.remove_map_entry` add the map key to

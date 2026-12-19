@@ -2,6 +2,26 @@
 
 All notable changes to MOON ANCHOR are documented here.
 
+## [0.20.0] - 2026-12-19
+
+### Added
+- DataTable array element lifecycle operations:
+  `datatable.insert_array_element`, `datatable.remove_array_element`, and
+  `datatable.move_array_element` with shared cell-level conflict locations,
+  resolved change descriptions, immutable behavior, no-op move handling, and
+  full codec round-trip/build/preflight tests.
+- `ByteProperty` support for self-contained scalar MapProperty keys and values
+  in `datatable.set_map_entry` / `datatable.remove_map_entry`.
+- `docs/operation-expansion-design.md` documenting array lifecycle semantics,
+  conflict granularity, Byte map scalars, and explicitly deferred higher-risk
+  operations.
+
+### Changed
+- Registered and exported the new array lifecycle handlers in the Record
+  adapter.
+- Version bumped to `0.20.0`; README, API, SCOPE, FRAMEWORK, compatibility,
+  and mod-author docs updated for the expanded operation set.
+
 ## [0.19.0] - 2026-12-19
 
 ### Added

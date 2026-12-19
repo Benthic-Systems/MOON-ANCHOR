@@ -18,7 +18,7 @@ builds, and installs them safely, and never executes mod content.
 
 ## Status
 
-Alpha (`v0.19.0`). In-game load/override confirmation remains an explicit
+Alpha (`v0.20.0`). In-game load/override confirmation remains an explicit
 user-local opt-in check; an Unreal sample project is still future work.
 Fate/EXTRA Record compatibility is unverified; integration needs a supported
 route or written permission plus safe, authorized validation.
@@ -38,7 +38,7 @@ and install it into a virtual environment:
 
 ```powershell
 python -m venv moonanchor-env
-.\moonanchor-env\Scripts\python -m pip install .\moonanchor-0.19.0-py3-none-any.whl
+.\moonanchor-env\Scripts\python -m pip install .\moonanchor-0.20.0-py3-none-any.whl
 .\moonanchor-env\Scripts\moonanchor --version
 ```
 
@@ -108,8 +108,10 @@ declarative `ModOperation` entries. Built-in operations are provided:
   inside tagged structs by field path
 - `datatable.set_array` - scalar, FText, native-struct, or tagged-struct array
   cell replacement
+- `datatable.insert_array_element` / `datatable.remove_array_element` /
+  `datatable.move_array_element` - array element lifecycle edits
 - `datatable.set_map_entry` / `datatable.remove_map_entry` - self-contained
-  scalar key/value `MapProperty` entry edits
+  scalar key/value `MapProperty` entry edits (Bool, Byte, Float, Int, Str)
 - `datatable.add_row` / `datatable.remove_row` / `datatable.rename_row` -
   DataTable row lifecycle operations with prototype cloning
 - `locres.replace_string` / `locres.add_string` / `locres.remove_string` -

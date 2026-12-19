@@ -41,7 +41,10 @@ from .mod_catalog import (
 )
 from .operations import (
     DataTableAddRowHandler,
+    DataTableInsertArrayElementHandler,
+    DataTableMoveArrayElementHandler,
     DataTableOperationError,
+    DataTableRemoveArrayElementHandler,
     DataTableRemoveMapEntryHandler,
     DataTableRemoveRowHandler,
     DataTableRenameRowHandler,
@@ -98,11 +101,14 @@ __all__ = [
     "DataTableCodec",
     "DataTableColor",
     "DataTableError",
+    "DataTableInsertArrayElementHandler",
     "DataTableLinearColor",
     "DataTableOpaque",
+    "DataTableMoveArrayElementHandler",
     "DataTableOperationError",
     "DataTableProperty",
     "DataTableQuat",
+    "DataTableRemoveArrayElementHandler",
     "DataTableRemoveMapEntryHandler",
     "DataTableRemoveRowHandler",
     "DataTableRenameRowHandler",
@@ -181,6 +187,9 @@ def record_registry(profile=None):
     registry.register_operation(DataTableSetStructHandler())
     registry.register_operation(DataTableSetStructFieldHandler())
     registry.register_operation(DataTableSetArrayHandler())
+    registry.register_operation(DataTableInsertArrayElementHandler())
+    registry.register_operation(DataTableRemoveArrayElementHandler())
+    registry.register_operation(DataTableMoveArrayElementHandler())
     registry.register_operation(DataTableSetMapEntryHandler())
     registry.register_operation(DataTableRemoveMapEntryHandler())
     registry.register_operation(DataTableAddRowHandler())

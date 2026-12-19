@@ -57,12 +57,15 @@ schemas, and conflict rules. In summary:
 - DataTable scalar cells (`Int`, `Float`, `Bool`, `Str`, `Name`, `Enum`,
   `Byte`), FText histories (`none`, `base`, `string_table`, `raw`), native
   structs (`Vector`, `Rotator`, `Quat`, `LinearColor`, `Color`), tagged struct
-  field paths, arrays of supported scalar/FText/native/tagged-struct elements,
-  self-contained scalar map entries, and row add/remove/rename.
+  field paths, arrays of supported scalar/FText/native/tagged-struct elements
+  with replace/insert/remove/move, self-contained scalar map entries
+  (`Bool`, `Byte`, `Float`, `Int`, `Str`), and row add/remove/rename.
 - LocRes `replace_string`, `add_string`, and `remove_string`.
-- Opaque/complex maps, unsupported array inner types, raw/opaque asset
-  replacement, and MCPK/script editing remain unsupported; unedited opaque
-  bytes are preserved.
+- Opaque/complex maps (FName/object references, structs, arrays), unsupported
+  array inner types (object/soft-object references, maps, nested arrays),
+  raw/opaque asset replacement, and MCPK/script editing remain unsupported;
+  unedited opaque bytes are preserved. See
+  [operation-expansion-design.md](operation-expansion-design.md).
 
 ## API and format stability
 

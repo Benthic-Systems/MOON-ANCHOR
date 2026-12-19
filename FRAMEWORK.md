@@ -367,6 +367,13 @@ live Record acceptance check.
     per-build zip assembly, checksum output, smoke verifier without system
     Python, pinned CI job in tests and release workflows, and gated release
     asset handling. The wheel remains the primary runtime.
+14. **Content operation expansion** (done for repository scope): added
+    `datatable.insert_array_element`, `datatable.remove_array_element`, and
+    `datatable.move_array_element` lifecycle handlers with shared cell-level
+    conflict locations, diagnostics, codec round-trip and build/preflight
+    coverage, plus `ByteProperty` scalar map keys/values; documented semantics
+    and deferred high-risk operations in
+    `docs/operation-expansion-design.md`.
 
 ## Roadmap to public download and install
 
@@ -410,12 +417,13 @@ live Record acceptance check.
 3. **Documentation and public API reconciliation:** keep the mod-author,
    adapter-author, security, compatibility, and release guides aligned with
    released behavior; the earlier documentation audit (PR #35) is complete.
-4. **Optional content track (independent of the release path):** evaluate
-   array element lifecycle operations, additional map/array inner types, and
-   broader higher-risk operations (opaque/raw asset replacement, MCPK/script
-   editing). The latter need explicit format, safety, and compatibility
-   decisions; the self-owned Unreal sample project remains future work behind
-   the existing `ARCHITECTURE.md` notes.
+4. **Optional content track (independent of the release path):** array element
+   lifecycle operations and Byte map scalars are implemented and documented in
+   `docs/operation-expansion-design.md`; broader higher-risk operations
+   (opaque/raw asset replacement, MCPK/script editing, FName/object-reference
+   maps and soft/object arrays) still need explicit format, safety, and
+   compatibility decisions. The self-owned Unreal sample project remains future
+   work behind the existing `ARCHITECTURE.md` notes.
 
 ## Non-goals for now
 
