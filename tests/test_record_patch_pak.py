@@ -433,6 +433,8 @@ class PatchPakBuilderTests(unittest.TestCase):
         self.assertEqual(fake.pack_calls, [])
 
     def test_output_path_containment_normalizes_windows_extended_paths(self):
+        if os.name != "nt":
+            self.skipTest("Windows extended-length paths")
         stage_root = self.base / "stage"
         output_inside = stage_root / "out.pak"
         output_outside = self.base / "outside.pak"

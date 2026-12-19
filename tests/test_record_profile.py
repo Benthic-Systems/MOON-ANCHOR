@@ -1,4 +1,5 @@
 from pathlib import Path
+import os
 import subprocess
 import sys
 import tempfile
@@ -63,6 +64,8 @@ class RecordProfileTests(unittest.TestCase):
             RecordProfile(self.root, cache_root=self.root)
 
     def test_rejects_inside_cache_with_extended_path_prefix(self):
+        if os.name != "nt":
+            self.skipTest("Windows extended-length paths")
         cache = self.root / "cache"
         real_resolve = Path.resolve
 

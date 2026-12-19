@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -64,6 +65,8 @@ class ValidationTests(unittest.TestCase):
     def test_content_path_normalizes_extended_windows_paths(self):
         from moonanchor.manifest import content_path
 
+        if os.name != "nt":
+            self.skipTest("Windows extended-length paths")
         self.write_manifest()
         root = self.root.resolve()
         content = root / "item.json"

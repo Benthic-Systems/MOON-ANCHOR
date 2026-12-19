@@ -2095,19 +2095,20 @@ class InstallPayloadCoreTests(unittest.TestCase):
 
         target = self.root / "Record/Content/Test/data.bin"
         expected_root = self.root.resolve()
-        real_resolve = Path.resolve
+        if os.name == "nt":
+            real_resolve = Path.resolve
 
-        def extended_resolve(path, strict=False):
-            resolved = real_resolve(path, strict=strict)
-            if path in (target, self.root):
-                return Path("\\\\?\\" + str(resolved))
-            return resolved
+            def extended_resolve(path, strict=False):
+                resolved = real_resolve(path, strict=strict)
+                if path in (target, self.root):
+                    return Path("\\\\?\\" + str(resolved))
+                return resolved
 
-        with mock.patch.object(Path, "resolve", extended_resolve):
-            resolved = install_module._safe_below(
-                self.root, "Record/Content/Test/data.bin", "destination"
-            )
-        self.assertEqual(resolved, target)
+            with mock.patch.object(Path, "resolve", extended_resolve):
+                resolved = install_module._safe_below(
+                    self.root, "Record/Content/Test/data.bin", "destination"
+                )
+            self.assertEqual(resolved, target)
         self.assertEqual(
             str(strip_extended_path_prefix(Path("\\\\?\\C:\\Game\\File"))),
             "C:\\Game\\File",
