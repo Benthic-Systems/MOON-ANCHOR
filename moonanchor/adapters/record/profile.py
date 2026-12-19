@@ -92,6 +92,9 @@ class RecordProfile:
         self.executable_path = required["executable"]
         self.pak_path = required["pak"]
         self.script_archive_path = required["script archive"]
+        self._catalog_fingerprint: str | None = None
+        if self._catalog is not None and self._has_backend():
+            self._catalog_fingerprint = self.installation_fingerprint()
 
     def __repr__(self) -> str:
         key_state = "configured" if self._pak_key else "none"
@@ -126,16 +129,24 @@ class RecordProfile:
             catalog=catalog,
         )
 
+    def _has_backend(self) -> bool:
+        return self.repak_path is not None and self._pak_key is not None
+
     def load_catalog(self) -> AssetCatalog:
-        if self._catalog is not None:
-            return self._catalog
-        if self.repak_path is None or self._pak_key is None:
+        if not self._has_backend():
+            if self._catalog is not None:
+                return self._catalog
             raise ProfileError(
                 "a catalog is required unless both a repak backend and pak key are configured"
             )
+        current_fingerprint = self.installation_fingerprint()
+        if self._catalog is not None and self._catalog_fingerprint == current_fingerprint:
+            return self._catalog
         backend = RepakCli(self.repak_path, aes_key=self._pak_key)
-        self._catalog = backend.list_catalog(self.pak_path)
-        return self._catalog
+        catalog = backend.list_catalog(self.pak_path)
+        self._catalog = catalog
+        self._catalog_fingerprint = current_fingerprint
+        return catalog
 
     def installation_fingerprint(self) -> str:
         """Digest identifying this installation and its key archive files.
@@ -168,12 +179,13 @@ class RecordProfile:
         ).encode("utf-8")
         return hashlib.sha256(encoded).hexdigest()
 
-    def _make_fetcher(self, catalog: AssetCatalog):
+    def _make_fetcher(self):
         if self.repak_path is None:
             return None
         backend = RepakCli(self.repak_path, aes_key=self._pak_key)
 
         def fetch(asset_path: str) -> AssetBundle:
+            catalog = self.load_catalog()
             files: dict[str, bytes] = {}
             basename = asset_path.rsplit("/", 1)[-1]
             files[basename] = backend.get_file(self.pak_path, asset_path)
@@ -187,11 +199,11 @@ class RecordProfile:
         return fetch
 
     def asset_source(self) -> CatalogAssetSource:
-        catalog = self.load_catalog()
+        self.load_catalog()
         cache = AssetCache(self.cache_root)
-        fetcher = self._make_fetcher(catalog)
+        fetcher = self._make_fetcher()
         return CatalogAssetSource(
-            catalog,
+            self.load_catalog,
             cache,
             fetcher=fetcher,
             source_fingerprint=self.installation_fingerprint,

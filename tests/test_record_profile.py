@@ -100,7 +100,8 @@ class RecordProfileTests(unittest.TestCase):
         def fake_get(pak_path, asset_path):
             return asset_path.encode("utf-8")
 
-        with mock.patch.object(RepakCli, "get_file", side_effect=fake_get) as get_file:
+        with mock.patch.object(RepakCli, "get_file", side_effect=fake_get) as get_file, \
+                mock.patch.object(RepakCli, "list_catalog", return_value=catalog) as list_catalog:
             source = profile.asset_source()
             bundle = source.read_asset("Record/Data/DT_Test.uasset")
             self.assertEqual(
@@ -126,6 +127,48 @@ class RecordProfileTests(unittest.TestCase):
             fresh = source.read_asset("Record/Data/DT_Test.uasset")
             self.assertEqual(fresh.digest, bundle.digest)
             self.assertEqual(get_file.call_count, 4)
+            self.assertEqual(list_catalog.call_count, 1)
+
+    def test_existing_source_refreshes_catalog_after_pak_update(self):
+        initial_catalog = AssetCatalog.from_listing("Record/Data/DT_New.uasset\n")
+        updated_catalog = AssetCatalog.from_listing(
+            "Record/Data/DT_New.uasset\nRecord/Data/DT_New.uexp\n"
+        )
+        profile = RecordProfile(
+            self.root,
+            cache_root=self.cache,
+            pak_key="key",
+            repak_path=self.base / "repak.exe",
+            catalog=initial_catalog,
+        )
+
+        def fake_get(pak_path, asset_path):
+            return asset_path.encode("utf-8")
+
+        with mock.patch.object(RepakCli, "get_file", side_effect=fake_get) as get_file, \
+                mock.patch.object(
+                    RepakCli, "list_catalog", return_value=updated_catalog
+                ) as list_catalog:
+            source = profile.asset_source()
+            first = source.read_asset("Record/Data/DT_New.uasset")
+            self.assertEqual(first.files, {"DT_New.uasset": b"Record/Data/DT_New.uasset"})
+            self.assertEqual(get_file.call_count, 1)
+            self.assertEqual(list_catalog.call_count, 0)
+
+            (self.root / "Record/Content/Paks/Record-WindowsNoEditor.pak").write_bytes(
+                b"updated pak contents"
+            )
+            fresh = source.read_asset("Record/Data/DT_New.uasset")
+            self.assertEqual(
+                fresh.files,
+                {
+                    "DT_New.uasset": b"Record/Data/DT_New.uasset",
+                    "DT_New.uexp": b"Record/Data/DT_New.uexp",
+                },
+            )
+            self.assertEqual(get_file.call_count, 3)
+            self.assertEqual(list_catalog.call_count, 1)
+            self.assertIn("Record/Data/DT_New.uexp", source.catalog)
 
     def test_missing_catalog_configuration_is_an_error(self):
         profile = RecordProfile(self.root, cache_root=self.cache)

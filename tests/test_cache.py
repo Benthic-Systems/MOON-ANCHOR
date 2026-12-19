@@ -60,6 +60,38 @@ class AssetCacheTests(unittest.TestCase):
         with self.assertRaises(ContractError):
             self.cache.matches_fingerprint(path, None)
 
+    def test_read_asset_matching_checks_and_reads_one_snapshot(self):
+        path = "Record/Data/DT_Test.uasset"
+        old = AssetBundle({"DT_Test.uasset": b"old install bytes"})
+        new = AssetBundle({"DT_Test.uasset": b"new install bytes"})
+        self.cache.write_asset(path, old, fingerprint="revision-a")
+        old_index = self.cache._load_index()
+        self.cache.write_asset(path, new, fingerprint="revision-b")
+
+        class SnapshotCache(AssetCache):
+            def __init__(self, root, snapshot):
+                super().__init__(root)
+                self._snapshot = snapshot
+                self.loads = 0
+
+            def _load_index(self):
+                self.loads += 1
+                if self.loads == 1:
+                    return self._snapshot
+                return super()._load_index()
+
+        racing = SnapshotCache(self.root, old_index)
+        loaded = racing.read_asset_matching(path, "revision-a")
+        self.assertIsNotNone(loaded)
+        self.assertEqual(loaded.files, old.files)
+        self.assertEqual(racing.loads, 1)
+
+        mismatched = SnapshotCache(self.root, old_index)
+        self.assertIsNone(mismatched.read_asset_matching(path, "revision-b"))
+        self.assertEqual(mismatched.loads, 1)
+        self.assertIsNone(self.cache.read_asset_matching(path, "revision-a"))
+        self.assertIsNone(self.cache.read_asset_matching("Record/Data/Missing.uasset", "revision-a"))
+
     def test_missing_and_invalid_paths(self):
         with self.assertRaises(ContractError):
             self.cache.read_asset("Record/Data/Missing.uasset")

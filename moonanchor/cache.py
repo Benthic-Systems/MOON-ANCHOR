@@ -240,14 +240,7 @@ class AssetCache:
         record = self._load_index()["assets"].get(path)
         return record is not None and record.get("fingerprint") == expected
 
-    def read_asset(self, path: str) -> AssetBundle:
-        """Load and verify a cached bundle; raise ``ContractError`` if absent."""
-        validate_asset_path(path)
-        index = self._load_index()
-        try:
-            record = index["assets"][path]
-        except KeyError as exc:
-            raise ContractError(f"unknown asset: {path!r}") from exc
+    def _read_record(self, path: str, record: dict[str, Any]) -> AssetBundle:
         files: dict[str, bytes] = {}
         for file_path in sorted(record["files"]):
             file_record = record["files"][file_path]
@@ -257,7 +250,35 @@ class AssetCache:
             raise CacheError(f"cache bundle digest mismatch for {path!r}")
         return bundle
 
+    def read_asset(self, path: str) -> AssetBundle:
+        """Load and verify a cached bundle; raise ``ContractError`` if absent."""
+        validate_asset_path(path)
+        index = self._load_index()
+        try:
+            record = index["assets"][path]
+        except KeyError as exc:
+            raise ContractError(f"unknown asset: {path!r}") from exc
+        return self._read_record(path, record)
+
     get = read_asset
+
+    def read_asset_matching(self, path: str, fingerprint: str) -> AssetBundle | None:
+        """Atomically check fingerprint and load the bundle from one index snapshot.
+
+        Returns ``None`` when the path is absent or stored under a different
+        fingerprint. Using a single index snapshot prevents a concurrent cache
+        writer from swapping in another installation's bundle between a
+        separate freshness check and the read.
+        """
+        validate_asset_path(path)
+        expected = _validate_fingerprint(fingerprint)
+        if expected is None:
+            raise ContractError("fingerprint must not be None")
+        index = self._load_index()
+        record = index["assets"].get(path)
+        if record is None or record.get("fingerprint") != expected:
+            return None
+        return self._read_record(path, record)
 
     def contains(self, path: str) -> bool:
         validate_asset_path(path)

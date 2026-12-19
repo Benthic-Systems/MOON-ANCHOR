@@ -299,6 +299,70 @@ class CatalogAssetSourceTests(unittest.TestCase):
             bad.read_asset(path)
         self.assertFalse(bad_cache.contains(path))
 
+    def test_catalog_provider_is_resolved_on_each_read(self):
+        current = {"catalog": AssetCatalog.from_listing("Record/Data/A.uasset\n")}
+        source = CatalogAssetSource(
+            lambda: current["catalog"],
+            self.cache,
+            fetcher=lambda asset_path: AssetBundle({"A.uasset": b"asset"}),
+            source_fingerprint="install-a",
+        )
+        self.assertEqual(source.read_asset("Record/Data/A.uasset").files["A.uasset"], b"asset")
+        current["catalog"] = AssetCatalog.from_listing(
+            "Record/Data/A.uasset\nRecord/Data/B.uexp\n"
+        )
+        self.assertIn("Record/Data/B.uexp", source.catalog)
+        self.assertEqual(
+            [info.path for info in source.list_assets()],
+            ["Record/Data/A.uasset", "Record/Data/B.uexp"],
+        )
+
+    def test_concurrent_cache_swap_does_not_return_other_source_bytes(self):
+        path = "Record/Data/A.uasset"
+        source_a = CatalogAssetSource(
+            self.catalog,
+            self.cache,
+            fetcher=lambda asset_path: AssetBundle({"A.uasset": b"source-a bytes"}),
+            source_fingerprint="install-a",
+        )
+        source_b = CatalogAssetSource(
+            self.catalog,
+            self.cache,
+            fetcher=lambda asset_path: AssetBundle({"A.uasset": b"source-b bytes"}),
+            source_fingerprint="install-b",
+        )
+        source_a.read_asset(path)
+        snapshot_a = self.cache._load_index()
+        source_b.read_asset(path)
+
+        class SwapCache(AssetCache):
+            def __init__(self, root, snapshot):
+                super().__init__(root)
+                self._snapshot = snapshot
+                self.loads = 0
+
+            def _load_index(self):
+                self.loads += 1
+                if self.loads == 1:
+                    return self._snapshot
+                return super()._load_index()
+
+        def fail_fetch(asset_path):
+            raise AssertionError("matching cached snapshot should be used")
+
+        racing_cache = SwapCache(self.cache.root, snapshot_a)
+        racing_source = CatalogAssetSource(
+            self.catalog,
+            racing_cache,
+            fetcher=fail_fetch,
+            source_fingerprint="install-a",
+        )
+        # Old code checked the fingerprint and read the bundle from separate
+        # index loads, so the swap to install-b between them returned b"source-b".
+        loaded = racing_source.read_asset(path)
+        self.assertEqual(loaded.files["A.uasset"], b"source-a bytes")
+        self.assertEqual(racing_cache.loads, 1)
+
     def test_legacy_cache_record_without_fingerprint_is_refetched(self):
         path = "Record/Data/A.uasset"
         self.cache.write_asset(path, AssetBundle({"A.uasset": b"old"}))

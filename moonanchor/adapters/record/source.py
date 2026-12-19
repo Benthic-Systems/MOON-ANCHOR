@@ -30,7 +30,9 @@ class CatalogAssetSource:
     ``source_fingerprint`` (for example the installation's pak/exe/script
     identity). ``source_fingerprint`` may be a string or a zero-argument
     callable evaluated on every read, so an existing source notices updates to
-    the installation. When neither a source fingerprint nor per-entry catalog
+    the installation. The catalog itself may also be a callable returning the
+    current :class:`AssetCatalog`, allowing a profile to refresh its catalog
+    after an update. When neither a source fingerprint nor per-entry catalog
     SHA-256 metadata is available, reads fail rather than risk returning a
     stale cached asset. The fetcher receives the validated archive path and
     must return an :class:`AssetBundle` containing the requested file and any
@@ -40,24 +42,40 @@ class CatalogAssetSource:
 
     def __init__(
         self,
-        catalog: AssetCatalog,
+        catalog: AssetCatalog | Callable[[], AssetCatalog],
         cache: AssetCache,
         *,
         fetcher: Callable[[str], AssetBundle] | None = None,
         source_fingerprint: str | Callable[[], str | None] | None = None,
     ) -> None:
-        if not isinstance(catalog, AssetCatalog):
-            raise ContractError("catalog must be an AssetCatalog")
+        if callable(catalog):
+            self._catalog: AssetCatalog | None = None
+            self._catalog_provider: Callable[[], AssetCatalog] | None = catalog
+        elif isinstance(catalog, AssetCatalog):
+            self._catalog = catalog
+            self._catalog_provider = None
+        else:
+            raise ContractError("catalog must be an AssetCatalog or a callable returning one")
         if not isinstance(cache, AssetCache):
             raise ContractError("cache must be an AssetCache")
         if fetcher is not None and not callable(fetcher):
             raise ContractError("fetcher must be callable or None")
         if source_fingerprint is not None and not callable(source_fingerprint):
             source_fingerprint = _validate_source_fingerprint(source_fingerprint)
-        self.catalog = catalog
         self.cache = cache
         self._fetcher = fetcher
         self._source_fingerprint = source_fingerprint
+
+    @property
+    def catalog(self) -> AssetCatalog:
+        if self._catalog_provider is not None:
+            catalog = self._catalog_provider()
+            if not isinstance(catalog, AssetCatalog):
+                raise ContractError("catalog provider must return an AssetCatalog")
+            return catalog
+        if self._catalog is None:
+            raise ContractError("asset source has no catalog")
+        return self._catalog
 
     @property
     def source_fingerprint(self) -> str | None:
@@ -84,7 +102,9 @@ class CatalogAssetSource:
         ).encode("utf-8")
         return hashlib.sha256(encoded).hexdigest()
 
-    def _validate_bundle(self, asset_path: str, bundle: AssetBundle) -> None:
+    def _validate_bundle(
+        self, catalog: AssetCatalog, asset_path: str, bundle: AssetBundle
+    ) -> None:
         directory, separator, basename = asset_path.rpartition("/")
         prefix = directory + "/" if separator else ""
         if basename not in bundle.files:
@@ -93,7 +113,7 @@ class CatalogAssetSource:
             )
         if asset_path.endswith(".uasset"):
             companion = asset_path[: -len(".uasset")] + ".uexp"
-            if companion in self.catalog:
+            if companion in catalog:
                 companion_name = companion.rsplit("/", 1)[-1]
                 if companion_name not in bundle.files:
                     raise CatalogError(
@@ -102,11 +122,11 @@ class CatalogAssetSource:
                     )
         for bundle_path in bundle.paths:
             catalog_path = prefix + bundle_path
-            if catalog_path not in self.catalog:
+            if catalog_path not in catalog:
                 raise CatalogError(
                     f"asset bundle for {asset_path!r} contains uncatalogued file {bundle_path!r}"
                 )
-            file_entry = self.catalog.get(catalog_path)
+            file_entry = catalog.get(catalog_path)
             data = bundle.files[bundle_path]
             if file_entry.sha256 is not None:
                 actual = hashlib.sha256(data).hexdigest()
@@ -122,9 +142,10 @@ class CatalogAssetSource:
 
     def read_asset(self, path: str) -> AssetBundle:
         validate_asset_path(path)
+        catalog = self.catalog
         # Raises ContractError for paths missing from the private catalog so
         # the cache cannot be populated with arbitrary names.
-        entry = self.catalog.get(path)
+        entry = catalog.get(path)
         current_source_fingerprint = self._current_source_fingerprint()
         if current_source_fingerprint is None and entry.sha256 is None:
             raise CatalogError(
@@ -132,10 +153,10 @@ class CatalogAssetSource:
                 "or provide catalog SHA-256 metadata"
             )
         fingerprint = self._entry_fingerprint(entry, current_source_fingerprint)
-        if self.cache.matches_fingerprint(path, fingerprint):
-            cached = self.cache.read_asset(path)
+        cached = self.cache.read_asset_matching(path, fingerprint)
+        if cached is not None:
             try:
-                self._validate_bundle(path, cached)
+                self._validate_bundle(catalog, path, cached)
             except CatalogError:
                 if self._fetcher is None:
                     raise
@@ -149,7 +170,7 @@ class CatalogAssetSource:
         bundle = self._fetcher(path)
         if not isinstance(bundle, AssetBundle):
             raise ContractError("asset fetcher must return an AssetBundle")
-        self._validate_bundle(path, bundle)
+        self._validate_bundle(catalog, path, bundle)
         self.cache.write_asset(path, bundle, fingerprint=fingerprint)
         return bundle
 
