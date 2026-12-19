@@ -658,6 +658,22 @@ test('build-site.cjs removes only the previously referenced hashed data file',()
 		fs.rmSync(tempDir,{recursive:true,force:true});
 	}
 });
+test('normal builds remove previously copied private icons',()=>{
+	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-private-'));
+	try{
+		const plannerDir=path.join(tempDir,'AP-PLANNER');
+		fs.mkdirSync(plannerDir,{recursive:true});
+		fs.writeFileSync(path.join(plannerDir,'card-icons.js'),'private mapping');
+		fs.mkdirSync(path.join(plannerDir,'images'));
+		fs.writeFileSync(path.join(plannerDir,'images','T_Com_001_Icon.png'),'private image');
+		const result=childProcess.spawnSync(process.execPath,[path.join(__dirname,'build-site.cjs'),tempDir],{encoding:'utf8'});
+		assert.equal(result.status,0,'build-site.cjs failed: '+(result.stderr||result.stdout));
+		assert.equal(fs.existsSync(path.join(plannerDir,'card-icons.js')),false,'private mapping must be removed');
+		assert.equal(fs.existsSync(path.join(plannerDir,'images')),false,'private images must be removed');
+	}finally{
+		fs.rmSync(tempDir,{recursive:true,force:true});
+	}
+});
 test('GitHub Pages workflow builds, tests, and deploys dist',()=>{
 	const workflowPath=path.resolve(__dirname,'..','..','.github','workflows','pages.yml');
 	assert.ok(fs.existsSync(workflowPath),'missing .github/workflows/pages.yml');

@@ -207,6 +207,11 @@ function main() {
   if (withIcons) {
     fs.copyFileSync(iconsScript, path.join(plannerDir, 'card-icons.js'));
     fs.cpSync(imagesDir, path.join(plannerDir, 'images'), { recursive: true });
+  } else {
+    // Never leave private game assets behind from an earlier --with-icons build.
+    for (const stale of ['card-icons.js', 'images']) {
+      fs.rmSync(path.join(plannerDir, stale), { recursive: true, force: true });
+    }
   }
 
   // Verify the copied output, not just the source.
