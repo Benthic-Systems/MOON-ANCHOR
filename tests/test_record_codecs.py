@@ -111,7 +111,7 @@ def build_locres(
     return LOCRES_MAGIC + bytes([version]) + bytes(body)
 
 
-def build_mcpk():
+def build_mcpk(*, reordered=False):
     # Record order intentionally differs from data offset order.
     data_region = b"BBBB" + b"AAA" + b"CCCCC"
     file_records = [
@@ -123,6 +123,11 @@ def build_mcpk():
         (0x00000001, 0, 2),
         (0x00000002, 2 * 16, 1),
     ]
+    if reordered:
+        directories = [
+            (0x00000001, 2 * 16, 1),
+            (0x00000002, 0, 2),
+        ]
     header_size = 24
     directory_offset = header_size
     file_offset = directory_offset + len(directories) * 12
@@ -240,6 +245,21 @@ class McpkCodecTests(unittest.TestCase):
         self.assertEqual(value.directories[0].files[1].data, b"BBBB")
         self.assertEqual(value.get_file(2, 0x201).data, b"CCCCC")
         self.assertIsNone(value.get_file(9, 9))
+
+    def test_reordered_directory_references_roundtrip_bytes(self):
+        raw = build_mcpk(reordered=True)
+        codec = McpkCodec()
+        value = check_codec_roundtrip(codec, AssetBundle({"Script.uep": raw}))
+        self.assertEqual([item.dir_hash for item in value.directories], [1, 2])
+        self.assertEqual(
+            [[item.name_hash for item in directory.files] for directory in value.directories],
+            [[0x201], [0x101, 0x102]],
+        )
+        self.assertEqual([item.data for item in value.directories[0].files], [b"CCCCC"])
+        self.assertEqual(
+            [item.data for item in value.directories[1].files],
+            [b"AAA", b"BBBB"],
+        )
 
     def test_encode_after_edit_preserves_layout(self):
         codec = McpkCodec()

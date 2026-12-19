@@ -92,15 +92,30 @@ class CatalogAssetSource:
     def list_assets(self) -> Iterable[AssetInfo]:
         return self.catalog.list_assets()
 
-    def _entry_fingerprint(self, entry: CatalogEntry, source_fingerprint: str | None) -> str:
+    def _expected_entries(
+        self, catalog: AssetCatalog, asset_path: str
+    ) -> tuple[CatalogEntry, ...]:
+        paths = [asset_path]
+        if asset_path.endswith(".uasset"):
+            companion = asset_path[: -len(".uasset")] + ".uexp"
+            if companion in catalog:
+                paths.append(companion)
+        return tuple(catalog.get(item) for item in paths)
+
+    def _bundle_fingerprint(
+        self, entries: Iterable[CatalogEntry], source_fingerprint: str | None
+    ) -> str:
         payload = {
-            "entry": entry.to_dict(),
+            "entries": [entry.to_dict() for entry in entries],
             "source": source_fingerprint,
         }
         encoded = json.dumps(
             payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
         ).encode("utf-8")
         return hashlib.sha256(encoded).hexdigest()
+
+    def _entry_fingerprint(self, entry: CatalogEntry, source_fingerprint: str | None) -> str:
+        return self._bundle_fingerprint((entry,), source_fingerprint)
 
     def _validate_bundle(
         self, catalog: AssetCatalog, asset_path: str, bundle: AssetBundle
@@ -134,7 +149,7 @@ class CatalogAssetSource:
                     raise CatalogError(
                         f"catalog SHA-256 mismatch for {catalog_path!r}"
                     )
-            if file_entry.size and len(data) != file_entry.size:
+            if file_entry.size_known and len(data) != file_entry.size:
                 raise CatalogError(
                     f"catalog size mismatch for {catalog_path!r}: "
                     f"expected {file_entry.size}, got {len(data)}"
@@ -145,14 +160,16 @@ class CatalogAssetSource:
         catalog = self.catalog
         # Raises ContractError for paths missing from the private catalog so
         # the cache cannot be populated with arbitrary names.
-        entry = catalog.get(path)
+        entries = self._expected_entries(catalog, path)
         current_source_fingerprint = self._current_source_fingerprint()
-        if current_source_fingerprint is None and entry.sha256 is None:
+        if current_source_fingerprint is None and any(
+            entry.sha256 is None for entry in entries
+        ):
             raise CatalogError(
                 "cache freshness cannot be verified: configure source_fingerprint "
                 "or provide catalog SHA-256 metadata"
             )
-        fingerprint = self._entry_fingerprint(entry, current_source_fingerprint)
+        fingerprint = self._bundle_fingerprint(entries, current_source_fingerprint)
         cached = self.cache.read_asset_matching(path, fingerprint)
         if cached is not None:
             try:

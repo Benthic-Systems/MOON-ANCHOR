@@ -6,7 +6,7 @@ compression is intentionally outside this container codec.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import struct
 
 from ...contracts import API_VERSION, AssetBundle, ContractError
@@ -37,6 +37,9 @@ class McpkFile:
 class McpkDirectory:
     dir_hash: int
     files: tuple[McpkFile, ...]
+    # Wire file-table byte offset retained from decode so reordered directory
+    # references round-trip byte-for-byte.
+    table_byte_offset: int | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -145,7 +148,13 @@ def _decode_mcpk(data: bytes) -> McpkArchive:
                     data=data[start_abs:end_abs],
                 )
             )
-        directories.append(McpkDirectory(dir_hash=dir_hash, files=tuple(files)))
+        directories.append(
+            McpkDirectory(
+                dir_hash=dir_hash,
+                files=tuple(files),
+                table_byte_offset=table_byte_offset,
+            )
+        )
     if data_length or data_ranges:
         _tiles(data_ranges, data_length, "MCPK file payloads")
     return McpkArchive(tag_a=tag_a, tag_b=tag_b, directories=tuple(directories))
@@ -195,26 +204,67 @@ def _encode_mcpk(value: McpkArchive) -> bytes:
     file_offset = directory_offset + len(value.directories) * _DIRECTORY.size
     data_start = file_offset + total_files * _FILE.size
 
+    if all(directory.table_byte_offset is None for directory in value.directories):
+        placements: list[int] = []
+        next_slot = 0
+        for directory in value.directories:
+            placements.append(next_slot)
+            next_slot += len(directory.files)
+    else:
+        placements = [0] * len(value.directories)
+        occupied = [False] * total_files
+        for index, directory in enumerate(value.directories):
+            offset = directory.table_byte_offset
+            if offset is None:
+                continue
+            _require_u32(offset, "directory table_byte_offset")
+            if offset % _FILE.size:
+                raise McpkError("MCPK directory file-table offset is not record-aligned")
+            start_slot = offset // _FILE.size
+            end_slot = start_slot + len(directory.files)
+            if end_slot > total_files:
+                raise McpkError("MCPK directory file records extend past the file table")
+            if any(occupied[start_slot:end_slot]):
+                raise McpkError("MCPK directory file records overlap")
+            for slot in range(start_slot, end_slot):
+                occupied[slot] = True
+            placements[index] = start_slot
+        for index, directory in enumerate(value.directories):
+            if directory.table_byte_offset is not None:
+                continue
+            count = len(directory.files)
+            start_slot = 0
+            while start_slot + count <= total_files and any(
+                occupied[start_slot : start_slot + count]
+            ):
+                start_slot += 1
+            if start_slot + count > total_files:
+                raise McpkError("MCPK file table has no room for directory files")
+            for slot in range(start_slot, start_slot + count):
+                occupied[slot] = True
+            placements[index] = start_slot
+
     payload = bytearray(data_length)
     directory_records = bytearray()
-    file_records = bytearray()
-    table_byte_offset = 0
-    for directory in value.directories:
+    file_records = bytearray(total_files * _FILE.size)
+    for directory, start_slot in zip(value.directories, placements):
         directory_records.extend(
-            _DIRECTORY.pack(directory.dir_hash, table_byte_offset, len(directory.files))
+            _DIRECTORY.pack(
+                directory.dir_hash,
+                start_slot * _FILE.size,
+                len(directory.files),
+            )
         )
-        for item in directory.files:
-            file_records.extend(
-                _FILE.pack(
-                    item.name_hash,
-                    item.data_offset,
-                    len(item.data),
-                    item.raw_size,
-                )
+        for index, item in enumerate(directory.files):
+            record_offset = (start_slot + index) * _FILE.size
+            file_records[record_offset : record_offset + _FILE.size] = _FILE.pack(
+                item.name_hash,
+                item.data_offset,
+                len(item.data),
+                item.raw_size,
             )
             start = item.data_offset
             payload[start : start + len(item.data)] = item.data
-            table_byte_offset += _FILE.size
 
     return b"".join(
         (

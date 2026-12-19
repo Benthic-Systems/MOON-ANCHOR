@@ -8,7 +8,7 @@ Catalog files are private/local data and are never required by the core tests.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
@@ -53,11 +53,18 @@ class CatalogEntry:
     encrypted: bool = False
     offset: int | None = None
     sha256: str | None = None
+    # Listing-only catalogs omit size metadata; explicit zero-byte sizes stay
+    # distinguishable so nonempty payloads are rejected.
+    size_known: bool = field(default=True, repr=False)
 
     def __post_init__(self) -> None:
         validate_asset_path(self.path)
         if not _is_int(self.size) or self.size < 0:
             raise ContractError("catalog entry size must be a nonnegative integer")
+        if not isinstance(self.size_known, bool):
+            raise ContractError("catalog entry size_known must be a boolean")
+        if not self.size_known and self.size != 0:
+            raise ContractError("catalog entry without known size must use size 0")
         if self.stored_size is not None and (
             not _is_int(self.stored_size) or self.stored_size < 0
         ):
@@ -85,15 +92,17 @@ class CatalogEntry:
         )
 
     def to_dict(self) -> dict[str, object]:
-        return {
+        result: dict[str, object] = {
             "path": self.path,
-            "size": self.size,
             "stored_size": self.stored_size,
             "compression": self.compression,
             "encrypted": self.encrypted,
             "offset": self.offset,
             "sha256": self.sha256,
         }
+        if self.size_known:
+            result["size"] = self.size
+        return result
 
     @classmethod
     def from_dict(cls, value: object) -> "CatalogEntry":
@@ -114,14 +123,16 @@ class CatalogEntry:
         if "path" not in value:
             raise CatalogError("catalog entry is missing 'path'")
         try:
+            size_known = "size" in value
             return cls(
                 path=value["path"],
-                size=value.get("size", 0),
+                size=value["size"] if size_known else 0,
                 stored_size=value.get("stored_size"),
                 compression=value.get("compression"),
                 encrypted=value.get("encrypted", False),
                 offset=value.get("offset"),
                 sha256=value.get("sha256"),
+                size_known=size_known,
             )
         except ContractError as exc:
             raise CatalogError(f"invalid catalog entry: {exc}") from exc
@@ -203,7 +214,7 @@ class AssetCatalog:
             if line in seen:
                 raise CatalogError(f"duplicate catalog listing path on line {line_number}: {line!r}")
             seen.add(line)
-            entries.append(CatalogEntry(path=line))
+            entries.append(CatalogEntry(path=line, size_known=False))
         return cls(entries)
 
     @classmethod

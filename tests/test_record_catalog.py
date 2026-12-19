@@ -218,9 +218,8 @@ class CatalogAssetSourceTests(unittest.TestCase):
             source_fingerprint="install-a",
         )
         # Seed a same-fingerprint cache record that predates companion checks.
-        source_fingerprint = source._entry_fingerprint(
-            catalog.get("Record/Data/DT_Test.uasset"), "install-a"
-        )
+        entries = source._expected_entries(catalog, "Record/Data/DT_Test.uasset")
+        source_fingerprint = source._bundle_fingerprint(entries, "install-a")
         cache.write_asset(
             "Record/Data/DT_Test.uasset",
             AssetBundle({"DT_Test.uasset": b"incomplete uasset"}),
@@ -228,6 +227,86 @@ class CatalogAssetSourceTests(unittest.TestCase):
         )
         bundle = source.read_asset("Record/Data/DT_Test.uasset")
         self.assertEqual(bundle.files, complete)
+
+    def test_unverified_companion_requires_source_fingerprint(self):
+        asset_data = b"verified uasset"
+        catalog = AssetCatalog([
+            CatalogEntry(
+                path="Record/Data/DT_Test.uasset",
+                size=len(asset_data),
+                sha256=hashlib.sha256(asset_data).hexdigest(),
+            ),
+            CatalogEntry(path="Record/Data/DT_Test.uexp", size_known=False),
+        ])
+        cache = AssetCache(Path(self.cache.root) / "unverified-companion-cache")
+        source = CatalogAssetSource(
+            catalog,
+            cache,
+            fetcher=lambda path: AssetBundle({
+                "DT_Test.uasset": asset_data,
+                "DT_Test.uexp": b"unverified uexp",
+            }),
+        )
+        with self.assertRaises(CatalogError):
+            source.read_asset("Record/Data/DT_Test.uasset")
+        self.assertFalse(cache.contains("Record/Data/DT_Test.uasset"))
+
+        fingerprinted = CatalogAssetSource(
+            catalog,
+            cache,
+            fetcher=lambda path: AssetBundle({
+                "DT_Test.uasset": asset_data,
+                "DT_Test.uexp": b"unverified uexp",
+            }),
+            source_fingerprint="install-a",
+        )
+        self.assertEqual(
+            fingerprinted.read_asset("Record/Data/DT_Test.uasset").files["DT_Test.uexp"],
+            b"unverified uexp",
+        )
+        self.assertTrue(cache.contains("Record/Data/DT_Test.uasset"))
+
+    def test_explicit_zero_size_rejects_nonempty_payload(self):
+        path = "Record/Data/Zero.uasset"
+        catalog = AssetCatalog([CatalogEntry(path=path, size=0)])
+        cache = AssetCache(Path(self.cache.root) / "zero-size-cache")
+        source = CatalogAssetSource(
+            catalog,
+            cache,
+            fetcher=lambda asset_path: AssetBundle({"Zero.uasset": b"not empty"}),
+            source_fingerprint="install-a",
+        )
+        with self.assertRaises(CatalogError) as ctx:
+            source.read_asset(path)
+        self.assertIn("size mismatch", str(ctx.exception))
+        self.assertFalse(cache.contains(path))
+
+        empty = CatalogAssetSource(
+            catalog,
+            cache,
+            fetcher=lambda asset_path: AssetBundle({"Zero.uasset": b""}),
+            source_fingerprint="install-a",
+        )
+        self.assertEqual(empty.read_asset(path).files["Zero.uasset"], b"")
+        self.assertTrue(cache.contains(path))
+
+    def test_json_explicit_zero_size_rejects_nonempty_payload(self):
+        path = "Record/Data/Zero.uasset"
+        catalog = AssetCatalog.from_json(json.dumps({
+            "version": 1,
+            "assets": [{"path": path, "size": 0}],
+        }))
+        self.assertTrue(catalog.get(path).size_known)
+        cache = AssetCache(Path(self.cache.root) / "json-zero-size-cache")
+        source = CatalogAssetSource(
+            catalog,
+            cache,
+            fetcher=lambda asset_path: AssetBundle({"Zero.uasset": b"not empty"}),
+            source_fingerprint="install-a",
+        )
+        with self.assertRaises(CatalogError):
+            source.read_asset(path)
+        self.assertFalse(cache.contains(path))
 
     def test_changed_source_fingerprint_refetches_instead_of_returning_stale_cache(self):
         payloads = {"install-a": b"old bytes", "install-b": b"new bytes"}
