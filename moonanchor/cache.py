@@ -8,13 +8,16 @@ from verified hashes, so an asset path can never escape the cache root.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from contextlib import contextmanager
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import tempfile
-from typing import Any
+import threading
+import time
+from typing import Any, Iterator
 
 from .contracts import AssetBundle, AssetInfo, ContractError, validate_asset_path
 
@@ -25,9 +28,12 @@ class CacheError(ValueError):
 
 _INDEX_VERSION = 1
 _INDEX_FILE = "index.json"
+_LOCK_FILE = ".lock"
 _BLOBS_DIR = "blobs"
 _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
 _MAX_INDEX_BYTES = 64 * 1024 * 1024
+_THREAD_LOCK = threading.RLock()
+_LOCK_TIMEOUT = 30.0
 
 
 def _is_int(value: object) -> bool:
@@ -58,6 +64,37 @@ def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
             raise CacheError(f"duplicate key in cache index: {key!r}")
         result[key] = value
     return result
+
+
+def _acquire_file_lock(handle: Any) -> None:
+    if os.name == "nt":
+        import msvcrt
+
+        deadline = time.monotonic() + _LOCK_TIMEOUT
+        while True:
+            try:
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                return
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise CacheError("timed out waiting for the cache write lock")
+                time.sleep(0.01)
+    else:
+        import fcntl
+
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+
+
+def _release_file_lock(handle: Any) -> None:
+    if os.name == "nt":
+        import msvcrt
+
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def _atomic_write(path: Path, data: bytes) -> None:
@@ -106,6 +143,41 @@ class AssetCache:
         if not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest):
             raise CacheError(f"invalid blob digest in cache index: {digest!r}")
         return self.root / _BLOBS_DIR / digest[:2] / digest
+
+    @contextmanager
+    def _write_lock(self) -> Iterator[None]:
+        """Serialize index read-modify-write cycles across threads/processes.
+
+        Blob writes are content-addressed and atomic, so they happen outside
+        this lock; only loading, merging, and replacing the index must be
+        mutually exclusive to avoid losing concurrent entries.
+        """
+        with _THREAD_LOCK:
+            try:
+                self.root.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                raise CacheError(f"cannot create cache root {self.root}: {exc}") from exc
+            lock_path = self.root / _LOCK_FILE
+            if lock_path.is_symlink():
+                raise CacheError("cache lock must not be a symbolic link")
+            try:
+                handle = open(lock_path, "a+b")
+            except OSError as exc:
+                raise CacheError(f"cannot open cache lock {lock_path}: {exc}") from exc
+            with handle:
+                handle.seek(0, os.SEEK_END)
+                if handle.tell() == 0:
+                    handle.write(b"\0")
+                    handle.flush()
+                handle.seek(0)
+                _acquire_file_lock(handle)
+                try:
+                    yield
+                finally:
+                    try:
+                        _release_file_lock(handle)
+                    except OSError:
+                        pass
 
     def _load_index(self) -> dict[str, Any]:
         if self._index_path.is_symlink():
@@ -211,7 +283,6 @@ class AssetCache:
         if not isinstance(bundle, AssetBundle):
             raise ContractError("bundle must be an AssetBundle")
         fingerprint = _validate_fingerprint(fingerprint)
-        index = self._load_index()
         files: dict[str, dict[str, object]] = {}
         total = 0
         for file_path in bundle.paths:
@@ -225,8 +296,10 @@ class AssetCache:
             "files": files,
             "fingerprint": fingerprint,
         }
-        index["assets"][path] = record
-        self._write_index(index)
+        with self._write_lock():
+            index = self._load_index()
+            index["assets"][path] = record
+            self._write_index(index)
         return AssetInfo(path=path, size=total)
 
     put = write_asset
@@ -294,12 +367,13 @@ class AssetCache:
 
     def remove_asset(self, path: str) -> bool:
         validate_asset_path(path)
-        index = self._load_index()
-        if path not in index["assets"]:
-            return False
-        del index["assets"][path]
-        self._write_index(index)
-        return True
+        with self._write_lock():
+            index = self._load_index()
+            if path not in index["assets"]:
+                return False
+            del index["assets"][path]
+            self._write_index(index)
+            return True
 
     def list_assets(self) -> tuple[AssetInfo, ...]:
         index = self._load_index()

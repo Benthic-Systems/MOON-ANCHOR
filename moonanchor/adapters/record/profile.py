@@ -93,7 +93,7 @@ class RecordProfile:
         self.pak_path = required["pak"]
         self.script_archive_path = required["script archive"]
         self._catalog_fingerprint: str | None = None
-        if self._catalog is not None and self._has_backend():
+        if self._catalog is not None and self._can_refresh_catalog():
             self._catalog_fingerprint = self.installation_fingerprint()
 
     def __repr__(self) -> str:
@@ -129,19 +129,25 @@ class RecordProfile:
             catalog=catalog,
         )
 
-    def _has_backend(self) -> bool:
-        return self.repak_path is not None and self._pak_key is not None
+    def _can_refresh_catalog(self) -> bool:
+        return self.repak_path is not None
 
     def load_catalog(self) -> AssetCatalog:
-        if not self._has_backend():
+        if self.repak_path is None:
             if self._catalog is not None:
                 return self._catalog
+            raise ProfileError(
+                "a catalog is required unless both a repak backend and pak key are configured"
+            )
+        if self._catalog is None and self._pak_key is None:
             raise ProfileError(
                 "a catalog is required unless both a repak backend and pak key are configured"
             )
         current_fingerprint = self.installation_fingerprint()
         if self._catalog is not None and self._catalog_fingerprint == current_fingerprint:
             return self._catalog
+        # Listing the archive does not require the pak key; a supplied catalog
+        # can still be refreshed on updates by a keyless repak backend.
         backend = RepakCli(self.repak_path, aes_key=self._pak_key)
         catalog = backend.list_catalog(self.pak_path)
         self._catalog = catalog

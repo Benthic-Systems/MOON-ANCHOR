@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -91,6 +92,49 @@ class AssetCacheTests(unittest.TestCase):
         self.assertEqual(mismatched.loads, 1)
         self.assertIsNone(self.cache.read_asset_matching(path, "revision-a"))
         self.assertIsNone(self.cache.read_asset_matching("Record/Data/Missing.uasset", "revision-a"))
+
+    def test_concurrent_writes_preserve_all_index_entries(self):
+        root = Path(self.root.parent) / "concurrent-cache"
+        barrier = threading.Barrier(2)
+
+        class BarrierCache(AssetCache):
+            def _store_blob(self, data):
+                barrier.wait(timeout=5)
+                return super()._store_blob(data)
+
+        caches = (BarrierCache(root), BarrierCache(root))
+        errors = []
+
+        def write(index, path, payload):
+            try:
+                bundle = AssetBundle({path.rsplit("/", 1)[-1]: payload})
+                caches[index].write_asset(path, bundle, fingerprint=f"rev-{index}")
+            except BaseException as exc:
+                errors.append(exc)
+
+        threads = [
+            threading.Thread(
+                target=write,
+                args=(0, "Record/Data/A.uasset", b"a bytes"),
+            ),
+            threading.Thread(
+                target=write,
+                args=(1, "Record/Data/B.uasset", b"b bytes"),
+            ),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+        self.assertEqual(errors, [])
+        self.assertTrue(all(not thread.is_alive() for thread in threads))
+        cache = AssetCache(root)
+        self.assertEqual(
+            [item.path for item in cache.list_assets()],
+            ["Record/Data/A.uasset", "Record/Data/B.uasset"],
+        )
+        self.assertEqual(cache.read_asset("Record/Data/A.uasset").files["A.uasset"], b"a bytes")
+        self.assertEqual(cache.read_asset("Record/Data/B.uasset").files["B.uasset"], b"b bytes")
 
     def test_missing_and_invalid_paths(self):
         with self.assertRaises(ContractError):
