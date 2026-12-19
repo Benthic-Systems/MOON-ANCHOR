@@ -1,0 +1,256 @@
+"""Local, integrity-checked cache for vanilla asset bundles.
+
+The cache lives outside the game installation (for example under the
+gitignored ``.cache/`` directory) and stores file contents by SHA-256. Only
+validated relative asset paths appear in the index; blob paths are derived
+from verified hashes, so an asset path can never escape the cache root.
+"""
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+from typing import Any
+
+from .contracts import AssetBundle, AssetInfo, ContractError, validate_asset_path
+
+
+class CacheError(ValueError):
+    """Raised when the local asset cache is corrupt or unusable."""
+
+
+_INDEX_VERSION = 1
+_INDEX_FILE = "index.json"
+_BLOBS_DIR = "blobs"
+_SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
+_MAX_INDEX_BYTES = 64 * 1024 * 1024
+
+
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise CacheError(f"duplicate key in cache index: {key!r}")
+        result[key] = value
+    return result
+
+
+def _atomic_write(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(prefix=".tmp-", dir=path.parent)
+    temporary_path = Path(temporary)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary_path, path)
+    except BaseException:
+        try:
+            temporary_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+class AssetCache:
+    """Read and write :class:`AssetBundle` values in a local directory.
+
+    ``AssetCache`` implements the :class:`AssetSource` shape for cached
+    entries: :meth:`list_assets` returns metadata and :meth:`read_asset`
+    reloads and verifies the bundle. Writing is explicit through
+    :meth:`write_asset`; reading never creates directories or files.
+    """
+
+    def __init__(self, root: str | os.PathLike[str]) -> None:
+        if not isinstance(root, (str, os.PathLike)) or not str(root):
+            raise CacheError("cache root must be a non-empty path")
+        self.root = Path(root)
+        if self.root.exists() and not self.root.is_dir():
+            raise CacheError(f"cache root is not a directory: {self.root}")
+        self._index_path = self.root / _INDEX_FILE
+
+    def __repr__(self) -> str:
+        return f"AssetCache({str(self.root)!r})"
+
+    @property
+    def index_path(self) -> Path:
+        return self._index_path
+
+    def _blob_path(self, digest: str) -> Path:
+        if not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest):
+            raise CacheError(f"invalid blob digest in cache index: {digest!r}")
+        return self.root / _BLOBS_DIR / digest[:2] / digest
+
+    def _load_index(self) -> dict[str, Any]:
+        if self._index_path.is_symlink():
+            raise CacheError("cache index must not be a symbolic link")
+        if not self._index_path.exists():
+            return {"version": _INDEX_VERSION, "assets": {}}
+        try:
+            raw = self._index_path.read_bytes()
+        except OSError as exc:
+            raise CacheError(f"cannot read cache index {self._index_path}: {exc}") from exc
+        if len(raw) > _MAX_INDEX_BYTES:
+            raise CacheError("cache index is too large")
+        try:
+            index = json.loads(raw.decode("utf-8"), object_pairs_hook=_reject_duplicate_keys)
+        except CacheError:
+            raise
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise CacheError(f"invalid cache index JSON: {exc}") from exc
+        if not isinstance(index, dict) or index.get("version") != _INDEX_VERSION:
+            raise CacheError("unsupported cache index format")
+        assets = index.get("assets")
+        if not isinstance(assets, dict):
+            raise CacheError("cache index 'assets' must be an object")
+        for asset_path, record in assets.items():
+            validate_asset_path(asset_path)
+            self._validate_index_record(asset_path, record)
+        return index
+
+    @staticmethod
+    def _validate_index_record(asset_path: str, record: object) -> None:
+        if not isinstance(record, dict):
+            raise CacheError(f"invalid cache record for {asset_path!r}")
+        digest = record.get("digest")
+        if not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest):
+            raise CacheError(f"invalid bundle digest for {asset_path!r}")
+        files = record.get("files")
+        if not isinstance(files, dict) or not files:
+            raise CacheError(f"invalid file list for {asset_path!r}")
+        total = 0
+        for file_path, file_record in files.items():
+            validate_asset_path(file_path)
+            if not isinstance(file_record, dict):
+                raise CacheError(f"invalid file record for {asset_path!r}")
+            file_digest = file_record.get("sha256")
+            size = file_record.get("size")
+            if not isinstance(file_digest, str) or not _SHA256_RE.fullmatch(file_digest):
+                raise CacheError(f"invalid file digest for {asset_path!r}")
+            if not _is_int(size) or size < 0:
+                raise CacheError(f"invalid file size for {asset_path!r}")
+            total += size
+        if record.get("size") != total:
+            raise CacheError(f"bundle size mismatch for {asset_path!r}")
+
+    def _write_index(self, index: dict[str, Any]) -> None:
+        encoded = json.dumps(
+            index, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        ).encode("utf-8")
+        _atomic_write(self._index_path, encoded)
+
+    def _store_blob(self, data: bytes) -> str:
+        digest = _sha256(data)
+        blob_path = self._blob_path(digest)
+        if blob_path.is_symlink():
+            raise CacheError(f"cache blob must not be a symbolic link: {blob_path}")
+        if blob_path.exists():
+            try:
+                if blob_path.read_bytes() == data:
+                    return digest
+            except OSError as exc:
+                raise CacheError(f"cannot inspect cache blob {blob_path}: {exc}") from exc
+        _atomic_write(blob_path, data)
+        return digest
+
+    def _read_blob(self, digest: str, size: int) -> bytes:
+        blob_path = self._blob_path(digest)
+        if blob_path.is_symlink():
+            raise CacheError(f"cache blob must not be a symbolic link: {blob_path}")
+        try:
+            data = blob_path.read_bytes()
+        except OSError as exc:
+            raise CacheError(f"missing or unreadable cache blob {digest}: {exc}") from exc
+        if len(data) != size or _sha256(data) != digest:
+            raise CacheError(f"cache blob failed integrity check: {digest}")
+        return data
+
+    def write_asset(self, path: str, bundle: AssetBundle) -> AssetInfo:
+        """Store a bundle atomically and return catalog-style metadata."""
+        validate_asset_path(path)
+        if not isinstance(bundle, AssetBundle):
+            raise ContractError("bundle must be an AssetBundle")
+        index = self._load_index()
+        files: dict[str, dict[str, object]] = {}
+        total = 0
+        for file_path in bundle.paths:
+            data = bundle.files[file_path]
+            digest = self._store_blob(data)
+            files[file_path] = {"sha256": digest, "size": len(data)}
+            total += len(data)
+        record = {
+            "digest": bundle.digest,
+            "size": total,
+            "files": files,
+        }
+        index["assets"][path] = record
+        self._write_index(index)
+        return AssetInfo(path=path, size=total)
+
+    put = write_asset
+
+    def read_asset(self, path: str) -> AssetBundle:
+        """Load and verify a cached bundle; raise ``ContractError`` if absent."""
+        validate_asset_path(path)
+        index = self._load_index()
+        try:
+            record = index["assets"][path]
+        except KeyError as exc:
+            raise ContractError(f"unknown asset: {path!r}") from exc
+        files: dict[str, bytes] = {}
+        for file_path in sorted(record["files"]):
+            file_record = record["files"][file_path]
+            files[file_path] = self._read_blob(file_record["sha256"], file_record["size"])
+        bundle = AssetBundle(files)
+        if bundle.digest != record["digest"]:
+            raise CacheError(f"cache bundle digest mismatch for {path!r}")
+        return bundle
+
+    get = read_asset
+
+    def contains(self, path: str) -> bool:
+        validate_asset_path(path)
+        return path in self._load_index()["assets"]
+
+    def __contains__(self, path: object) -> bool:
+        if not isinstance(path, str):
+            return False
+        try:
+            return self.contains(path)
+        except (ContractError, CacheError):
+            return False
+
+    def remove_asset(self, path: str) -> bool:
+        validate_asset_path(path)
+        index = self._load_index()
+        if path not in index["assets"]:
+            return False
+        del index["assets"][path]
+        self._write_index(index)
+        return True
+
+    def list_assets(self) -> tuple[AssetInfo, ...]:
+        index = self._load_index()
+        return tuple(
+            AssetInfo(path=path, size=record["size"])
+            for path, record in sorted(index["assets"].items())
+        )
+
+    def iter_assets(self) -> Iterable[AssetInfo]:
+        return iter(self.list_assets())
+
+
+__all__ = ["AssetCache", "CacheError"]

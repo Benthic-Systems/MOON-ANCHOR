@@ -1,0 +1,179 @@
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from moonanchor import API_VERSION, AdapterRegistry, AssetBundle, ContractError
+from moonanchor.adapters.record import (
+    AssetCatalog,
+    LocResCodec,
+    McpkCodec,
+    ProfileError,
+    RecordProfile,
+    RepakCli,
+    RepakError,
+)
+
+
+def make_install(root):
+    files = {
+        "Record/Binaries/Win64/Record-Win64-Shipping.exe": b"exe",
+        "Record/Content/Paks/Record-WindowsNoEditor.pak": b"pak",
+        "Record/Content/Script.uep": b"uep",
+    }
+    for relative, data in files.items():
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+
+class RecordProfileTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name)
+        self.root = self.base / "game"
+        self.root.mkdir()
+        make_install(self.root)
+        self.cache = self.base / "cache"
+
+    def test_locates_install_and_hides_key_from_repr(self):
+        profile = RecordProfile(
+            self.root,
+            cache_root=self.cache,
+            pak_key="secret-key-value",
+        )
+        self.assertEqual(profile.profile_id, "record.pc")
+        self.assertEqual(profile.api_version, API_VERSION)
+        self.assertTrue(profile.has_pak_key)
+        self.assertNotIn("secret-key-value", repr(profile))
+        self.assertEqual(profile.pak_path, self.root / "Record/Content/Paks/Record-WindowsNoEditor.pak")
+        self.assertEqual(profile.script_archive_path, self.root / "Record/Content/Script.uep")
+
+    def test_rejects_cache_inside_install(self):
+        with self.assertRaises(ProfileError):
+            RecordProfile(self.root, cache_root=self.root / ".cache")
+        with self.assertRaises(ProfileError):
+            RecordProfile(self.root, cache_root=self.root)
+
+    def test_rejects_missing_install_files(self):
+        (self.root / "Record/Content/Script.uep").unlink()
+        with self.assertRaises(ProfileError):
+            RecordProfile(self.root, cache_root=self.cache)
+
+    def test_from_environment_loads_catalog_and_key(self):
+        catalog_path = self.base / "catalog.json"
+        catalog_path.write_text(
+            AssetCatalog.from_listing("Record/A.uasset\n").to_json(),
+            encoding="utf-8",
+        )
+        env = {
+            "MOONANCHOR_RECORD_DIR": str(self.root),
+            "MOONANCHOR_RECORD_CACHE": str(self.cache),
+            "MOONANCHOR_RECORD_CATALOG": str(catalog_path),
+            "MOONANCHOR_RECORD_PAK_KEY": "key",
+        }
+        profile = RecordProfile.from_environment(env)
+        self.assertTrue(profile.has_pak_key)
+        self.assertEqual(profile.load_catalog().paths, ("Record/A.uasset",))
+        with self.assertRaises(ProfileError):
+            RecordProfile.from_environment({})
+
+    def test_asset_source_uses_cache_and_repak_pairs(self):
+        catalog = AssetCatalog.from_listing(
+            "Record/Data/DT_Test.uasset\nRecord/Data/DT_Test.uexp\n"
+        )
+        profile = RecordProfile(
+            self.root,
+            cache_root=self.cache,
+            pak_key="key",
+            repak_path=self.base / "repak.exe",
+            catalog=catalog,
+        )
+
+        def fake_get(pak_path, asset_path):
+            return asset_path.encode("utf-8")
+
+        with mock.patch.object(RepakCli, "get_file", side_effect=fake_get) as get_file:
+            source = profile.asset_source()
+            bundle = source.read_asset("Record/Data/DT_Test.uasset")
+            self.assertEqual(
+                bundle.files,
+                {
+                    "DT_Test.uasset": b"Record/Data/DT_Test.uasset",
+                    "DT_Test.uexp": b"Record/Data/DT_Test.uexp",
+                },
+            )
+            self.assertEqual(get_file.call_count, 2)
+            # Second read is served from the cache.
+            again = source.read_asset("Record/Data/DT_Test.uasset")
+            self.assertEqual(again.digest, bundle.digest)
+            self.assertEqual(get_file.call_count, 2)
+
+    def test_missing_catalog_configuration_is_an_error(self):
+        profile = RecordProfile(self.root, cache_root=self.cache)
+        with self.assertRaises(ProfileError):
+            profile.asset_source()
+
+    def test_adapters_register_with_registry(self):
+        catalog = AssetCatalog.from_listing("Record/A.uasset\n")
+        profile = RecordProfile(self.root, cache_root=self.cache, catalog=catalog)
+        registry = AdapterRegistry()
+        registry.register_profile(profile)
+        registry.register_codec(LocResCodec())
+        registry.register_codec(McpkCodec())
+        self.assertEqual(registry.profile_ids, ("record.pc",))
+        self.assertEqual(registry.codec_ids, ("record.locres", "record.mcpk"))
+
+
+class RepakCliTests(unittest.TestCase):
+    def test_list_and_get_arguments_and_redaction(self):
+        completed = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout=b"Record/A.uasset\nRecord/B.uexp\n", stderr=b""
+        )
+        with mock.patch("subprocess.run", return_value=completed) as run:
+            cli = RepakCli("repak.exe", aes_key="secret", timeout=2)
+            catalog = cli.list_catalog("game.pak")
+            self.assertEqual(catalog.paths, ("Record/A.uasset", "Record/B.uexp"))
+            argv = run.call_args.args[0]
+            self.assertEqual(argv[:4], ["repak.exe", "--aes-key", "secret", "list"])
+            self.assertNotIn("secret", repr(cli))
+            run.assert_called_once()
+
+            completed_get = subprocess.CompletedProcess(
+                args=[], returncode=0, stdout=b"payload", stderr=b""
+            )
+            run.return_value = completed_get
+            self.assertEqual(cli.get_file("game.pak", "Record/A.uasset"), b"payload")
+            argv = run.call_args.args[0]
+            self.assertEqual(
+                argv,
+                ["repak.exe", "--aes-key", "secret", "get", "game.pak", "Record/A.uasset"],
+            )
+
+    def test_failure_redacts_key(self):
+        failed = subprocess.CompletedProcess(
+            args=[], returncode=1, stdout=b"", stderr=b"bad key secret"
+        )
+        with mock.patch("subprocess.run", return_value=failed):
+            cli = RepakCli("repak.exe", aes_key="secret")
+            with self.assertRaises(RepakError) as ctx:
+                cli.list_catalog("game.pak")
+        self.assertNotIn("secret", str(ctx.exception))
+        self.assertIn("[redacted]", str(ctx.exception))
+
+    def test_invalid_path_is_rejected_before_execution(self):
+        cli = RepakCli("repak.exe")
+        with mock.patch("subprocess.run") as run:
+            with self.assertRaises(ContractError):
+                cli.get_file("game.pak", "../escape")
+        run.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

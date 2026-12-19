@@ -57,6 +57,22 @@ Game-specific behavior is isolated behind adapters:
 Adapters are optional and communicate through versioned Python protocols so
 the community can contribute new game profiles without changing core code.
 
+The initial Record adapter package lives in `moonanchor/adapters/record/`:
+
+- `RecordProfile` locates the demo installation, reads the pak key only from a
+  caller or environment variable, and rejects cache paths inside the install;
+- `AssetCatalog` reads private `repak list` path listings or JSON metadata
+  snapshots, and `CatalogAssetSource` fills `AssetCache` on demand;
+- `AssetCache` (core, stdlib-only) stores bundles by SHA-256 with an atomic
+  index and integrity verification;
+- `LocResCodec` covers `.locres` versions 2 and 3, and `McpkCodec` covers the
+  `Script.uep` MCPK container while preserving opaque stored payloads;
+- `RepakCli` wraps the optional external `repak` binary without using a shell
+  and redacts keys from errors.
+
+The DataTable (`uasset` + `uexp`) adapter and operation handlers remain to be
+added on top of these foundations.
+
 ### 3. Mod operations and build pipeline
 
 Mod authors describe typed operations against stable targets, for example a
@@ -98,8 +114,9 @@ a patch pak or a patched script archive). The installer is a separate step:
    protocols for profiles, asset sources, codecs, and operation handlers;
    `registry.py` enforces versioned registration; `conformance.py` provides
    no-op round-trip checks and `MemoryAssetSource` for synthetic fixtures.
-2. **Record profile adapters:** private catalog reader, gitignored asset cache,
-   DataTable/locres/script-archive codecs with no-op round-trip verification.
+2. **Record profile adapters** (in progress): private catalog reader, gitignored
+   asset cache, and locres/script-archive codecs with no-op round-trip
+   verification are in place; the DataTable (`uasset` + `uexp`) adapter remains.
 3. **First vertical slice:** one declarative data patch built and installed
    through the pipeline, proving the game's load/override path; uninstall and
    restore verified. The slice is an acceptance test for the architecture, not

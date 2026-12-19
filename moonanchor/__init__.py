@@ -4,6 +4,7 @@ The core package depends only on the Python standard library and never
 executes mod content. Game-specific asset backends live behind separate
 modules so the manifest and validation rules remain stable.
 """
+from .cache import AssetCache, CacheError
 from .conformance import ConformanceError, MemoryAssetSource, check_codec_roundtrip
 from .contracts import (
     API_VERSION,
@@ -22,14 +23,16 @@ from .model import ContentRecord, LoadedMod
 from .preview import render_preview
 from .registry import AdapterRegistry
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = [
     "API_VERSION",
     "AdapterRegistry",
     "AssetBundle",
+    "AssetCache",
     "AssetInfo",
     "AssetSource",
+    "CacheError",
     "Codec",
     "ConformanceError",
     "ContentRecord",
