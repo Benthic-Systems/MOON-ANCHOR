@@ -438,6 +438,21 @@ test('filter options are generated from injected data',()=>{
 	assert.ok(values('keyword-filter').includes('Void'));
 	assert.ok(values('level-select').includes('9'));
 });
+test('library cards show mapped icons when available',()=>{
+	const custom=createSandbox();
+	custom.win.AP_PLANNER_ICONS={
+		'saber-nero':{'Slash':'images/T_Ner_012_Icon.png'},
+		common:{'Attack Boost':'images/T_Com_001_Icon.png'}
+	};
+	vm.runInContext(dataScript,custom.sandbox,{filename:'card-data.js'});
+	for(const code of inlineScripts)vm.runInContext(code,custom.sandbox,{filename:'card-ledger-v2.html (icons)'});
+	const items=custom.els.library.children;
+	const byName=name=>items.find(item=>descendants(item).some(node=>node.textContent===name));
+	const iconOf=item=>descendants(item).find(node=>String(node.tagName).toUpperCase()==='IMG');
+	assert.equal(iconOf(byName('Slash')).src,'images/T_Ner_012_Icon.png');
+	assert.equal(iconOf(byName('Attack Boost')).src,'images/T_Com_001_Icon.png');
+	assert.equal(iconOf(byName('Back Attack')),undefined,'unmapped cards render no icon');
+});
 test('library initially renders Saber level 1 cards with Add buttons',()=>{
 	const saber=DATA.servants[0];
 	const expected=availableAt(saber.cards,1);
@@ -516,7 +531,7 @@ test('static HTML sets a restrictive CSP that still allows local data',()=>{
 	const contentMatch=match[0].match(/\bcontent=(?:"([^"]*)"|'([^']*)')/i);
 	const content=contentMatch&&(contentMatch[1]!==undefined?contentMatch[1]:contentMatch[2]);
 	assert.ok(content,'CSP meta tag needs content');
-	for(const token of ["default-src 'none'","base-uri 'none'","form-action 'none'","style-src 'unsafe-inline'","font-src 'self' file:","img-src data:"])assert.ok(content.includes(token),'CSP missing '+token);
+	for(const token of ["default-src 'none'","base-uri 'none'","form-action 'none'","style-src 'unsafe-inline'","font-src 'self' file:","img-src 'self' file: data:"])assert.ok(content.includes(token),'CSP missing '+token);
 	const scriptSrc=(content.match(/script-src([^;]*)/)||[])[1]||'';
 	for(const token of ["'self'","'unsafe-inline'","file:"])assert.ok(scriptSrc.includes(token),'script-src missing '+token);
 	assert.doesNotMatch(content,/https?:/);

@@ -122,12 +122,15 @@ function removeStaleDataFiles(outDir, dataName, previousNames) {
 }
 
 function main() {
-  const arg = process.argv[2];
-  if (process.argv.length > 3) {
-    fail('usage: node tools/ap-planner/build-site.cjs [outDir]');
+  const args = process.argv.slice(2);
+  const withIcons = args.includes('--with-icons');
+  const positional = args.filter(a => a !== '--with-icons');
+  if (positional.length > 1) {
+    fail('usage: node tools/ap-planner/build-site.cjs [--with-icons] [outDir]');
   }
+  const arg = positional[0];
   if (arg !== undefined && arg.trim() === '') {
-    fail('usage: node tools/ap-planner/build-site.cjs [outDir]');
+    fail('usage: node tools/ap-planner/build-site.cjs [--with-icons] [outDir]');
   }
 
   const outDir = arg !== undefined
@@ -155,6 +158,20 @@ function main() {
   const builtHtml = rewriteDataReference(html, dataName);
   if (!referencesRelativeData(builtHtml, dataName)) {
     fail(`built ${HTML_NAME} does not reference ${dataName} relatively`);
+  }
+  let finalHtml = builtHtml;
+  const iconsScript = path.join(SOURCE_DIR, 'card-icons.js');
+  const imagesDir = path.join(SOURCE_DIR, 'images');
+  if (withIcons) {
+    assertFile(iconsScript, 'card icons script');
+    if (!fs.existsSync(imagesDir) || !fs.statSync(imagesDir).isDirectory()) {
+      fail(`missing images directory: ${imagesDir}`);
+    }
+    const dataTag = `<script src="${dataName}"></script>`;
+    if (!finalHtml.includes(dataTag)) {
+      fail(`cannot locate the data script tag to inject card icons`);
+    }
+    finalHtml = finalHtml.replace(dataTag, dataTag + '\n<script src="card-icons.js"></script>');
   }
 
   try {
@@ -184,9 +201,13 @@ function main() {
   const landingOut = path.join(outDir, HTML_NAME);
   const previousData = previousDataFiles(plannerDir);
 
-  fs.writeFileSync(htmlOut, builtHtml);
+  fs.writeFileSync(htmlOut, finalHtml);
   fs.writeFileSync(dataOut, data);
   fs.writeFileSync(landingOut, LANDING_HTML);
+  if (withIcons) {
+    fs.copyFileSync(iconsScript, path.join(plannerDir, 'card-icons.js'));
+    fs.cpSync(imagesDir, path.join(plannerDir, 'images'), { recursive: true });
+  }
 
   // Verify the copied output, not just the source.
   const copiedHtml = fs.readFileSync(htmlOut, 'utf8');
@@ -205,7 +226,7 @@ function main() {
   console.log(`build-site: wrote ${landingOut}`);
   console.log(`build-site: wrote ${htmlOut} (${htmlSize} bytes)`);
   console.log(`build-site: wrote ${dataOut} (${dataSize} bytes)`);
-  console.log(`build-site: OK (planner under ${PLANNER_DIR}/, no external dependencies)`);
+  console.log(`build-site: OK (planner under ${PLANNER_DIR}/${withIcons ? ', local card icons' : ''}, no external dependencies)`);
 }
 
 if (require.main === module) {

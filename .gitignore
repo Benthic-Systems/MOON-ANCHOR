@@ -4,5 +4,7 @@ __pycache__/
 *.pyc
 dist/
 data/reverse-engineering/
+tools/ap-planner/images/
+tools/ap-planner/card-icons.js
 tmp*/
 tmptp*/
