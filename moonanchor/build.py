@@ -425,6 +425,12 @@ def stage_build(result: BuildResult, stage_dir: str | os.PathLike[str]) -> Path:
     """Write deterministic artifacts and a report into an empty directory."""
     if not isinstance(result, BuildResult):
         raise BuildError("result must be a BuildResult")
+    try:
+        validate_mod_id(result.mod_id)
+    except ContractError as exc:
+        raise BuildError(
+            f"invalid staged build mod id: {result.mod_id!r}"
+        ) from exc
     stage = Path(stage_dir)
     _assert_no_link_components(stage, "stage directory")
     if stage.exists() and (not stage.is_dir() or any(stage.iterdir())):

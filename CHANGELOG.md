@@ -19,6 +19,10 @@ All notable changes to MOON ANCHOR are documented here.
   manifests, staged builds, patch paks, and the installer; `plan_install`
   rejects casefolded file/directory prefix collisions in and between install
   payloads and installed records.
+- Installer planning rejects destinations beneath existing non-directory
+  parents and casefolded file/directory prefix collisions; failed installs
+  prune stored backup blobs, and rollback helpers contain per-path failures so
+  they cannot mask the original error or stop restoring remaining files.
 - Fixed `moonanchor.adapters.record.__all__` to export module attribute names
   correctly for wildcard imports and added export/wildcard regression tests.
 - Record patch-pak installation: `verify_patch_pak` re-checks an immutable
@@ -26,9 +30,11 @@ All notable changes to MOON ANCHOR are documented here.
   source changes during or after verification, accepts input paks beneath
   symlinked ancestors while safely opening only a regular final file;
   `patch_pak_install_path` places it at `Record/Content/Paks/<mod-id>_P.pak`
-  for UE4.27 patch priority; and `patch_pak_install_payload` accepts only
+  for UE4.27 patch priority; `patch_pak_install_payload` accepts only
   verified patch paks from `verify_patch_pak`/`build_patch_pak` and produces a
-  no-overwrite installer payload.
+  no-overwrite installer payload; `build_patch_pak` validates returned
+  `hash_list` mappings; and `stage_build` validates `result.mod_id` before
+  creating a stage directory.
 - CLI command `install-pak` with dry-run/apply, `--mod-id` (defaulting to the
   file stem with a conventional trailing `_P` stripped), `--repak` or
   `MOONANCHOR_REPAK`, and integration with `verify-install` and `uninstall`.

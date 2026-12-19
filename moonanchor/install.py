@@ -671,6 +671,21 @@ class Installer:
 
     def _ensure_destination_absent_or_file(self, relative: str) -> Path:
         destination = _safe_below(self.root, relative, "destination")
+        current = self.root
+        for part in relative.split("/")[:-1]:
+            current = current / part
+            try:
+                exists = current.exists()
+            except OSError as exc:
+                raise InstallError(
+                    f"cannot inspect destination parent {relative!r}: {exc}"
+                ) from exc
+            if not exists:
+                break
+            if not current.is_dir():
+                raise InstallError(
+                    f"destination parent is not a directory: {current}"
+                )
         if destination.exists() and not destination.is_file():
             raise InstallError(
                 f"destination is not a regular file: {relative!r}"
@@ -722,8 +737,11 @@ class Installer:
         for record in existing:
             if record.mod_id == mod_id:
                 raise InstallError(f"mod is already installed: {mod_id!r}")
-            for item in record.files:
-                owned[_path_key(item.path)] = (item.path, record.mod_id)
+            for owned_item in record.files:
+                owned[_path_key(owned_item.path)] = (
+                    owned_item.path,
+                    record.mod_id,
+                )
         owned_prefixes: dict[str, tuple[str, str]] = {}
         for owner_key, (installed_path, owner) in owned.items():
             parts = owner_key.split("/")
@@ -733,16 +751,18 @@ class Installer:
                 )
         new_keys: dict[str, str] = {}
         new_prefixes: dict[str, str] = {}
-        for item in files:
-            self._check_install_file(item)
-            key = _path_key(item.path)
+        for file_item in files:
+            self._check_install_file(file_item)
+            key = _path_key(file_item.path)
             if key in new_keys:
-                raise InstallError(f"duplicate staged output path: {item.path!r}")
-            new_keys[key] = item.path
+                raise InstallError(
+                    f"duplicate staged output path: {file_item.path!r}"
+                )
+            new_keys[key] = file_item.path
             parts = key.split("/")
             for index in range(1, len(parts)):
                 new_prefixes.setdefault(
-                    "/".join(parts[:index]), item.path
+                    "/".join(parts[:index]), file_item.path
                 )
         for key, path in new_keys.items():
             if key in new_prefixes:
@@ -752,21 +772,22 @@ class Installer:
                 )
         planned: list[InstallPlannedFile] = []
         seen_paths: set[str] = set()
-        for item in sorted(files, key=lambda value: value.path):
-            key = _path_key(item.path)
+        for planned_item in sorted(files, key=lambda value: value.path):
+            path = planned_item.path
+            key = _path_key(path)
             if key in seen_paths:
-                raise InstallError(f"duplicate staged output path: {item.path!r}")
+                raise InstallError(f"duplicate staged output path: {path!r}")
             seen_paths.add(key)
             if key in owned:
                 installed_path, owner = owned[key]
                 raise InstallError(
-                    f"path {item.path!r} is already managed by installed mod "
+                    f"path {path!r} is already managed by installed mod "
                     f"{owner!r} (as {installed_path!r})"
                 )
             if key in owned_prefixes:
                 installed_path, owner = owned_prefixes[key]
                 raise InstallError(
-                    f"path {item.path!r} collides with installed file "
+                    f"path {path!r} collides with installed file "
                     f"{installed_path!r} managed by mod {owner!r}"
                 )
             parts = key.split("/")
@@ -775,49 +796,49 @@ class Installer:
                 if prefix in owned:
                     installed_path, owner = owned[prefix]
                     raise InstallError(
-                        f"path {item.path!r} is beneath installed file "
+                        f"path {path!r} is beneath installed file "
                         f"{installed_path!r} managed by mod {owner!r}"
                     )
-            destination = self._ensure_destination_absent_or_file(item.path)
+            destination = self._ensure_destination_absent_or_file(path)
             if destination.exists():
                 if not allow_replace:
                     raise InstallError(
                         f"install payload must not replace an existing file: "
-                        f"{item.path!r}"
+                        f"{path!r}"
                     )
                 try:
                     current_sha, current_size = _sha256_file(destination)
                 except OSError as exc:
                     raise InstallError(
-                        f"cannot read existing destination {item.path!r}: {exc}"
+                        f"cannot read existing destination {path!r}: {exc}"
                     ) from exc
                 try:
                     current_stat_size = destination.stat().st_size
                 except OSError as exc:
                     raise InstallError(
-                        f"cannot inspect existing destination {item.path!r}: {exc}"
+                        f"cannot inspect existing destination {path!r}: {exc}"
                     ) from exc
                 if current_size != current_stat_size:
                     raise InstallError(
-                        f"destination changed while reading: {item.path!r}"
+                        f"destination changed while reading: {path!r}"
                     )
                 planned.append(
                     InstallPlannedFile(
-                        path=item.path,
+                        path=path,
                         action="replace",
                         current_sha256=current_sha,
-                        new_sha256=item.sha256,
-                        size=item.size,
+                        new_sha256=planned_item.sha256,
+                        size=planned_item.size,
                     )
                 )
             else:
                 planned.append(
                     InstallPlannedFile(
-                        path=item.path,
+                        path=path,
                         action="create",
                         current_sha256=None,
-                        new_sha256=item.sha256,
-                        size=item.size,
+                        new_sha256=planned_item.sha256,
+                        size=planned_item.size,
                     )
                 )
         return InstallPlan(
@@ -830,11 +851,11 @@ class Installer:
         self,
         parent: Path,
         created: list[str],
-        managed_dirs: frozenset[str] = frozenset(),
+        managed_dirs: set[str] | frozenset[str] = frozenset(),
     ) -> None:
         relative_parts = parent.relative_to(self.root).parts
         current = self.root
-        seen = {item.casefold() for item in created}
+        seen = {created_item.casefold() for created_item in created}
         for part in relative_parts:
             current = current / part
             relative = str(current.relative_to(self.root)).replace(os.sep, "/")
@@ -870,8 +891,8 @@ class Installer:
         self, applied: list[tuple[InstallPlannedFile, bytes | None]]
     ) -> None:
         for planned, original in reversed(applied):
-            destination = _safe_below(self.root, planned.path, "destination")
             try:
+                destination = _safe_below(self.root, planned.path, "destination")
                 if original is None:
                     destination.unlink(missing_ok=True)
                 else:
@@ -908,26 +929,33 @@ class Installer:
             for directory in record.created_dirs
         }
         originals: dict[str, bytes] = {}
-        for planned in plan.files:
-            if planned.action == "replace":
-                destination = _safe_below(self.root, planned.path, "destination")
-                try:
-                    data = destination.read_bytes()
-                except OSError as exc:
-                    raise InstallError(
-                        f"cannot back up existing destination {planned.path!r}: {exc}"
-                    ) from exc
-                if _sha256(data) != planned.current_sha256:
-                    raise InstallError(
-                        f"destination changed before install: {planned.path!r}"
-                    )
-                if self._store_blob(data) != planned.current_sha256:
-                    raise InstallError("backup digest mismatch")
-                originals[planned.path] = data
-
+        stored_blobs: set[str] = set()
         applied: list[tuple[InstallPlannedFile, bytes | None]] = []
         created_dirs: list[str] = []
         try:
+            for planned in plan.files:
+                if planned.action == "replace":
+                    destination = _safe_below(
+                        self.root, planned.path, "destination"
+                    )
+                    try:
+                        data = destination.read_bytes()
+                    except OSError as exc:
+                        raise InstallError(
+                            f"cannot back up existing destination "
+                            f"{planned.path!r}: {exc}"
+                        ) from exc
+                    if _sha256(data) != planned.current_sha256:
+                        raise InstallError(
+                            f"destination changed before install: "
+                            f"{planned.path!r}"
+                        )
+                    digest = self._store_blob(data)
+                    stored_blobs.add(digest)
+                    if digest != planned.current_sha256:
+                        raise InstallError("backup digest mismatch")
+                    originals[planned.path] = data
+
             for planned in plan.files:
                 item = staged_by_path[planned.path]
                 self._check_install_file(item)
@@ -976,6 +1004,7 @@ class Installer:
         except BaseException as exc:
             self._rollback_applied(applied)
             self._remove_created_dirs(tuple(created_dirs))
+            self._prune_blob_digests(stored_blobs)
             if isinstance(exc, InstallError):
                 raise
             if isinstance(exc, OSError):
@@ -1105,8 +1134,10 @@ class Installer:
             self._record_path(mod_id).unlink()
         except BaseException as exc:
             for planned in reversed(restored):
-                destination = _safe_below(self.root, planned.path, "destination")
                 try:
+                    destination = _safe_below(
+                        self.root, planned.path, "destination"
+                    )
                     _atomic_write(destination, before[planned.path])
                 except (OSError, InstallError):
                     pass
@@ -1119,12 +1150,8 @@ class Installer:
         self._prune_orphan_blobs(record)
         return record
 
-    def _prune_orphan_blobs(self, removed: InstallRecord) -> None:
-        referenced = {
-            item.original_sha256
-            for item in removed.files
-            if item.original_sha256 is not None
-        }
+    def _prune_blob_digests(self, digests: set[str]) -> None:
+        referenced = set(digests)
         if not referenced:
             return
         try:
@@ -1140,6 +1167,13 @@ class Installer:
                     path.unlink()
         except (OSError, InstallError):
             pass
+
+    def _prune_orphan_blobs(self, removed: InstallRecord) -> None:
+        self._prune_blob_digests({
+            item.original_sha256
+            for item in removed.files
+            if item.original_sha256 is not None
+        })
 
 
 __all__ = [

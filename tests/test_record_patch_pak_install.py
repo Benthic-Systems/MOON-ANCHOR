@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT))
 
 from moonanchor import (
     InstallError,
+    InstallPlannedFile,
     Installer,
     InstallPayload,
     InstallPayloadFile,
@@ -1270,6 +1271,171 @@ class InstallPayloadCoreTests(unittest.TestCase):
         self.assertEqual(
             self.installer.verify_install("payload-mod").mod_id,
             "payload-mod",
+        )
+
+    def test_plan_install_rejects_existing_parent_file(self):
+        parent_file = self.root / "Record/Content/New"
+        parent_file.parent.mkdir(parents=True)
+        parent_file.write_bytes(b"not a directory")
+        payload = InstallPayload(
+            "parent-file-mod",
+            (
+                InstallPayloadFile(
+                    path="Record/Content/New/file.bin",
+                    data=b"payload",
+                    sha256=sha256(b"payload"),
+                    size=len(b"payload"),
+                ),
+            ),
+            allow_replace=False,
+        )
+        with self.assertRaises(InstallError) as ctx:
+            self.installer.plan_install(payload)
+        self.assertIn("destination parent is not a directory", str(ctx.exception))
+        self.assertEqual(parent_file.read_bytes(), b"not a directory")
+
+    def test_failed_replace_install_prunes_orphan_backup_blobs(self):
+        from moonanchor import install as install_module
+
+        existing = self.root / "Record/Content/New/data.bin"
+        existing.parent.mkdir(parents=True)
+        existing.write_bytes(b"original")
+        new_data = b"replacement"
+        extra_data = b"extra"
+        payload = InstallPayload(
+            "blob-mod",
+            (
+                InstallPayloadFile(
+                    path="Record/Content/New/data.bin",
+                    data=new_data,
+                    sha256=sha256(new_data),
+                    size=len(new_data),
+                ),
+                InstallPayloadFile(
+                    path="Record/Content/New/extra.bin",
+                    data=extra_data,
+                    sha256=sha256(extra_data),
+                    size=len(extra_data),
+                ),
+            ),
+        )
+        real_write_new = install_module._atomic_write_new
+
+        def failing_write_new(path, data, **kwargs):
+            if Path(path).name == "extra.bin":
+                raise OSError("simulated create failure")
+            return real_write_new(path, data, **kwargs)
+
+        with mock.patch.object(
+            install_module, "_atomic_write_new", side_effect=failing_write_new
+        ):
+            with self.assertRaises(InstallError):
+                self.installer.apply_install(payload)
+        self.assertEqual(existing.read_bytes(), b"original")
+        blobs: list[Path] = []
+        blobs_dir = self.state / "blobs"
+        if blobs_dir.exists():
+            blobs = [
+                path for path in blobs_dir.rglob("*") if path.is_file()
+            ]
+        self.assertEqual(blobs, [])
+        self.assertFalse(
+            (self.state / "installs/blob-mod.json").exists()
+        )
+
+    def test_rollback_applied_continues_when_path_resolution_fails(self):
+        from moonanchor import install as install_module
+
+        directory = self.root / "Record/Content/Rollback"
+        directory.mkdir(parents=True)
+        file_a = directory / "a.bin"
+        file_b = directory / "b.bin"
+        file_a.write_bytes(b"new-a")
+        file_b.write_bytes(b"new-b")
+        planned_a = InstallPlannedFile(
+            path="Record/Content/Rollback/a.bin",
+            action="replace",
+            current_sha256=sha256(b"old-a"),
+            new_sha256=sha256(b"new-a"),
+            size=len(b"new-a"),
+        )
+        planned_b = InstallPlannedFile(
+            path="Record/Content/Rollback/b.bin",
+            action="replace",
+            current_sha256=sha256(b"old-b"),
+            new_sha256=sha256(b"new-b"),
+            size=len(b"new-b"),
+        )
+        real_safe = install_module._safe_below
+
+        def failing_safe(root, relative, label):
+            if relative.endswith("a.bin"):
+                raise InstallError("simulated resolution failure")
+            return real_safe(root, relative, label)
+
+        with mock.patch.object(install_module, "_safe_below", failing_safe):
+            self.installer._rollback_applied([
+                (planned_a, b"old-a"),
+                (planned_b, b"old-b"),
+            ])
+        self.assertEqual(file_b.read_bytes(), b"old-b")
+        self.assertEqual(file_a.read_bytes(), b"new-a")
+
+    def test_uninstall_rollback_resolution_failure_preserves_original_error(self):
+        from moonanchor import install as install_module
+
+        directory = self.root / "Record/Content/UninstallRollback"
+        directory.mkdir(parents=True)
+        file_a = directory / "a.bin"
+        file_b = directory / "b.bin"
+        file_a.write_bytes(b"old-a")
+        file_b.write_bytes(b"old-b")
+        new_a = b"new-a"
+        new_b = b"new-b"
+        payload = InstallPayload(
+            "uninstall-rollback-mod",
+            (
+                InstallPayloadFile(
+                    path="Record/Content/UninstallRollback/a.bin",
+                    data=new_a,
+                    sha256=sha256(new_a),
+                    size=len(new_a),
+                ),
+                InstallPayloadFile(
+                    path="Record/Content/UninstallRollback/b.bin",
+                    data=new_b,
+                    sha256=sha256(new_b),
+                    size=len(new_b),
+                ),
+            ),
+        )
+        self.installer.apply_install(payload)
+        real_write = install_module._atomic_write
+        real_safe = install_module._safe_below
+        state = {"fail_safe": False}
+
+        def failing_write(path, data):
+            if path == file_b:
+                state["fail_safe"] = True
+                raise OSError("uninstall write failure")
+            return real_write(path, data)
+
+        def failing_safe(root, relative, label):
+            if state["fail_safe"] and relative.endswith("a.bin"):
+                raise InstallError("rollback resolution failure")
+            return real_safe(root, relative, label)
+
+        with (
+            mock.patch.object(
+                install_module, "_atomic_write", failing_write
+            ),
+            mock.patch.object(install_module, "_safe_below", failing_safe),
+        ):
+            with self.assertRaises(InstallError) as ctx:
+                self.installer.apply_uninstall("uninstall-rollback-mod")
+        self.assertIn("uninstall write failure", str(ctx.exception))
+        self.assertTrue(
+            (self.state / "installs/uninstall-rollback-mod.json").exists()
         )
 
     def test_plan_install_rejects_prefix_and_case_collisions(self):

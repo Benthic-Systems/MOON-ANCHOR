@@ -454,6 +454,34 @@ class PatchPakBuilderTests(unittest.TestCase):
             verify_patch_pak(real_pak, repak, mod_id="bool-count")
         self.assertIn("file count", str(ctx.exception))
 
+    def test_build_patch_pak_rejects_malformed_hash_list_results(self):
+        staged = self.make_staged()
+        expected = {
+            item.path: item.sha256 for item in staged.changed_files
+        }
+        first_path = sorted(expected)[0]
+        cases = [
+            ("none", None),
+            ("list", list(expected)),
+            ("non-string key", {1: expected[first_path]}),
+            ("invalid digest", {first_path: None}),
+            ("wrong path", {"Engine/Content/Test.uasset": expected[first_path]}),
+            ("empty", {}),
+        ]
+        for label, result in cases:
+            with self.subTest(case=label):
+                fake = FakeRepakCli(listing=expected)
+                output = self.base / f"malformed-hash-{label.replace(' ', '-')}.pak"
+                with mock.patch.object(
+                    fake, "hash_list", return_value=result
+                ):
+                    with self.assertRaises(PatchPakError) as ctx:
+                        build_patch_pak(staged, output, fake)
+                self.assertIn(
+                    "verification failed", str(ctx.exception)
+                )
+                self.assertFalse(output.exists())
+
     def test_publication_primitive_rejects_existing_destination(self):
         source = self.base / "source.pak"
         destination = self.base / "destination.pak"

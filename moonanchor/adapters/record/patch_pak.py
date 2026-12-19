@@ -388,32 +388,11 @@ def _verify_patch_pak_snapshot(
     return info, hashes
 
 
-def verify_patch_pak(
-    pak_path: str | os.PathLike[str],
-    repak: RepakCli,
-    *,
-    mod_id: str,
-    version: str = RECORD_PAK_VERSION,
-    mount_point: str = RECORD_PAK_MOUNT_POINT,
-) -> PatchPak:
-    """Verify an existing Record patch pak with ``repak`` before installing."""
-    if not isinstance(repak, RepakCli):
-        raise PatchPakError("repak backend must be a RepakCli")
-    patch_pak_install_path(mod_id)
-    path = _validate_pak_file_path(pak_path)
-    data = _read_pak_file(path)
-    digest = _sha256(data)
-    size = len(data)
-    info, hashes = _verify_patch_pak_snapshot(
-        data,
-        path,
-        repak,
-        version=version,
-        mount_point=mount_point,
-    )
+def _validate_archive_entries(hashes: object) -> dict[str, str]:
     if not isinstance(hashes, dict) or not hashes:
         raise PatchPakError("patch pak verification failed: pak has no entries")
     seen: dict[str, str] = {}
+    validated_hashes: dict[str, str] = {}
     for asset_path, asset_digest in hashes.items():
         try:
             validated = validate_asset_path(asset_path)
@@ -445,6 +424,34 @@ def verify_patch_pak(
                 f"entry: {validated!r}"
             )
         seen[key] = validated
+        validated_hashes[validated] = asset_digest
+    return validated_hashes
+
+
+def verify_patch_pak(
+    pak_path: str | os.PathLike[str],
+    repak: RepakCli,
+    *,
+    mod_id: str,
+    version: str = RECORD_PAK_VERSION,
+    mount_point: str = RECORD_PAK_MOUNT_POINT,
+) -> PatchPak:
+    """Verify an existing Record patch pak with ``repak`` before installing."""
+    if not isinstance(repak, RepakCli):
+        raise PatchPakError("repak backend must be a RepakCli")
+    patch_pak_install_path(mod_id)
+    path = _validate_pak_file_path(pak_path)
+    data = _read_pak_file(path)
+    digest = _sha256(data)
+    size = len(data)
+    info, hashes = _verify_patch_pak_snapshot(
+        data,
+        path,
+        repak,
+        version=version,
+        mount_point=mount_point,
+    )
+    hashes = _validate_archive_entries(hashes)
     if info.file_count is not None:
         if (
             not isinstance(info.file_count, int)
@@ -666,6 +673,7 @@ def build_patch_pak(
                 raise PatchPakError(
                     f"cannot verify Record patch pak with repak: {exc}"
                 ) from exc
+            actual = _validate_archive_entries(actual)
             expected_digests = {
                 item.path: item.sha256 for item, _data in selected
             }
