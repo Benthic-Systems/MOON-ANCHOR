@@ -484,6 +484,21 @@ class InstallPayloadCoreTests(unittest.TestCase):
                 self.assertIn(needle, str(ctx.exception))
                 self.assertFalse(self.root.joinpath("Record").exists())
 
+    def test_install_record_creation_never_overwrites_existing_record(self):
+        record = self.installer.apply_install(self.payload)
+        record_path = self.state / "installs/payload-mod.json"
+        original = record_path.read_bytes()
+        with self.assertRaises(InstallError) as ctx:
+            self.installer._write_record(replace(record, created_dirs=()))
+        self.assertIn("already installed", str(ctx.exception))
+        self.assertEqual(record_path.read_bytes(), original)
+        leftovers = [
+            path.name
+            for path in record_path.parent.iterdir()
+            if path.name.startswith(".moonanchor-")
+        ]
+        self.assertEqual(leftovers, [])
+
     def test_payload_without_replace_rejects_existing_file(self):
         destination = self.root / "Record/Content/New/data.bin"
         destination.parent.mkdir(parents=True)
@@ -541,6 +556,116 @@ class InstallPayloadCoreTests(unittest.TestCase):
         ]
         self.assertEqual(leftovers, [])
 
+    def test_concurrent_installs_with_same_mod_id_have_one_record(self):
+        from moonanchor import install as install_module
+
+        (self.root / "Record/Content").mkdir(parents=True)
+        installer_a = Installer(self.root, self.state)
+        installer_b = Installer(self.root, self.state)
+        data_a = b"same-id-a"
+        data_b = b"same-id-b"
+        payload_a = InstallPayload(
+            "shared-mod",
+            (
+                InstallPayloadFile(
+                    path="Record/Content/RaceA/a.bin",
+                    data=data_a,
+                    sha256=sha256(data_a),
+                    size=len(data_a),
+                ),
+            ),
+            allow_replace=False,
+        )
+        payload_b = InstallPayload(
+            "shared-mod",
+            (
+                InstallPayloadFile(
+                    path="Record/Content/RaceB/b.bin",
+                    data=data_b,
+                    sha256=sha256(data_b),
+                    size=len(data_b),
+                ),
+            ),
+            allow_replace=False,
+        )
+        before_files = {
+            path.relative_to(self.root).as_posix(): path.read_bytes()
+            for path in self.root.rglob("*")
+            if path.is_file()
+        }
+        before_dirs = sorted(
+            path.relative_to(self.root).as_posix()
+            for path in self.root.rglob("*")
+            if path.is_dir()
+        )
+        barrier = threading.Barrier(2)
+        real_write_record = install_module.Installer._write_record
+
+        def synchronized_write_record(installer, record):
+            barrier.wait(timeout=10)
+            return real_write_record(installer, record)
+
+        outcomes = []
+
+        def run(installer, payload):
+            try:
+                outcomes.append(("ok", installer.apply_install(payload)))
+            except BaseException as exc:
+                outcomes.append(("error", exc))
+
+        with mock.patch.object(
+            install_module.Installer, "_write_record", synchronized_write_record
+        ):
+            threads = [
+                threading.Thread(target=run, args=(installer_a, payload_a)),
+                threading.Thread(target=run, args=(installer_b, payload_b)),
+            ]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=15)
+                self.assertFalse(thread.is_alive())
+
+        successes = [value for kind, value in outcomes if kind == "ok"]
+        errors = [value for kind, value in outcomes if kind == "error"]
+        self.assertEqual(len(successes), 1)
+        self.assertEqual(len(errors), 1)
+        self.assertIsInstance(errors[0], InstallError)
+        self.assertIn("already installed", str(errors[0]))
+        winner = successes[0]
+        self.assertEqual(winner.mod_id, "shared-mod")
+        installed_paths = [
+            item.path for item in winner.files
+        ]
+        self.assertEqual(len(installed_paths), 1)
+        winner_path = installed_paths[0]
+        loser_path = (
+            "Record/Content/RaceB/b.bin"
+            if winner_path == "Record/Content/RaceA/a.bin"
+            else "Record/Content/RaceA/a.bin"
+        )
+        self.assertTrue((self.root / winner_path).is_file())
+        self.assertFalse((self.root / loser_path).exists())
+        self.assertTrue((self.state / "installs/shared-mod.json").exists())
+        self.assertEqual(installer_a.verify_install("shared-mod").mod_id, "shared-mod")
+        installer_a.apply_uninstall("shared-mod")
+        self.assertEqual(
+            {
+                path.relative_to(self.root).as_posix(): path.read_bytes()
+                for path in self.root.rglob("*")
+                if path.is_file()
+            },
+            before_files,
+        )
+        self.assertEqual(
+            sorted(
+                path.relative_to(self.root).as_posix()
+                for path in self.root.rglob("*")
+                if path.is_dir()
+            ),
+            before_dirs,
+        )
+
     def test_create_install_does_not_overwrite_concurrent_file(self):
         from moonanchor import install as install_module
 
@@ -570,9 +695,10 @@ class InstallPayloadCoreTests(unittest.TestCase):
         barrier = threading.Barrier(2)
         real_write_new = install_module._atomic_write_new
 
-        def synchronized_write_new(path, data):
-            barrier.wait(timeout=10)
-            return real_write_new(path, data)
+        def synchronized_write_new(path, data, **kwargs):
+            if Path(path).suffix != ".json":
+                barrier.wait(timeout=10)
+            return real_write_new(path, data, **kwargs)
 
         installer_a = Installer(self.root, self.state)
         installer_b = Installer(self.root, self.state)

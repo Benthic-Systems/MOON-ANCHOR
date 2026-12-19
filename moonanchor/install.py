@@ -120,7 +120,12 @@ def _atomic_write(path: Path, data: bytes) -> None:
         raise
 
 
-def _atomic_write_new(path: Path, data: bytes) -> None:
+def _atomic_write_new(
+    path: Path,
+    data: bytes,
+    *,
+    conflict_message: str | None = None,
+) -> None:
     """Atomically create ``path`` without replacing a concurrently created file."""
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary = tempfile.mkstemp(prefix=".moonanchor-", dir=path.parent)
@@ -136,9 +141,8 @@ def _atomic_write_new(path: Path, data: bytes) -> None:
         else:
             os.link(temporary_path, path)
     except FileExistsError as exc:
-        raise InstallError(
-            f"destination appeared during install: {path}"
-        ) from exc
+        message = conflict_message or f"destination appeared during install: {path}"
+        raise InstallError(message) from exc
     except OSError as exc:
         raise InstallError(f"cannot create destination {path}: {exc}") from exc
     finally:
@@ -430,6 +434,7 @@ class Installer:
         )
 
     def _write_record(self, record: InstallRecord) -> None:
+        """Atomically create an install record, never replacing an existing one."""
         if os.path.normcase(record.root) != os.path.normcase(self._root_key):
             raise InstallError("refusing to write a record for another game root")
         path = self._record_path(record.mod_id)
@@ -453,7 +458,11 @@ class Installer:
         encoded = (
             json.dumps(document, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
         ).encode("utf-8")
-        _atomic_write(path, encoded)
+        _atomic_write_new(
+            path,
+            encoded,
+            conflict_message=f"mod is already installed: {record.mod_id!r}",
+        )
 
     def _all_records(self) -> tuple[InstallRecord, ...]:
         directory = self.state_root / _RECORD_DIR

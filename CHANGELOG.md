@@ -7,8 +7,8 @@ All notable changes to MOON ANCHOR are documented here.
 ### Added
 - `Installer` support for prebuilt `InstallPayload`/`InstallPayloadFile`
   artifacts, including atomic no-overwrite creation for new destinations and
-  an `allow_replace=False` mode that refuses existing or concurrently created
-  files and records installs like staged files.
+  install records, an `allow_replace=False` mode that refuses existing or
+  concurrently created files, and rollback of a losing concurrent install.
 - Record patch-pak installation: `verify_patch_pak` re-checks an immutable
   snapshot of an existing pak through `repak info`/`hash-list` and rejects
   source changes during or after verification; `patch_pak_install_path` places
