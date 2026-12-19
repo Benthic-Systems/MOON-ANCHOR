@@ -2119,6 +2119,249 @@ class DataTableRemoveMapEntryHandler:
         )
 
 
+_MAX_TABLE_ROWS = 10_000_000
+
+
+def _require_table(value: object, *, op_name: str) -> DataTable:
+    if not isinstance(value, DataTable):
+        raise DataTableOperationError(
+            f"{op_name} requires a decoded DataTable value"
+        )
+    return value
+
+
+def _require_row(table: DataTable, row_name: str) -> DataTableRow:
+    row = table.row(row_name)
+    if row is None:
+        raise DataTableOperationError(
+            f"DataTable has no row named {row_name!r}"
+        )
+    return row
+
+
+def _row_conflict_key(row_name: str) -> str:
+    return f"row {row_name!r}"
+
+
+class DataTableAddRowHandler:
+    """Append a new DataTable row cloned from an existing prototype row.
+
+    The new row is appended at the end of the table and copies the
+    prototype's decoded properties and wire metadata. Existing rows are
+    untouched. The new row must not already exist, the prototype row must
+    exist, and the new row name must resolve in the package FName map during
+    codec encoding (including existing ``Name_N`` instance suffixes). Use
+    cell operations with the new row name to customize the copied values.
+    """
+
+    op = "datatable.add_row"
+    codec_id = "record.datatable"
+    api_version = API_VERSION
+
+    _REQUIRED_PARAMS = frozenset({"row", "prototype"})
+    _ALLOWED_PARAMS = _REQUIRED_PARAMS
+
+    @staticmethod
+    def _params(operation: object) -> tuple[str, str]:
+        if not isinstance(operation, ModOperation):
+            raise DataTableOperationError("operation must be a ModOperation")
+        if operation.op != DataTableAddRowHandler.op:
+            raise DataTableOperationError(
+                f"datatable.add_row cannot apply operation {operation.op!r}"
+            )
+        keys = set(operation.params)
+        missing = DataTableAddRowHandler._REQUIRED_PARAMS - keys
+        if missing:
+            raise DataTableOperationError(
+                "datatable.add_row is missing parameter(s): "
+                + ", ".join(sorted(missing))
+            )
+        unknown = keys - DataTableAddRowHandler._ALLOWED_PARAMS
+        if unknown:
+            raise DataTableOperationError(
+                "datatable.add_row has unknown parameter(s): "
+                + ", ".join(sorted(unknown))
+            )
+        row = _validate_name(operation.params["row"], "row")
+        prototype = _validate_name(
+            operation.params["prototype"], "prototype"
+        )
+        return row, prototype
+
+    def validate(self, operation: ModOperation) -> None:
+        self._params(operation)
+
+    def conflict_key(self, operation: ModOperation) -> str:
+        row, _ = self._params(operation)
+        return _row_conflict_key(row)
+
+    def apply(self, value: object, operation: ModOperation) -> DataTable:
+        row_name, prototype_name = self._params(operation)
+        table = _require_table(value, op_name=DataTableAddRowHandler.op)
+        if table.row(row_name) is not None:
+            raise DataTableOperationError(
+                f"DataTable already has a row named {row_name!r}"
+            )
+        prototype = _require_row(table, prototype_name)
+        if len(table.rows) >= _MAX_TABLE_ROWS:
+            raise DataTableOperationError(
+                "datatable.add_row cannot add more rows to this DataTable"
+            )
+        added = replace(prototype, name=row_name, _name_wire=None)
+        return replace(table, rows=table.rows + (added,))
+
+    def describe_change(
+        self, operation: ModOperation, before: object, after: object
+    ) -> str:
+        row_name, prototype_name = self._params(operation)
+        _require_table(before, op_name=DataTableAddRowHandler.op)
+        _require_table(after, op_name=DataTableAddRowHandler.op)
+        return (
+            f"row {row_name!r}: absent -> added from prototype "
+            f"{prototype_name!r}"
+        )
+
+
+class DataTableRemoveRowHandler:
+    """Remove one existing row from a decoded DataTable.
+
+    Remaining rows keep their order, decoded values, and original wire
+    metadata. Missing rows are rejected; an emptied table keeps its row
+    struct and encodes with zero rows.
+    """
+
+    op = "datatable.remove_row"
+    codec_id = "record.datatable"
+    api_version = API_VERSION
+
+    _REQUIRED_PARAMS = frozenset({"row"})
+    _ALLOWED_PARAMS = _REQUIRED_PARAMS
+
+    @staticmethod
+    def _params(operation: object) -> str:
+        if not isinstance(operation, ModOperation):
+            raise DataTableOperationError("operation must be a ModOperation")
+        if operation.op != DataTableRemoveRowHandler.op:
+            raise DataTableOperationError(
+                f"datatable.remove_row cannot apply operation {operation.op!r}"
+            )
+        keys = set(operation.params)
+        missing = DataTableRemoveRowHandler._REQUIRED_PARAMS - keys
+        if missing:
+            raise DataTableOperationError(
+                "datatable.remove_row is missing parameter(s): "
+                + ", ".join(sorted(missing))
+            )
+        unknown = keys - DataTableRemoveRowHandler._ALLOWED_PARAMS
+        if unknown:
+            raise DataTableOperationError(
+                "datatable.remove_row has unknown parameter(s): "
+                + ", ".join(sorted(unknown))
+            )
+        return _validate_name(operation.params["row"], "row")
+
+    def validate(self, operation: ModOperation) -> None:
+        self._params(operation)
+
+    def conflict_key(self, operation: ModOperation) -> str:
+        return _row_conflict_key(self._params(operation))
+
+    def apply(self, value: object, operation: ModOperation) -> DataTable:
+        row_name = self._params(operation)
+        table = _require_table(value, op_name=DataTableRemoveRowHandler.op)
+        target = _require_row(table, row_name)
+        remaining = tuple(item for item in table.rows if item is not target)
+        return replace(table, rows=remaining)
+
+    def describe_change(
+        self, operation: ModOperation, before: object, after: object
+    ) -> str:
+        row_name = self._params(operation)
+        _require_table(before, op_name=DataTableRemoveRowHandler.op)
+        _require_table(after, op_name=DataTableRemoveRowHandler.op)
+        return f"row {row_name!r}: present -> removed"
+
+
+class DataTableRenameRowHandler:
+    """Rename one existing DataTable row in place.
+
+    The row keeps its position, properties, and property wire metadata. A
+    rename to the same name is a no-op returning the original table. Missing
+    source rows and duplicate destination rows are rejected. The new name
+    must resolve in the package FName map during codec encoding (including
+    existing ``Name_N`` instance suffixes).
+    """
+
+    op = "datatable.rename_row"
+    codec_id = "record.datatable"
+    api_version = API_VERSION
+
+    _REQUIRED_PARAMS = frozenset({"row", "new_name"})
+    _ALLOWED_PARAMS = _REQUIRED_PARAMS
+
+    @staticmethod
+    def _params(operation: object) -> tuple[str, str]:
+        if not isinstance(operation, ModOperation):
+            raise DataTableOperationError("operation must be a ModOperation")
+        if operation.op != DataTableRenameRowHandler.op:
+            raise DataTableOperationError(
+                f"datatable.rename_row cannot apply operation {operation.op!r}"
+            )
+        keys = set(operation.params)
+        missing = DataTableRenameRowHandler._REQUIRED_PARAMS - keys
+        if missing:
+            raise DataTableOperationError(
+                "datatable.rename_row is missing parameter(s): "
+                + ", ".join(sorted(missing))
+            )
+        unknown = keys - DataTableRenameRowHandler._ALLOWED_PARAMS
+        if unknown:
+            raise DataTableOperationError(
+                "datatable.rename_row has unknown parameter(s): "
+                + ", ".join(sorted(unknown))
+            )
+        row = _validate_name(operation.params["row"], "row")
+        new_name = _validate_name(
+            operation.params["new_name"], "new_name"
+        )
+        return row, new_name
+
+    def validate(self, operation: ModOperation) -> None:
+        self._params(operation)
+
+    def conflict_key(self, operation: ModOperation) -> str:
+        row, _ = self._params(operation)
+        return _row_conflict_key(row)
+
+    def apply(self, value: object, operation: ModOperation) -> DataTable:
+        row_name, new_name = self._params(operation)
+        table = _require_table(value, op_name=DataTableRenameRowHandler.op)
+        target = _require_row(table, row_name)
+        if new_name == row_name:
+            return table
+        if table.row(new_name) is not None:
+            raise DataTableOperationError(
+                f"DataTable already has a row named {new_name!r}"
+            )
+        renamed = replace(target, name=new_name, _name_wire=None)
+        return replace(
+            table,
+            rows=tuple(
+                renamed if item is target else item for item in table.rows
+            ),
+        )
+
+    def describe_change(
+        self, operation: ModOperation, before: object, after: object
+    ) -> str:
+        row_name, new_name = self._params(operation)
+        _require_table(before, op_name=DataTableRenameRowHandler.op)
+        _require_table(after, op_name=DataTableRenameRowHandler.op)
+        return (
+            f"row {row_name!r}: name {row_name!r} -> {new_name!r}"
+        )
+
+
 def _validate_locres_model(value: object, *, op_name: str) -> LocResFile:
     if not isinstance(value, LocResFile):
         raise LocResOperationError(

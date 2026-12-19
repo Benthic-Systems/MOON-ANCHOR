@@ -18,7 +18,7 @@ builds, and installs them safely, and never executes mod content.
 
 ## Status
 
-Alpha (`v0.10.0`). In-game load/override confirmation remains an explicit
+Alpha (`v0.11.0`). In-game load/override confirmation remains an explicit
 user-local opt-in check; an Unreal sample project is still future work.
 Fate/EXTRA Record compatibility is unverified; integration needs a supported
 route or written permission plus safe, authorized validation.
@@ -91,14 +91,16 @@ declarative `ModOperation` entries. Built-in operations are provided:
   cell replacement
 - `datatable.set_map_entry` / `datatable.remove_map_entry` - self-contained
   scalar key/value `MapProperty` entry edits
+- `datatable.add_row` / `datatable.remove_row` / `datatable.rename_row` -
+  DataTable row lifecycle operations with prototype cloning
 - `locres.replace_string` / `locres.add_string` / `locres.remove_string` -
   localized string replacement, insertion, and removal by namespace and key
 
-Operations targeting the same logical cell, struct field, map entry, or
-localization key are rejected before either is applied; different cells,
-struct fields, map entries, or keys on one target can be edited together. See
-[docs/mod-authors.md](docs/mod-authors.md) for the operation reference and
-conflict rules.
+Operations targeting the same logical cell, struct field, map entry, row
+lifecycle location, or localization key are rejected before either is applied;
+different cells, struct fields, map entries, or keys on one target can be
+edited together. See [docs/mod-authors.md](docs/mod-authors.md) for the
+operation reference and conflict rules.
 
 ```powershell
 python -B -m moonanchor validate examples/datatable-patch/manifest.json

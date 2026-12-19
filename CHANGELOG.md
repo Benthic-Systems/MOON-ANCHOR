@@ -2,6 +2,27 @@
 
 All notable changes to MOON ANCHOR are documented here.
 
+## [0.11.0] - 2026-12-19
+
+### Added
+- `datatable.add_row` appends a new DataTable row cloned from an existing
+  prototype row, copying all decoded properties and wire metadata; existing
+  rows stay untouched, and later cell operations can customize the new row by
+  name.
+- `datatable.remove_row` removes one existing row while preserving the order,
+  values, and original wire metadata of remaining rows; removing the last row
+  produces a valid zero-row table.
+- `datatable.rename_row` renames one existing row in place while preserving
+  its position, properties, and property wire metadata. Renaming to the same
+  name is a no-op returning the original model and bytes; destination
+  collisions and missing rows are rejected.
+- All three row lifecycle handlers are registered and exported, implement
+  `conflict_key` and `describe_change` under `API_VERSION = 1`, reject NUL and
+  surrogate names, validate new row names against the package FName map during
+  encoding (including existing `Name_N` suffixes), and are covered by
+  round-trip, wire-preservation, validation, conflict, build, and preflight
+  tests.
+
 ## [0.10.0] - 2026-12-19
 
 ### Added

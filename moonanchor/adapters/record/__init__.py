@@ -20,8 +20,11 @@ from .datatable import (
 from .locres import LocResCodec, LocResEntry, LocResError, LocResFile, LocResNamespace, LocResString
 from .mcpk import McpkArchive, McpkCodec, McpkDirectory, McpkError, McpkFile
 from .operations import (
+    DataTableAddRowHandler,
     DataTableOperationError,
     DataTableRemoveMapEntryHandler,
+    DataTableRemoveRowHandler,
+    DataTableRenameRowHandler,
     DataTableSetArrayHandler,
     DataTableSetCellHandler,
     DataTableSetMapEntryHandler,
@@ -56,6 +59,7 @@ __all__ = [
     "CatalogEntry",
     "CatalogError",
     "DataTable",
+    "DataTableAddRowHandler",
     "DataTableCodec",
     "DataTableColor",
     "DataTableError",
@@ -65,6 +69,8 @@ __all__ = [
     "DataTableProperty",
     "DataTableQuat",
     "DataTableRemoveMapEntryHandler",
+    "DataTableRemoveRowHandler",
+    "DataTableRenameRowHandler",
     "DataTableRotator",
     "DataTableRow",
     "DataTableSetArrayHandler",
@@ -128,6 +134,9 @@ def record_registry(profile=None):
     registry.register_operation(DataTableSetArrayHandler())
     registry.register_operation(DataTableSetMapEntryHandler())
     registry.register_operation(DataTableRemoveMapEntryHandler())
+    registry.register_operation(DataTableAddRowHandler())
+    registry.register_operation(DataTableRemoveRowHandler())
+    registry.register_operation(DataTableRenameRowHandler())
     registry.register_operation(LocResReplaceStringHandler())
     registry.register_operation(LocResAddStringHandler())
     registry.register_operation(LocResRemoveStringHandler())
