@@ -2,6 +2,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import stat
