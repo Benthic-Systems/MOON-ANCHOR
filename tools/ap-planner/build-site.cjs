@@ -15,6 +15,7 @@ const DATA_SOURCE = path.join(SOURCE_DIR, 'card-data.js');
 const HTML_NAME = 'index.html';
 const DATA_BASENAME = 'card-data.js';
 const PLANNER_DIR = 'AP-PLANNER';
+const FONTS_SOURCE = path.join(SOURCE_DIR, 'fonts');
 const LANDING_HTML = `<!doctype html>
 <html lang="en">
 <head>
@@ -173,6 +174,10 @@ function main() {
     fail(`refusing to write planner output into the planner source directory: ${plannerDir}`);
   }
   fs.mkdirSync(plannerDir, { recursive: true });
+  if (!fs.existsSync(FONTS_SOURCE) || !fs.statSync(FONTS_SOURCE).isDirectory()) {
+    fail(`missing fonts directory: ${FONTS_SOURCE}`);
+  }
+  fs.cpSync(FONTS_SOURCE, path.join(plannerDir, 'fonts'), { recursive: true });
 
   const htmlOut = path.join(plannerDir, HTML_NAME);
   const dataOut = path.join(plannerDir, dataName);
