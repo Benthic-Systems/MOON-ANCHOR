@@ -31,7 +31,8 @@ Owns the public data model and format rules:
   relative paths, duplicate-key rejection, and link rejection;
 - immutable imported models (`LoadedMod`, `ContentRecord`);
 - terminal-safe preview rendering;
-- unified CLI via `python -m moonanchor validate|inspect|preview`;
+- unified CLI via `python -m moonanchor validate|inspect|preview` and the
+  installed `moonanchor` console script;
 - compatibility entry points `validate.py`, `importer.py`, and `preview.py`.
 
 The current manifest format is `1.0.0` (ordered title/description content).
@@ -229,8 +230,24 @@ synthetic packages and stand-in roots and never modify an installed game.
 - opt-in integration tests enabled by a local environment variable pointing at
   the user's own game install;
 - contributor docs for mod authors ([docs/mod-authors.md](docs/mod-authors.md)),
-  adapter authors ([docs/adapter-authors.md](docs/adapter-authors.md)), and
-  security rules ([docs/security.md](docs/security.md)).
+  adapter authors ([docs/adapter-authors.md](docs/adapter-authors.md)),
+  security rules ([docs/security.md](docs/security.md)), and release process
+  ([docs/releasing.md](docs/releasing.md)).
+
+### 6. Release and distribution foundation
+
+`pyproject.toml` builds a stdlib-only wheel/sdist and exposes the `moonanchor`
+console script; the package version is read dynamically from
+`moonanchor.__version__`. `.github/workflows/release.yml` runs on `v*` tags,
+verifies the tag matches the package version, runs the Python and AP planner
+test suites, builds distributions, installs the wheel into a fresh virtual
+environment with `tools/verify_wheel.py` to verify the CLI, extracts release
+notes from `CHANGELOG.md` with `tools/release_notes.py`, writes `SHA256SUMS`,
+and publishes the wheel, sdist, checksums, and notes as a GitHub Release. The
+PR test workflow builds and verifies wheels on Linux and Windows.
+`docs/releasing.md` documents the gates and procedure; PyPI publishing is not
+enabled. Public tagging remains gated on the distribution requirements in
+`SCOPE.md` and the live Record acceptance check.
 
 ## Milestones
 
@@ -271,22 +288,65 @@ synthetic packages and stand-in roots and never modify an installed game.
    untouched rows, zero-row table encoding, no-op same-name rename identity,
    and synthetic round-trip, validation, registry, conflict, build, and
    preflight coverage.
+6. **Release foundations** (done for repository scope; public tagging remains
+   gated): added the installable `moonanchor` console script, dynamic
+   single-source package version, stdlib-only sdist/wheel build, tag-driven
+   release workflow with test/version/wheel verification, changelog-derived
+   release notes, `SHA256SUMS`, GitHub Release publishing, `docs/releasing.md`,
+   and release-foundation tests.
 
-## Next steps
+## Roadmap to public download and install
+
+### Decision gates
+
+1. **Distribution authorization:** resolve the `SCOPE.md` requirement for a
+   supported route or written permission plus safe, authorized validation
+   before pushing public release tags or distributing Record-targeting
+   artifacts. Until then, `docs/releasing.md` is repository-ready only and
+   releases must not be published.
+2. **End-user runtime:** default to installing the stdlib-only Python package
+   (wheel via `pip`/`pipx`, Python 3.12+); a standalone Windows executable is
+   optional later and would only wrap this same Python package in CI.
+3. **`repak` strategy:** decide whether players install `repak` themselves,
+   rely on PATH/config discovery, or whether a narrower verification path is
+   added later. Core remains stdlib-only and `repak` stays optional.
+4. **Mod delivery format:** distribute prebuilt verified patch paks inside a
+   portable mod bundle with metadata, source manifest/provenance, checksums,
+   and compatibility info; keep declarative manifests as the authoring source.
+5. **1.0 scope:** supported game builds, multi-mod conflict/load-order policy,
+   and which higher-risk operations are in or out.
+
+### Next steps
 
 1. **Complete the live Record acceptance check** when local game access is
    available: package and install the prepared single-cell patch, confirm the
    edited value appears in-game, then uninstall and verify restoration.
    Automated tests use synthetic fixtures and never modify an installed game.
-2. **Reconcile documentation and public API references:** finish the pending
-   documentation audit, correct stale scope/milestone text, and keep the
-   mod-author, adapter-author, and security guides aligned with released
-   behavior as operations grow.
-3. **Evaluate broader, higher-risk operations before committing to them:**
-   opaque/raw asset replacement, MCPK/script editing, and additional map or
-   array inner types each need explicit format, safety, and compatibility
-   decisions. The self-owned Unreal sample project remains possible future
-   work behind the existing `ARCHITECTURE.md` notes.
+2. **Player-grade install flow (Milestone 7):** reduce `install-pak` /
+   `uninstall` friction with game-root auto-detection and explicit override,
+   default state directory outside the game root, `repak` discovery with
+   actionable errors, `list`/`status` commands for installed mods and backups,
+   running-game detection before `--apply`, and clear dry-run/confirmation
+   output. Automated tests use stand-in roots.
+3. **Portable mod bundles and author publishing (Milestone 8):** define a
+   portable bundle containing built pak(s), metadata/defaults, source
+   provenance, checksums, and supported-version info; add an author-side bundle
+   command and a player-side `install <bundle>` flow reusing the verified
+   installer; validate archive paths, sizes, duplicates, and hashes; document
+   multi-mod behavior and optionally publish a static mod index.
+4. **Hardening and 1.0/beta (Milestone 9):** add parser/bundle/codec robustness
+   and fuzz tests, review installer/state/lock security, run CI on Windows and
+   Linux, publish a support matrix and compatibility notes, confirm plugin API
+   stability under `API_VERSION = 1`, and cut a release candidate before 1.0.
+5. **Documentation and public API reconciliation:** keep the mod-author,
+   adapter-author, security, and release guides aligned with released behavior;
+   the earlier documentation audit (PR #35) is complete.
+6. **Optional content track (independent of the release path):** evaluate
+   array element lifecycle operations, additional map/array inner types, and
+   broader higher-risk operations (opaque/raw asset replacement, MCPK/script
+   editing). The latter need explicit format, safety, and compatibility
+   decisions; the self-owned Unreal sample project remains future work behind
+   the existing `ARCHITECTURE.md` notes.
 
 ## Non-goals for now
 

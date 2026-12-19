@@ -2,7 +2,7 @@
 
 MOON ANCHOR is a local-first, declarative content modding framework for
 Fate/EXTRA Record and compatible Unreal Engine 4 titles. It is currently an
-alpha (`v0.11.0`) framework core plus an offline browser AP planner.
+alpha (`v0.12.0`) framework core plus an offline browser AP planner.
 
 ## In scope now
 
@@ -18,6 +18,8 @@ alpha (`v0.11.0`) framework core plus an offline browser AP planner.
 - A dry-run-first transactional installer with backup, byte-exact
   uninstall/restore, and patch-pak installation (`install-pak`).
 - An offline browser AP card planner with bundled demo data.
+- Stdlib-only wheel/sdist releases with a `moonanchor` console script and
+  tag-driven, checksummed GitHub Release artifacts.
 - Synthetic fixture tests runnable without the game.
 
 ## Boundaries
@@ -30,12 +32,14 @@ alpha (`v0.11.0`) framework core plus an offline browser AP planner.
 - Build and package steps write only to user-selected output/staging paths.
   Game files are written only by an explicit install step, which is dry-run
   by default and keeps backups and an uninstall record.
-- Base game assets are never bundled inside a distributed mod package.
+- Base game assets are never bundled inside a distributed mod package or
+  framework release.
 
 ## Future work
 
 - Live game load/override verification for patch paks.
 - A self-owned Unreal sample project and its content loader.
+- Player-grade install flow, portable mod bundles, and public release gating.
 - Additional operation handlers and conflict diagnostics.
 - Plugin API stability and community beta.
 

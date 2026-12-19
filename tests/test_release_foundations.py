@@ -1,0 +1,317 @@
+import importlib
+import importlib.util
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+import moonanchor
+from moonanchor import cli
+
+
+def load_release_notes_module():
+    path = ROOT / "tools" / "release_notes.py"
+    spec = importlib.util.spec_from_file_location(
+        "moonanchor_release_notes", path
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class ReleaseMetadataTests(unittest.TestCase):
+    def setUp(self):
+        self.pyproject = tomllib.loads(
+            (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        )
+        self.project = self.pyproject["project"]
+
+    def test_package_metadata_and_console_entry_point(self):
+        self.assertEqual(self.project["name"], "moonanchor")
+        self.assertEqual(self.project["requires-python"], ">=3.12")
+        self.assertEqual(self.project["license"], "MIT")
+        self.assertEqual(self.project["license-files"], ["LICENSE"])
+        self.assertNotIn(
+            "License :: OSI Approved :: MIT License",
+            self.project["classifiers"],
+        )
+        self.assertEqual(
+            self.pyproject["build-system"]["requires"],
+            ["setuptools>=77"],
+        )
+        self.assertNotIn("dependencies", self.project)
+        self.assertNotIn("version", self.project)
+        self.assertEqual(self.project["dynamic"], ["version"])
+        scripts = self.project["scripts"]
+        self.assertEqual(scripts, {"moonanchor": "moonanchor.cli:main"})
+        module_name, function_name = scripts["moonanchor"].split(":", 1)
+        target = getattr(importlib.import_module(module_name), function_name)
+        self.assertTrue(callable(target))
+        self.assertIs(target, cli.main)
+        dynamic = self.pyproject["tool"]["setuptools"]["dynamic"]
+        self.assertEqual(
+            dynamic["version"], {"attr": "moonanchor.__version__"}
+        )
+
+    def test_cli_entry_point_function_runs_version(self):
+        code = (
+            "from moonanchor.cli import main; "
+            "raise SystemExit(main(['--version']))"
+        )
+        result = subprocess.run(
+            [sys.executable, "-B", "-c", code],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            result.stdout.strip(), f"moonanchor {moonanchor.__version__}"
+        )
+
+    def test_version_is_consistent_across_docs_and_changelog(self):
+        version = moonanchor.__version__
+        self.assertRegex(version, r"^[0-9]+\.[0-9]+\.[0-9]+$")
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        sections = re.findall(
+            rf"^## \[{re.escape(version)}\](?:[ \t]|$)",
+            changelog,
+            re.MULTILINE,
+        )
+        self.assertEqual(len(sections), 1)
+        api = (ROOT / "API.md").read_text(encoding="utf-8")
+        self.assertIn(f"currently `{version}`", api)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn(f"Alpha (`v{version}`)", readme)
+        scope = (ROOT / "SCOPE.md").read_text(encoding="utf-8")
+        self.assertIn(f"alpha (`v{version}`)", scope)
+
+
+class ReleaseNotesTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.module = load_release_notes_module()
+
+    def test_extract_section_accepts_bare_version_and_tag(self):
+        changelog = (
+            "# Changelog\n\n"
+            "## [0.13.0] - 2026-12-20\n\n### Added\n- newer thing\n\n"
+            "## [0.12.0] - 2026-12-19\n\n### Added\n- thing\n\n"
+            "## [0.11.0] - 2026-12-18\n\n### Fixed\n- old thing\n"
+        )
+        expected = (
+            "## [0.12.0] - 2026-12-19\n\n### Added\n- thing\n"
+        )
+        for value in ("0.12.0", "v0.12.0"):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    self.module.extract_release_notes(changelog, value),
+                    expected,
+                )
+
+    def test_extract_release_notes_handles_last_section(self):
+        changelog = (
+            "# Changelog\n\n"
+            "## [0.12.0] - 2026-12-19\n\n- first\n\n"
+            "## [0.11.0] - 2026-12-18\n\n- last\n"
+        )
+        self.assertEqual(
+            self.module.extract_release_notes(changelog, "0.11.0"),
+            "## [0.11.0] - 2026-12-18\n\n- last\n",
+        )
+
+    def test_extract_release_notes_rejects_invalid_or_missing_sections(self):
+        changelog = (
+            "# Changelog\n\n"
+            "## [0.12.0] - 2026-12-19\n\n\n"
+            "## [0.11.0] - 2026-12-18\n\n- last\n\n"
+            "## [0.11.0] - 2026-12-17\n\n- duplicate\n"
+        )
+        for version in (
+            "",
+            "0.12",
+            "0.12.0\n## [0.1.0]",
+            "v0.12.0-extra!",
+        ):
+            with self.subTest(version=version):
+                with self.assertRaises(ValueError):
+                    self.module.extract_release_notes(changelog, version)
+        for version in ("0.10.0", "0.12.0", "0.11.0"):
+            with self.subTest(version=version):
+                with self.assertRaises(ValueError):
+                    self.module.extract_release_notes(changelog, version)
+
+    def test_release_notes_cli(self):
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                str(ROOT / "tools" / "release_notes.py"),
+                f"v{moonanchor.__version__}",
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(
+            result.stdout.startswith(
+                f"## [{moonanchor.__version__}] - "
+            )
+        )
+
+        missing = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                str(ROOT / "tools" / "release_notes.py"),
+                "v99.99.99",
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=10,
+        )
+        self.assertEqual(missing.returncode, 1)
+        self.assertEqual(missing.stdout, "")
+        self.assertIn("no section for version 99.99.99", missing.stderr)
+
+        with tempfile.TemporaryDirectory() as temp:
+            changelog = Path(temp) / "CHANGELOG.md"
+            changelog.write_text(
+                "## [1.2.3] - 2026-01-01\n\n- note\n",
+                encoding="utf-8",
+            )
+            custom = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(ROOT / "tools" / "release_notes.py"),
+                    "v1.2.3",
+                    "--changelog",
+                    str(changelog),
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=10,
+            )
+            self.assertEqual(custom.returncode, 0, custom.stderr)
+            self.assertEqual(
+                custom.stdout,
+                "## [1.2.3] - 2026-01-01\n\n- note\n",
+            )
+
+
+class ReleaseWorkflowTests(unittest.TestCase):
+    def setUp(self):
+        self.workflow = (
+            ROOT / ".github" / "workflows" / "release.yml"
+        ).read_text(encoding="utf-8")
+        self.guide = (ROOT / "docs" / "releasing.md").read_text(
+            encoding="utf-8"
+        )
+
+    def test_workflow_is_tag_driven_and_runs_required_checks(self):
+        required = (
+            "name: Release",
+            "tags:",
+            '- "v*"',
+            "contents: write",
+            "GITHUB_REF_NAME",
+            "moonanchor.__version__",
+            "python -B -m unittest discover -s tests",
+            "node tools/ap-planner/test-card-ledger-v2.cjs",
+            "python -m build",
+            "tools/verify_wheel.py dist",
+            "tools/release_notes.py",
+            "SHA256SUMS",
+            "gh release create",
+        )
+        for needle in required:
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.workflow)
+
+        tests_workflow = (
+            ROOT / ".github" / "workflows" / "tests.yml"
+        ).read_text(encoding="utf-8")
+        for needle in (
+            "os: [ubuntu-latest, windows-latest]",
+            "python -m build",
+            "python -B tools/verify_wheel.py dist",
+        ):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, tests_workflow)
+
+    def test_verify_wheel_rejects_missing_or_ambiguous_wheels(self):
+        script = ROOT / "tools" / "verify_wheel.py"
+        with tempfile.TemporaryDirectory() as temp:
+            dist = Path(temp)
+            missing = subprocess.run(
+                [sys.executable, "-B", str(script), str(dist)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=10,
+            )
+            self.assertEqual(missing.returncode, 1)
+            self.assertEqual(missing.stdout, "")
+            self.assertIn(
+                "expected one moonanchor wheel", missing.stderr
+            )
+            for version in ("0.12.0", "0.12.1"):
+                (dist / f"moonanchor-{version}-py3-none-any.whl").write_bytes(
+                    b"")
+            ambiguous = subprocess.run(
+                [sys.executable, "-B", str(script), str(dist)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=10,
+            )
+            self.assertEqual(ambiguous.returncode, 1)
+            self.assertIn("found 2", ambiguous.stderr)
+
+    def test_verify_wheel_script_checks_installed_package_and_cli(self):
+        script = (ROOT / "tools" / "verify_wheel.py").read_text(
+            encoding="utf-8"
+        )
+        for needle in (
+            "moonanchor.__version__",
+            "moonanchor.__file__",
+            '"-m"',
+            '"pip"',
+            '"install"',
+            '"--no-deps"',
+            '"--version"',
+            '"validate"',
+            "is_relative_to(env_dir.resolve())",
+        ):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, script)
+
+    def test_release_guide_covers_gates_and_verification(self):
+        for needle in (
+            "Distribution authorization",
+            "git tag -a v<version>",
+            "SHA256SUMS",
+            "PyPI publishing is not enabled yet",
+            "Get-FileHash",
+        ):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, self.guide)
+
+
+if __name__ == "__main__":
+    unittest.main()

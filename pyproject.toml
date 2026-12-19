@@ -1,23 +1,26 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "moonanchor"
-version = "0.11.0"
+dynamic = ["version"]
 description = "Local-first declarative content modding framework for Fate/EXTRA Record and UE4 titles."
 readme = "README.md"
 requires-python = ">=3.12"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "Benthic Systems" }]
 keywords = ["modding", "fate-extra-record", "unreal-engine", "validation", "ap-planner"]
 classifiers = [
     "Development Status :: 3 - Alpha",
-    "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
     "Topic :: Games/Entertainment",
 ]
+
+[project.scripts]
+moonanchor = "moonanchor.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/Benthic-Systems/MOON-ANCHOR"
@@ -29,3 +32,6 @@ include = ["moonanchor*"]
 
 [tool.setuptools.package-data]
 moonanchor = ["py.typed"]
+
+[tool.setuptools.dynamic]
+version = { attr = "moonanchor.__version__" }

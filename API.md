@@ -10,7 +10,7 @@ from moonanchor import LoadedMod, ContentRecord
 
 ## Version
 
-- `moonanchor.__version__` - package version string (currently `0.11.0`).
+- `moonanchor.__version__` - package version string (currently `0.12.0`).
 - `moonanchor.API_VERSION` - adapter contract version (currently `1`).
 
 ## Core data model
@@ -61,7 +61,8 @@ from moonanchor import LoadedMod, ContentRecord
 
 ## CLI
 
-Run via `python -m moonanchor <command>`:
+Run via the installed `moonanchor` console script or `python -m moonanchor
+<command>`:
 
 - `validate <manifest>`
 - `inspect <manifest>`
