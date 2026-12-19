@@ -931,6 +931,12 @@ class InstallPayloadCoreTests(unittest.TestCase):
             )),
             "\\\\server\\share\\File",
         )
+        self.assertEqual(expected_root, self.root.resolve())
+
+    @unittest.skipUnless(os.name == "nt", "Windows extended path semantics")
+    def test_is_within_normalizes_extended_windows_paths(self):
+        from moonanchor import install as install_module
+
         self.assertTrue(
             install_module._is_within(
                 Path("\\\\?\\C:\\Game\\File"), Path("C:\\Game")
@@ -941,7 +947,6 @@ class InstallPayloadCoreTests(unittest.TestCase):
                 Path("\\\\?\\C:\\Other\\File"), Path("C:\\Game")
             )
         )
-        self.assertEqual(expected_root, self.root.resolve())
 
 
 class CliInstallPakTests(unittest.TestCase):
