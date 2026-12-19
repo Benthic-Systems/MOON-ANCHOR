@@ -1,5 +1,6 @@
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import struct
@@ -38,7 +39,7 @@ from moonanchor.adapters.record import (
     RecordProfile,
     record_registry,
 )
-from tests.test_record_datatable import build_fixture
+from tests.test_record_datatable import build_fixture, fname, prop
 
 TARGET = "Record/Content/Test/DT_Test.uasset"
 UEXP_TARGET = "Record/Content/Test/DT_Test.uexp"
@@ -167,6 +168,20 @@ class BuildPipelineTests(unittest.TestCase):
         manifest = write_mod(self.base / mod_id, operations, mod_id=mod_id)
         return build_mod(manifest, self.source, self.registry)
 
+    def custom_bundle(self, alpha_props):
+        fixture = build_fixture(
+            raw_rows=[(fname("Alpha"), alpha_props)]
+        )
+        return AssetBundle({
+            "DT_Test.uasset": fixture["uasset"],
+            "DT_Test.uexp": fixture["uexp"],
+        })
+
+    def decode_files(self, output):
+        return DataTableCodec().decode(AssetBundle({
+            Path(item.path).name: item.data for item in output.files
+        }))
+
     def test_build_applies_operations_and_is_deterministic(self):
         operations = [
             cell_operation("Alpha", "Level", 9),
@@ -240,6 +255,45 @@ class BuildPipelineTests(unittest.TestCase):
             0.1,
             places=6,
         )
+
+    def test_unrelated_edit_with_existing_nan_passes_structural_verification(self):
+        bundle = self.custom_bundle([
+            prop("Level", "IntProperty", struct.pack("<i", 5)),
+            prop("Rate", "FloatProperty", struct.pack("<f", float("nan"))),
+        ])
+        manifest = write_mod(
+            self.base / "nan-mod",
+            [cell_operation("Alpha", "Level", 7)],
+            mod_id="nan-mod",
+        )
+        result = build_mod(
+            manifest,
+            MemoryAssetSource({TARGET: bundle}),
+            self.registry,
+        )
+        decoded = self.decode_files(result.outputs[0])
+        self.assertEqual(decoded.row("Alpha").get("Level").value, 7)
+        self.assertTrue(math.isnan(decoded.row("Alpha").get("Rate").value))
+
+    def test_signed_zero_edit_is_preserved_and_verified(self):
+        bundle = self.custom_bundle([
+            prop("Rate", "FloatProperty", struct.pack("<f", 0.0)),
+        ])
+        manifest = write_mod(
+            self.base / "signed-zero-mod",
+            [cell_operation("Alpha", "Rate", -0.0)],
+            mod_id="signed-zero-mod",
+        )
+        result = build_mod(
+            manifest,
+            MemoryAssetSource({TARGET: bundle}),
+            self.registry,
+        )
+        output = result.outputs[0]
+        self.assertTrue(output.changed)
+        decoded = self.decode_files(output)
+        value = decoded.row("Alpha").get("Rate").value
+        self.assertEqual(math.copysign(1.0, value), -1.0)
 
     def test_build_rejects_bad_targets_duplicates_and_failures(self):
         failures = [

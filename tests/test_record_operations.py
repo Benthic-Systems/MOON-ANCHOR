@@ -1,4 +1,5 @@
 from pathlib import Path
+import math
 import struct
 import sys
 import unittest
@@ -14,7 +15,7 @@ from moonanchor.adapters.record import (
     DataTableSetCellHandler,
     record_registry,
 )
-from tests.test_record_datatable import build_fixture
+from tests.test_record_datatable import build_fixture, fname, prop
 
 TARGET = "Record/Content/Test/DT_Test.uasset"
 
@@ -62,6 +63,25 @@ class DataTableSetCellHandlerTests(unittest.TestCase):
                 )
                 # Unedited rows remain intact.
                 self.assertEqual(decoded.row("Row_1").get("Title").value, "Second")
+
+    def test_signed_zero_edit_is_not_dropped_by_cached_wire(self):
+        fixture = build_fixture(
+            raw_rows=[
+                (
+                    fname("Alpha"),
+                    [prop("Rate", "FloatProperty", struct.pack("<f", 0.0))],
+                )
+            ]
+        )
+        bundle = fixture["bundle"]
+        table = self.codec.decode(bundle)
+        updated = self.handler.apply(
+            table,
+            operation({"row": "Alpha", "property": "Rate", "value": -0.0}),
+        )
+        decoded = self.codec.decode(self.codec.encode(updated, bundle))
+        value = decoded.row("Alpha").get("Rate").value
+        self.assertEqual(math.copysign(1.0, value), -1.0)
 
     def test_sequential_edits_preserve_earlier_changes(self):
         registry = record_registry()

@@ -8,12 +8,15 @@ writes to the game installation.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections.abc import Mapping
+from dataclasses import dataclass, field, fields, is_dataclass
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
+import struct
 import tempfile
 from typing import Any
 
@@ -159,6 +162,35 @@ class StagedBuild:
     files: tuple[StagedFile, ...]
 
 
+def _structural_equal(left: object, right: object) -> bool:
+    """Compare decoded models with NaN equality and signed-zero distinction."""
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, float):
+        if math.isnan(left) or math.isnan(right):
+            return math.isnan(left) and math.isnan(right)
+        return struct.pack("<d", left) == struct.pack("<d", right)
+    if is_dataclass(left):
+        return all(
+            _structural_equal(getattr(left, item.name), getattr(right, item.name))
+            for item in fields(left)
+            if item.compare
+        )
+    if isinstance(left, Mapping):
+        if len(left) != len(right):
+            return False
+        return all(
+            key in right and _structural_equal(value, right[key])
+            for key, value in left.items()
+        )
+    if isinstance(left, (tuple, list)):
+        return len(left) == len(right) and all(
+            _structural_equal(first, second)
+            for first, second in zip(left, right)
+        )
+    return left == right
+
+
 def _operation_key(operation: ModOperation) -> str:
     return json.dumps(
         operation.to_dict(), sort_keys=True, separators=(",", ":"), ensure_ascii=False
@@ -291,8 +323,9 @@ def build_mod(
             ) from exc
         # Handlers return values in the codec's canonical decoded model (for
         # example float32-rounded FloatProperty values), so re-decoding the
-        # encoded output must reproduce the edited model exactly.
-        if redecoded != value:
+        # encoded output must reproduce the edited model exactly. Treat NaNs as
+        # equal across decode while still distinguishing signed zero.
+        if not _structural_equal(value, redecoded):
             raise BuildError(
                 f"codec {codec_id!r} failed structural verification after editing "
                 f"{target!r}"
