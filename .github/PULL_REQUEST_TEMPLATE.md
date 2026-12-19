@@ -12,3 +12,11 @@
 - [ ] No keys, extracted game assets, or decompiled scripts committed
 - [ ] Core package stays stdlib-only
 - [ ] Docs updated if scope changed
+
+## Risks and recovery
+
+[Describe relevant risks and how to undo the change, if needed.]
+
+## Related work
+
+[Link related issues or decisions when appropriate.]

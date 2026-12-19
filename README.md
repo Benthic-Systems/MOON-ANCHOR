@@ -325,7 +325,7 @@ This writes to `dist/AP-PLANNER/` and a landing page at `dist/index.html`
 
 ## Documentation
 
-- [Documentation index](docs/README.md) — browse project guides.
+- [Documentation index](docs/README.md) links to project guides.
 
 - [API.md](API.md) - Python API reference
 - [docs/mod-authors.md](docs/mod-authors.md) - operations and conflict rules
