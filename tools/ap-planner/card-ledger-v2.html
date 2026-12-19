@@ -196,8 +196,7 @@ const capMaxEl=$('#cap-max'),slotMaxEl=$('#slot-max'),turnMaxEl=$('#turn-max'),s
 const starterNoteEl=$('#starter-note');
 const presetNameEl=$('#preset-name'),presetSelectEl=$('#preset-select'),presetStatusEl=$('#preset-status');
 const CATEGORIES=['all'],KEYWORDS=['all'],LEVELS=[],RULE_KEYS=['HandMax','DrawNumber','DeckMax','SameCommandMax','DeckEditCommandMaxPerCategory'];
-const CATEGORY_ICONS={Attack:'icons/attack.svg',Defense:'icons/defense.svg',Skill:'icons/skill.svg',Special:'icons/special.svg',Disturb:'icons/disturb.svg'};
-const DEFAULT_CARD_ICON='icons/default.svg';
+const cardIcons=(typeof window!=='undefined'&&window.AP_PLANNER_ICONS)||null;
 const names=x=>x.slots.map(c=>c.name+' [slot '+c.slot+']').join(' + ');
 const scheduleLines=schedule=>schedule.map((turn,i)=>'Turn '+(i+1)+' ('+turn.cost+' AP): '+turn.slots.map(c=>c.name+' [slot '+c.slot+']').join(' + ')).join('\n  ');
 const limitLabel=x=>Number.isFinite(x)?String(x):'none';
@@ -417,9 +416,8 @@ function renderLibrary(){
   const item=document.createElement('article'),name=document.createElement('strong'),metaRow=document.createElement('div'),cost=document.createElement('span'),categoryLabel=document.createElement('span'),keywordLabel=document.createElement('span'),foot=document.createElement('div'),add=document.createElement('button');
   const ap=card.costByLevel[level];
   item.className='card-item';name.className='card-name';name.textContent=card.name;
-  const icon=document.createElement('img');
-  icon.className='card-icon';icon.src=CATEGORY_ICONS[card.category]||DEFAULT_CARD_ICON;icon.alt='';icon.loading='lazy';
-  item.append(icon);
+  const iconPath=cardIcons&&((cardIcons[servant.id]&&cardIcons[servant.id][card.name])||(cardIcons.common&&cardIcons.common[card.name]));
+  if(iconPath){const icon=document.createElement('img');icon.className='card-icon';icon.src=iconPath;icon.alt='';icon.loading='lazy';item.append(icon)}
   metaRow.className='card-meta-row';
   cost.className='card-cost';cost.textContent=ap+' AP';
   categoryLabel.className='card-meta';categoryLabel.textContent=card.category;

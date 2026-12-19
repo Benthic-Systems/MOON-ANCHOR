@@ -16,7 +16,8 @@ const HTML_NAME = 'index.html';
 const DATA_BASENAME = 'card-data.js';
 const PLANNER_DIR = 'AP-PLANNER';
 const FONTS_SOURCE = path.join(SOURCE_DIR, 'fonts');
-const ICONS_SOURCE = path.join(SOURCE_DIR, 'icons');
+const IMAGES_SOURCE = path.join(SOURCE_DIR, 'images');
+const ICONS_SCRIPT = path.join(SOURCE_DIR, 'card-icons.js');
 const LANDING_HTML = `<!doctype html>
 <html lang="en">
 <head>
@@ -163,12 +164,14 @@ function removeStaleDataFiles(outDir, dataName, previousNames) {
 
 function main() {
   const args = process.argv.slice(2);
-  if (args.length > 1) {
-    fail('usage: node tools/ap-planner/build-site.cjs [outDir]');
+  const withIcons = args.includes('--with-icons');
+  const positional = args.filter((a) => a !== '--with-icons');
+  if (positional.length > 1) {
+    fail('usage: node tools/ap-planner/build-site.cjs [--with-icons] [outDir]');
   }
-  const arg = args[0];
+  const arg = positional[0];
   if (arg !== undefined && arg.trim() === '') {
-    fail('usage: node tools/ap-planner/build-site.cjs [outDir]');
+    fail('usage: node tools/ap-planner/build-site.cjs [--with-icons] [outDir]');
   }
 
   const outDir = arg !== undefined
@@ -196,6 +199,12 @@ function main() {
     fail(`built ${HTML_NAME} does not reference ${dataName} relatively`);
   }
 
+  const dataTag = '<script src="' + dataName + '"></script>';
+  if (!builtHtml.includes(dataTag)) {
+    fail('cannot locate the data script tag to inject card icons');
+  }
+  const finalHtml = builtHtml.replace(dataTag, dataTag + '\n<script src="card-icons.js"></script>');
+
   try {
     fs.mkdirSync(outDir, { recursive: true });
     if (!fs.statSync(outDir).isDirectory()) {
@@ -216,7 +225,8 @@ function main() {
     fail(`refusing to write into a symlinked planner output directory: ${plannerDir}`);
   }
   assertDir(FONTS_SOURCE, 'fonts directory');
-  assertDir(ICONS_SOURCE, 'icons directory');
+  assertDir(IMAGES_SOURCE, 'images directory');
+  assertFile(ICONS_SCRIPT, 'card icons script');
   fs.mkdirSync(plannerDir, { recursive: true });
 
   const htmlOut = path.join(plannerDir, HTML_NAME);
@@ -225,8 +235,9 @@ function main() {
   const previousData = previousDataFiles(plannerDir);
 
   fs.cpSync(FONTS_SOURCE, path.join(plannerDir, 'fonts'), { recursive: true });
-  fs.cpSync(ICONS_SOURCE, path.join(plannerDir, 'icons'), { recursive: true });
-  fs.writeFileSync(htmlOut, builtHtml);
+  fs.cpSync(IMAGES_SOURCE, path.join(plannerDir, 'images'), { recursive: true });
+  fs.copyFileSync(ICONS_SCRIPT, path.join(plannerDir, 'card-icons.js'));
+  fs.writeFileSync(htmlOut, finalHtml);
   fs.writeFileSync(dataOut, data);
   fs.writeFileSync(landingOut, LANDING_HTML);
 
@@ -236,7 +247,7 @@ function main() {
     fail(`copied ${HTML_NAME} does not reference ${dataName} relatively: ${htmlOut}`);
   }
   assertFile(dataOut, 'copied data file');
-  assertFile(path.join(plannerDir, 'icons', 'default.svg'), 'copied default card icon');
+  assertFile(path.join(plannerDir, 'card-icons.js'), 'copied card icons script');
 
   const removed = removeStaleDataFiles(plannerDir, dataName, previousData);
 

@@ -438,31 +438,20 @@ test('filter options are generated from injected data',()=>{
 	assert.ok(values('keyword-filter').includes('Void'));
 	assert.ok(values('level-select').includes('9'));
 });
-test('library cards show a bundled category icon by default',()=>{
+test('library cards show mapped icons when available',()=>{
 	const custom=createSandbox();
+	custom.win.AP_PLANNER_ICONS={
+		'saber-nero':{'Slash':'images/T_Ner_012_Icon.png'},
+		common:{'Attack Boost':'images/T_Com_001_Icon.png'}
+	};
 	vm.runInContext(dataScript,custom.sandbox,{filename:'card-data.js'});
 	for(const code of inlineScripts)vm.runInContext(code,custom.sandbox,{filename:'card-ledger-v2.html (icons)'});
 	const items=custom.els.library.children;
 	const byName=name=>items.find(item=>descendants(item).some(node=>node.textContent===name));
 	const iconOf=item=>descendants(item).find(node=>String(node.tagName).toUpperCase()==='IMG');
-	const saber=DATA.servants[0];
-	for(const card of availableAt(saber.cards,1)){
-		const icon=iconOf(byName(card.name));
-		assert.ok(icon,'missing icon for '+card.name);
-		assert.equal(icon.src,'icons/'+card.category.toLowerCase()+'.svg',card.name+' ('+card.category+')');
-		assert.equal(icon.className,'card-icon');
-	}
-});
-test('unknown card categories fall back to the default icon',()=>{
-	const custom=createSandbox();
-	const customData=JSON.parse(JSON.stringify(DATA));
-	const firstAvailable=customData.servants[0].cards.find(card=>typeof card.costByLevel['1']==='number');
-	firstAvailable.category='Cosmic';
-	custom.win.AP_PLANNER_DATA=customData;
-	for(const code of inlineScripts)vm.runInContext(code,custom.sandbox,{filename:'card-ledger-v2.html (custom category)'});
-	const item=custom.els.library.children.find(child=>descendants(child).some(node=>node.textContent===firstAvailable.name));
-	const icon=descendants(item).find(node=>String(node.tagName).toUpperCase()==='IMG');
-	assert.equal(icon.src,'icons/default.svg');
+	assert.equal(iconOf(byName('Slash')).src,'images/T_Ner_012_Icon.png');
+	assert.equal(iconOf(byName('Attack Boost')).src,'images/T_Com_001_Icon.png');
+	assert.equal(iconOf(byName('Back Attack')),undefined,'unmapped cards render no icon');
 });
 test('library initially renders Saber level 1 cards with Add buttons',()=>{
 	const saber=DATA.servants[0];
@@ -618,10 +607,10 @@ test('build-site.cjs emits a landing page and the planner under AP-PLANNER',()=>
 		assert.notEqual(expectedDataName,'card-data.js','data file name must be content-hashed');
 		assert.deepEqual(fs.readdirSync(tempDir).sort(),['AP-PLANNER','index.html']);
 		const plannerDir=path.join(tempDir,'AP-PLANNER');
-		assert.deepEqual(fs.readdirSync(plannerDir).sort(),[expectedDataName,'fonts','icons','index.html']);
-		const iconFiles=fs.readdirSync(path.join(plannerDir,'icons')).sort();
-		assert.deepEqual(iconFiles,fs.readdirSync(path.join(__dirname,'icons')).sort());
-		assert.ok(iconFiles.includes('default.svg'),'expected the default card icon');
+		assert.deepEqual(fs.readdirSync(plannerDir).sort(),[expectedDataName,'card-icons.js','fonts','images','index.html']);
+		const imageFiles=fs.readdirSync(path.join(plannerDir,'images')).sort();
+		assert.deepEqual(imageFiles,fs.readdirSync(path.join(__dirname,'images')).sort());
+		assert.ok(fs.existsSync(path.join(plannerDir,'card-icons.js')),'expected the card icons script');
 		const fontFiles=fs.readdirSync(path.join(plannerDir,'fonts')).sort();
 		assert.deepEqual(fontFiles,fs.readdirSync(path.join(__dirname,'fonts')).sort());
 		assert.ok(fontFiles.filter(name=>name.endsWith('.woff2')).length>=5,'expected the bundled woff2 fonts');
@@ -633,9 +622,9 @@ test('build-site.cjs emits a landing page and the planner under AP-PLANNER',()=>
 		const builtHtml=fs.readFileSync(path.join(plannerDir,'index.html'),'utf8');
 		const builtData=fs.readFileSync(path.join(plannerDir,expectedDataName),'utf8');
 		assert.equal(builtData,dataScript);
-		assert.equal(builtHtml,html.replace('<script src="card-data.js"></script>','<script src="'+expectedDataName+'"></script>'));
+		assert.equal(builtHtml,html.replace('<script src="card-data.js"></script>','<script src="'+expectedDataName+'"></script>\n<script src="card-icons.js"></script>'));
 		const scriptSources=[...builtHtml.matchAll(/<script\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi)].map(m=>m[1]);
-		assert.deepEqual(scriptSources,[expectedDataName]);
+		assert.deepEqual(scriptSources,[expectedDataName,'card-icons.js']);
 		const dataIndex=builtHtml.indexOf('<script src="'+expectedDataName+'"></script>');
 		const inlineIndex=builtHtml.search(/<script(?![^>]*\bsrc\s*=)[^>]*>/i);
 		assert.ok(dataIndex>=0&&inlineIndex>dataIndex,'built planner page must load the hashed data file before inline script');
@@ -686,18 +675,6 @@ test('build-site.cjs keeps unrelated planner files',()=>{
 		assert.equal(fs.readFileSync(path.join(imagesDir,'unrelated.png'),'utf8'),'keep me too');
 	}finally{
 		fs.rmSync(tempDir,{recursive:true,force:true});
-	}
-});
-test('bundled category icons are original SVGs',()=>{
-	const iconsDir=path.join(__dirname,'icons');
-	const expected=['attack.svg','default.svg','defense.svg','disturb.svg','skill.svg','special.svg'];
-	assert.deepEqual(fs.readdirSync(iconsDir).sort(),expected);
-	for(const name of expected){
-		const svg=fs.readFileSync(path.join(iconsDir,name),'utf8');
-		assert.match(svg,/^<svg\b/,'icon must be an SVG: '+name);
-		assert.match(svg,/xmlns="http:\/\/www\.w3\.org\/2000\/svg"/,'icon must be standalone SVG: '+name);
-		assert.match(svg,/viewBox="0 0 64 64"/,'icon must have a viewBox: '+name);
-		assert.doesNotMatch(svg,/<image\b|href=/,name+' must be original vector art, not embedded artwork');
 	}
 });
 test('path guards treat Windows paths case-insensitively',()=>{
@@ -1861,8 +1838,7 @@ test('library rendering, search, and filters treat HTML-like text as data',()=>{
 		const label=String((btn.getAttribute&&btn.getAttribute('aria-label'))||btn['aria-label']||'');
 		assert.ok(label.includes(malicious));
 		const icons=descendants(item).filter(d=>String(d.tagName).toUpperCase()==='IMG');
-		assert.equal(icons.length,1,'only the bundled category icon is rendered');
-		assert.equal(icons[0].src,'icons/attack.svg');
+		assert.equal(icons.length,0,'no game icon is rendered for an unmapped card');
 		els['card-search'].value='<script>alert(1)</script>';
 		els['card-search'].dispatch('input');
 		assert.equal(countAddButtons(els.library),0);
@@ -1877,7 +1853,7 @@ test('library rendering, search, and filters treat HTML-like text as data',()=>{
 		els['keyword-filter'].dispatch('change');
 		assert.equal(els['library-summary'].textContent,'43 available at level 1 (47 total)');
 		assert.equal(descendants(els.library).some(d=>['SVG','SCRIPT'].includes(String(d.tagName).toUpperCase())),false);
-		for(const icon of descendants(els.library).filter(d=>String(d.tagName).toUpperCase()==='IMG')) assert.match(icon.src,/^icons\/[a-z]+\.svg$/);
+		for(const icon of descendants(els.library).filter(d=>String(d.tagName).toUpperCase()==='IMG')) assert.match(icon.src,/^images\/.+\.png$/);
 	}finally{
 		saber.cards=original;
 		changeServant('saber-nero');
