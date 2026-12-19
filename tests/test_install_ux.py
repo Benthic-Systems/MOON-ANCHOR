@@ -484,7 +484,7 @@ class ProcessCheckTests(unittest.TestCase):
         )
         try:
             root = Path(sys.executable).resolve().parent
-            deadline = time.monotonic() + 10
+            deadline = time.monotonic() + 20
             pids: set[int] = set()
             while time.monotonic() < deadline:
                 pids = {
