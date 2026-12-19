@@ -389,7 +389,7 @@ function editPillCost(pill,costButton,card){
  if(pill.querySelector('.pill-cost-input'))return;
  const input=document.createElement('input');
  input.type='number';input.min='0';input.step='1';input.className='pill-cost-input';input.value=String(card.cost);
- input.setAttribute('aria-label','Cost for '+card.name+' (slot '+card.slot+')');
+ input.setAttribute('aria-label','Cost for '+card.name+' (slot '+card.slot+'), press Enter to apply');
  let done=false;
  const finish=commit=>{
   if(done)return;
@@ -403,9 +403,10 @@ function editPillCost(pill,costButton,card){
   if(event.key==='Enter'){event.preventDefault();finish(true)}
   else if(event.key==='Escape'){event.preventDefault();finish(false)}
  });
- input.addEventListener('blur',()=>finish(true));
+ input.addEventListener('blur',()=>finish(false));
  costButton.hidden=true;
  pill.append(input);
+ input.focus();input.select();
 }
 function integer(raw,min,max,label){
  if(!/^\d+$/.test(raw)||!Number.isSafeInteger(Number(raw))||Number(raw)<min||Number(raw)>max)throw Error(label+' must be a whole number from '+min+' to '+max+'.');
@@ -557,7 +558,7 @@ cardsEl.addEventListener('drop',event=>{
  if(!transfer)return;
  event.preventDefault();
  const text=String(transfer.getData('text/plain')||'').trim();
- if(!/^([^|]+?)\s*\|\s*\d+$/.test(text)){setLibraryStatus('Dropped text is not a card line.',true);return}
+ if(/[\r\n]/.test(text)||!/^([^|\r\n]+?)\s*\|\s*\d+$/.test(text)){setLibraryStatus('Dropped text must be a single card line.',true);return}
  if(nonemptyLines()>=MAX_SLOTS){setLibraryStatus('Hand is full ('+nonemptyLines()+' nonempty slots; limit '+MAX_SLOTS+'). Remove a slot before adding another card.',true);return}
  const current=cardsEl.value.replace(/\s+$/,'');
  cardsEl.value=current?current+'\n'+text:text;

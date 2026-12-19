@@ -1202,9 +1202,24 @@ test('editing a result slot cost updates the card slots',()=>{
 	edit.dispatch('click');
 	const input=descendants(entry).find(node=>String(node.tagName).toUpperCase()==='INPUT');
 	assert.ok(input,'expected an inline cost input');
+	assert.match(String(input.getAttribute('aria-label')),/press Enter to apply/);
 	input.value='0';
 	input.dispatch('blur');
+	assert.match(els.cards.value,/^Slash \| 1$/m,'blur should not commit the edit');
+	edit.dispatch('click');
+	const retry=descendants(entry).find(node=>String(node.tagName).toUpperCase()==='INPUT');
+	retry.value='0';
+	retry.dispatch('keydown',{key:'Enter',preventDefault(){}});
 	assert.match(els.cards.value,/^Slash \| 0$/m);
+});
+test('dropping multiline text is rejected',()=>{
+	prepareDefault();
+	const before=els.cards.value;
+	const store={'text/plain':'Slash | 1\nHard Strike | 2'};
+	const transfer={getData:type=>store[type]||'',dropEffect:''};
+	els.cards.dispatch('drop',{dataTransfer:transfer,preventDefault(){}});
+	assert.equal(els.cards.value,before);
+	assert.match(els['library-status'].textContent,/single card line/);
 });
 test('dragging a library card adds a slot',()=>{
 	prepareDefault();
