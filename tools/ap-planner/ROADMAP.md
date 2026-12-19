@@ -26,13 +26,12 @@ scope; entries are grouped by theme and roughly ordered by value.
   drag a card from the library into the card slots.
 - **Ranking** - a "Best cards per AP first" sort orders sets by cards per AP,
   with zero-cost sets first.
-
-## UX polish
-
-- **Inline validation** - show per-field errors instead of only the shared
-  status line.
+- **Inline validation** - numeric fields and card slots report errors next to
+  the field instead of only in the shared status line.
+- **Visual regression test** - `visual-regression.cjs` hashes viewport
+  screenshots at 360/768/1440 against committed baselines and skips when no
+  browser is installed.
 
 ## Robustness
 
-- **Visual regression test** - screenshot coverage to complement the DOM tests.
 - **Hero mark** - optional anchor glyph if the header should have a mark again.
