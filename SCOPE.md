@@ -1,9 +1,48 @@
-# MOON ANCHOR scope and milestone
+# MOON ANCHOR scope and boundaries
 
-The first milestone is a local, data-only manifest validator with one original example and automated tests. The format accepts version `1.0.0` and JSON content files under the manifest directory. Each content file contains a title and description. No scripts, binaries, runtime loading or installation are supported.
+MOON ANCHOR is a local-first, declarative content modding framework for
+Fate/EXTRA Record and compatible Unreal Engine 4 titles. It is currently an
+alpha (`v0.10.0`) framework core plus an offline browser AP planner.
 
-The second milestone adds a standalone Python importer. It validates the manifest and returns content records in memory. Its command line interface prints JSON to standard output. It does not install content, write game files, or execute mod code.
+## In scope now
 
-The third milestone adds a local terminal preview of validated content. It displays the mod information and ordered records, escaping control characters and non-ASCII text for terminal display. The preview reads the self-owned sample and writes its display to standard output.
+- A stdlib-only `moonanchor` package: manifest validation, importer, preview,
+  and a unified CLI.
+- Versioned adapter contracts (`API_VERSION`) and an in-process
+  `AdapterRegistry`.
+- Record profile adapters: asset catalog/cache, DataTable, `.locres`, and
+  `Script.uep` (MCPK) codecs with no-op round-trip verification.
+- A deterministic declarative build pipeline (`format 1.1.0`) with staged
+  artifacts, resolved diagnostics, `preflight`, and patch-pak packaging via
+  optional `repak`.
+- A dry-run-first transactional installer with backup, byte-exact
+  uninstall/restore, and patch-pak installation (`install-pak`).
+- An offline browser AP card planner with bundled demo data.
+- Synthetic fixture tests runnable without the game.
 
-An Unreal sample project and its content loader are future work. No Unreal build has been tested. Fate/EXTRA Record compatibility remains unverified. Integration requires a supported route or written permission and safe, authorized validation.
+## Boundaries
+
+- Mods are data only. Validation and inspection never execute mod content.
+- The core package stays stdlib-only. Optional adapters may invoke external
+  tools.
+- No encryption keys, extracted game assets, decompiled scripts, or build
+  caches are committed.
+- Build and package steps write only to user-selected output/staging paths.
+  Game files are written only by an explicit install step, which is dry-run
+  by default and keeps backups and an uninstall record.
+- Base game assets are never bundled inside a distributed mod package.
+
+## Future work
+
+- Live game load/override verification for patch paks.
+- A self-owned Unreal sample project and its content loader.
+- Additional operation handlers and conflict diagnostics.
+- Plugin API stability and community beta.
+
+## Not supported
+
+- Runtime loading of mods inside the game executable.
+- Executing arbitrary scripts shipped in a mod package.
+- Supporting a game build or engine version without a profile and tests.
+- Fate/EXTRA Record compatibility is unverified; integration requires a
+  supported route or written permission and safe, authorized validation.
