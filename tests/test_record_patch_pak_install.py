@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -131,8 +132,67 @@ class PatchPakInstallTests(unittest.TestCase):
                 for path in sorted(self.listing)
             ],
         )
-        self.assertEqual(repak.info_calls, [self.pak_path])
-        self.assertEqual(repak.hash_calls, [self.pak_path])
+        self.assertEqual(len(repak.info_calls), 1)
+        self.assertEqual(len(repak.hash_calls), 1)
+        self.assertNotEqual(repak.info_calls[0], self.pak_path)
+        self.assertNotEqual(repak.hash_calls[0], self.pak_path)
+
+    def test_verify_patch_pak_uses_snapshot_when_source_changes_during_verification(self):
+        source = self.pak_path
+        original_bytes = self.pak_bytes
+        raced_bytes = b"raced pak bytes"
+        listing_a = dict(self.listing)
+        listing_b = {"Record/Content/Test/Raced.uasset": sha256(b"raced")}
+
+        class MutatingRepak(PinnedRepakCli):
+            def pak_info(self, pak_path):
+                seen = Path(pak_path).read_bytes()
+                self.observed.append(seen)
+                source.write_bytes(raced_bytes)
+                return PakInfo(
+                    RECORD_PAK_MOUNT_POINT,
+                    RECORD_PAK_VERSION,
+                    len(listing_a) if seen == original_bytes else len(listing_b),
+                )
+
+            def hash_list(self, pak_path):
+                seen = Path(pak_path).read_bytes()
+                self.observed.append(seen)
+                source.write_bytes(original_bytes)
+                return dict(listing_a if seen == original_bytes else listing_b)
+
+        repak = MutatingRepak()
+        repak.observed = []
+        patch_pak = self.verify(repak=repak)
+        self.assertEqual(repak.observed, [original_bytes, original_bytes])
+        self.assertEqual(
+            [(item.path, item.sha256) for item in patch_pak.files],
+            list(sorted(listing_a.items())),
+        )
+        payload = patch_pak_install_payload(patch_pak)
+        self.assertEqual(payload.files[0].data, original_bytes)
+
+        repak2 = MutatingRepak()
+        repak2.observed = []
+        patch_pak2 = self.verify(repak=repak2)
+        # Leave the raced bytes in place: installation must refuse them.
+        source.write_bytes(raced_bytes)
+        with self.assertRaises(PatchPakError) as ctx:
+            patch_pak_install_payload(patch_pak2)
+        self.assertIn("changed after verification", str(ctx.exception))
+
+        class LeaveChangedRepak(MutatingRepak):
+            def hash_list(self, pak_path):
+                seen = Path(pak_path).read_bytes()
+                self.observed.append(seen)
+                return dict(listing_a if seen == original_bytes else listing_b)
+
+        source.write_bytes(original_bytes)
+        repak3 = LeaveChangedRepak()
+        repak3.observed = []
+        with self.assertRaises(PatchPakError) as ctx:
+            self.verify(repak=repak3)
+        self.assertIn("changed during verification", str(ctx.exception))
 
     def test_verify_patch_pak_rejects_invalid_inputs_and_failures(self):
         wrong_mount = self.make_repak(
@@ -442,14 +502,16 @@ class InstallPayloadCoreTests(unittest.TestCase):
         }
         from moonanchor import install as install_module
 
-        real_write = install_module._atomic_write
+        real_write = install_module._atomic_write_new
 
         def failing_write(path, data):
             if Path(path).name == "data.bin":
                 raise OSError("simulated payload write failure")
             return real_write(path, data)
 
-        with mock.patch.object(install_module, "_atomic_write", side_effect=failing_write):
+        with mock.patch.object(
+            install_module, "_atomic_write_new", side_effect=failing_write
+        ):
             with self.assertRaises(InstallError) as ctx:
                 self.installer.apply_install(self.payload)
         self.assertIn("simulated payload write failure", str(ctx.exception))
@@ -462,6 +524,116 @@ class InstallPayloadCoreTests(unittest.TestCase):
             before,
         )
         self.assertFalse((self.state / "installs/payload-mod.json").exists())
+
+    def test_create_publish_primitive_rejects_existing_destination(self):
+        from moonanchor import install as install_module
+
+        destination = self.base / "existing.bin"
+        destination.write_bytes(b"winner")
+        with self.assertRaises(InstallError) as ctx:
+            install_module._atomic_write_new(destination, b"loser")
+        self.assertIn("destination appeared during install", str(ctx.exception))
+        self.assertEqual(destination.read_bytes(), b"winner")
+        leftovers = [
+            path.name
+            for path in destination.parent.iterdir()
+            if path.name.startswith(".moonanchor-")
+        ]
+        self.assertEqual(leftovers, [])
+
+    def test_create_install_does_not_overwrite_concurrent_file(self):
+        from moonanchor import install as install_module
+
+        destination = self.root / "Record/Content/New/data.bin"
+        destination.parent.mkdir(parents=True)
+        real_mkdirs = install_module.Installer._mkdirs_below
+
+        def racing_mkdirs(installer, parent, created):
+            real_mkdirs(installer, parent, created)
+            if installer is self.installer and not destination.exists():
+                destination.write_bytes(b"concurrent winner")
+
+        with mock.patch.object(
+            install_module.Installer, "_mkdirs_below", racing_mkdirs
+        ):
+            with self.assertRaises(InstallError) as ctx:
+                self.installer.apply_install(self.payload)
+        self.assertIn("destination appeared during install", str(ctx.exception))
+        self.assertEqual(destination.read_bytes(), b"concurrent winner")
+        self.assertFalse((self.state / "installs/payload-mod.json").exists())
+
+    def test_concurrent_create_installs_have_one_winner(self):
+        from moonanchor import install as install_module
+
+        destination = self.root / "Record/Content/New/data.bin"
+        destination.parent.mkdir(parents=True)
+        barrier = threading.Barrier(2)
+        real_write_new = install_module._atomic_write_new
+
+        def synchronized_write_new(path, data):
+            barrier.wait(timeout=10)
+            return real_write_new(path, data)
+
+        installer_a = Installer(self.root, self.state)
+        installer_b = Installer(self.root, self.state)
+        data_a = b"payload-a"
+        data_b = b"payload-b"
+        payload_a = InstallPayload(
+            "mod-a",
+            (
+                InstallPayloadFile(
+                    path="Record/Content/New/data.bin",
+                    data=data_a,
+                    sha256=sha256(data_a),
+                    size=len(data_a),
+                ),
+            ),
+            allow_replace=False,
+        )
+        payload_b = InstallPayload(
+            "mod-b",
+            (
+                InstallPayloadFile(
+                    path="Record/Content/New/data.bin",
+                    data=data_b,
+                    sha256=sha256(data_b),
+                    size=len(data_b),
+                ),
+            ),
+            allow_replace=False,
+        )
+        outcomes = []
+
+        def run(installer, payload):
+            try:
+                outcomes.append(("ok", installer.apply_install(payload)))
+            except BaseException as exc:
+                outcomes.append(("error", exc))
+
+        with mock.patch.object(
+            install_module, "_atomic_write_new", synchronized_write_new
+        ):
+            threads = [
+                threading.Thread(target=run, args=(installer_a, payload_a)),
+                threading.Thread(target=run, args=(installer_b, payload_b)),
+            ]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=15)
+                self.assertFalse(thread.is_alive())
+        successes = [value for kind, value in outcomes if kind == "ok"]
+        errors = [value for kind, value in outcomes if kind == "error"]
+        self.assertEqual(len(successes), 1)
+        self.assertEqual(len(errors), 1)
+        self.assertIsInstance(errors[0], InstallError)
+        installed = destination.read_bytes()
+        self.assertIn(installed, (data_a, data_b))
+        winner_id = successes[0].mod_id
+        self.assertTrue((self.state / "installs" / f"{winner_id}.json").exists())
+        other_id = "mod-b" if winner_id == "mod-a" else "mod-a"
+        self.assertFalse((self.state / "installs" / f"{other_id}.json").exists())
+        self.assertEqual(successes[0].files[0].sha256, sha256(installed))
 
 
 class CliInstallPakTests(unittest.TestCase):
@@ -626,6 +798,54 @@ class CliInstallPakTests(unittest.TestCase):
         )
         self.assertEqual(code, 0, stderr)
         self.assertIn("Install plan: artifact", stdout)
+
+    def test_cli_install_pak_default_mod_id_accepts_patch_filename(self):
+        for filename, expected_id in (
+            ("suffix-mod_P.pak", "suffix-mod"),
+            ("lower-mod_p.pak", "lower-mod"),
+        ):
+            with self.subTest(filename=filename):
+                source = self.base / "dist" / filename
+                source.write_bytes(self.pak_bytes)
+                game = self.base / f"game-{expected_id}"
+                paks = game / "Record/Content/Paks"
+                paks.mkdir(parents=True)
+                state = self.base / f"state-{expected_id}"
+                code, stdout, stderr = self.run_cli(
+                    [
+                        "install-pak",
+                        str(source),
+                        "--game-root",
+                        str(game),
+                        "--state-dir",
+                        str(state),
+                        "--repak",
+                        "fake-repak.exe",
+                    ]
+                )
+                self.assertEqual(code, 0, stderr)
+                self.assertIn(f"Install plan: {expected_id}", stdout)
+                self.assertIn(
+                    f"Record/Content/Paks/{expected_id}_P.pak", stdout
+                )
+                code, stdout, stderr = self.run_cli(
+                    [
+                        "install-pak",
+                        str(source),
+                        "--game-root",
+                        str(game),
+                        "--state-dir",
+                        str(state),
+                        "--repak",
+                        "fake-repak.exe",
+                        "--apply",
+                    ]
+                )
+                self.assertEqual(code, 0, stderr)
+                self.assertEqual(
+                    (paks / f"{expected_id}_P.pak").read_bytes(),
+                    self.pak_bytes,
+                )
 
     def test_cli_install_pak_errors_are_escaped_and_safe(self):
         common = [

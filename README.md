@@ -122,8 +122,9 @@ python -B -m moonanchor verify-install my-mod --game-root <game-dir> --state-dir
 python -B -m moonanchor uninstall my-mod --game-root <game-dir> --state-dir .cache\installs --apply
 ```
 
-`--mod-id` defaults to the `.pak` file stem; `--repak` can be replaced by
-`MOONANCHOR_REPAK`. Uninstall removes the patch pak byte-exactly and removes
+`--mod-id` defaults to the `.pak` file stem, stripping a conventional trailing
+`_P`; `--repak` can be replaced by `MOONANCHOR_REPAK`. Uninstall removes the
+patch pak byte-exactly and removes
 directories created by the install. For an explicit live override check, run
 `install-pak --apply` against a user-controlled game install, launch the game,
 confirm the edited value appears, and then run `uninstall --apply`. Automated

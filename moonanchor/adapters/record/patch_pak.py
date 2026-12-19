@@ -13,7 +13,7 @@ patch. No encryption key or game installation is required.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
 import os
 from pathlib import Path
@@ -56,6 +56,9 @@ class PatchPak:
     pak_version: str
     mount_point: str
     files: tuple[PatchPakFile, ...]
+    _verified_data: bytes | None = field(
+        default=None, repr=False, compare=False
+    )
 
 
 def _is_link(path: Path, label: str) -> bool:
@@ -266,6 +269,48 @@ def _validate_pak_file_path(pak_path: object) -> Path:
     return path
 
 
+def _verify_patch_pak_snapshot(
+    data: bytes,
+    source: Path,
+    repak: RepakCli,
+    *,
+    version: str,
+    mount_point: str,
+) -> tuple[PakInfo, dict[str, str]]:
+    """Verify an immutable snapshot so changes to ``source`` cannot mix bytes."""
+    try:
+        with tempfile.TemporaryDirectory(prefix="moonanchor-pak-verify-") as temp:
+            snapshot = Path(temp) / "patch.pak"
+            snapshot.write_bytes(data)
+            try:
+                info = repak.pak_info(snapshot)
+            except (ContractError, RepakError) as exc:
+                raise PatchPakError(
+                    f"cannot inspect Record patch pak with repak: {exc}"
+                ) from exc
+            if not isinstance(info, PakInfo):
+                raise PatchPakError("repak backend returned invalid pak metadata")
+            if info.mount_point != mount_point:
+                raise PatchPakError(
+                    "patch pak verification failed: "
+                    f"mount point {info.mount_point!r} does not match {mount_point!r}"
+                )
+            if info.version != version:
+                raise PatchPakError(
+                    "patch pak verification failed: "
+                    f"version {info.version!r} does not match {version!r}"
+                )
+            try:
+                hashes = repak.hash_list(snapshot)
+            except (ContractError, RepakError) as exc:
+                raise PatchPakError(
+                    f"cannot verify Record patch pak with repak: {exc}"
+                ) from exc
+    except OSError as exc:
+        raise PatchPakError(f"cannot verify patch pak snapshot {source}: {exc}") from exc
+    return info, hashes
+
+
 def verify_patch_pak(
     pak_path: str | os.PathLike[str],
     repak: RepakCli,
@@ -280,29 +325,18 @@ def verify_patch_pak(
     patch_pak_install_path(mod_id)
     path = _validate_pak_file_path(pak_path)
     try:
-        digest, size = _sha256_file(path)
+        data = path.read_bytes()
     except OSError as exc:
-        raise PatchPakError(f"cannot hash patch pak {path}: {exc}") from exc
-    try:
-        info = repak.pak_info(path)
-    except (ContractError, RepakError) as exc:
-        raise PatchPakError(f"cannot inspect Record patch pak with repak: {exc}") from exc
-    if not isinstance(info, PakInfo):
-        raise PatchPakError("repak backend returned invalid pak metadata")
-    if info.mount_point != mount_point:
-        raise PatchPakError(
-            "patch pak verification failed: "
-            f"mount point {info.mount_point!r} does not match {mount_point!r}"
-        )
-    if info.version != version:
-        raise PatchPakError(
-            "patch pak verification failed: "
-            f"version {info.version!r} does not match {version!r}"
-        )
-    try:
-        hashes = repak.hash_list(path)
-    except (ContractError, RepakError) as exc:
-        raise PatchPakError(f"cannot verify Record patch pak with repak: {exc}") from exc
+        raise PatchPakError(f"cannot read patch pak {path}: {exc}") from exc
+    digest = _sha256(data)
+    size = len(data)
+    info, hashes = _verify_patch_pak_snapshot(
+        data,
+        path,
+        repak,
+        version=version,
+        mount_point=mount_point,
+    )
     if not isinstance(hashes, dict) or not hashes:
         raise PatchPakError("patch pak verification failed: pak has no entries")
     seen: dict[str, str] = {}
@@ -347,6 +381,12 @@ def verify_patch_pak(
                 "patch pak verification failed: "
                 f"file count {info.file_count!r} does not match {len(hashes)}"
             )
+    try:
+        current = path.read_bytes()
+    except OSError as exc:
+        raise PatchPakError(f"cannot re-read patch pak {path}: {exc}") from exc
+    if current != data:
+        raise PatchPakError("patch pak changed during verification")
     return PatchPak(
         path=path,
         mod_id=mod_id,
@@ -358,6 +398,7 @@ def verify_patch_pak(
             PatchPakFile(path=asset_path, sha256=hashes[asset_path])
             for asset_path in sorted(hashes)
         ),
+        _verified_data=data,
     )
 
 
@@ -433,11 +474,21 @@ def patch_pak_install_payload(patch_pak: PatchPak) -> InstallPayload:
         or patch_pak.size < 0
     ):
         raise PatchPakError("patch pak metadata has an invalid digest or size")
+    verified_data = patch_pak._verified_data
+    if verified_data is not None:
+        if (
+            not isinstance(verified_data, bytes)
+            or len(verified_data) != patch_pak.size
+            or _sha256(verified_data) != patch_pak.sha256
+        ):
+            raise PatchPakError("patch pak verified snapshot is invalid")
     try:
         data = source.read_bytes()
     except OSError as exc:
         raise PatchPakError(f"cannot read patch pak {source}: {exc}") from exc
     if len(data) != patch_pak.size or _sha256(data) != patch_pak.sha256:
+        raise PatchPakError("patch pak changed after verification")
+    if verified_data is not None and data != verified_data:
         raise PatchPakError("patch pak changed after verification")
     return InstallPayload(
         mod_id=patch_pak.mod_id,

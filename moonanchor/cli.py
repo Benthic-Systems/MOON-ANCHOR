@@ -131,6 +131,13 @@ def _run_install(args) -> int:
     return 0
 
 
+def _default_pak_mod_id(path: Path) -> str:
+    stem = path.stem
+    if stem.casefold().endswith("_p"):
+        stem = stem[:-2]
+    return stem
+
+
 def _run_install_pak(args) -> int:
     from .adapters.record import (
         RepakCli,
@@ -143,7 +150,7 @@ def _run_install_pak(args) -> int:
         raise ValueError(
             "repak executable is required via --repak or MOONANCHOR_REPAK"
         )
-    mod_id = args.mod_id if args.mod_id is not None else args.pak.stem
+    mod_id = args.mod_id if args.mod_id is not None else _default_pak_mod_id(args.pak)
     patch_pak = verify_patch_pak(args.pak, RepakCli(repak_path), mod_id=mod_id)
     payload = patch_pak_install_payload(patch_pak)
     installer = Installer(args.game_root, args.state_dir)

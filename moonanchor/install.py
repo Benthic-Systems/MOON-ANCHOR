@@ -120,6 +120,34 @@ def _atomic_write(path: Path, data: bytes) -> None:
         raise
 
 
+def _atomic_write_new(path: Path, data: bytes) -> None:
+    """Atomically create ``path`` without replacing a concurrently created file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(prefix=".moonanchor-", dir=path.parent)
+    temporary_path = Path(temporary)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if os.name == "nt":
+            # Windows os.rename fails with FileExistsError instead of replacing.
+            os.rename(temporary_path, path)
+        else:
+            os.link(temporary_path, path)
+    except FileExistsError as exc:
+        raise InstallError(
+            f"destination appeared during install: {path}"
+        ) from exc
+    except OSError as exc:
+        raise InstallError(f"cannot create destination {path}: {exc}") from exc
+    finally:
+        try:
+            temporary_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
@@ -649,7 +677,10 @@ class Installer:
                         f"destination appeared during install: {planned.path!r}"
                     )
                 self._mkdirs_below(destination.parent, created_dirs)
-                _atomic_write(destination, item.data)
+                if planned.action == "replace":
+                    _atomic_write(destination, item.data)
+                else:
+                    _atomic_write_new(destination, item.data)
                 applied.append((planned, originals.get(planned.path)))
             record = InstallRecord(
                 root=self._root_key,
