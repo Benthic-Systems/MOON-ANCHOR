@@ -83,7 +83,7 @@ class Element {
 }
 
 const ids=[
-	'budget','turns','budget-dec','budget-inc','turns-dec','turns-inc','max-cards','cards','cards-error','status','summary','results','metrics','copy','calculate','example','sort-order','more',
+	'budget','turns','budget-dec','budget-inc','turns-dec','turns-inc','budget-error','turns-error','cap-error','max-cards','cards','cards-error','status','summary','results','metrics','copy','calculate','example','sort-order','more',
 	'servant-select','level-select','category-filter','keyword-filter','card-search',
 	'library-summary','library','library-status','starter-deck','rules-facts','slot-count',
 	'load-starter',
@@ -1316,6 +1316,22 @@ test('dragging a library card adds a slot',()=>{
 	els.cards.dispatch('drop',{dataTransfer:transfer,preventDefault});
 	assert.equal(els.cards.value.split(/\r?\n/).slice(-1)[0],'Slash | 1');
 	assert.equal(els['slot-count'].textContent,'5 / 12 slots');
+});
+test('numeric fields show inline errors',()=>{
+	els.budget.value='';els.budget.dispatch('input');
+	assert.equal(els['budget-error'].hidden,false);
+	assert.match(els['budget-error'].textContent,/AP per turn/);
+	els.budget.value='5';els.budget.dispatch('input');
+	assert.equal(els['budget-error'].hidden,true);
+	els.turns.value='0';els.turns.dispatch('input');
+	assert.equal(els['turns-error'].hidden,false);
+	assert.match(els['turns-error'].textContent,/Turns/);
+	els.turns.value='1';els.turns.dispatch('input');
+	assert.equal(els['turns-error'].hidden,true);
+	els['max-cards'].value='13';els['max-cards'].dispatch('input');
+	assert.equal(els['cap-error'].hidden,false);
+	els['max-cards'].value='';els['max-cards'].dispatch('input');
+	assert.equal(els['cap-error'].hidden,true);
 });
 test('card names render as text',()=>{
 	calculate('1','<img src=x onerror=alert(1)> | 1');
