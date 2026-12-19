@@ -83,7 +83,7 @@ class Element {
 }
 
 const ids=[
-	'budget','turns','budget-value','turns-value','max-cards','cards','cards-error','status','summary','results','metrics','copy','calculate','example','sort-order','more',
+	'budget','turns','budget-value','turns-value','budget-max','max-cards','cards','cards-error','status','summary','results','metrics','copy','calculate','example','sort-order','more',
 	'servant-select','level-select','category-filter','keyword-filter','card-search',
 	'library-summary','library','library-status','starter-deck','rules-facts','slot-count',
 	'load-starter',
@@ -576,7 +576,8 @@ test('build-site.cjs emits a landing page and the planner under AP-PLANNER',()=>
 		assert.deepEqual(fs.readdirSync(plannerDir).sort(),[expectedDataName,'index.html']);
 		const landing=fs.readFileSync(path.join(tempDir,'index.html'),'utf8');
 		assert.match(landing,/href="AP-PLANNER\/"/);
-		assert.doesNotMatch(landing,/<script/i);
+		assert.match(landing,/id="planner-link"/);
+		assert.match(landing,/location\.hash/,'landing page must forward the URL fragment to the planner');
 		const builtHtml=fs.readFileSync(path.join(plannerDir,'index.html'),'utf8');
 		const builtData=fs.readFileSync(path.join(plannerDir,expectedDataName),'utf8');
 		assert.equal(builtData,dataScript);
@@ -1031,6 +1032,17 @@ test('slider values update their labels',()=>{
 	els.example.dispatch('click');
 	assert.equal(els['budget-value'].textContent,'5');
 	assert.equal(els['turns-value'].textContent,'1');
+});
+test('URL hash preserves budgets above the slider default range',()=>{
+	const share=createSandbox();
+	share.win.location.hash='#budget=500&cards='+encodeURIComponent('A | 1');
+	vm.runInContext(dataScript,share.sandbox,{filename:'card-data.js'});
+	for(const code of inlineScripts)vm.runInContext(code,share.sandbox,{filename:'card-ledger-v2.html (large budget)'});
+	assert.equal(share.els.budget.value,'500');
+	assert.equal(share.els.budget.max,'500');
+	assert.equal(share.els['budget-max'].textContent,'500');
+	assert.equal(share.els['budget-value'].textContent,'500');
+	assert.equal(share.els.summary.textContent,'1 matching set');
 });
 test('starter draw tags explain themselves',()=>{
 	prepareDefault();

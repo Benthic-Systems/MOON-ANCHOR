@@ -29,8 +29,15 @@ main{max-width:34rem;padding:2rem}h1{margin:0 0 .5rem;letter-spacing:-.04em}p{co
 <body><main>
 <h1>MOON ANCHOR</h1>
 <p>Content modding tools for Fate/EXTRA Record.</p>
-<p><a href="AP-PLANNER/">AP Planner</a> - plan command card combinations within your AP budget.</p>
-</main></body>
+<p><a id="planner-link" href="AP-PLANNER/">AP Planner</a> - plan command card combinations within your AP budget.</p>
+</main>
+<script>
+(() => {
+  const link = document.getElementById('planner-link');
+  if (link && location.hash) link.setAttribute('href', link.getAttribute('href') + location.hash);
+})();
+</script>
+</body>
 </html>
 `;
 

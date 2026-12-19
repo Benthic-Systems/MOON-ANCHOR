@@ -47,7 +47,7 @@ header{margin-bottom:20px;position:relative}.hero{padding:16px 0 18px;border-bot
 </section>
 <div class="layout">
 <section class="panel" aria-labelledby="input-title"><div class="section-head"><h2 id="input-title">Set parameters</h2></div>
-<div class="field"><label for="budget">AP per turn <output id="budget-value" for="budget">5</output></label><input id="budget" type="range" min="0" max="20" step="1" value="5"><p class="hint">Drag from 0 to 20 AP.</p></div>
+<div class="field"><label for="budget">AP per turn <output id="budget-value" for="budget">5</output></label><input id="budget" type="range" min="0" max="20" step="1" value="5"><p class="hint">Drag from 0 to <span id="budget-max">20</span> AP.</p></div>
 <div class="field"><label for="turns">Turns <output id="turns-value" for="turns">1</output></label><input id="turns" type="range" min="1" max="12" step="1" value="1"><p class="hint">1–<span id="turn-max">12</span>. AP refreshes each turn; unspent AP does not carry over.</p></div>
 <div class="field"><label for="max-cards">What-if maximum cards per set</label><input id="max-cards" type="number" min="1" max="12" step="1" aria-describedby="cap-help"><p id="cap-help" class="hint">Optional, 1–<span id="cap-max">12</span>. Leave blank for no cap.</p></div>
 <div class="field"><label for="cards">Card slots</label><textarea id="cards" spellcheck="false" aria-describedby="card-help cards-error">Slash | 1
@@ -89,7 +89,7 @@ Rosa Shield | 1</textarea><p class="hint" id="card-help"><span id="slot-count" a
 (()=>{
 'use strict';
 const $=s=>document.querySelector(s);
-const budgetEl=$('#budget'),turnsEl=$('#turns'),budgetValueEl=$('#budget-value'),turnsValueEl=$('#turns-value'),capEl=$('#max-cards'),cardsEl=$('#cards'),cardsErrorEl=$('#cards-error'),statusEl=$('#status'),summaryEl=$('#summary'),resultsEl=$('#results'),metricsEl=$('#metrics'),copyEl=$('#copy');
+const budgetEl=$('#budget'),turnsEl=$('#turns'),budgetValueEl=$('#budget-value'),turnsValueEl=$('#turns-value'),budgetMaxEl=$('#budget-max'),capEl=$('#max-cards'),cardsEl=$('#cards'),cardsErrorEl=$('#cards-error'),statusEl=$('#status'),summaryEl=$('#summary'),resultsEl=$('#results'),metricsEl=$('#metrics'),copyEl=$('#copy');
 const demo=cardsEl.value;
 let report='',viewSets=[],viewBudget=0,viewTurns=0,visible=0,copyBox=null;
 const sortEl=$('#sort-order'),moreEl=$('#more');
@@ -223,7 +223,11 @@ function applyState(state){
   servantChanged=true;
  }
  if(typeof state.cards==='string'&&validCardLines(state.cards))cardsEl.value=state.cards;
- if(typeof state.budget==='string'&&validCount(state.budget,0,100000))budgetEl.value=state.budget;
+ if(typeof state.budget==='string'&&validCount(state.budget,0,100000)){
+  const currentMax=Number(budgetEl.max)||Number(budgetMaxEl.textContent)||20;
+  if(Number(state.budget)>currentMax){budgetEl.max=state.budget;budgetMaxEl.textContent=state.budget}
+  budgetEl.value=state.budget;
+ }
  if(typeof state.turns==='string'&&validCount(state.turns,1,MAX_SLOTS))turnsEl.value=state.turns;
  if(typeof state.cap==='string'&&(state.cap===''||validCount(state.cap,1,MAX_SLOTS)))capEl.value=state.cap;
  if(typeof state.sort==='string'&&['low','high','few'].indexOf(state.sort)>=0)sortEl.value=state.sort;
@@ -488,7 +492,7 @@ $('#preset-save').addEventListener('click',savePreset);
 $('#preset-load').addEventListener('click',loadPreset);
 $('#preset-delete').addEventListener('click',deletePreset);
 $('#calculate').addEventListener('click',calculate);
-$('#example').addEventListener('click',()=>{budgetEl.value='5';turnsEl.value='1';capEl.value='';sortEl.value='low';cardsEl.value=demo;syncRangeLabels();updateSlotCount();clearLibraryStatus();calculate()});
+$('#example').addEventListener('click',()=>{budgetEl.max='20';budgetMaxEl.textContent='20';budgetEl.value='5';turnsEl.value='1';capEl.value='';sortEl.value='low';cardsEl.value=demo;syncRangeLabels();updateSlotCount();clearLibraryStatus();calculate()});
 copyEl.addEventListener('click',async()=>{
  if(!report)return;
  try{if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(report);if(copyBox){copyBox.remove();copyBox=null}setStatus('Results copied.','ok');return}}catch(e){}
