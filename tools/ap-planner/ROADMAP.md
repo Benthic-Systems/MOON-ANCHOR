@@ -20,11 +20,8 @@ scope; entries are grouped by theme and roughly ordered by value.
   shown per result.
 - **Shareable state** - the URL hash encodes the current parameters, and named
   plans can be saved, loaded and deleted in `localStorage`.
-
-## Next
-
-- **Starter deck awareness in results** - flag which combinations are legal
-  draws from a starter deck.
+- **Starter deck awareness in results** - combinations that are legal draws
+  from the selected servant's starter deck are flagged in the ledger.
 
 ## UX polish
 

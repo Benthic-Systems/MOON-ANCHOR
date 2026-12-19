@@ -15,7 +15,7 @@ header{margin-bottom:20px;position:relative}.hero{padding:16px 0 18px;border-bot
 .actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
 .assumptions{border-left:3px solid var(--gold);padding:10px 14px;background:#252536;margin:0 0 22px;font-size:.92rem;color:#e8e3dc;overflow-wrap:anywhere}.assumptions strong{color:var(--gold)}.assumptions summary{cursor:pointer;margin-top:8px;color:var(--cyan);font-weight:650}.assumptions ul{margin:8px 0 0;padding-left:20px;display:grid;gap:6px}
 .metrics{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 16px}.tag{background:#263452;color:var(--cyan);border:1px solid #3e5776;border-radius:3px;padding:5px 8px;letter-spacing:.03em}
-.results{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin-top:16px}.entry{border:1px solid var(--line);border-left:3px solid var(--violet);padding:12px 14px;background:var(--surface);border-radius:3px;min-width:0}.entry.full{border-color:#4d7a8a;border-left-color:var(--cyan);box-shadow:inset 0 0 0 1px #2c4a5a}.entry-head{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}.full-tag{font:700 .7rem/1.4 ui-monospace,monospace;letter-spacing:.08em;text-transform:uppercase;color:#0d2031;background:var(--cyan);border-radius:3px;padding:2px 6px}
+.results{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin-top:16px}.entry{border:1px solid var(--line);border-left:3px solid var(--violet);padding:12px 14px;background:var(--surface);border-radius:3px;min-width:0}.entry.full{border-color:#4d7a8a;border-left-color:var(--cyan);box-shadow:inset 0 0 0 1px #2c4a5a}.entry-head{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}.full-tag{font:700 .7rem/1.4 ui-monospace,monospace;letter-spacing:.08em;text-transform:uppercase;color:#0d2031;background:var(--cyan);border-radius:3px;padding:2px 6px}.starter-tag{font:700 .7rem/1.4 ui-monospace,monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--cyan);border:1px solid #3e5776;border-radius:3px;padding:2px 6px}
 .set-cards{display:flex;flex-wrap:wrap;gap:4px;min-width:0}.pill{display:inline-block;max-width:100%;min-width:0;border:1px solid #3e5776;background:#1a2742;color:var(--ink);border-radius:999px;padding:2px 9px;font-size:.85rem;overflow-wrap:anywhere;overflow:hidden}
 .meter{display:flex;gap:1px;height:7px;background:#283653;border-radius:5px;overflow:hidden;margin:9px 0 4px}.segment{background:linear-gradient(90deg,var(--violet),var(--cyan));min-width:2px}.segment.zero{min-width:3px;background:var(--gold)}
 .empty{padding:16px;border:1px dashed var(--line);color:var(--muted)}#status{min-height:1.5em;margin-top:12px;font-size:.95rem;color:var(--muted)}#status.ok{color:var(--success)}#status.error{color:var(--error)}footer{border-top:1px solid var(--line);margin-top:25px;padding-top:12px;color:var(--muted);font-size:.875rem}
@@ -164,6 +164,7 @@ function currentServant(){
  if(!data||!Array.isArray(data.servants)||!data.servants.length)return null;
  return data.servants.find(s=>s&&s.id===servantEl.value)||data.servants[0];
 }
+function hasServant(id){return Boolean(data&&Array.isArray(data.servants)&&data.servants.some(servant=>servant&&servant.id===id))}
 function currentLevel(){return LEVELS.indexOf(levelEl.value)>=0?levelEl.value:(LEVELS[0]||'1')}
 function currentCategory(){return CATEGORIES.indexOf(categoryEl.value)>=0?categoryEl.value:'all'}
 function currentKeyword(){return KEYWORDS.indexOf(keywordEl.value)>=0?keywordEl.value:'all'}
@@ -201,7 +202,7 @@ function loadStarterDeck(){
 }
 const PRESET_KEY='ap-planner-presets-v1';
 function currentState(){
- return {budget:String(budgetEl.value),turns:String(turnsEl.value),cap:String(capEl.value),sort:String(sortEl.value),cards:String(cardsEl.value)};
+ return {budget:String(budgetEl.value),turns:String(turnsEl.value),cap:String(capEl.value),sort:String(sortEl.value),cards:String(cardsEl.value),servant:String(servantEl.value)};
 }
 function validCount(text,min,max){return /^\d+$/.test(text)&&Number(text)>=min&&Number(text)<=max}
 function validCardLines(text){
@@ -214,12 +215,19 @@ function validCardLines(text){
 }
 function applyState(state){
  if(!state||typeof state!=='object')return false;
+ let servantChanged=false;
+ if(typeof state.servant==='string'&&hasServant(state.servant)&&servantEl.value!==state.servant){
+  servantEl.value=state.servant;
+  categoryEl.value='all';keywordEl.value='all';searchEl.value='';
+  servantChanged=true;
+ }
  if(typeof state.cards==='string'&&validCardLines(state.cards))cardsEl.value=state.cards;
  if(typeof state.budget==='string'&&validCount(state.budget,0,100000))budgetEl.value=state.budget;
  if(typeof state.turns==='string'&&validCount(state.turns,1,MAX_SLOTS))turnsEl.value=state.turns;
  if(typeof state.cap==='string'&&(state.cap===''||validCount(state.cap,1,MAX_SLOTS)))capEl.value=state.cap;
  if(typeof state.sort==='string'&&['low','high','few'].indexOf(state.sort)>=0)sortEl.value=state.sort;
  updateSlotCount();
+ if(servantChanged){renderLibraryPanel();clearLibraryStatus()}
  return true;
 }
 function readHashState(){
@@ -375,11 +383,23 @@ function clear(){
  report='';viewSets=[];visible=0;moreEl.hidden=true;copyEl.disabled=true;resultsEl.replaceChildren();metricsEl.replaceChildren();
  if(copyBox){copyBox.remove();copyBox=null}
 }
+function isStarterDraw(slots,starterCounts){
+ const counts=Object.create(null);
+ for(const card of slots){
+  const key=nameKey(card.name),seen=(counts[key]||0)+1;
+  counts[key]=seen;
+  if(seen>(starterCounts[key]||0))return false;
+ }
+ return true;
+}
 function calculate(){
  clear();clearLibraryStatus();
  try{
   const {budget,turns,cap,cards}=parse(),sets=[];
   const totalBudget=budget*turns;
+  const starter=currentServant(),starterCounts=Object.create(null);
+  if(starter&&starter.starterDeck&&Array.isArray(starter.starterDeck.slots))for(const slot of starter.starterDeck.slots){const key=nameKey(slot.name);starterCounts[key]=(starterCounts[key]||0)+1}
+  const hasStarter=Object.keys(starterCounts).length>0;
   for(let mask=1;mask<(1<<cards.length);mask++){
    const slots=[];let cost=0,overLimit=false;
    const nameCounts=Object.create(null),categoryCounts=Object.create(null);
@@ -399,12 +419,15 @@ function calculate(){
    if(overLimit||cost>totalBudget||(cap!==null&&slots.length>cap))continue;
    const schedule=packSlots(slots,turns,budget);
    if(!schedule)continue;
-   sets.push({slots,cost,left:totalBudget-cost,mask,schedule});
+   sets.push({slots,cost,left:totalBudget-cost,mask,schedule,starterLegal:hasStarter&&isStarterDraw(slots,starterCounts)});
   }
   const byCost=(a,b)=>a.cost-b.cost||a.slots.length-b.slots.length||a.mask-b.mask;
   sets.sort((a,b)=>sortEl.value==='high'?b.cost-a.cost||byCost(a,b):sortEl.value==='few'?a.slots.length-b.slots.length||byCost(a,b):byCost(a,b));
   summaryEl.textContent=sets.length+' matching '+(sets.length===1?'set':'sets');
-  for(const s of [budget+' AP '+(turns>1?'per turn':'budget'),cap===null?'No card cap':'What-if cap '+cap].concat(turns>1?[turns+' turns']:[])){
+  const starterDraws=sets.filter(set=>set.starterLegal).length,tags=[budget+' AP '+(turns>1?'per turn':'budget'),cap===null?'No card cap':'What-if cap '+cap];
+  if(turns>1)tags.push(turns+' turns');
+  if(hasStarter)tags.push(starterDraws+' starter '+(starterDraws===1?'draw':'draws'));
+  for(const s of tags){
    const tag=document.createElement('span');tag.className='tag';tag.textContent=s;metricsEl.append(tag);
   }
   if(!sets.length){
@@ -429,6 +452,7 @@ function renderNext(){
    }
    head.append(cards);
    if(set.left===0){entry.classList.add('full');const tag=document.createElement('span');tag.className='full-tag';tag.textContent='Full budget';head.append(tag)}
+   if(set.starterLegal){const tag=document.createElement('span');tag.className='starter-tag';tag.textContent='Starter draw';head.append(tag)}
    meter.className='meter';meter.setAttribute('aria-hidden','true');
    for(const card of set.slots){
     const segment=document.createElement('span');
@@ -450,7 +474,7 @@ function invalidate(){clear();clearLibraryStatus();summaryEl.textContent='Parame
 function filterLibrary(){renderLibrary();clearLibraryStatus()}
 for(const el of [budgetEl,turnsEl,capEl])el.addEventListener('input',invalidate);
 cardsEl.addEventListener('input',()=>{updateSlotCount();invalidate()});
-servantEl.addEventListener('change',()=>{categoryEl.value='all';keywordEl.value='all';searchEl.value='';renderLibraryPanel();clearLibraryStatus()});
+servantEl.addEventListener('change',()=>{categoryEl.value='all';keywordEl.value='all';searchEl.value='';renderLibraryPanel();clearLibraryStatus();if(report)calculate()});
 levelEl.addEventListener('change',filterLibrary);
 categoryEl.addEventListener('change',filterLibrary);
 keywordEl.addEventListener('change',filterLibrary);
