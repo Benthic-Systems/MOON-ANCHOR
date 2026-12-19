@@ -2,6 +2,19 @@
 
 All notable changes to MOON ANCHOR are documented here.
 
+## [0.5.0] - 2026-12-19
+
+### Added
+- Record patch-pak packaging (`build_patch_pak`/`PatchPak`) with `repak`
+  V11/`../../../` packing, changed-target filtering, exact `hash-list`
+  verification, and atomic output replacement.
+- `RepakCli.pack_directory` and `RepakCli.hash_list`, with single-worker
+  packing for stable archive content ordering.
+- CLI command `package` to build a verified Record patch pak from a staged
+  build.
+- Staged build metadata version 2 records changed targets; version 1 stages
+  remain loadable with all files treated as changed.
+
 ## [0.4.0] - 2026-12-19
 
 ### Added

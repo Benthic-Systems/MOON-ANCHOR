@@ -19,6 +19,14 @@ from .datatable import (
 from .locres import LocResCodec, LocResEntry, LocResError, LocResFile, LocResNamespace, LocResString
 from .mcpk import McpkArchive, McpkCodec, McpkDirectory, McpkError, McpkFile
 from .operations import DataTableOperationError, DataTableSetCellHandler
+from .patch_pak import (
+    PatchPak,
+    PatchPakError,
+    PatchPakFile,
+    RECORD_PAK_MOUNT_POINT,
+    RECORD_PAK_VERSION,
+    build_patch_pak,
+)
 from .profile import ProfileError, RecordProfile
 from .repak import RepakCli, RepakError
 from .source import CatalogAssetSource
@@ -55,10 +63,16 @@ __all__ = [
     "McpkDirectory",
     "McpkError",
     "McpkFile",
+    "PatchPak",
+    "PatchPakError",
+    "PatchPakFile",
     "ProfileError",
+    "RECORD_PAK_MOUNT_POINT",
+    "RECORD_PAK_VERSION",
     "RecordProfile",
     "RepakCli",
     "RepakError",
+    "build_patch_pak",
 ]
 
 

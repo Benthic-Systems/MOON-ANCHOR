@@ -1,0 +1,311 @@
+"""Record patch-pak packaging for verified staged builds.
+
+Only changed staged output targets are packaged, so a patch pak never includes
+unchanged base-game assets. The external ``repak`` backend packs a temporary
+directory into a UE4.27 V11 pak with a ``../../../`` mount point, then the
+result is verified against the exact staged path/SHA-256 set before being moved
+into place. No encryption key or game installation is required.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
+import os
+from pathlib import Path
+import re
+import tempfile
+
+from ...build import StagedBuild, StagedFile
+from ...contracts import ContractError, validate_asset_path
+from .repak import RepakCli, RepakError
+
+
+class PatchPakError(ValueError):
+    """Raised when a staged build cannot be packaged or verified as a patch pak."""
+
+
+RECORD_PAK_VERSION = "V11"
+RECORD_PAK_MOUNT_POINT = "../../../"
+
+_MOD_ID_RE = re.compile(r"[a-z][a-z0-9-]{0,63}\Z")
+_SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
+_PAKS_PREFIX = "record/content/paks/"
+
+
+@dataclass(frozen=True)
+class PatchPakFile:
+    path: str
+    sha256: str
+    size: int
+
+
+@dataclass(frozen=True)
+class PatchPak:
+    path: Path
+    mod_id: str
+    sha256: str
+    size: int
+    pak_version: str
+    mount_point: str
+    files: tuple[PatchPakFile, ...]
+
+
+def _is_link(path: Path, label: str) -> bool:
+    try:
+        return path.is_symlink() or path.is_junction()
+    except OSError as exc:
+        raise PatchPakError(f"cannot inspect {label} {path}: {exc}") from exc
+
+
+def _assert_no_link_components(path: Path, label: str) -> None:
+    # Walk lexical components without normalizing away ``..`` so a link before
+    # ``..`` is inspected and rejected on every platform.
+    candidate = Path(os.fspath(path))
+    if not candidate.is_absolute():
+        candidate = Path.cwd() / candidate
+    parts = candidate.parts
+    if not parts:
+        return
+    current = Path(parts[0])
+    for part in parts[1:]:
+        if part in ("", "."):
+            continue
+        if part == "..":
+            current = current.parent
+            continue
+        current = current / part
+        if _is_link(current, label):
+            raise PatchPakError(f"{label} must not traverse or be a link: {path}")
+
+
+def _is_within(candidate: Path, root: Path) -> bool:
+    try:
+        candidate.relative_to(root)
+    except ValueError:
+        return False
+    return True
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _sha256_file(path: Path) -> tuple[str, int]:
+    digest = hashlib.sha256()
+    size = 0
+    with path.open("rb") as handle:
+        while True:
+            chunk = handle.read(1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+            size += len(chunk)
+    return digest.hexdigest(), size
+
+
+def _validate_staged_files(staged: StagedBuild) -> tuple[tuple[StagedFile, bytes], ...]:
+    if not isinstance(staged, StagedBuild):
+        raise PatchPakError("staged build must be a StagedBuild")
+    if not isinstance(staged.mod_id, str) or not _MOD_ID_RE.fullmatch(staged.mod_id):
+        raise PatchPakError(f"invalid staged build mod id: {staged.mod_id!r}")
+    if not isinstance(staged.files, tuple) or not staged.files:
+        raise PatchPakError("staged build has no files")
+    target_changed: dict[str, bool] = {}
+    seen: dict[str, str] = {}
+    selected: list[tuple[StagedFile, bytes]] = []
+    for index, item in enumerate(staged.files, start=1):
+        if not isinstance(item, StagedFile):
+            raise PatchPakError(f"staged file {index} is not a StagedFile")
+        if not isinstance(item.changed, bool):
+            raise PatchPakError(
+                f"staged file {index} has a non-boolean changed flag"
+            )
+        try:
+            path = validate_asset_path(item.path)
+            target = validate_asset_path(item.target)
+        except ContractError as exc:
+            raise PatchPakError(f"invalid staged file {index}: {exc}") from exc
+        if not path.startswith("Record/"):
+            raise PatchPakError(
+                f"Record patch pak path must start with 'Record/': {path!r}"
+            )
+        if path.casefold().startswith(_PAKS_PREFIX):
+            raise PatchPakError(
+                f"Record patch pak must not replace files under Record/Content/Paks: "
+                f"{path!r}"
+            )
+        previous_changed = target_changed.get(target)
+        if previous_changed is not None and previous_changed != item.changed:
+            raise PatchPakError(
+                f"staged target {target!r} mixes changed and unchanged files"
+            )
+        target_changed[target] = item.changed
+        key = path.casefold()
+        if key in seen:
+            raise PatchPakError(
+                f"duplicate or case-colliding staged path: {path!r} conflicts "
+                f"with {seen[key]!r}"
+            )
+        seen[key] = path
+        if not item.changed:
+            continue
+        if not isinstance(item.data, (bytes, bytearray, memoryview)):
+            raise PatchPakError(f"staged file {path!r} does not contain bytes")
+        data = bytes(item.data)
+        if (
+            not isinstance(item.size, int)
+            or isinstance(item.size, bool)
+            or item.size != len(data)
+        ):
+            raise PatchPakError(f"staged file {path!r} has an invalid size")
+        if (
+            not isinstance(item.sha256, str)
+            or not _SHA256_RE.fullmatch(item.sha256)
+            or _sha256(data) != item.sha256
+        ):
+            raise PatchPakError(f"staged file {path!r} failed integrity verification")
+        selected.append((item, data))
+    if not selected:
+        raise PatchPakError("staged build has no changed files to package")
+    selected.sort(key=lambda pair: pair[0].path)
+    return tuple(selected)
+
+
+def _validate_output_path(staged: StagedBuild, output_pak: object) -> Path:
+    if (
+        not isinstance(output_pak, (str, os.PathLike))
+        or not isinstance(os.fspath(output_pak), str)
+        or not os.fspath(output_pak)
+        or "\x00" in os.fspath(output_pak)
+    ):
+        raise PatchPakError("patch pak output path must be a non-empty path")
+    output = Path(output_pak)
+    _assert_no_link_components(output, "patch pak output")
+    stage_root = Path(os.fspath(staged.root)).resolve(strict=False)
+    resolved_output = output.resolve(strict=False)
+    if _is_within(resolved_output, stage_root):
+        raise PatchPakError("patch pak output must not be inside the staged build")
+    if output.exists() or output.is_symlink():
+        if _is_link(output, "patch pak output"):
+            raise PatchPakError(f"patch pak output must not be a link: {output}")
+        if not output.is_file():
+            raise PatchPakError(
+                f"patch pak output is not a regular file path: {output}"
+            )
+    return output
+
+
+def build_patch_pak(
+    staged: StagedBuild,
+    output_pak: str | os.PathLike[str],
+    repak: RepakCli,
+    *,
+    version: str = RECORD_PAK_VERSION,
+    mount_point: str = RECORD_PAK_MOUNT_POINT,
+) -> PatchPak:
+    """Package changed staged outputs into a verified Record patch pak."""
+    if not isinstance(repak, RepakCli):
+        raise PatchPakError("repak backend must be a RepakCli")
+    selected = _validate_staged_files(staged)
+    output = _validate_output_path(staged, output_pak)
+    expected = {
+        item.path: PatchPakFile(
+            path=item.path,
+            sha256=item.sha256,
+            size=len(data),
+        )
+        for item, data in selected
+    }
+    try:
+        output.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise PatchPakError(f"cannot create patch pak output directory: {exc}") from exc
+    _assert_no_link_components(output, "patch pak output")
+    if _is_link(output.parent, "patch pak output directory") or not output.parent.is_dir():
+        raise PatchPakError(
+            f"patch pak output directory is not a real directory: {output.parent}"
+        )
+    try:
+        with (
+            tempfile.TemporaryDirectory(prefix="moonanchor-patch-pak-") as input_temp,
+            tempfile.TemporaryDirectory(
+                prefix=".moonanchor-pak-", dir=output.parent
+            ) as output_temp,
+        ):
+            input_root = Path(input_temp)
+            temporary_pak = Path(output_temp) / "patch.pak"
+            for item, data in selected:
+                destination = input_root.joinpath(*item.path.split("/"))
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                if not _is_within(
+                    destination.resolve(strict=False), input_root.resolve()
+                ):
+                    raise PatchPakError(
+                        f"staged path escapes the patch pak workspace: {item.path!r}"
+                    )
+                destination.write_bytes(data)
+            try:
+                repak.pack_directory(
+                    input_root,
+                    temporary_pak,
+                    version=version,
+                    mount_point=mount_point,
+                )
+            except (ContractError, RepakError) as exc:
+                raise PatchPakError(f"cannot pack Record patch pak: {exc}") from exc
+            if _is_link(temporary_pak, "packed patch pak") or not temporary_pak.is_file():
+                raise PatchPakError("repak backend did not produce a patch pak file")
+            try:
+                actual = repak.hash_list(temporary_pak)
+            except (ContractError, RepakError) as exc:
+                raise PatchPakError(
+                    f"cannot verify Record patch pak with repak: {exc}"
+                ) from exc
+            expected_digests = {
+                item.path: item.sha256 for item, _data in selected
+            }
+            if actual != expected_digests:
+                missing = sorted(set(expected_digests) - set(actual))
+                extra = sorted(set(actual) - set(expected_digests))
+                mismatched = sorted(
+                    path
+                    for path in set(expected_digests) & set(actual)
+                    if expected_digests[path] != actual[path]
+                )
+                raise PatchPakError(
+                    "patch pak verification failed: "
+                    f"missing={len(missing)} extra={len(extra)} "
+                    f"mismatched={len(mismatched)}"
+                )
+            try:
+                digest, size = _sha256_file(temporary_pak)
+            except OSError as exc:
+                raise PatchPakError(
+                    f"cannot hash packed patch pak: {exc}"
+                ) from exc
+            _assert_no_link_components(output, "patch pak output")
+            try:
+                os.replace(temporary_pak, output)
+            except OSError as exc:
+                raise PatchPakError(f"cannot move patch pak into place: {exc}") from exc
+    except OSError as exc:
+        raise PatchPakError(f"cannot package Record patch pak: {exc}") from exc
+    return PatchPak(
+        path=output,
+        mod_id=staged.mod_id,
+        sha256=digest,
+        size=size,
+        pak_version=version,
+        mount_point=mount_point,
+        files=tuple(expected[path] for path in sorted(expected)),
+    )
+
+
+__all__ = [
+    "PatchPak",
+    "PatchPakError",
+    "PatchPakFile",
+    "RECORD_PAK_MOUNT_POINT",
+    "RECORD_PAK_VERSION",
+    "build_patch_pak",
+]

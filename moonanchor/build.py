@@ -38,7 +38,8 @@ class BuildError(ValueError):
     """Raised when a mod cannot be validated, built, or staged safely."""
 
 
-_BUILD_FORMAT_VERSION = 1
+_BUILD_FORMAT_VERSION = 2
+_BUILD_FORMAT_VERSION_LEGACY = 1
 _MAX_BUILD_JSON = 4 * 1024 * 1024
 _MAX_STAGED_FILES = 10_000
 _MOD_ID_RE = re.compile(r"[a-z][a-z0-9-]{0,63}\Z")
@@ -150,6 +151,7 @@ class StagedFile:
     data: bytes = field(repr=False)
     sha256: str
     size: int
+    changed: bool = True
 
 
 @dataclass(frozen=True)
@@ -160,6 +162,10 @@ class StagedBuild:
     mod_id: str
     format_version: str
     files: tuple[StagedFile, ...]
+
+    @property
+    def changed_files(self) -> tuple[StagedFile, ...]:
+        return tuple(item for item in self.files if item.changed)
 
 
 def _structural_equal(left: object, right: object) -> bool:
@@ -425,7 +431,20 @@ def stage_build(result: BuildResult, stage_dir: str | os.PathLike[str]) -> Path:
     stage.mkdir(parents=True, exist_ok=True)
     files = result.files
     _validate_install_paths([item.path for item in files])
+    changed_by_target: dict[str, bool] = {}
+    for output in result.outputs:
+        if not isinstance(output.changed, bool):
+            raise BuildError(
+                f"build output for {output.target!r} has a non-boolean changed flag"
+            )
+        changed_by_target[output.target] = output.changed
     for item in files:
+        changed = changed_by_target.get(item.target)
+        if not isinstance(changed, bool):
+            raise BuildError(
+                f"staged build file {item.path!r} references unknown target "
+                f"{item.target!r}"
+            )
         destination = _safe_child(stage / "files", item.path)
         if destination.exists() or _is_link(destination, "staged path"):
             raise BuildError(f"staged path already exists: {item.path!r}")
@@ -440,6 +459,7 @@ def stage_build(result: BuildResult, stage_dir: str | os.PathLike[str]) -> Path:
                 "target": item.target,
                 "sha256": item.sha256,
                 "size": item.size,
+                "changed": changed_by_target[item.target],
             }
             for item in files
         ],
@@ -495,9 +515,10 @@ def load_staged_build(stage_dir: str | os.PathLike[str]) -> StagedBuild:
         "files",
     }:
         raise BuildError("staged build metadata has unexpected fields")
-    if (
-        not _is_int(document["version"])
-        or document["version"] != _BUILD_FORMAT_VERSION
+    version = document["version"]
+    if not _is_int(version) or version not in (
+        _BUILD_FORMAT_VERSION_LEGACY,
+        _BUILD_FORMAT_VERSION,
     ):
         raise BuildError("unsupported staged build version")
     mod_id = document["mod_id"]
@@ -511,14 +532,20 @@ def load_staged_build(stage_dir: str | os.PathLike[str]) -> StagedBuild:
         raise BuildError("invalid staged build file list")
     files: list[StagedFile] = []
     paths: list[str] = []
+    expected_fields = {"path", "target", "sha256", "size"}
+    if version == _BUILD_FORMAT_VERSION:
+        expected_fields.add("changed")
     for index, record in enumerate(raw_files, start=1):
-        if not isinstance(record, dict) or set(record) != {
-            "path",
-            "target",
-            "sha256",
-            "size",
-        }:
+        if not isinstance(record, dict) or set(record) != expected_fields:
             raise BuildError(f"staged build file record {index} is malformed")
+        if version == _BUILD_FORMAT_VERSION:
+            changed = record["changed"]
+            if not isinstance(changed, bool):
+                raise BuildError(
+                    f"staged build file record {index} has a non-boolean changed flag"
+                )
+        else:
+            changed = True
         try:
             path = validate_asset_path(record["path"])
             target = validate_asset_path(record["target"])
@@ -547,6 +574,7 @@ def load_staged_build(stage_dir: str | os.PathLike[str]) -> StagedBuild:
                 data=data,
                 sha256=digest,
                 size=size,
+                changed=changed,
             )
         )
     try:
