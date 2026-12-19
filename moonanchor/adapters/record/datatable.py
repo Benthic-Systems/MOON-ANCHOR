@@ -1269,6 +1269,31 @@ def _check_cross_package_property(prop: DataTableProperty) -> None:
         )
 
 
+def _nested_properties(prop: DataTableProperty) -> tuple[DataTableProperty, ...]:
+    value = prop.value
+    if prop.type == "StructProperty" and isinstance(value, DataTableStruct):
+        return value.properties
+    if (
+        prop.type == "ArrayProperty"
+        and prop.inner_type == "StructProperty"
+        and isinstance(value, tuple)
+    ):
+        nested: list[DataTableProperty] = []
+        for item in value:
+            if isinstance(item, DataTableStruct):
+                nested.extend(item.properties)
+        return tuple(nested)
+    return ()
+
+
+def _validate_nested_provenance(pkg: _Package, prop: DataTableProperty) -> None:
+    for child in _nested_properties(prop):
+        wire = child._wire
+        if wire is not None and wire.source_digest != pkg.digest:
+            _check_cross_package_property(child)
+        _validate_nested_provenance(pkg, child)
+
+
 def _encode_property(pkg: _Package, prop: DataTableProperty) -> bytes:
     if not isinstance(prop, DataTableProperty):
         raise DataTableError("DataTable row properties must be DataTableProperty values")
@@ -1281,6 +1306,7 @@ def _encode_property(pkg: _Package, prop: DataTableProperty) -> bytes:
             )
         if wire.source_digest == pkg.digest:
             if state == wire.snapshot:
+                _validate_nested_provenance(pkg, prop)
                 return wire.raw
             body = _encode_body(pkg, prop, wire)
             tail = wire.tail

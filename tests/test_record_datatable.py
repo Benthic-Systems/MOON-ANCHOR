@@ -105,6 +105,7 @@ NAMES = [
     "NestedRef",
     "ObjectRefs",
     "RefMap",
+    "RefStructArray",
 ]
 
 
@@ -230,12 +231,13 @@ def array_struct_prop(name, struct_type, element_bodies, *, include_empty_inner=
     )
 
 
-def build_fixture(*, duplicate_row=False, raw_rows=None):
+def build_fixture(*, duplicate_row=False, raw_rows=None, reverse_imports=False):
+    row_struct_import = -1 if reverse_imports else -2
     payload_prefix = (
         prop(
             "RowStruct",
             "ObjectProperty",
-            struct.pack("<i", -2),
+            struct.pack("<i", row_struct_import),
         )
         + fname("None")
         + struct.pack("<i", 0)
@@ -278,6 +280,15 @@ def build_fixture(*, duplicate_row=False, raw_rows=None):
                 "MapProperty",
                 b"\x00" * 8,
                 type_specific=fname("ObjectProperty") + fname("IntProperty"),
+            ),
+            array_struct_prop(
+                "RefStructArray",
+                "GameplayTag",
+                [
+                    struct_body(
+                        prop("NestedRef", "ObjectProperty", struct.pack("<i", -2))
+                    )
+                ],
             ),
             struct_prop(
                 "Vector",
@@ -363,15 +374,22 @@ def build_fixture(*, duplicate_row=False, raw_rows=None):
         fstring(value) + (struct.pack("<I", 0) if value else b"")
         for value in NAMES
     )
-    imports_bytes = (
+    data_table_import = (
         fname("/Script/CoreUObject")
         + fname("Class")
         + struct.pack("<i", 0)
         + fname("DataTable")
-        + fname("/Script/CoreUObject")
+    )
+    row_struct_import_bytes = (
+        fname("/Script/CoreUObject")
         + fname("ScriptStruct")
         + struct.pack("<i", 0)
         + fname("RecTestRow")
+    )
+    imports_bytes = (
+        row_struct_import_bytes + data_table_import
+        if reverse_imports
+        else data_table_import + row_struct_import_bytes
     )
 
     def build_header(name_offset, import_offset, export_offset, uasset_len, bulk_offset):
@@ -423,9 +441,11 @@ def build_fixture(*, duplicate_row=False, raw_rows=None):
     name_offset = header_len
     import_offset = name_offset + len(names_bytes)
     export_offset = import_offset + len(imports_bytes)
+    data_table_class_index = -2 if reverse_imports else -1
+
     def export_entry(serial_offset):
         chunks = [
-            struct.pack("<iiii", -1, 0, -2, 0),
+            struct.pack("<iiii", data_table_class_index, 0, -2, 0),
             fname("DT_Test"),
             struct.pack("<I", 0xB),
             struct.pack("<q", len(payload)),
@@ -522,6 +542,9 @@ class DataTableCodecTests(unittest.TestCase):
         self.assertEqual(alpha.get("Ref").value, -2)
         self.assertEqual(
             alpha.get("RefStruct").value.get("NestedRef").value, -2
+        )
+        self.assertEqual(
+            alpha.get("RefStructArray").value[0].get("NestedRef").value, -2
         )
         self.assertEqual(alpha.get("ObjectRefs").value, (-2,))
         self.assertEqual(
@@ -872,6 +895,7 @@ class DataTableCodecTests(unittest.TestCase):
             "Lookup",
             "Ref",
             "RefStruct",
+            "RefStructArray",
             "ObjectRefs",
             "RefMap",
         }
@@ -931,7 +955,13 @@ class DataTableCodecTests(unittest.TestCase):
         destination = codec.decode(destination_fixture["bundle"])
         source_alpha = source.row("Alpha")
         dest_alpha = destination.row("Alpha")
-        for prop_name in ("Ref", "RefStruct", "ObjectRefs", "RefMap"):
+        for prop_name in (
+            "Ref",
+            "RefStruct",
+            "RefStructArray",
+            "ObjectRefs",
+            "RefMap",
+        ):
             with self.subTest(prop=prop_name):
                 copied_prop = source_alpha.get(prop_name)
                 self.assertIsNotNone(copied_prop)
@@ -949,6 +979,52 @@ class DataTableCodecTests(unittest.TestCase):
                             rows=(modified_dest, destination.rows[1]),
                         ),
                         destination_fixture["bundle"],
+                    )
+
+    def test_cached_wire_shortcut_validates_nested_object_provenance(self):
+        codec = DataTableCodec()
+        destination = codec.decode(self.bundle)
+        source_fixture = build_fixture(reverse_imports=True)
+        self.assertNotEqual(self.fixture["uasset"], source_fixture["uasset"])
+        source = codec.decode(source_fixture["bundle"])
+        destination_alpha = destination.row("Alpha")
+        source_alpha = source.row("Alpha")
+        source_nested = (
+            source_alpha.get("RefStruct").value.get("NestedRef")
+        )
+        self.assertEqual(source_nested.value, -2)
+
+        # Same numerical object index (-2) in both packages, but the reversed
+        # import ordering means it points at different import objects.
+        mixed_struct = replace(
+            destination_alpha.get("RefStruct"),
+            value=DataTableStruct("GameplayTag", (source_nested,)),
+        )
+        mixed_array = replace(
+            destination_alpha.get("RefStructArray"),
+            value=(
+                DataTableStruct("GameplayTag", (source_nested,)),
+            ),
+        )
+        for prop_name, replacement in (
+            ("RefStruct", mixed_struct),
+            ("RefStructArray", mixed_array),
+        ):
+            with self.subTest(prop=prop_name):
+                mixed_alpha = replace(
+                    destination_alpha,
+                    properties=tuple(
+                        replacement if item.name == prop_name else item
+                        for item in destination_alpha.properties
+                    ),
+                )
+                with self.assertRaises(DataTableError):
+                    codec.encode(
+                        replace(
+                            destination,
+                            rows=(mixed_alpha, destination.rows[1]),
+                        ),
+                        self.bundle,
                     )
 
     def test_new_property_without_wire_metadata(self):
