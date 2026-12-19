@@ -101,6 +101,10 @@ NAMES = [
     "Spin",
     "Rotation",
     "EmptyCaption",
+    "RefStruct",
+    "NestedRef",
+    "ObjectRefs",
+    "RefMap",
 ]
 
 
@@ -256,6 +260,25 @@ def build_fixture(*, duplicate_row=False, raw_rows=None):
                 fname("/Game/Test/Asset.Asset") + fstring(""),
             ),
             prop("Ref", "ObjectProperty", struct.pack("<i", -2)),
+            struct_prop(
+                "RefStruct",
+                "GameplayTag",
+                struct_body(
+                    prop("NestedRef", "ObjectProperty", struct.pack("<i", -2))
+                ),
+            ),
+            prop(
+                "ObjectRefs",
+                "ArrayProperty",
+                struct.pack("<i", 1) + struct.pack("<i", -2),
+                type_specific=fname("ObjectProperty"),
+            ),
+            prop(
+                "RefMap",
+                "MapProperty",
+                b"\x00" * 8,
+                type_specific=fname("ObjectProperty") + fname("IntProperty"),
+            ),
             struct_prop(
                 "Vector",
                 "Vector",
@@ -497,6 +520,15 @@ class DataTableCodecTests(unittest.TestCase):
             DataTableSoftObject("/Game/Test/Asset.Asset", ""),
         )
         self.assertEqual(alpha.get("Ref").value, -2)
+        self.assertEqual(
+            alpha.get("RefStruct").value.get("NestedRef").value, -2
+        )
+        self.assertEqual(alpha.get("ObjectRefs").value, (-2,))
+        self.assertEqual(
+            alpha.get("RefMap").value, DataTableOpaque(b"\x00" * 8)
+        )
+        self.assertEqual(alpha.get("RefMap").key_type, "ObjectProperty")
+        self.assertEqual(alpha.get("RefMap").value_type, "IntProperty")
         self.assertEqual(alpha.get("Vector").value, DataTableVector(1.0, 2.0, 3.0))
         tag = alpha.get("Tag").value
         self.assertIsInstance(tag, DataTableStruct)
@@ -836,10 +868,17 @@ class DataTableCodecTests(unittest.TestCase):
         )
         destination = codec.decode(destination_fixture["bundle"])
         source_alpha = source.row("Alpha")
+        cross_package_unsafe = {
+            "Lookup",
+            "Ref",
+            "RefStruct",
+            "ObjectRefs",
+            "RefMap",
+        }
         copied_properties = tuple(
             replace(item, value="ItemB") if item.name == "Label" else item
             for item in source_alpha.properties
-            if item.name != "Lookup"
+            if item.name not in cross_package_unsafe
         )
         copied_alpha = replace(source_alpha, properties=copied_properties)
         copied_table = replace(
@@ -851,7 +890,7 @@ class DataTableCodecTests(unittest.TestCase):
         self.assertEqual([row.name for row in decoded.rows], ["Alpha", "Row_1"])
         decoded_alpha = decoded.row("Alpha")
         for prop in source_alpha.properties:
-            if prop.name == "Lookup":
+            if prop.name in cross_package_unsafe:
                 continue
             expected = "ItemB" if prop.name == "Label" else prop.value
             self.assertEqual(decoded_alpha.get(prop.name).value, expected)
@@ -884,6 +923,33 @@ class DataTableCodecTests(unittest.TestCase):
                 replace(destination, rows=(with_map, destination.rows[1])),
                 destination_fixture["bundle"],
             )
+
+    def test_cross_package_copy_rejects_package_local_object_references(self):
+        codec = DataTableCodec()
+        source = codec.decode(self.bundle)
+        destination_fixture = build_permuted_fixture()
+        destination = codec.decode(destination_fixture["bundle"])
+        source_alpha = source.row("Alpha")
+        dest_alpha = destination.row("Alpha")
+        for prop_name in ("Ref", "RefStruct", "ObjectRefs", "RefMap"):
+            with self.subTest(prop=prop_name):
+                copied_prop = source_alpha.get(prop_name)
+                self.assertIsNotNone(copied_prop)
+                modified_dest = replace(
+                    dest_alpha,
+                    properties=tuple(
+                        copied_prop if item.name == prop_name else item
+                        for item in dest_alpha.properties
+                    ),
+                )
+                with self.assertRaises(DataTableError):
+                    codec.encode(
+                        replace(
+                            destination,
+                            rows=(modified_dest, destination.rows[1]),
+                        ),
+                        destination_fixture["bundle"],
+                    )
 
     def test_new_property_without_wire_metadata(self):
         codec = DataTableCodec()

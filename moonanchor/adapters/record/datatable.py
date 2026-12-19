@@ -27,8 +27,10 @@ _MAX_COLLECTION_ENTRIES = 10_000_000
 _NATIVE_STRUCTS = frozenset(
     {"Vector", "Rotator", "Quat", "LinearColor", "Color"}
 )
-_MAP_FNAME_FREE_TYPES = frozenset(
-    {"IntProperty", "FloatProperty", "BoolProperty", "StrProperty", "ObjectProperty"}
+# Opaque map bodies are only safe to copy across packages when their element
+# types cannot contain FName indices or package-local object references.
+_MAP_CROSS_PACKAGE_SAFE_TYPES = frozenset(
+    {"IntProperty", "FloatProperty", "BoolProperty", "StrProperty"}
 )
 _KNOWN_TYPES = frozenset(
     {
@@ -1246,6 +1248,27 @@ def _serialize_property_from_model(
     )
 
 
+def _check_cross_package_property(prop: DataTableProperty) -> None:
+    """Reject cross-package references that cannot be translated safely."""
+    if prop.type == "ObjectProperty":
+        raise DataTableError(
+            "cannot copy ObjectProperty between packages: object indices are package-local"
+        )
+    if prop.type == "ArrayProperty" and prop.inner_type == "ObjectProperty":
+        raise DataTableError(
+            "cannot copy ObjectProperty arrays between packages: "
+            "object indices are package-local"
+        )
+    if prop.type == "MapProperty" and (
+        prop.key_type not in _MAP_CROSS_PACKAGE_SAFE_TYPES
+        or prop.value_type not in _MAP_CROSS_PACKAGE_SAFE_TYPES
+    ):
+        raise DataTableError(
+            "cannot copy an opaque MapProperty between packages whose key/value "
+            "types may contain package-local names or object indices"
+        )
+
+
 def _encode_property(pkg: _Package, prop: DataTableProperty) -> bytes:
     if not isinstance(prop, DataTableProperty):
         raise DataTableError("DataTable row properties must be DataTableProperty values")
@@ -1266,16 +1289,10 @@ def _encode_property(pkg: _Package, prop: DataTableProperty) -> bytes:
                     raise DataTableError("BoolProperty tag is truncated")
                 tail = tail[:4] + bytes([1 if prop.value else 0]) + tail[5:]
             return wire.prefix + struct.pack("<i", len(body)) + tail + body
-        # Raw decoded wire bytes contain source-package FName indices. Rebuild
-        # them with the destination package's name table instead of copying them.
-        if prop.type == "MapProperty" and (
-            prop.key_type not in _MAP_FNAME_FREE_TYPES
-            or prop.value_type not in _MAP_FNAME_FREE_TYPES
-        ):
-            raise DataTableError(
-                "cannot copy an opaque MapProperty with FName-bearing key/value "
-                "types between packages"
-            )
+        # Raw decoded wire bytes contain source-package FName indices and object
+        # indices. Rebuild FName references with the destination name table and
+        # reject package-local object references that cannot be translated.
+        _check_cross_package_property(prop)
         return _serialize_property_from_model(pkg, prop, wire)
     return _serialize_property_from_model(pkg, prop, None)
 
