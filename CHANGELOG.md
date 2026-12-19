@@ -12,8 +12,9 @@ All notable changes to MOON ANCHOR are documented here.
   mutating install/uninstall operations serialize on a region-locked
   state-directory lock with regular-file and path-identity checks, concurrent
   directory creation is handled without losing shared-directory cleanup,
-  read-only planning/verification use a read-only/shared lock and retry if a
-  lock appears (thread lock waits also honor the lock timeout), extended-length
+  read-only planning/verification use a read-only/shared lock (including
+  Windows shared byte-range locks) and retry if a lock appears (thread lock
+  waits also honor the lock timeout), extended-length
   path prefixes are normalized for roots and records, and Windows
   extended-length paths are normalized during containment checks across
   installer, patch-pak, and profile paths; resolution failures such as symlink
@@ -33,8 +34,8 @@ All notable changes to MOON ANCHOR are documented here.
   helpers contain per-path failures so they cannot mask the original error or
   stop restoring remaining files. Uninstall re-validates installed file hashes
   after the locked plan and immediately before each restore/remove, and
-  install-record size/file-count limits are enforced before publishing a
-  record.
+  install-record size/file-count limits are enforced during planning and
+  before publishing a record.
 - Fixed `moonanchor.adapters.record.__all__` to export module attribute names
   correctly for wildcard imports and added export/wildcard regression tests.
 - Record patch-pak installation: `verify_patch_pak` re-checks an immutable

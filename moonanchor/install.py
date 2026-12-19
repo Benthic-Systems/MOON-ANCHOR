@@ -63,6 +63,70 @@ def _state_thread_lock(key: str) -> threading.Lock:
         return lock
 
 
+if os.name == "nt":
+    import ctypes
+    from ctypes import wintypes
+
+    class _Overlapped(ctypes.Structure):
+        _fields_ = [
+            ("Internal", ctypes.c_size_t),
+            ("InternalHigh", ctypes.c_size_t),
+            ("Offset", wintypes.DWORD),
+            ("OffsetHigh", wintypes.DWORD),
+            ("hEvent", wintypes.HANDLE),
+        ]
+
+    _LOCKFILE_FAIL_IMMEDIATELY = 0x00000001
+    _LOCKFILE_EXCLUSIVE_LOCK = 0x00000002
+    _ERROR_LOCK_VIOLATION = 33
+    _KERNEL32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _LOCK_FILE_EX = _KERNEL32.LockFileEx
+    _LOCK_FILE_EX.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.POINTER(_Overlapped),
+    ]
+    _LOCK_FILE_EX.restype = wintypes.BOOL
+    _UNLOCK_FILE_EX = _KERNEL32.UnlockFileEx
+    _UNLOCK_FILE_EX.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.POINTER(_Overlapped),
+    ]
+    _UNLOCK_FILE_EX.restype = wintypes.BOOL
+
+    def _windows_try_lock(descriptor: int, *, read_only: bool) -> bool:
+        import msvcrt
+
+        overlapped = _Overlapped()
+        flags = _LOCKFILE_FAIL_IMMEDIATELY
+        if not read_only:
+            flags |= _LOCKFILE_EXCLUSIVE_LOCK
+        handle = msvcrt.get_osfhandle(descriptor)
+        if _LOCK_FILE_EX(handle, flags, 0, 1, 0, ctypes.byref(overlapped)):
+            return True
+        error = ctypes.get_last_error()
+        if error == _ERROR_LOCK_VIOLATION:
+            return False
+        raise OSError(error, ctypes.FormatError(error))
+
+    def _windows_unlock(descriptor: int) -> None:
+        import msvcrt
+
+        handle = msvcrt.get_osfhandle(descriptor)
+        overlapped = _Overlapped()
+        if not _UNLOCK_FILE_EX(
+            handle, 0, 1, 0, ctypes.byref(overlapped)
+        ):
+            error = ctypes.get_last_error()
+            raise OSError(error, ctypes.FormatError(error))
+
+
 def _is_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
@@ -392,21 +456,31 @@ class Installer:
                 raise InstallError(
                     f"state lock changed while opening: {lock_path}"
                 )
-            if os.name == "nt":
-                import msvcrt
-            else:
+            if os.name != "nt":
                 import fcntl
 
             while True:
-                try:
-                    if os.name == "nt":
-                        os.lseek(descriptor, 0, os.SEEK_SET)
-                        msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
-                    else:
-                        mode = (
-                            fcntl.LOCK_SH if read_only else fcntl.LOCK_EX
+                if os.name == "nt":
+                    try:
+                        acquired = _windows_try_lock(
+                            descriptor, read_only=read_only
                         )
-                        fcntl.flock(descriptor, mode | fcntl.LOCK_NB)
+                    except OSError as exc:
+                        raise InstallError(
+                            f"cannot acquire state lock {lock_path}: {exc}"
+                        ) from exc
+                    if acquired:
+                        locked = True
+                        break
+                    if time.monotonic() >= deadline:
+                        raise InstallError(
+                            f"timed out waiting for state lock: {lock_path}"
+                        )
+                    time.sleep(0.02)
+                    continue
+                try:
+                    mode = fcntl.LOCK_SH if read_only else fcntl.LOCK_EX
+                    fcntl.flock(descriptor, mode | fcntl.LOCK_NB)
                     locked = True
                     break
                 except OSError as exc:
@@ -421,7 +495,7 @@ class Installer:
                     if time.monotonic() >= deadline:
                         raise InstallError(
                             f"timed out waiting for state lock: {lock_path}"
-                        ) from exc
+                        )
                     time.sleep(0.02)
             try:
                 held_stat = os.stat(lock_path, follow_symlinks=False)
@@ -442,8 +516,7 @@ class Installer:
             if locked and descriptor is not None:
                 try:
                     if os.name == "nt":
-                        os.lseek(descriptor, 0, os.SEEK_SET)
-                        msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
+                        _windows_unlock(descriptor)
                     else:
                         fcntl.flock(descriptor, fcntl.LOCK_UN)
                 except OSError:
@@ -620,21 +693,7 @@ class Installer:
             created_dirs=tuple(created_dirs),
         )
 
-    def _write_record(self, record: InstallRecord) -> None:
-        """Atomically create an install record, never replacing an existing one."""
-        if os.path.normcase(record.root) != os.path.normcase(self._root_key):
-            raise InstallError("refusing to write a record for another game root")
-        if not 1 <= len(record.files) <= _MAX_RECORD_FILES:
-            raise InstallError("install record file list is invalid")
-        seen_dirs: set[str] = set()
-        for relative in record.created_dirs:
-            key = _path_key(relative)
-            if key in seen_dirs:
-                raise InstallError(
-                    f"duplicate directory in install record: {relative!r}"
-                )
-            seen_dirs.add(key)
-        path = self._record_path(record.mod_id)
+    def _encode_record(self, record: InstallRecord) -> bytes:
         document = {
             "version": _RECORD_VERSION,
             "root": record.root,
@@ -657,6 +716,24 @@ class Installer:
         ).encode("utf-8")
         if len(encoded) > _MAX_RECORD_BYTES:
             raise InstallError(f"install record for {record.mod_id!r} is too large")
+        return encoded
+
+    def _write_record(self, record: InstallRecord) -> None:
+        """Atomically create an install record, never replacing an existing one."""
+        if os.path.normcase(record.root) != os.path.normcase(self._root_key):
+            raise InstallError("refusing to write a record for another game root")
+        if not 1 <= len(record.files) <= _MAX_RECORD_FILES:
+            raise InstallError("install record file list is invalid")
+        seen_dirs: set[str] = set()
+        for relative in record.created_dirs:
+            key = _path_key(relative)
+            if key in seen_dirs:
+                raise InstallError(
+                    f"duplicate directory in install record: {relative!r}"
+                )
+            seen_dirs.add(key)
+        path = self._record_path(record.mod_id)
+        encoded = self._encode_record(record)
         _atomic_write_new(
             path,
             encoded,
@@ -852,6 +929,11 @@ class Installer:
         if self._record_path(mod_id).exists():
             raise InstallError(f"mod is already installed: {mod_id!r}")
         existing = self._all_records()
+        managed_dirs = {
+            _path_key(directory)
+            for record in existing
+            for directory in record.created_dirs
+        }
         owned: dict[str, tuple[str, str]] = {}
         for record in existing:
             if record.mod_id == mod_id:
@@ -904,6 +986,7 @@ class Installer:
                     f"used by {new_prefixes[key]!r}"
                 )
         planned: list[InstallPlannedFile] = []
+        record_files: list[InstallRecordFile] = []
         seen_paths: set[str] = set()
         listings: dict[Path, dict[str, list[str]]] = {}
         for planned_item in sorted(files, key=lambda value: value.path):
@@ -984,6 +1067,16 @@ class Installer:
                         size=planned_item.size,
                     )
                 )
+                record_files.append(
+                    InstallRecordFile(
+                        path=path,
+                        sha256=planned_item.sha256,
+                        size=planned_item.size,
+                        existed_before=True,
+                        original_sha256=current_sha,
+                        original_size=current_size,
+                    )
+                )
             else:
                 planned.append(
                     InstallPlannedFile(
@@ -994,11 +1087,56 @@ class Installer:
                         size=planned_item.size,
                     )
                 )
+                record_files.append(
+                    InstallRecordFile(
+                        path=path,
+                        sha256=planned_item.sha256,
+                        size=planned_item.size,
+                        existed_before=False,
+                        original_sha256=None,
+                        original_size=None,
+                    )
+                )
+        self._encode_record(
+            InstallRecord(
+                root=self._root_key,
+                mod_id=mod_id,
+                files=tuple(record_files),
+                created_dirs=self._planned_created_dirs(
+                    planned, managed_dirs
+                ),
+            )
+        )
         return InstallPlan(
             mod_id=mod_id,
             root=self.root,
             files=tuple(planned),
         )
+
+    def _planned_created_dirs(
+        self,
+        planned: list[InstallPlannedFile],
+        managed_dirs: set[str],
+    ) -> tuple[str, ...]:
+        created: list[str] = []
+        seen: set[str] = set()
+        newly_created: set[str] = set()
+        for item in planned:
+            parts = item.path.split("/")[:-1]
+            for index in range(1, len(parts) + 1):
+                relative_parts = parts[:index]
+                relative = "/".join(relative_parts)
+                key = relative.casefold()
+                current = self.root.joinpath(*relative_parts)
+                if current.is_dir() or key in newly_created:
+                    if key in managed_dirs and key not in seen:
+                        created.append(relative)
+                        seen.add(key)
+                    continue
+                created.append(relative)
+                seen.add(key)
+                newly_created.add(key)
+        return tuple(created)
 
     def _mkdirs_below(
         self,

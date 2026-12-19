@@ -1340,6 +1340,77 @@ class InstallPayloadCoreTests(unittest.TestCase):
             "payload-mod",
         )
 
+    def test_read_only_state_locks_allow_concurrent_readers(self):
+        from moonanchor import install as install_module
+
+        self.installer.apply_install(self.payload)
+        script = (
+            "import pathlib, sys, time\n"
+            f"sys.path.insert(0, {str(ROOT)!r})\n"
+            "from moonanchor import Installer\n"
+            "root = pathlib.Path(sys.argv[1])\n"
+            "state = pathlib.Path(sys.argv[2])\n"
+            "with Installer(root, state)._state_lock(read_only=True):\n"
+            "    print('locked', flush=True)\n"
+            "    time.sleep(1.0)\n"
+        )
+        process = subprocess.Popen(
+            [
+                sys.executable,
+                "-B",
+                "-c",
+                script,
+                str(self.root),
+                str(self.state),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            self.assertEqual(process.stdout.readline().strip(), "locked")
+            other_data = b"other"
+            other = InstallPayload(
+                "other-mod",
+                (
+                    InstallPayloadFile(
+                        path="Record/Content/Other/other.bin",
+                        data=other_data,
+                        sha256=sha256(other_data),
+                        size=len(other_data),
+                    ),
+                ),
+                allow_replace=False,
+            )
+            with mock.patch.object(install_module, "_STATE_LOCK_TIMEOUT", 0.2):
+                self.assertEqual(
+                    self.installer.verify_install("payload-mod").mod_id,
+                    "payload-mod",
+                )
+                self.assertEqual(
+                    self.installer.plan_uninstall("payload-mod").mod_id,
+                    "payload-mod",
+                )
+                self.assertEqual(
+                    self.installer.plan_install(other).mod_id, "other-mod"
+                )
+                with self.assertRaises(InstallError) as ctx:
+                    self.installer.apply_install(other)
+            self.assertIn("timed out waiting for state lock", str(ctx.exception))
+            self.assertFalse(
+                (self.root / "Record/Content/Other/other.bin").exists()
+            )
+            stdout, stderr = process.communicate(timeout=15)
+            self.assertEqual(process.returncode, 0, stderr)
+            self.assertEqual(stdout, "")
+        finally:
+            if process.poll() is None:
+                process.kill()
+            try:
+                process.communicate(timeout=15)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+
     def test_apply_uninstall_rechecks_files_after_locked_plan(self):
         self.installer.apply_install(self.payload)
         destination = self.root / "Record/Content/New/data.bin"
@@ -1409,8 +1480,11 @@ class InstallPayloadCoreTests(unittest.TestCase):
         from moonanchor import install as install_module
 
         with mock.patch.object(install_module, "_MAX_RECORD_BYTES", 16):
+            with self.assertRaises(InstallError) as plan_ctx:
+                self.installer.plan_install(self.payload)
             with self.assertRaises(InstallError) as ctx:
                 self.installer.apply_install(self.payload)
+        self.assertIn("too large", str(plan_ctx.exception))
         self.assertIn("too large", str(ctx.exception))
         self.assertFalse((self.root / "Record/Content/New/data.bin").exists())
         self.assertFalse(
