@@ -1,5 +1,6 @@
 """Unified command-line entry point for MOON ANCHOR."""
 import argparse
+import json
 from pathlib import Path
 import sys
 
@@ -103,7 +104,8 @@ def build_parser():
     bundle.add_argument("--repak", type=Path, default=None)
 
     catalog = commands.add_parser(
-        "catalog", help="build or verify a static mod catalog"
+        "catalog",
+        help="build, verify, inspect, or install from a static mod catalog",
     )
     catalog_commands = catalog.add_subparsers(
         dest="catalog_command", required=True
@@ -113,11 +115,32 @@ def build_parser():
     )
     catalog_build.add_argument("bundles", type=Path, nargs="+")
     catalog_build.add_argument("--output", type=Path, required=True)
+    catalog_build.add_argument("--metadata", type=Path, default=None)
     catalog_verify = catalog_commands.add_parser(
         "verify", help="verify local catalog bundles and metadata"
     )
     catalog_verify.add_argument("catalog", type=Path)
     catalog_verify.add_argument("--bundle-dir", type=Path, default=None)
+    catalog_verify.add_argument("--skip-remote", action="store_true")
+    catalog_list = catalog_commands.add_parser(
+        "list", help="list entries in a static mod catalog"
+    )
+    catalog_list.add_argument("catalog", type=Path)
+    catalog_list.add_argument("--json", action="store_true")
+    catalog_show = catalog_commands.add_parser(
+        "show", help="show one catalog entry and its install or download steps"
+    )
+    catalog_show.add_argument("catalog", type=Path)
+    catalog_show.add_argument("mod_id")
+    catalog_install = catalog_commands.add_parser(
+        "install",
+        help="dry-run or apply a verified local catalog bundle by mod id",
+    )
+    catalog_install.add_argument("catalog", type=Path)
+    catalog_install.add_argument("mod_id")
+    catalog_install.add_argument("--repak", type=Path, default=None)
+    catalog_install.add_argument("--apply", action="store_true")
+    _add_location_arguments(catalog_install)
     return parser
 
 
@@ -216,26 +239,29 @@ def _is_bundle_path(path: Path) -> bool:
         return False
 
 
-def _run_install_bundle(args) -> int:
+def _parse_bundle_sha256(value: str) -> str:
+    expected = value.strip().lower()
+    if len(expected) != 64 or any(
+        char not in "0123456789abcdef" for char in expected
+    ):
+        raise ValueError("--sha256 must be a 64-character hex digest")
+    return expected
+
+
+def _install_bundle(
+    args, bundle_path: Path, expected_sha256: str | None = None
+) -> int:
     from .adapters.record import (
         RepakCli,
         load_mod_bundle,
         verify_mod_bundle,
     )
 
-    if args.sha256 is not None:
-        expected = args.sha256.strip().lower()
-        if len(expected) != 64 or any(
-            char not in "0123456789abcdef" for char in expected
-        ):
-            raise ValueError("--sha256 must be a 64-character hex digest")
-    else:
-        expected = None
-    bundle = load_mod_bundle(args.build)
-    if expected is not None and bundle.archive_sha256 != expected:
+    bundle = load_mod_bundle(bundle_path)
+    if expected_sha256 is not None and bundle.archive_sha256 != expected_sha256:
         raise ValueError(
             "bundle SHA-256 mismatch: "
-            f"expected {expected}, got {bundle.archive_sha256}"
+            f"expected {expected_sha256}, got {bundle.archive_sha256}"
         )
     repak_path = _resolve_repak(args)
     payload = verify_mod_bundle(bundle, RepakCli(repak_path))
@@ -257,6 +283,15 @@ def _run_install_bundle(args) -> int:
     record = installer.apply_install(payload)
     print(f"Installed {terminal_text(record.mod_id)}: {len(record.files)} file(s)")
     return 0
+
+
+def _run_install_bundle(args) -> int:
+    expected = (
+        _parse_bundle_sha256(args.sha256)
+        if args.sha256 is not None
+        else None
+    )
+    return _install_bundle(args, args.build, expected)
 
 
 def _run_install(args) -> int:
@@ -427,33 +462,202 @@ def _run_bundle(args) -> int:
     return 0
 
 
-def _run_catalog(args) -> int:
-    from .adapters.record import (
-        build_mod_catalog,
-        load_mod_catalog,
-        verify_mod_catalog,
+def _catalog_bundle_command(entry, bundle_name: str) -> str:
+    return (
+        f'python -B -m moonanchor install "{bundle_name}" '
+        f"--sha256 {entry.bundle_sha256}"
     )
 
-    if args.catalog_command == "build":
-        catalog = build_mod_catalog(args.bundles, args.output)
-        print(f"Built catalog: {terminal_text(str(catalog.path))}")
-        print(
-            f"Catalog entries: {len(catalog.entries)} "
-            f"profile={terminal_text(catalog.profile)}"
-        )
-        return 0
-    catalog = load_mod_catalog(args.catalog)
-    entries = verify_mod_catalog(catalog, args.bundle_dir)
-    print(
-        f"Verified catalog {terminal_text(str(catalog.path))}: "
-        f"{len(entries)} bundle(s)"
+
+def _run_catalog_build(args) -> int:
+    from .adapters.record import build_mod_catalog, load_catalog_metadata
+
+    metadata = (
+        load_catalog_metadata(args.metadata)
+        if args.metadata is not None
+        else None
     )
+    catalog = build_mod_catalog(args.bundles, args.output, metadata=metadata)
+    print(f"Built catalog: {terminal_text(str(catalog.path))}")
+    print(
+        f"Catalog entries: {len(catalog.entries)} "
+        f"profile={terminal_text(catalog.profile)} "
+        f"format_version={catalog.format_version}"
+    )
+    return 0
+
+
+def _run_catalog_verify(args) -> int:
+    from .adapters.record import load_mod_catalog, verify_mod_catalog
+
+    catalog = load_mod_catalog(args.catalog)
+    entries = verify_mod_catalog(
+        catalog, args.bundle_dir, skip_remote=args.skip_remote
+    )
+    skipped = len(catalog.entries) - len(entries) if args.skip_remote else 0
+    summary = (
+        f"Verified catalog {terminal_text(str(catalog.path))}: "
+        f"{len(entries)} local bundle(s)"
+    )
+    if skipped:
+        word = "entry" if skipped == 1 else "entries"
+        summary += f", skipped {skipped} remote {word}"
+    print(summary)
     for entry in entries:
         print(
             f"  {terminal_text(entry.mod_id)}: "
             f"{terminal_text(entry.url)} sha256={entry.bundle_sha256}"
         )
     return 0
+
+
+def _run_catalog_list(args) -> int:
+    from .adapters.record import load_mod_catalog
+
+    catalog = load_mod_catalog(args.catalog)
+    if args.json:
+        print(
+            json.dumps(
+                catalog.to_json_object(),
+                indent=2,
+                sort_keys=True,
+                ensure_ascii=False,
+            )
+        )
+        return 0
+    local_count = sum(1 for entry in catalog.entries if not entry.is_remote)
+    remote_count = len(catalog.entries) - local_count
+    print(f"Catalog: {terminal_text(str(catalog.path))}")
+    print(f"Profile: {terminal_text(catalog.profile)}")
+    print(
+        f"Entries: {len(catalog.entries)} "
+        f"(local: {local_count}, remote: {remote_count})"
+    )
+    for entry in catalog.entries:
+        display = entry.display
+        if display is None:
+            name = "(no display name)"
+            version = ""
+        else:
+            name = display.name
+            version = (
+                f" version={display.version}"
+                if display.version is not None
+                else ""
+            )
+        source = "remote" if entry.is_remote else "local"
+        print(
+            f"  {terminal_text(entry.mod_id)}: {terminal_text(name)}"
+            f"{terminal_text(version)} size={entry.bundle_size} "
+            f"source={source}"
+        )
+    return 0
+
+
+def _run_catalog_show(args) -> int:
+    from .adapters.record import load_mod_catalog, resolve_catalog_bundle_path
+
+    catalog = load_mod_catalog(args.catalog)
+    entry = catalog.entry(args.mod_id)
+    lines = [f"Mod: {terminal_text(entry.mod_id)}"]
+    display = entry.display
+    if display is None:
+        lines.append("Display: (none)")
+    else:
+        lines.append(f"Name: {terminal_text(display.name)}")
+        if display.description is not None:
+            lines.append(
+                f"Description: {terminal_text(display.description)}"
+            )
+        if display.author is not None:
+            lines.append(f"Author: {terminal_text(display.author)}")
+        if display.version is not None:
+            lines.append(f"Version: {terminal_text(display.version)}")
+        if display.homepage is not None:
+            lines.append(f"Homepage: {terminal_text(display.homepage)}")
+        if display.tags:
+            lines.append(
+                "Tags: " + ", ".join(
+                    terminal_text(tag) for tag in display.tags
+                )
+            )
+    lines.extend(
+        [
+            f"Profile: {terminal_text(entry.profile)}",
+            f"Bundle format: {entry.bundle_format_version}",
+            f"Manifest format: {terminal_text(entry.manifest_format_version)}",
+            f"Bundle path: {terminal_text(entry.url)}",
+            f"Bundle size: {entry.bundle_size} bytes",
+            f"Bundle SHA-256: {entry.bundle_sha256}",
+            f"Pak: size={entry.pak_size} bytes sha256={entry.pak_sha256} "
+            f"version={terminal_text(entry.pak_version)} "
+            f"mount_point={terminal_text(entry.mount_point)}",
+            f"Source: files={entry.source_file_count} "
+            f"manifest_size={entry.source_manifest_size} bytes "
+            f"manifest_sha256={entry.source_manifest_sha256}",
+        ]
+    )
+    if entry.is_remote:
+        filename = entry.url.rsplit("/", 1)[-1]
+        lines.extend(
+            [
+                "Bundle kind: remote (offline install requires downloading)",
+                f"Download URL: {terminal_text(entry.url)}",
+                f"Expected size: {entry.bundle_size} bytes",
+                f"Expected SHA-256: {entry.bundle_sha256}",
+                "After downloading, verify and install with:",
+                f"  {_catalog_bundle_command(entry, filename)}",
+            ]
+        )
+    else:
+        path = resolve_catalog_bundle_path(catalog, entry)
+        lines.extend(
+            [
+                "Bundle kind: local",
+                f"Resolved bundle: {terminal_text(str(path))}",
+                "Install with:",
+                f"  {_catalog_bundle_command(entry, str(path))}",
+            ]
+        )
+    print("\n".join(lines))
+    return 0
+
+
+def _run_catalog_install(args) -> int:
+    from .adapters.record import (
+        load_mod_catalog,
+        resolve_catalog_bundle_path,
+        verify_mod_catalog_entry,
+    )
+
+    catalog = load_mod_catalog(args.catalog)
+    entry = catalog.entry(args.mod_id)
+    if entry.is_remote:
+        filename = entry.url.rsplit("/", 1)[-1]
+        raise ValueError(
+            "catalog entry is remote; offline catalog install requires a "
+            f"local bundle. Download {entry.url} and run: "
+            + _catalog_bundle_command(entry, filename)
+        )
+    verify_mod_catalog_entry(catalog, entry.mod_id)
+    bundle_path = resolve_catalog_bundle_path(catalog, entry)
+    return _install_bundle(args, bundle_path, entry.bundle_sha256)
+
+
+def _run_catalog(args) -> int:
+    if args.catalog_command == "build":
+        return _run_catalog_build(args)
+    if args.catalog_command == "verify":
+        return _run_catalog_verify(args)
+    if args.catalog_command == "list":
+        return _run_catalog_list(args)
+    if args.catalog_command == "show":
+        return _run_catalog_show(args)
+    if args.catalog_command == "install":
+        return _run_catalog_install(args)
+    raise AssertionError(
+        f"unhandled catalog command: {args.catalog_command}"
+    )
 
 
 def main(argv=None):

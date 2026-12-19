@@ -433,25 +433,64 @@ game root. Patch paks are placed only as a new
 before validation and installation.
 
 Authors can publish a static catalog of local `.moonmod` files for discovery
-and integrity checks:
+and integrity checks. Catalog format version 2 adds optional display metadata,
+supplied with a strict sidecar JSON file keyed by mod id:
+
+```json
+{
+  "my-mod": {
+    "name": "My Mod",
+    "description": "Short summary shown by catalog show.",
+    "author": "Author Name",
+    "version": "1.0.0",
+    "homepage": "https://example.test/my-mod",
+    "tags": ["story", "quality-of-life"]
+  }
+}
+```
 
 ```powershell
-python -B -m moonanchor catalog build dist\bundles\*.moonmod --output dist\catalog.json
+python -B -m moonanchor catalog build dist\bundles\*.moonmod --output dist\catalog.json --metadata dist\catalog-metadata.json
+python -B -m moonanchor catalog list dist\catalog.json
+python -B -m moonanchor catalog show dist\catalog.json my-mod
 python -B -m moonanchor catalog verify dist\catalog.json
+python -B -m moonanchor catalog verify dist\catalog.json --skip-remote
+python -B -m moonanchor catalog install dist\catalog.json my-mod
+python -B -m moonanchor catalog install dist\catalog.json my-mod --apply
 ```
 
 Bundles listed by `catalog build` must live under the catalog output directory;
 their catalog paths are relative paths (or plain `https://` URLs when authoring
 a hosted catalog by hand). Entries are sorted by mod id and include the bundle
 size/SHA-256, profile, manifest format version, patch-pak metadata, and source
-manifest integrity summary. Catalog JSON is deterministic, capped at 4 MiB and
-1000 entries, and rejects duplicate keys, unknown fields, unsafe paths,
-duplicate ids, and unsorted entries. `catalog verify` checks referenced local
-bundle files, their sizes and checksums, and compares bundle metadata with the
-catalog entry; remote entries cannot be verified without downloading them
-first. A catalog is discovery metadata only, not a trust grant: installing any
-downloaded bundle still runs full bundle validation and `repak` verification.
-Hosting and catalog download UX remain outside the framework.
+manifest integrity summary. Display metadata is optional; when `--metadata` is
+supplied it must cover every bundled mod id and contain no unknown ids.
+`display.name` is required (1-120 characters); optional `description`
+(max 500), `author` (max 100), `version` (max 32), `homepage` (plain
+`https://` URL, max 2048, no credentials or fragment), and `tags` (1-10 unique
+strings, max 32 characters each) are validated strictly. Strings reject
+control characters and outer whitespace.
+
+Catalog JSON is deterministic, capped at 4 MiB and 1000 entries, and rejects
+duplicate keys, unknown fields, unsafe paths, duplicate ids, and unsorted
+entries. `catalog build` emits format version 2; version 1 catalogs remain
+readable. `catalog list` prints entries (or validated JSON with `--json`),
+and `catalog show` displays display metadata, integrity fields, and next-step
+commands. `catalog install` verifies the selected local entry's size,
+checksum, bundle metadata, and `repak` pak before reusing the normal dry-run
+and `--apply` installer. `catalog verify` checks referenced local bundle
+files, sizes, checksums, and metadata; it fails on `https://` entries unless
+`--skip-remote` is passed, which verifies local entries and reports skipped
+remote entries.
+
+The core stays offline: remote entries cannot be downloaded or verified by the
+CLI. `catalog show` prints the URL, expected size/SHA-256, and a ready-to-run
+`install <file> --sha256 <digest>` command for after manual download;
+`catalog install` refuses remote entries. A catalog is discovery metadata
+only, not a trust grant: installing any downloaded bundle still runs full
+bundle validation and `repak` verification. See
+[catalog-hosting.md](catalog-hosting.md) for a GitHub Pages-compatible static
+layout.
 
 Never commit encryption keys, extracted game assets, decompiled scripts, or
 build caches. Keep local game paths, caches, and package artifacts in

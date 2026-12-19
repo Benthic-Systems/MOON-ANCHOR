@@ -8,6 +8,7 @@ bundle validation and repak pak verification.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 import hashlib
 import json
@@ -15,6 +16,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import stat
+import unicodedata
 from urllib.parse import urlsplit
 
 from ...contracts import is_platform_root_system_link, validate_mod_id
@@ -33,7 +35,8 @@ class ModCatalogError(ValueError):
     """Raised when a mod catalog cannot be built, loaded, or verified."""
 
 
-MOD_CATALOG_FORMAT_VERSION = 1
+MOD_CATALOG_FORMAT_VERSION = 2
+_SUPPORTED_CATALOG_FORMAT_VERSIONS = (1, 2)
 _MAX_CATALOG_BYTES = 4 * 1024 * 1024
 _MAX_ENTRIES = 1000
 _MAX_URL_LENGTH = 2048
@@ -43,6 +46,162 @@ _RESERVED_NAME_RE = re.compile(
     r"(?:con|prn|aux|nul|com[1-9]|lpt[1-9])\Z",
     re.IGNORECASE,
 )
+
+
+_MAX_DISPLAY_NAME = 120
+_MAX_DISPLAY_DESCRIPTION = 500
+_MAX_DISPLAY_AUTHOR = 100
+_MAX_DISPLAY_VERSION = 32
+_MAX_DISPLAY_HOMEPAGE = 2048
+_MAX_DISPLAY_TAGS = 10
+_MAX_DISPLAY_TAG = 32
+_DISPLAY_FIELDS = frozenset(
+    {"name", "description", "author", "version", "homepage", "tags"}
+)
+
+
+def _validate_display_text(value: object, label: str, max_length: int) -> str:
+    if not isinstance(value, str):
+        raise ModCatalogError(f"{label} must be a string")
+    if not value or value != value.strip():
+        raise ModCatalogError(
+            f"{label} must be non-empty without outer whitespace"
+        )
+    if len(value) > max_length:
+        raise ModCatalogError(f"{label} exceeds {max_length} characters")
+    if any(
+        unicodedata.category(char) in ("Cc", "Cf", "Cs", "Zl", "Zp")
+        for char in value
+    ):
+        raise ModCatalogError(f"{label} contains control characters")
+    return value
+
+
+def _validate_display_homepage(value: object) -> str:
+    if not isinstance(value, str):
+        raise ModCatalogError("display homepage must be a string")
+    if (
+        not value
+        or value != value.strip()
+        or len(value) > _MAX_DISPLAY_HOMEPAGE
+    ):
+        raise ModCatalogError(
+            "display homepage must be a non-empty URL of at most "
+            f"{_MAX_DISPLAY_HOMEPAGE} characters"
+        )
+    if any(ord(char) <= 0x20 or ord(char) == 0x7F for char in value):
+        raise ModCatalogError("display homepage contains unsafe characters")
+    try:
+        parsed = urlsplit(value)
+    except ValueError as exc:
+        raise ModCatalogError("display homepage is not a valid URL") from exc
+    if (
+        parsed.scheme != "https"
+        or not parsed.netloc
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.fragment
+    ):
+        raise ModCatalogError(
+            "display homepage must be a plain https URL without credentials "
+            "or a fragment"
+        )
+    return value
+
+
+@dataclass(frozen=True)
+class ModCatalogDisplay:
+    """Optional human-readable metadata for a catalog entry."""
+
+    name: str
+    description: str | None = None
+    author: str | None = None
+    version: str | None = None
+    homepage: str | None = None
+    tags: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        _validate_display_text(self.name, "display name", _MAX_DISPLAY_NAME)
+        if self.description is not None:
+            _validate_display_text(
+                self.description,
+                "display description",
+                _MAX_DISPLAY_DESCRIPTION,
+            )
+        if self.author is not None:
+            _validate_display_text(
+                self.author, "display author", _MAX_DISPLAY_AUTHOR
+            )
+        if self.version is not None:
+            _validate_display_text(
+                self.version, "display version", _MAX_DISPLAY_VERSION
+            )
+        if self.homepage is not None:
+            _validate_display_homepage(self.homepage)
+        if not isinstance(self.tags, (list, tuple)):
+            raise ModCatalogError("display tags must be a list of strings")
+        tags = tuple(self.tags)
+        if len(tags) > _MAX_DISPLAY_TAGS:
+            raise ModCatalogError(
+                f"display tags must contain at most {_MAX_DISPLAY_TAGS} items"
+            )
+        seen_tags: set[str] = set()
+        for tag in tags:
+            _validate_display_text(tag, "display tag", _MAX_DISPLAY_TAG)
+            folded = tag.casefold()
+            if folded in seen_tags:
+                raise ModCatalogError(f"duplicate display tag: {tag!r}")
+            seen_tags.add(folded)
+        object.__setattr__(self, "tags", tags)
+
+    def to_json_object(self) -> dict[str, object]:
+        result: dict[str, object] = {"name": self.name}
+        if self.description is not None:
+            result["description"] = self.description
+        if self.author is not None:
+            result["author"] = self.author
+        if self.version is not None:
+            result["version"] = self.version
+        if self.homepage is not None:
+            result["homepage"] = self.homepage
+        if self.tags:
+            result["tags"] = list(self.tags)
+        return result
+
+
+def _parse_display(value: object, label: str) -> ModCatalogDisplay:
+    if not isinstance(value, dict):
+        raise ModCatalogError(f"{label} must be an object")
+    unknown = set(value) - _DISPLAY_FIELDS
+    if unknown:
+        raise ModCatalogError(
+            f"{label} has unknown field(s): {', '.join(sorted(unknown))}"
+        )
+    if "name" not in value:
+        raise ModCatalogError(f"{label} is missing 'name'")
+    for field in ("description", "author", "version", "homepage"):
+        if field in value and value[field] is None:
+            raise ModCatalogError(f"{label} {field} must be a string")
+    if "tags" in value:
+        tags_raw = value["tags"]
+        if (
+            not isinstance(tags_raw, list)
+            or not 1 <= len(tags_raw) <= _MAX_DISPLAY_TAGS
+        ):
+            raise ModCatalogError(
+                f"{label} tags must contain 1 to {_MAX_DISPLAY_TAGS} items"
+            )
+        tags = tuple(tags_raw)
+    else:
+        tags = ()
+    return ModCatalogDisplay(
+        name=value["name"],
+        description=value["description"] if "description" in value else None,
+        author=value["author"] if "author" in value else None,
+        version=value["version"] if "version" in value else None,
+        homepage=value["homepage"] if "homepage" in value else None,
+        tags=tags,
+    )
 
 
 @dataclass(frozen=True)
@@ -63,13 +222,22 @@ class ModCatalogEntry:
     source_manifest_sha256: str
     source_manifest_size: int
     source_file_count: int
+    display: ModCatalogDisplay | None = None
+
+    def __post_init__(self) -> None:
+        if self.display is not None and not isinstance(
+            self.display, ModCatalogDisplay
+        ):
+            raise ModCatalogError(
+                "catalog entry display must be a ModCatalogDisplay"
+            )
 
     @property
     def is_remote(self) -> bool:
         return self.url.startswith("https://")
 
     def to_json_object(self) -> dict[str, object]:
-        return {
+        result: dict[str, object] = {
             "mod_id": self.mod_id,
             "profile": self.profile,
             "bundle_format_version": self.bundle_format_version,
@@ -91,6 +259,9 @@ class ModCatalogEntry:
                 "file_count": self.source_file_count,
             },
         }
+        if self.display is not None:
+            result["display"] = self.display.to_json_object()
+        return result
 
 
 @dataclass(frozen=True)
@@ -108,6 +279,15 @@ class ModCatalog:
             "profile": self.profile,
             "entries": [entry.to_json_object() for entry in self.entries],
         }
+
+    def entry(self, mod_id: str) -> ModCatalogEntry:
+        """Return the catalog entry for *mod_id* or raise ModCatalogError."""
+        if not isinstance(mod_id, str):
+            raise ModCatalogError("mod_id must be a string")
+        for entry in self.entries:
+            if entry.mod_id == mod_id:
+                return entry
+        raise ModCatalogError(f"mod id not found in catalog: {mod_id!r}")
 
 
 def _is_int(value: object) -> bool:
@@ -171,18 +351,18 @@ def _reject_constant(value: str) -> object:
     raise ModCatalogError(f"unsupported JSON constant: {value}")
 
 
-def _read_catalog_object(path: Path) -> dict[str, object]:
-    _assert_no_link_components(path, "mod catalog")
+def _read_json_object(path: Path, label: str) -> dict[str, object]:
+    _assert_no_link_components(path, label)
     if _is_link(path):
-        raise ModCatalogError(f"mod catalog must not be a link: {path}")
+        raise ModCatalogError(f"{label} must not be a link: {path}")
     try:
         info = path.stat()
     except OSError as exc:
-        raise ModCatalogError(f"cannot inspect mod catalog {path}: {exc}") from exc
+        raise ModCatalogError(f"cannot inspect {label} {path}: {exc}") from exc
     if not stat.S_ISREG(info.st_mode):
-        raise ModCatalogError(f"mod catalog must be a regular file: {path}")
+        raise ModCatalogError(f"{label} must be a regular file: {path}")
     if info.st_size > _MAX_CATALOG_BYTES:
-        raise ModCatalogError("mod catalog JSON exceeds 4 MiB")
+        raise ModCatalogError(f"{label} JSON exceeds 4 MiB")
     flags = (
         os.O_RDONLY
         | getattr(os, "O_NONBLOCK", 0)
@@ -191,25 +371,25 @@ def _read_catalog_object(path: Path) -> dict[str, object]:
     try:
         descriptor = os.open(path, flags)
     except OSError as exc:
-        raise ModCatalogError(f"cannot open mod catalog {path}: {exc}") from exc
+        raise ModCatalogError(f"cannot open {label} {path}: {exc}") from exc
     try:
         with os.fdopen(descriptor, "rb") as handle:
             opened = os.fstat(handle.fileno())
             if not stat.S_ISREG(opened.st_mode):
                 raise ModCatalogError(
-                    f"mod catalog must be a regular file: {path}"
+                    f"{label} must be a regular file: {path}"
                 )
             if opened.st_size > _MAX_CATALOG_BYTES:
-                raise ModCatalogError("mod catalog JSON exceeds 4 MiB")
+                raise ModCatalogError(f"{label} JSON exceeds 4 MiB")
             raw = handle.read(_MAX_CATALOG_BYTES + 1)
     except OSError as exc:
-        raise ModCatalogError(f"cannot read mod catalog {path}: {exc}") from exc
+        raise ModCatalogError(f"cannot read {label} {path}: {exc}") from exc
     if len(raw) > _MAX_CATALOG_BYTES:
-        raise ModCatalogError("mod catalog JSON exceeds 4 MiB")
+        raise ModCatalogError(f"{label} JSON exceeds 4 MiB")
     try:
         decoded = raw.decode("utf-8")
     except UnicodeDecodeError as exc:
-        raise ModCatalogError("mod catalog JSON is not valid UTF-8") from exc
+        raise ModCatalogError(f"{label} JSON is not valid UTF-8") from exc
     try:
         value = json.loads(
             decoded,
@@ -219,15 +399,15 @@ def _read_catalog_object(path: Path) -> dict[str, object]:
     except ModCatalogError:
         raise
     except RecursionError as exc:
-        raise ModCatalogError("mod catalog JSON nesting is too deep") from exc
+        raise ModCatalogError(f"{label} JSON nesting is too deep") from exc
     except json.JSONDecodeError as exc:
         raise ModCatalogError(
-            f"mod catalog JSON is malformed: {exc.msg}"
+            f"{label} JSON is malformed: {exc.msg}"
         ) from exc
     except ValueError as exc:
-        raise ModCatalogError(f"mod catalog JSON is invalid: {exc}") from exc
+        raise ModCatalogError(f"{label} JSON is invalid: {exc}") from exc
     if not isinstance(value, dict):
-        raise ModCatalogError("mod catalog JSON must be an object")
+        raise ModCatalogError(f"{label} JSON must be an object")
     return value
 
 
@@ -293,20 +473,41 @@ def _require_exact_keys(
     return value
 
 
-def _parse_entry(value: object, index: int) -> ModCatalogEntry:
+_ENTRY_FIELDS = frozenset(
+    {
+        "mod_id",
+        "profile",
+        "bundle_format_version",
+        "manifest_format_version",
+        "bundle",
+        "pak",
+        "source",
+    }
+)
+
+
+def _parse_entry(
+    value: object, index: int, *, allow_display: bool
+) -> ModCatalogEntry:
     label = f"entry {index}"
-    entry = _require_exact_keys(
-        value,
-        {
-            "mod_id",
-            "profile",
-            "bundle_format_version",
-            "manifest_format_version",
-            "bundle",
-            "pak",
-            "source",
-        },
-        label,
+    if not isinstance(value, dict):
+        raise ModCatalogError(f"{label} must be an object")
+    allowed = _ENTRY_FIELDS | ({"display"} if allow_display else set())
+    keys = set(value)
+    missing = _ENTRY_FIELDS - keys
+    unknown = keys - allowed
+    if missing or unknown:
+        details: list[str] = []
+        if missing:
+            details.append("missing " + ", ".join(sorted(missing)))
+        if unknown:
+            details.append("unknown " + ", ".join(sorted(unknown)))
+        raise ModCatalogError(f"{label} has " + "; ".join(details))
+    entry = value
+    display = (
+        _parse_display(entry["display"], f"{label} display")
+        if "display" in entry
+        else None
     )
     mod_id = entry["mod_id"]
     if not isinstance(mod_id, str):
@@ -394,6 +595,7 @@ def _parse_entry(value: object, index: int) -> ModCatalogEntry:
         source_manifest_sha256=source_manifest_sha,
         source_manifest_size=source_manifest_size,
         source_file_count=source_file_count,
+        display=display,
     )
 
 
@@ -406,7 +608,10 @@ def _parse_catalog_object(
         "mod catalog",
     )
     version = top["catalog_format_version"]
-    if not _is_int(version) or version != MOD_CATALOG_FORMAT_VERSION:
+    if (
+        not _is_int(version)
+        or version not in _SUPPORTED_CATALOG_FORMAT_VERSIONS
+    ):
         raise ModCatalogError(
             f"unsupported catalog_format_version: {version!r}"
         )
@@ -425,7 +630,7 @@ def _parse_catalog_object(
     seen_ids: set[str] = set()
     seen_urls: set[str] = set()
     for index, raw in enumerate(raw_entries, start=1):
-        entry = _parse_entry(raw, index)
+        entry = _parse_entry(raw, index, allow_display=version >= 2)
         if entry.mod_id in seen_ids:
             raise ModCatalogError(
                 f"duplicate mod_id in catalog: {entry.mod_id!r}"
@@ -449,7 +654,7 @@ def load_mod_catalog(path: str | os.PathLike[str]) -> ModCatalog:
     if not isinstance(path, (str, os.PathLike)):
         raise ModCatalogError("catalog path must be a path")
     catalog_path = Path(path)
-    value = _read_catalog_object(catalog_path)
+    value = _read_json_object(catalog_path, "mod catalog")
     version, profile, entries = _parse_catalog_object(value)
     return ModCatalog(
         path=catalog_path,
@@ -459,8 +664,47 @@ def load_mod_catalog(path: str | os.PathLike[str]) -> ModCatalog:
     )
 
 
+def _parse_metadata_object(
+    value: dict[str, object],
+) -> dict[str, ModCatalogDisplay]:
+    if not value:
+        raise ModCatalogError(
+            "catalog metadata must contain at least one mod_id entry"
+        )
+    metadata: dict[str, ModCatalogDisplay] = {}
+    for mod_id, raw_display in value.items():
+        if not isinstance(mod_id, str):
+            raise ModCatalogError(
+                "catalog metadata keys must be mod_id strings"
+            )
+        try:
+            validate_mod_id(mod_id)
+        except Exception as exc:
+            raise ModCatalogError(
+                f"invalid mod_id in catalog metadata: {mod_id!r}"
+            ) from exc
+        metadata[mod_id] = _parse_display(
+            raw_display, f"catalog metadata {mod_id!r}"
+        )
+    return metadata
+
+
+def load_catalog_metadata(
+    path: str | os.PathLike[str],
+) -> dict[str, ModCatalogDisplay]:
+    """Load strict sidecar display metadata keyed by mod_id."""
+    if not isinstance(path, (str, os.PathLike)):
+        raise ModCatalogError("catalog metadata path must be a path")
+    value = _read_json_object(Path(path), "catalog metadata")
+    return _parse_metadata_object(value)
+
+
 def _entry_from_bundle(
-    bundle: ModBundle, bundle_path: Path, output_parent: Path
+    bundle: ModBundle,
+    bundle_path: Path,
+    output_parent: Path,
+    *,
+    display: ModCatalogDisplay | None = None,
 ) -> ModCatalogEntry:
     try:
         relative = bundle_path.resolve().relative_to(
@@ -490,6 +734,7 @@ def _entry_from_bundle(
         source_manifest_sha256=bundle.source_manifest_sha256,
         source_manifest_size=bundle.source_manifest_size,
         source_file_count=len(bundle.source_files),
+        display=display,
     )
 
 
@@ -512,11 +757,14 @@ def build_mod_catalog(
     bundle_paths: list[str | os.PathLike[str]]
     | tuple[str | os.PathLike[str], ...],
     output_path: str | os.PathLike[str],
+    metadata: Mapping[str, ModCatalogDisplay] | None = None,
 ) -> ModCatalog:
-    """Build a deterministic catalog from local .moonmod bundles.
+    """Build a deterministic v2 catalog from local .moonmod bundles.
 
     Bundle paths are relative to the catalog output directory in the emitted
-    catalog. Existing catalog outputs are never overwritten.
+    catalog. Optional display metadata is keyed by mod_id and, when supplied,
+    must cover every bundle and reference no unknown mod ids. Existing catalog
+    outputs are never overwritten.
     """
     if not isinstance(bundle_paths, (list, tuple)) or not bundle_paths:
         raise ModCatalogError("at least one bundle path is required")
@@ -536,6 +784,31 @@ def build_mod_catalog(
             )
     except OSError as exc:
         raise ModCatalogError(f"cannot inspect catalog output: {exc}") from exc
+    display_metadata: dict[str, ModCatalogDisplay] | None = None
+    if metadata is not None:
+        if not isinstance(metadata, Mapping) or not metadata:
+            raise ModCatalogError(
+                "catalog metadata must be a non-empty mapping of mod_id to "
+                "ModCatalogDisplay"
+            )
+        display_metadata = {}
+        for mod_id, display in metadata.items():
+            if not isinstance(mod_id, str):
+                raise ModCatalogError(
+                    "catalog metadata keys must be mod_id strings"
+                )
+            try:
+                validate_mod_id(mod_id)
+            except Exception as exc:
+                raise ModCatalogError(
+                    f"invalid mod_id in catalog metadata: {mod_id!r}"
+                ) from exc
+            if not isinstance(display, ModCatalogDisplay):
+                raise ModCatalogError(
+                    f"catalog metadata for {mod_id!r} must be a "
+                    "ModCatalogDisplay"
+                )
+            display_metadata[mod_id] = display
     entries: list[ModCatalogEntry] = []
     seen_ids: set[str] = set()
     seen_urls: set[str] = set()
@@ -549,7 +822,14 @@ def build_mod_catalog(
             raise ModCatalogError(
                 f"invalid bundle {bundle_path}: {exc}"
             ) from exc
-        entry = _entry_from_bundle(bundle, bundle_path, output_parent)
+        display = (
+            display_metadata.get(bundle.mod_id)
+            if display_metadata is not None
+            else None
+        )
+        entry = _entry_from_bundle(
+            bundle, bundle_path, output_parent, display=display
+        )
         if entry.mod_id in seen_ids:
             raise ModCatalogError(
                 f"duplicate mod_id in catalog input: {entry.mod_id!r}"
@@ -561,6 +841,20 @@ def build_mod_catalog(
         seen_ids.add(entry.mod_id)
         seen_urls.add(entry.url)
         entries.append(entry)
+    if display_metadata is not None:
+        bundled_ids = {entry.mod_id for entry in entries}
+        missing_metadata = sorted(bundled_ids - set(display_metadata))
+        if missing_metadata:
+            raise ModCatalogError(
+                "catalog metadata is missing mod_id(s): "
+                + ", ".join(missing_metadata)
+            )
+        unknown_metadata = sorted(set(display_metadata) - bundled_ids)
+        if unknown_metadata:
+            raise ModCatalogError(
+                "catalog metadata references unknown mod_id(s): "
+                + ", ".join(unknown_metadata)
+            )
     entries.sort(key=lambda item: item.mod_id)
     catalog = ModCatalog(
         path=output,
@@ -617,79 +911,130 @@ def _resolve_local_bundle(root: Path, entry: ModCatalogEntry) -> Path:
     return resolved
 
 
+def resolve_catalog_bundle_path(
+    catalog: ModCatalog,
+    entry: ModCatalogEntry,
+    bundle_dir: str | os.PathLike[str] | None = None,
+) -> Path:
+    """Resolve a local catalog entry to its bundle path safely."""
+    if not isinstance(catalog, ModCatalog):
+        raise ModCatalogError("catalog must be a ModCatalog")
+    if not isinstance(entry, ModCatalogEntry):
+        raise ModCatalogError("catalog entry must be a ModCatalogEntry")
+    if entry not in catalog.entries:
+        raise ModCatalogError("catalog entry does not belong to catalog")
+    root = Path(catalog.path.parent if bundle_dir is None else bundle_dir)
+    return _resolve_local_bundle(root, entry)
+
+
+def _verify_local_entry(root: Path, entry: ModCatalogEntry) -> ModCatalogEntry:
+    bundle_path = _resolve_local_bundle(root, entry)
+    try:
+        info = bundle_path.stat()
+    except OSError as exc:
+        raise ModCatalogError(
+            f"cannot inspect catalog bundle {entry.url}: {exc}"
+        ) from exc
+    if not stat.S_ISREG(info.st_mode):
+        raise ModCatalogError(
+            f"catalog bundle must be a regular file: {entry.url}"
+        )
+    if info.st_size != entry.bundle_size:
+        raise ModCatalogError(
+            f"bundle size mismatch for {entry.url}: "
+            f"expected {entry.bundle_size}, got {info.st_size}"
+        )
+    digest, size = _sha256_file(bundle_path)
+    if digest != entry.bundle_sha256 or size != entry.bundle_size:
+        raise ModCatalogError(
+            f"bundle checksum mismatch for {entry.url}: "
+            f"expected {entry.bundle_sha256}, got {digest}"
+        )
+    try:
+        bundle = load_mod_bundle(bundle_path)
+    except BundleError as exc:
+        raise ModCatalogError(
+            f"catalog bundle {entry.url} failed validation: {exc}"
+        ) from exc
+    actual = _entry_from_bundle(bundle, bundle_path, root)
+    if actual.mod_id != entry.mod_id:
+        raise ModCatalogError(
+            f"bundle mod_id mismatch for {entry.url}: "
+            f"expected {entry.mod_id!r}, got {actual.mod_id!r}"
+        )
+    for field in (
+        "profile",
+        "bundle_format_version",
+        "manifest_format_version",
+        "bundle_sha256",
+        "bundle_size",
+        "pak_sha256",
+        "pak_size",
+        "pak_version",
+        "mount_point",
+        "source_manifest_sha256",
+        "source_manifest_size",
+        "source_file_count",
+    ):
+        if getattr(actual, field) != getattr(entry, field):
+            raise ModCatalogError(
+                f"catalog metadata mismatch for {entry.url}: {field}"
+            )
+    return entry
+
+
+def verify_mod_catalog_entry(
+    catalog: ModCatalog,
+    mod_id: str,
+    bundle_dir: str | os.PathLike[str] | None = None,
+) -> ModCatalogEntry:
+    """Verify one local catalog entry's bundle, checksum, and metadata."""
+    if not isinstance(catalog, ModCatalog):
+        raise ModCatalogError("catalog must be a ModCatalog")
+    entry = catalog.entry(mod_id)
+    root = Path(catalog.path.parent if bundle_dir is None else bundle_dir)
+    return _verify_local_entry(root, entry)
+
+
 def verify_mod_catalog(
     catalog: ModCatalog,
     bundle_dir: str | os.PathLike[str] | None = None,
+    *,
+    skip_remote: bool = False,
 ) -> tuple[ModCatalogEntry, ...]:
-    """Verify local catalog bundles, checksums, sizes and metadata."""
+    """Verify local catalog bundles, checksums, sizes and metadata.
+
+    Remote https:// entries cannot be verified without downloading them.
+    They raise ModCatalogError by default; pass skip_remote=True to verify
+    local entries while skipping remote entries.
+    """
     if not isinstance(catalog, ModCatalog):
         raise ModCatalogError("catalog must be a ModCatalog")
-    root = catalog.path.parent if bundle_dir is None else Path(bundle_dir)
-    root = Path(root)
+    if not isinstance(skip_remote, bool):
+        raise ModCatalogError("skip_remote must be a boolean")
+    root = Path(catalog.path.parent if bundle_dir is None else bundle_dir)
     verified: list[ModCatalogEntry] = []
     for entry in catalog.entries:
-        bundle_path = _resolve_local_bundle(root, entry)
-        try:
-            info = bundle_path.stat()
-        except OSError as exc:
+        if entry.is_remote:
+            if skip_remote:
+                continue
             raise ModCatalogError(
-                f"cannot inspect catalog bundle {entry.url}: {exc}"
-            ) from exc
-        if not stat.S_ISREG(info.st_mode):
-            raise ModCatalogError(
-                f"catalog bundle must be a regular file: {entry.url}"
+                f"cannot verify remote catalog entry locally: {entry.url}"
             )
-        if info.st_size != entry.bundle_size:
-            raise ModCatalogError(
-                f"bundle size mismatch for {entry.url}: "
-                f"expected {entry.bundle_size}, got {info.st_size}"
-            )
-        digest, size = _sha256_file(bundle_path)
-        if digest != entry.bundle_sha256 or size != entry.bundle_size:
-            raise ModCatalogError(
-                f"bundle checksum mismatch for {entry.url}: "
-                f"expected {entry.bundle_sha256}, got {digest}"
-            )
-        try:
-            bundle = load_mod_bundle(bundle_path)
-        except BundleError as exc:
-            raise ModCatalogError(
-                f"catalog bundle {entry.url} failed validation: {exc}"
-            ) from exc
-        actual = _entry_from_bundle(bundle, bundle_path, root)
-        if actual.mod_id != entry.mod_id:
-            raise ModCatalogError(
-                f"bundle mod_id mismatch for {entry.url}: "
-                f"expected {entry.mod_id!r}, got {actual.mod_id!r}"
-            )
-        for field in (
-            "profile",
-            "bundle_format_version",
-            "manifest_format_version",
-            "bundle_sha256",
-            "bundle_size",
-            "pak_sha256",
-            "pak_size",
-            "pak_version",
-            "mount_point",
-            "source_manifest_sha256",
-            "source_manifest_size",
-            "source_file_count",
-        ):
-            if getattr(actual, field) != getattr(entry, field):
-                raise ModCatalogError(
-                    f"catalog metadata mismatch for {entry.url}: {field}"
-                )
-        verified.append(entry)
+        verified.append(_verify_local_entry(root, entry))
     return tuple(verified)
 
 
 __all__ = [
     "MOD_CATALOG_FORMAT_VERSION",
     "ModCatalog",
+    "ModCatalogDisplay",
     "ModCatalogEntry",
     "ModCatalogError",
     "build_mod_catalog",
+    "load_catalog_metadata",
     "load_mod_catalog",
+    "resolve_catalog_bundle_path",
     "verify_mod_catalog",
+    "verify_mod_catalog_entry",
 ]

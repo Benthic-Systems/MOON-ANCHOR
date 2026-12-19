@@ -18,11 +18,16 @@ modifying a game installation.
   manifest/content consistency, and profile/pak metadata are validated,
   archive members are never extracted to caller-controlled paths, and the
   contained pak is re-verified with `repak` before the normal no-overwrite
-  installer payload is created. Static mod catalogs are also untrusted JSON:
-  parsing bounds file size, rejects duplicate keys/unknown fields/unsafe paths,
-  and verification checks local bundle sizes, checksums, and metadata without
-  granting trust or downloading remote URLs. `install <bundle> --sha256` can
-  pin an expected bundle archive hash before installation.
+  installer payload is created. Static mod catalogs (format versions 1 and 2)
+  are also untrusted JSON: parsing bounds file size, rejects duplicate
+  keys/unknown fields/unsafe paths, and validates optional display metadata
+  (lengths, control characters, https-only homepage, unique tags); terminal
+  output sanitizes display text. Verification checks local bundle sizes,
+  checksums, and metadata without granting trust or downloading remote URLs;
+  remote entries fail verification unless `--skip-remote` is explicit.
+  `catalog install` verifies the selected entry and refuses remote entries.
+  `install <bundle> --sha256` and `catalog install` pin expected bundle
+  archive hashes before installation.
 - Map operations interpret only self-contained scalar key/value bodies
   (`Bool`, `Float`, `Int`, `Str`) and reject FName, object-reference, and
   complex map types; unedited opaque bytes are preserved verbatim.
@@ -47,10 +52,12 @@ install. Automated tests use synthetic fixtures and stand-in directories only.
 
 ## Installation safety
 
-`install`, `install-pak`, and `uninstall` are dry-run by default. `install`
-accepts a staged build directory or a validated `.moonmod` bundle; bundle
-loading verifies archive structure, hashes, and manifest/content consistency,
-and bundle installation re-verifies the contained pak with `repak`. Mutating
+`install`, `install-pak`, `catalog install`, and `uninstall` are dry-run
+by default. `install` accepts a staged build directory or a validated
+`.moonmod` bundle; bundle loading verifies archive structure, hashes, and
+manifest/content consistency, and bundle installation re-verifies the
+contained pak with `repak`. `catalog install` reuses that flow for a
+verified local catalog entry and never downloads remote entries. Mutating
 operations require `--apply`, serialize through a state-directory lock, create
 records without overwriting, snapshot immutable inputs, verify hashes, roll
 back on failure, and keep backup blobs in a state directory outside the game

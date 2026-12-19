@@ -377,6 +377,12 @@ acceptance check are recorded for `v1.0.0` in `SCOPE.md` and
     coverage, plus `ByteProperty` scalar map keys/values; documented semantics
     and deferred high-risk operations in
     `docs/operation-expansion-design.md`.
+15. **Offline catalog UX** (done): added catalog format version 2 with
+    optional strict display metadata via `--metadata` (version 1 remains
+    readable), `catalog list`/`show`/`install` CLI commands,
+    `catalog verify --skip-remote`, offline manual-download guidance for
+    remote entries, and a GitHub Pages-compatible hosting guide. Remote
+    downloads and hosted catalog browser pages remain out of scope.
 
 ## Roadmap to public download and install
 
@@ -398,8 +404,10 @@ acceptance check are recorded for `v1.0.0` in `SCOPE.md` and
    `.moonmod` bundles containing a prebuilt verified patch pak, strict
    metadata/checksums, validated source manifest/content provenance, and
    supported profile/pak metadata; declarative manifests stay the authoring
-   source. Static catalog generation and local verification are implemented;
-   catalog hosting/download UX remains optional later work.
+   source. Static catalog generation, v2 display metadata, offline
+   discovery/install UX, and a GitHub Pages-compatible hosting guide are
+   implemented; automatic downloads and hosted catalog browser pages remain
+   optional later work.
 5. **1.0 scope:** supported runtime/format matrix is published in
    `docs/compatibility.md`; multi-mod behavior is documented (separate patch
    paks, installer overlap detection), while higher-risk operations remain
@@ -415,7 +423,8 @@ acceptance check are recorded for `v1.0.0` in `SCOPE.md` and
 2. **Final 1.0 release** (ready): followed the release-candidate/1.0 gate in
    `docs/releasing.md`, kept CI/compatibility docs current, and published
    through the gated release workflow after distribution authorization was
-   recorded. Optional static mod index/catalog publishing can follow.
+   recorded. Offline catalog UX and a static hosting guide are complete;
+   automatic downloads and hosted catalog browser pages remain optional.
 3. **Documentation and public API reconciliation:** keep the mod-author,
    adapter-author, security, compatibility, and release guides aligned with
    released behavior; the earlier documentation audit (PR #35) is complete.
