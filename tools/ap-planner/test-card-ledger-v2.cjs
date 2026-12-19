@@ -946,6 +946,17 @@ test('URL hash ignores unknown or malformed values',()=>{
 	assert.equal(share.els['sort-order'].value,'low');
 	assert.equal(share.els.cards.value,DEFAULT_CARDS);
 });
+test('URL hash ignores out-of-range values',()=>{
+	const share=createSandbox();
+	share.win.location.hash='#budget=999999&turns=0&cap=99&sort=high';
+	vm.runInContext(dataScript,share.sandbox,{filename:'card-data.js'});
+	for(const code of inlineScripts)vm.runInContext(code,share.sandbox,{filename:'card-ledger-v2.html (out-of-range hash)'});
+	assert.equal(share.els.budget.value,'5');
+	assert.equal(share.els.turns.value,'1');
+	assert.equal(share.els['max-cards'].value,'');
+	assert.equal(share.els['sort-order'].value,'high');
+	assert.equal(share.els.summary.textContent,'15 matching sets');
+});
 test('saved plans persist, load, and delete',()=>{
 	win.localStorage.clear();
 	prepareDefault();
