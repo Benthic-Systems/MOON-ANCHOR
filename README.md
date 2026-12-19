@@ -134,6 +134,14 @@ Open [tools/ap-planner/card-ledger-v2.html](tools/ap-planner/card-ledger-v2.html
 node tools/ap-planner/test-card-ledger-v2.cjs
 ```
 
+For a viewport visual check (requires a local Edge or Chrome; skipped when none is found), run:
+
+```powershell
+node tools/ap-planner/visual-regression.cjs
+```
+
+Use `--update` to regenerate the baselines in [tools/ap-planner/visual-baselines.json](tools/ap-planner/visual-baselines.json) after an intentional design change.
+
 See [data/ap-planner/SOURCES.md](data/ap-planner/SOURCES.md) for evidence and data provenance. Planned improvements are tracked in [tools/ap-planner/ROADMAP.md](tools/ap-planner/ROADMAP.md).
 
 ### AP planner site
