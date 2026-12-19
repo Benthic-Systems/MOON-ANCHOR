@@ -91,7 +91,13 @@ def _is_within(candidate: Path, root: Path) -> bool:
 
 def _publish_no_overwrite(source: Path, destination: Path) -> None:
     """Atomically publish ``source`` at ``destination`` without overwriting it."""
+    if destination.exists() or destination.is_symlink():
+        raise PatchPakError(f"patch pak output already exists: {destination}")
     try:
+        if os.name == "nt":
+            # Windows os.rename fails with FileExistsError instead of replacing.
+            os.rename(source, destination)
+            return
         os.link(source, destination)
     except FileExistsError as exc:
         raise PatchPakError(

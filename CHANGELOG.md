@@ -8,7 +8,7 @@ All notable changes to MOON ANCHOR are documented here.
 - Record patch-pak packaging (`build_patch_pak`/`PatchPak`) with `repak`
   V11/`../../../` packing, changed-target filtering, metadata and exact
   `hash-list` verification, new `.pak`-only output paths, and atomic
-  no-overwrite publication.
+  no-overwrite publication (Windows rename, POSIX hard link).
 - `RepakCli.pack_directory`, `RepakCli.pak_info`, and `RepakCli.hash_list`,
   with single-worker packing for stable archive content ordering.
 - CLI command `package` to build a verified Record patch pak from a staged

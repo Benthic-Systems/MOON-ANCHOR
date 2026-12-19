@@ -85,7 +85,8 @@ The initial Record adapter package lives in `moonanchor/adapters/record/`:
   replacements, unchanged base assets, and legacy stages without changed
   metadata; it checks `repak info` mount point/version/entry count and exact
   staged path/SHA-256 hashes before atomically publishing the output without
-  overwriting existing or concurrently created files.
+  overwriting existing or concurrently created files (Windows no-overwrite
+  rename, POSIX hard-link publication).
 
 ### 3. Mod operations and build pipeline
 

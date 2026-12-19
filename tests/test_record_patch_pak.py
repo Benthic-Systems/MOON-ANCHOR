@@ -25,6 +25,7 @@ from moonanchor import (
     stage_build,
 )
 from moonanchor import cli as cli_module
+import moonanchor.adapters.record.patch_pak as patch_pak_module
 from moonanchor.adapters.record import (
     PakInfo,
     PatchPakError,
@@ -55,7 +56,6 @@ class FakeRepakCli(RepakCli):
         hash_error=None,
         info_error=None,
         write_bytes=b"fake pak bytes",
-        barrier=None,
     ):
         super().__init__("fake-repak")
         self.listing = listing
@@ -64,7 +64,6 @@ class FakeRepakCli(RepakCli):
         self.hash_error = hash_error
         self.info_error = info_error
         self.write_bytes = write_bytes
-        self.barrier = barrier
         self.pack_calls = []
         self.hash_calls = []
         self.info_calls = []
@@ -91,8 +90,6 @@ class FakeRepakCli(RepakCli):
                 "files": tuple(self.input_files),
             }
         )
-        if self.barrier is not None:
-            self.barrier.wait(timeout=10)
         if self.pack_error is not None:
             raise self.pack_error
         output = Path(output_pak)
@@ -412,35 +409,31 @@ class PatchPakBuilderTests(unittest.TestCase):
         self.assertFalse((self.base / "stage.pak").exists())
         self.assertEqual(fake.pack_calls, [])
 
-    def test_publication_rejects_file_created_after_precheck(self):
-        staged = self.make_staged()
-        output = self.base / "raced.pak"
-
-        class RacingRepakCli(FakeRepakCli):
-            def hash_list(self, pak_path):
-                listing = super().hash_list(pak_path)
-                output.write_bytes(b"winner")
-                return listing
-
-        fake = RacingRepakCli()
+    def test_publication_primitive_rejects_existing_destination(self):
+        source = self.base / "source.pak"
+        destination = self.base / "destination.pak"
+        source.write_bytes(b"loser")
+        destination.write_bytes(b"winner")
         with self.assertRaises(PatchPakError) as ctx:
-            build_patch_pak(staged, output, fake)
+            patch_pak_module._publish_no_overwrite(source, destination)
         self.assertIn("already exists", str(ctx.exception))
-        self.assertEqual(output.read_bytes(), b"winner")
-        leftovers = [
-            path.name
-            for path in self.base.iterdir()
-            if path.name.startswith(".moonanchor-pak-")
-        ]
-        self.assertEqual(leftovers, [])
+        self.assertEqual(destination.read_bytes(), b"winner")
+        self.assertEqual(source.read_bytes(), b"loser")
+        self.assertTrue(source.exists())
 
     def test_concurrent_publication_has_one_atomic_winner(self):
         staged = self.make_staged()
         output = self.base / "race.pak"
         barrier = threading.Barrier(2)
+        real_publish = patch_pak_module._publish_no_overwrite
+
+        def synchronized_publish(source, destination):
+            barrier.wait(timeout=10)
+            return real_publish(source, destination)
+
         fakes = [
-            FakeRepakCli(barrier=barrier, write_bytes=b"pak-a"),
-            FakeRepakCli(barrier=barrier, write_bytes=b"pak-b"),
+            FakeRepakCli(write_bytes=b"pak-a"),
+            FakeRepakCli(write_bytes=b"pak-b"),
         ]
         outcomes = []
 
@@ -450,14 +443,19 @@ class PatchPakBuilderTests(unittest.TestCase):
             except BaseException as exc:
                 outcomes.append(("error", exc))
 
-        threads = [
-            threading.Thread(target=run, args=(fake,)) for fake in fakes
-        ]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join(timeout=15)
-            self.assertFalse(thread.is_alive())
+        with mock.patch.object(
+            patch_pak_module,
+            "_publish_no_overwrite",
+            synchronized_publish,
+        ):
+            threads = [
+                threading.Thread(target=run, args=(fake,)) for fake in fakes
+            ]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=15)
+                self.assertFalse(thread.is_alive())
         self.assertEqual(len(outcomes), 2)
         successes = [value for kind, value in outcomes if kind == "ok"]
         errors = [value for kind, value in outcomes if kind == "error"]
