@@ -22,6 +22,9 @@ from .mcpk import McpkArchive, McpkCodec, McpkDirectory, McpkError, McpkFile
 from .operations import (
     DataTableOperationError,
     DataTableSetCellHandler,
+    DataTableSetStructFieldHandler,
+    DataTableSetStructHandler,
+    DataTableSetTextHandler,
     LocResOperationError,
     LocResReplaceStringHandler,
 )
@@ -59,6 +62,9 @@ __all__ = [
     "DataTableRotator",
     "DataTableRow",
     "DataTableSetCellHandler",
+    "DataTableSetStructFieldHandler",
+    "DataTableSetStructHandler",
+    "DataTableSetTextHandler",
     "DataTableSoftObject",
     "DataTableStruct",
     "DataTableText",
@@ -106,6 +112,9 @@ def record_registry(profile=None):
     registry.register_codec(LocResCodec())
     registry.register_codec(McpkCodec())
     registry.register_operation(DataTableSetCellHandler())
+    registry.register_operation(DataTableSetTextHandler())
+    registry.register_operation(DataTableSetStructHandler())
+    registry.register_operation(DataTableSetStructFieldHandler())
     registry.register_operation(LocResReplaceStringHandler())
     if profile is not None:
         registry.register_profile(profile)

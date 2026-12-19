@@ -2,6 +2,35 @@
 
 All notable changes to MOON ANCHOR are documented here.
 
+## [0.9.0] - 2026-12-19
+
+### Added
+- DataTable structured operations:
+  - `datatable.set_text` replaces a decoded FText cell using explicit
+    declarative `none`, `base`, `string_table`, or `raw` history fields, with
+    optional unsigned 32-bit `flags` preserving existing flags by default.
+  - `datatable.set_struct` replaces native `Vector`, `Rotator`, `Quat`,
+    `LinearColor`, and `Color` struct cells using typed JSON objects;
+    float components are canonicalized to float32 and `Color` takes an
+    unsigned 32-bit `argb` value.
+  - `datatable.set_struct_field` edits one scalar, FText, or native-struct
+    field identified by a non-empty `path` inside a tagged `DataTableStruct`,
+    traversing nested tagged structs at array index 0 without adding,
+    removing, or reordering fields.
+  - All three handlers are registered in `record_registry()`, exported from
+    `moonanchor.adapters.record`, support conflict keys and resolved
+    old-to-new change descriptions, preserve unedited wire data, and reject
+    missing, ambiguous, or unsupported targets before encoding.
+- Runnable third-party plugin example at `examples/sample-plugin/` using only
+  the public `moonanchor` API (profile, codec, operation handler, optional
+  conflict and diagnostic hooks, conformance check, and preflight/build demo).
+- Plugin compatibility test suite covering the public runtime protocols,
+  adapter registration behavior, optional capability combinations, conflict
+  and diagnostic fallbacks, and end-to-end build/preflight with a third-party
+  plugin.
+- Documentation for the new DataTable operations and a plugin compatibility
+  checklist in the adapter author guide.
+
 ## [0.8.0] - 2026-12-19
 
 ### Added
