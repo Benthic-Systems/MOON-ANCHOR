@@ -18,7 +18,7 @@ builds, and installs them safely, and never executes mod content.
 
 ## Status
 
-Alpha (`v0.13.0`). In-game load/override confirmation remains an explicit
+Alpha (`v0.14.0`). In-game load/override confirmation remains an explicit
 user-local opt-in check; an Unreal sample project is still future work.
 Fate/EXTRA Record compatibility is unverified; integration needs a supported
 route or written permission plus safe, authorized validation.
@@ -38,7 +38,7 @@ and install it into a virtual environment:
 
 ```powershell
 python -m venv moonanchor-env
-.\moonanchor-env\Scripts\python -m pip install .\moonanchor-0.13.0-py3-none-any.whl
+.\moonanchor-env\Scripts\python -m pip install .\moonanchor-0.14.0-py3-none-any.whl
 .\moonanchor-env\Scripts\moonanchor --version
 ```
 
@@ -209,6 +209,34 @@ python -B -m moonanchor uninstall my-mod --apply
 `_P`. Uninstall removes the patch pak byte-exactly. For a live override check,
 run `install-pak --apply` against a user-controlled game install with the game
 closed, launch the game, confirm the edited value, then run `uninstall --apply`.
+
+### Mod bundles
+
+Mod authors can package a staged build together with its validated source
+manifest and content into a deterministic, checksummed `.moonmod` bundle:
+
+```powershell
+python -B -m moonanchor bundle stage\my-mod --manifest path\to\manifest.json --output dist\my-mod.moonmod
+```
+
+A bundle is a stored ZIP archive containing `bundle.json`, the verified patch
+pak at `payload/<mod-id>.pak`, the source manifest, and its validated content
+files. Loading validates archive members, duplicate/extra/missing entries,
+paths, sizes, checksums, manifest/content consistency, and supported
+profile/pak metadata; members are never extracted to caller paths. Installing
+a bundle re-verifies its pak with `repak` before the normal dry-run/apply
+installer flow:
+
+```powershell
+python -B -m moonanchor install dist\my-mod.moonmod
+python -B -m moonanchor install dist\my-mod.moonmod --apply
+```
+
+`moonanchor install` accepts either a staged build directory or a bundle file.
+Multiple mods installed together keep separate patch paks under
+`Record/Content/Paks/<mod-id>_P.pak`; overlapping target files are rejected by
+the installer conflict checks. Uninstall each mod independently with
+`moonanchor uninstall <mod-id> --apply`.
 
 ## AP planner
 

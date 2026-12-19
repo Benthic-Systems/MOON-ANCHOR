@@ -129,6 +129,15 @@ The initial Record adapter package lives in `moonanchor/adapters/record/`:
   description (for example old and new values) that build and preflight
   reports render terminal-escaped, while handlers without it still report
   `[changed]`/`[unchanged]`;
+- `ModBundle`, `build_mod_bundle`, `load_mod_bundle`, and `verify_mod_bundle`
+  implement portable `.moonmod` bundles: a deterministic stored ZIP with strict
+  metadata/checksums, a verified Record patch pak payload, and validated
+  declarative source manifest/content provenance. Loading rejects duplicate,
+  extra, or missing archive members, unsafe paths, unsupported profile/pak
+  metadata, oversized entries, hash mismatches, and manifest/content
+  inconsistencies without extracting archive members; installing re-verifies
+  the contained pak with `repak` before creating the normal no-overwrite
+  installer payload;
 - `RepakCli` wraps the optional external `repak` binary without using a shell
   and redacts keys from errors; it can list, read, verify (`hash-list`), and
   pack directories with single-worker ordering;
@@ -205,7 +214,11 @@ installer (`moonanchor/install.py`) is a separate step:
 Record-specific patch-pak packaging is available through the Record adapter:
 `python -m moonanchor package <stage> --output <mod.pak>` uses the configured
 `repak` executable to create and verify a patch pak containing only changed
-staged targets. `python -m moonanchor install-pak <mod.pak> [--mod-id <id>]`
+staged targets. `python -m moonanchor bundle <stage> --manifest <manifest> --output <mod.moonmod>`
+packages the verified patch pak with the validated source manifest/content and
+checksums into a portable `.moonmod` bundle; `python -m moonanchor install <mod.moonmod>`
+or a staged build directory runs the same dry-run/apply, backup, verify-install,
+and uninstall workflow. `python -m moonanchor install-pak <mod.pak> [--mod-id <id>]`
 re-verifies that pak through `repak` and installs it transactionally at
 `Record/Content/Paks/<mod_id>_P.pak` (patch priority) through the same
 dry-run/apply, backup, verify-install, and uninstall record workflow. Existing
@@ -315,6 +328,12 @@ live Record acceptance check.
    `--apply` (Windows Toolhelp32; Linux `/proc` including Wine/Proton
    cmdline/maps; fail-closed on unavailable enumeration), clearer dry-run
    output, and synthetic stand-in-root tests.
+8. **Portable mod bundles and author publishing** (done for repository scope):
+   added deterministic `.moonmod` bundle reading/writing/verification with
+   strict archive member, path, size, checksum, manifest/content consistency,
+   and supported profile/pak validation; author `bundle` CLI and player
+   `install <bundle>` flow reusing the verified patch-pak installer; documented
+   multi-mod behavior. Static catalog publishing remains optional future work.
 
 ## Roadmap to public download and install
 
@@ -334,9 +353,11 @@ live Record acceptance check.
    actionable errors. Decide later whether players install `repak` themselves
    or whether a narrower verification path is added. Core remains stdlib-only
    and `repak` stays optional.
-4. **Mod delivery format:** distribute prebuilt verified patch paks inside a
-   portable mod bundle with metadata, source manifest/provenance, checksums,
-   and compatibility info; keep declarative manifests as the authoring source.
+4. **Mod delivery format:** chosen for the repository scope as deterministic
+   `.moonmod` bundles containing a prebuilt verified patch pak, strict
+   metadata/checksums, validated source manifest/content provenance, and
+   supported profile/pak metadata; declarative manifests stay the authoring
+   source. Static mod catalog/index publishing remains optional later work.
 5. **1.0 scope:** supported game builds, multi-mod conflict/load-order policy,
    and which higher-risk operations are in or out.
 
@@ -346,20 +367,15 @@ live Record acceptance check.
    available: package and install the prepared single-cell patch, confirm the
    edited value appears in-game, then uninstall and verify restoration.
    Automated tests use synthetic fixtures and never modify an installed game.
-2. **Portable mod bundles and author publishing (Milestone 8):** define a
-   portable bundle containing built pak(s), metadata/defaults, source
-   provenance, checksums, and supported-version info; add an author-side bundle
-   command and a player-side `install <bundle>` flow reusing the verified
-   installer; validate archive paths, sizes, duplicates, and hashes; document
-   multi-mod behavior and optionally publish a static mod index.
-3. **Hardening and 1.0/beta (Milestone 9):** add parser/bundle/codec robustness
+2. **Hardening and 1.0/beta (Milestone 9):** add parser/bundle/codec robustness
    and fuzz tests, review installer/state/lock security, run CI on Windows and
    Linux, publish a support matrix and compatibility notes, confirm plugin API
    stability under `API_VERSION = 1`, and cut a release candidate before 1.0.
-4. **Documentation and public API reconciliation:** keep the mod-author,
+   Optional static mod index/catalog publishing can follow in this phase.
+3. **Documentation and public API reconciliation:** keep the mod-author,
    adapter-author, security, and release guides aligned with released behavior;
    the earlier documentation audit (PR #35) is complete.
-5. **Optional content track (independent of the release path):** evaluate
+4. **Optional content track (independent of the release path):** evaluate
    array element lifecycle operations, additional map/array inner types, and
    broader higher-risk operations (opaque/raw asset replacement, MCPK/script
    editing). The latter need explicit format, safety, and compatibility

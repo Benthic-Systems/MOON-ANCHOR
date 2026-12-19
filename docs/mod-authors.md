@@ -342,7 +342,16 @@ python -B -m moonanchor preview path\to\manifest.json
 python -B -m moonanchor preflight path\to\manifest.json
 python -B -m moonanchor build path\to\manifest.json --stage stage\my-mod
 python -B -m moonanchor package stage\my-mod --output dist\my-mod.pak --repak <path-to-repak>
+python -B -m moonanchor bundle stage\my-mod --manifest path\to\manifest.json --output dist\my-mod.moonmod --repak <path-to-repak>
 ```
+
+`bundle` packages a staged build together with its validated source manifest
+and content into a portable `.moonmod` archive. Players install the bundle with
+`python -B -m moonanchor install dist\my-mod.moonmod` (dry run) followed by
+`--apply`; the installer re-verifies the contained patch pak with `repak` and
+uses the usual backup, lock, running-game guard, and uninstall record flow.
+Bundles are deterministic stored ZIP archives; treat them as untrusted input,
+validate them before sharing, and never include keys or extracted game assets.
 
 `preflight` runs the same manifest, conflict, asset-source, codec, edit, and
 structural checks as `build` without writing build or stage artifacts, then

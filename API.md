@@ -10,7 +10,7 @@ from moonanchor import LoadedMod, ContentRecord
 
 ## Version
 
-- `moonanchor.__version__` - package version string (currently `0.13.0`).
+- `moonanchor.__version__` - package version string (currently `0.14.0`).
 - `moonanchor.API_VERSION` - adapter contract version (currently `1`).
 
 ## Core data model
@@ -77,6 +77,12 @@ Record adapter helpers (`moonanchor.adapters.record`) include
 `MOONANCHOR_RECORD_DIR` discovery, and `find_repak_executable(...)` for
 explicit, `MOONANCHOR_REPAK`, or `PATH` `repak` lookup.
 
+Mod bundles (`moonanchor.adapters.record`) include
+`build_mod_bundle(staged, manifest_path, output_path, repak)`,
+`load_mod_bundle(path)`, `verify_mod_bundle(bundle, repak)`, `ModBundle`,
+`BundleSourceFile`, `BundleError`, `BUNDLE_FORMAT_VERSION`, `BUNDLE_PROFILE`,
+and `BUNDLE_SUFFIX` (`.moonmod`).
+
 ## CLI
 
 Run via the installed `moonanchor` console script or `python -m moonanchor
@@ -87,13 +93,14 @@ Run via the installed `moonanchor` console script or `python -m moonanchor
 - `preview <manifest>`
 - `preflight <manifest>`
 - `build <manifest> --stage <dir>`
-- `install <build> [--game-root <dir>] [--state-dir <dir>] [--apply]`
+- `install <build-or-bundle> [--repak <exe>] [--game-root <dir>] [--state-dir <dir>] [--apply]`
 - `uninstall <mod-id> [--game-root <dir>] [--state-dir <dir>] [--apply]`
 - `verify-install <mod-id> [--game-root <dir>] [--state-dir <dir>]`
 - `list [--game-root <dir>] [--state-dir <dir>]`
 - `status [<mod-id>] [--game-root <dir>] [--state-dir <dir>]`
 - `install-pak <pak> [--mod-id <id>] [--game-root <dir>] [--state-dir <dir>] [--repak <exe>] [--apply]`
 - `package <build> --output <pak> [--repak <exe>]`
+- `bundle <build> --manifest <manifest> --output <bundle> [--repak <exe>]`
 
 `--game-root`, `--state-dir`, and `--repak` fall back to automatic
 detection, per-user defaults, and `PATH` discovery respectively. Applying

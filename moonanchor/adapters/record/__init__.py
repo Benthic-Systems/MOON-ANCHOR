@@ -1,5 +1,16 @@
 """Adapters for the Fate/EXTRA Record demo profile (UE4.27, pak V11, MCPK)."""
 from ...contracts import OperationConflictHandler, OperationDiagnosticHandler
+from .bundle import (
+    BUNDLE_FORMAT_VERSION,
+    BUNDLE_PROFILE,
+    BUNDLE_SUFFIX,
+    BundleError,
+    BundleSourceFile,
+    ModBundle,
+    build_mod_bundle,
+    load_mod_bundle,
+    verify_mod_bundle,
+)
 from .catalog import AssetCatalog, CatalogEntry, CatalogError
 from .datatable import (
     DataTable,
@@ -65,6 +76,11 @@ from .source import CatalogAssetSource
 
 __all__ = [
     "AssetCatalog",
+    "BUNDLE_FORMAT_VERSION",
+    "BUNDLE_PROFILE",
+    "BUNDLE_SUFFIX",
+    "BundleError",
+    "BundleSourceFile",
     "CatalogAssetSource",
     "CatalogEntry",
     "CatalogError",
@@ -108,6 +124,7 @@ __all__ = [
     "McpkDirectory",
     "McpkError",
     "McpkFile",
+    "ModBundle",
     "OperationConflictHandler",
     "OperationDiagnosticHandler",
     "PakInfo",
@@ -122,12 +139,15 @@ __all__ = [
     "RecordProfile",
     "RepakCli",
     "RepakError",
+    "build_mod_bundle",
     "build_patch_pak",
     "discover_record_game_root",
     "find_record_game_roots",
     "find_repak_executable",
+    "load_mod_bundle",
     "patch_pak_install_path",
     "patch_pak_install_payload",
+    "verify_mod_bundle",
     "verify_patch_pak",
 ]
 
