@@ -113,6 +113,14 @@ hash (PowerShell):
 Select-String .\SHA256SUMS -Pattern 'moonanchor-<version>-py3-none-any.whl'
 ```
 
+For the optional Windows executable, compare its hash with
+`SHA256SUMS-windows-exe`:
+
+```powershell
+(Get-FileHash .\moonanchor-<version>-win64.zip -Algorithm SHA256).Hash.ToLower()
+Select-String .\SHA256SUMS-windows-exe -Pattern 'moonanchor-<version>-win64.zip'
+```
+
 Compare the values, then install into a virtual environment and create a
 small self-contained sample to validate (no repository checkout required):
 

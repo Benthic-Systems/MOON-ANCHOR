@@ -118,19 +118,20 @@ class WindowsExeBuildTests(unittest.TestCase):
             (output / f"moonanchor-{moonanchor.__version__}-win64.zip").write_bytes(
                 b"existing"
             )
-            with self.assertRaisesRegex(
-                self.build_tool.WindowsExeError, "already exists"
-            ):
-                self.build_tool.build_windows_exe(output)
-        if sys.platform == "win32":
-            with tempfile.TemporaryDirectory() as temp:
-                with mock.patch.dict(
-                    sys.modules, {"PyInstaller": None}
+            with mock.patch.object(self.build_tool.sys, "platform", "win32"):
+                with self.assertRaisesRegex(
+                    self.build_tool.WindowsExeError, "already exists"
                 ):
-                    with self.assertRaisesRegex(
-                        self.build_tool.WindowsExeError, "PyInstaller"
-                    ):
-                        self.build_tool.build_windows_exe(temp)
+                    self.build_tool.build_windows_exe(output)
+        with tempfile.TemporaryDirectory() as temp:
+            with (
+                mock.patch.object(self.build_tool.sys, "platform", "win32"),
+                mock.patch.dict(sys.modules, {"PyInstaller": None}),
+            ):
+                with self.assertRaisesRegex(
+                    self.build_tool.WindowsExeError, "PyInstaller"
+                ):
+                    self.build_tool.build_windows_exe(temp)
 
     def test_build_rejects_non_windows_platform(self):
         with mock.patch.object(self.build_tool.sys, "platform", "linux"):
@@ -232,9 +233,10 @@ class WindowsExeBuildTests(unittest.TestCase):
             env = self.verify_tool._clean_environment()
         for key in ("PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP"):
             self.assertNotIn(key, env)
+        windows = r"C:\Windows"
         self.assertEqual(
             env["PATH"],
-            os.pathsep.join([r"C:\Windows\System32", r"C:\Windows"]),
+            os.pathsep.join([os.path.join(windows, "System32"), windows]),
         )
 
 

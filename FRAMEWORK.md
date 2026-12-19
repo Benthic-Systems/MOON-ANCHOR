@@ -335,7 +335,8 @@ live Record acceptance check.
    strict archive member, path, size, checksum, manifest/content consistency,
    and supported profile/pak validation; author `bundle` CLI and player
    `install <bundle>` flow reusing the verified patch-pak installer; documented
-   multi-mod behavior. Static catalog publishing remains optional future work.
+   multi-mod behavior. Static catalog generation/verification was added in
+   Milestone 11; catalog hosting remains optional future work.
 9. **Hardening and 1.0 readiness** (done for repository scope; final
    release-candidate/1.0 publishing remains gated on the live Record check and
    distribution authorization): added deterministic mutation/fuzz robustness
@@ -397,7 +398,8 @@ live Record acceptance check.
    `.moonmod` bundles containing a prebuilt verified patch pak, strict
    metadata/checksums, validated source manifest/content provenance, and
    supported profile/pak metadata; declarative manifests stay the authoring
-   source. Static mod catalog/index publishing remains optional later work.
+   source. Static catalog generation and local verification are implemented;
+   catalog hosting/download UX remains optional later work.
 5. **1.0 scope:** supported runtime/format matrix is published in
    `docs/compatibility.md`; multi-mod behavior is documented (separate patch
    paks, installer overlap detection), while higher-risk operations remain
