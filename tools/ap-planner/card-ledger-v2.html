@@ -168,9 +168,17 @@ function currentState(){
  return {budget:String(budgetEl.value),turns:String(turnsEl.value),cap:String(capEl.value),sort:String(sortEl.value),cards:String(cardsEl.value)};
 }
 function validCount(text,min,max){return /^\d+$/.test(text)&&Number(text)>=min&&Number(text)<=max}
+function validCardLines(text){
+ const lines=text.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+ if(!lines.length||lines.length>MAX_SLOTS)return false;
+ return lines.every(line=>{
+  const match=line.match(/^([^|]+?)\s*\|\s*(\d+)\s*$/);
+  return match&&match[1].trim()&&Number.isSafeInteger(Number(match[2]));
+ });
+}
 function applyState(state){
  if(!state||typeof state!=='object')return false;
- if(typeof state.cards==='string')cardsEl.value=state.cards;
+ if(typeof state.cards==='string'&&validCardLines(state.cards))cardsEl.value=state.cards;
  if(typeof state.budget==='string'&&validCount(state.budget,0,100000))budgetEl.value=state.budget;
  if(typeof state.turns==='string'&&validCount(state.turns,1,MAX_SLOTS))turnsEl.value=state.turns;
  if(typeof state.cap==='string'&&(state.cap===''||validCount(state.cap,1,MAX_SLOTS)))capEl.value=state.cap;
