@@ -5,7 +5,12 @@ from pathlib import Path
 import re
 import stat
 
-from .contracts import ContractError, ModOperation, validate_mod_id
+from .contracts import (
+    ContractError,
+    ModOperation,
+    strip_extended_path_prefix,
+    validate_mod_id,
+)
 
 
 SUPPORTED_FORMAT_VERSIONS = ("1.0.0", "1.1.0")
@@ -54,7 +59,9 @@ def content_path(root, name):
         path = path / part
         if path.is_symlink() or path.is_junction():
             raise ValueError("linked content paths are forbidden")
-    if not path.resolve().is_relative_to(root):
+    if not strip_extended_path_prefix(path.resolve()).is_relative_to(
+        strip_extended_path_prefix(root.resolve())
+    ):
         raise ValueError("content escapes manifest directory")
     return path
 

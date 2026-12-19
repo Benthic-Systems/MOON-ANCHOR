@@ -1106,28 +1106,32 @@ class InstallPayloadCoreTests(unittest.TestCase):
         self.assertFalse((state / "installs/payload-mod.json").exists())
         self.assertFalse((self.root / "Record/Content/New/data.bin").exists())
 
-    def test_cross_process_fresh_state_lock_serializes_installs(self):
+    def test_cross_process_fresh_state_lock_serializes_conflicting_installs(self):
         root = self.base / "proc-game"
         root.mkdir()
         state = self.base / "proc-state"
         script = (
             "import hashlib, pathlib, sys\n"
             f"sys.path.insert(0, {str(ROOT)!r})\n"
-            "from moonanchor import Installer, InstallPayload, InstallPayloadFile\n"
+            "from moonanchor import InstallError, Installer, InstallPayload, InstallPayloadFile\n"
             "root = pathlib.Path(sys.argv[1])\n"
             "state = pathlib.Path(sys.argv[2])\n"
             "mod_id = sys.argv[3]\n"
-            "data = mod_id.encode()\n"
+            "filename = sys.argv[4]\n"
+            "data = filename.encode()\n"
             "payload = InstallPayload(\n"
             "    mod_id,\n"
             "    (InstallPayloadFile(\n"
-            "        f'Record/Content/Paks/{mod_id}.bin',\n"
+            "        f'Record/Content/Paks/{filename}',\n"
             "        data, hashlib.sha256(data).hexdigest(), len(data)\n"
             "    ),),\n"
             "    allow_replace=False,\n"
             ")\n"
-            "Installer(root, state).apply_install(payload)\n"
-            "print('installed', mod_id)\n"
+            "try:\n"
+            "    Installer(root, state).apply_install(payload)\n"
+            "    print('installed')\n"
+            "except InstallError as exc:\n"
+            "    print('rejected', str(exc))\n"
         )
         processes = [
             subprocess.Popen(
@@ -1138,23 +1142,38 @@ class InstallPayloadCoreTests(unittest.TestCase):
                     script,
                     str(root),
                     str(state),
-                    mod_id,
+                    "shared-proc-mod",
+                    filename,
                 ],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
             )
-            for mod_id in ("proc-mod-a", "proc-mod-b")
+            for filename in ("first_P.pak", "second_P.pak")
         ]
+        outcomes = []
         for process in processes:
             stdout, stderr = process.communicate(timeout=30)
             self.assertEqual(process.returncode, 0, stderr)
-            self.assertIn("installed proc-mod", stdout)
+            self.assertNotIn("Traceback", stderr)
+            outcomes.append(stdout.strip())
+        installed = [
+            outcome for outcome in outcomes if outcome == "installed"
+        ]
+        rejected = [
+            outcome for outcome in outcomes if outcome.startswith("rejected ")
+        ]
+        self.assertEqual(len(installed), 1)
+        self.assertEqual(len(rejected), 1)
         installer = Installer(root, state)
-        installer.verify_install("proc-mod-a")
-        installer.verify_install("proc-mod-b")
-        installer.apply_uninstall("proc-mod-a")
-        installer.apply_uninstall("proc-mod-b")
+        installer.verify_install("shared-proc-mod")
+        pak_files = sorted(
+            path.name
+            for path in (root / "Record/Content/Paks").iterdir()
+            if path.is_file()
+        )
+        self.assertEqual(len(pak_files), 1)
+        installer.apply_uninstall("shared-proc-mod")
         self.assertEqual(list(root.rglob("*")), [])
 
     def test_cross_process_state_lock_timeout_and_release(self):
@@ -1272,6 +1291,119 @@ class InstallPayloadCoreTests(unittest.TestCase):
             self.installer.verify_install("payload-mod").mod_id,
             "payload-mod",
         )
+
+    def test_apply_uninstall_rechecks_files_after_locked_plan(self):
+        self.installer.apply_install(self.payload)
+        destination = self.root / "Record/Content/New/data.bin"
+        real_plan = self.installer._plan_uninstall_unlocked
+        calls = []
+
+        def racing_plan(mod_id):
+            result = real_plan(mod_id)
+            calls.append(1)
+            if len(calls) == 2:
+                destination.write_bytes(b"user changed file")
+            return result
+
+        with mock.patch.object(
+            self.installer, "_plan_uninstall_unlocked", side_effect=racing_plan
+        ):
+            with self.assertRaises(InstallError) as ctx:
+                self.installer.apply_uninstall("payload-mod")
+        self.assertIn("modified since install", str(ctx.exception))
+        self.assertEqual(destination.read_bytes(), b"user changed file")
+        self.assertTrue(
+            (self.state / "installs/payload-mod.json").exists()
+        )
+        self.assertEqual(len(calls), 2)
+
+    def test_apply_uninstall_rechecks_replaced_files_before_restore(self):
+        from moonanchor import install as install_module
+
+        target = self.root / "Record/Content/New/restore.bin"
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b"original")
+        new_data = b"installed"
+        payload = InstallPayload(
+            "restore-mod",
+            (
+                InstallPayloadFile(
+                    path="Record/Content/New/restore.bin",
+                    data=new_data,
+                    sha256=sha256(new_data),
+                    size=len(new_data),
+                ),
+            ),
+        )
+        installer = Installer(self.root, self.state)
+        installer.apply_install(payload)
+        real_load_blob = installer._load_blob
+        load_calls = []
+
+        def racing_load_blob(digest, size):
+            data = real_load_blob(digest, size)
+            load_calls.append(1)
+            # plan_uninstall verifies blob twice before the mutation loop.
+            if len(load_calls) == 3:
+                target.write_bytes(b"user modified")
+            return data
+
+        with mock.patch.object(
+            installer, "_load_blob", side_effect=racing_load_blob
+        ):
+            with self.assertRaises(InstallError) as ctx:
+                installer.apply_uninstall("restore-mod")
+        self.assertIn("modified since install", str(ctx.exception))
+        self.assertEqual(target.read_bytes(), b"user modified")
+        self.assertTrue((self.state / "installs/restore-mod.json").exists())
+
+    def test_apply_install_rejects_oversized_install_record(self):
+        from moonanchor import install as install_module
+
+        with mock.patch.object(install_module, "_MAX_RECORD_BYTES", 16):
+            with self.assertRaises(InstallError) as ctx:
+                self.installer.apply_install(self.payload)
+        self.assertIn("too large", str(ctx.exception))
+        self.assertFalse((self.root / "Record/Content/New/data.bin").exists())
+        self.assertFalse(
+            (self.state / "installs/payload-mod.json").exists()
+        )
+        blobs_dir = self.state / "blobs"
+        if blobs_dir.exists():
+            self.assertEqual(
+                [path for path in blobs_dir.rglob("*") if path.is_file()], []
+            )
+
+    def test_plan_install_rejects_too_many_files(self):
+        from moonanchor import install as install_module
+
+        data_a = b"a"
+        data_b = b"b"
+        payload = InstallPayload(
+            "many-files-mod",
+            (
+                InstallPayloadFile(
+                    path="Record/Content/New/a.bin",
+                    data=data_a,
+                    sha256=sha256(data_a),
+                    size=len(data_a),
+                ),
+                InstallPayloadFile(
+                    path="Record/Content/New/b.bin",
+                    data=data_b,
+                    sha256=sha256(data_b),
+                    size=len(data_b),
+                ),
+            ),
+        )
+        with mock.patch.object(install_module, "_MAX_RECORD_FILES", 1):
+            with self.assertRaises(InstallError) as ctx:
+                self.installer.plan_install(payload)
+            with self.assertRaises(InstallError):
+                self.installer.apply_install(payload)
+        self.assertIn("too many files", str(ctx.exception))
+        self.assertFalse((self.root / "Record/Content/New/a.bin").exists())
+        self.assertFalse((self.root / "Record/Content/New/b.bin").exists())
 
     def test_plan_install_rejects_existing_parent_file(self):
         parent_file = self.root / "Record/Content/New"

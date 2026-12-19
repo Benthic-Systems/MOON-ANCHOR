@@ -458,6 +458,13 @@ class Installer:
         if path.is_symlink() or not path.is_file():
             raise InstallError(f"mod is not installed: {mod_id!r}")
         try:
+            if path.stat().st_size > _MAX_RECORD_BYTES:
+                raise InstallError(f"install record for {mod_id!r} is too large")
+        except OSError as exc:
+            raise InstallError(
+                f"cannot read install record for {mod_id!r}: {exc}"
+            ) from exc
+        try:
             raw = path.read_bytes()
         except OSError as exc:
             raise InstallError(f"cannot read install record for {mod_id!r}: {exc}") from exc
@@ -580,6 +587,8 @@ class Installer:
         """Atomically create an install record, never replacing an existing one."""
         if os.path.normcase(record.root) != os.path.normcase(self._root_key):
             raise InstallError("refusing to write a record for another game root")
+        if not 1 <= len(record.files) <= _MAX_RECORD_FILES:
+            raise InstallError("install record file list is invalid")
         path = self._record_path(record.mod_id)
         document = {
             "version": _RECORD_VERSION,
@@ -601,6 +610,8 @@ class Installer:
         encoded = (
             json.dumps(document, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
         ).encode("utf-8")
+        if len(encoded) > _MAX_RECORD_BYTES:
+            raise InstallError(f"install record for {record.mod_id!r} is too large")
         _atomic_write_new(
             path,
             encoded,
@@ -730,6 +741,10 @@ class Installer:
         self, staged: StagedBuild | InstallPayload
     ) -> InstallPlan:
         mod_id, allow_replace, files = self._install_source(staged)
+        if len(files) > _MAX_RECORD_FILES:
+            raise InstallError(
+                f"install has too many files: {len(files)} > {_MAX_RECORD_FILES}"
+            )
         if self._record_path(mod_id).exists():
             raise InstallError(f"mod is already installed: {mod_id!r}")
         existing = self._all_records()
@@ -1101,6 +1116,28 @@ class Installer:
         with self._state_lock():
             return self._apply_uninstall_locked(mod_id)
 
+    def _recheck_installed_file(
+        self,
+        planned: UninstallPlannedFile,
+        record_item: InstallRecordFile,
+    ) -> Path:
+        destination = _safe_below(self.root, planned.path, "installed file")
+        if destination.is_symlink() or not destination.is_file():
+            raise InstallError(
+                f"installed file is missing or not regular: {planned.path!r}"
+            )
+        try:
+            digest, size = _sha256_file(destination)
+        except OSError as exc:
+            raise InstallError(
+                f"cannot read installed file {planned.path!r}: {exc}"
+            ) from exc
+        if digest != planned.installed_sha256 or size != record_item.size:
+            raise InstallError(
+                f"installed file was modified since install: {planned.path!r}"
+            )
+        return destination
+
     def _apply_uninstall_locked(self, mod_id: str) -> InstallRecord:
         plan = self._plan_uninstall_unlocked(mod_id)
         record = self._load_record(mod_id)
@@ -1108,12 +1145,25 @@ class Installer:
         before: dict[str, bytes] = {}
         for planned in plan.files:
             destination = _safe_below(self.root, planned.path, "installed file")
+            if destination.is_symlink() or not destination.is_file():
+                raise InstallError(
+                    f"installed file is missing or not regular: {planned.path!r}"
+                )
             try:
-                before[planned.path] = destination.read_bytes()
+                data = destination.read_bytes()
             except OSError as exc:
                 raise InstallError(
                     f"cannot read installed file {planned.path!r}: {exc}"
                 ) from exc
+            record_item = record_by_path[planned.path]
+            if (
+                len(data) != record_item.size
+                or _sha256(data) != planned.installed_sha256
+            ):
+                raise InstallError(
+                    f"installed file was modified since install: {planned.path!r}"
+                )
+            before[planned.path] = data
         restored: list[UninstallPlannedFile] = []
         try:
             for planned in plan.files:
@@ -1124,11 +1174,15 @@ class Installer:
                     data = self._load_blob(
                         record_item.original_sha256, record_item.original_size
                     )
-                    destination = _safe_below(self.root, planned.path, "destination")
+                    destination = self._recheck_installed_file(
+                        planned, record_item
+                    )
                     self._mkdirs_below(destination.parent, [])
                     _atomic_write(destination, data)
                 else:
-                    destination = _safe_below(self.root, planned.path, "installed file")
+                    destination = self._recheck_installed_file(
+                        planned, record_item
+                    )
                     destination.unlink()
                 restored.append(planned)
             self._record_path(mod_id).unlink()

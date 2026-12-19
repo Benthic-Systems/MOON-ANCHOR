@@ -23,6 +23,9 @@ All notable changes to MOON ANCHOR are documented here.
   parents and casefolded file/directory prefix collisions; failed installs
   prune stored backup blobs, and rollback helpers contain per-path failures so
   they cannot mask the original error or stop restoring remaining files.
+  Uninstall re-validates installed file hashes after the locked plan and
+  immediately before each restore/remove, and install-record size/file-count
+  limits are enforced before publishing a record.
 - Fixed `moonanchor.adapters.record.__all__` to export module attribute names
   correctly for wildcard imports and added export/wildcard regression tests.
 - Record patch-pak installation: `verify_patch_pak` re-checks an immutable
@@ -33,8 +36,9 @@ All notable changes to MOON ANCHOR are documented here.
   for UE4.27 patch priority; `patch_pak_install_payload` accepts only
   verified patch paks from `verify_patch_pak`/`build_patch_pak` and produces a
   no-overwrite installer payload; `build_patch_pak` validates returned
-  `hash_list` mappings; and `stage_build` validates `result.mod_id` before
-  creating a stage directory.
+  `hash_list` mappings and verifies/publishes an immutable packed snapshot;
+  `stage_build` validates `result.mod_id` before creating a stage directory;
+  and manifest content containment normalizes Windows extended-length paths.
 - CLI command `install-pak` with dry-run/apply, `--mod-id` (defaulting to the
   file stem with a conventional trailing `_P` stripped), `--repak` or
   `MOONANCHOR_REPAK`, and integration with `verify-install` and `uninstall`.

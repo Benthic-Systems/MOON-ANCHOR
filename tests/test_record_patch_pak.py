@@ -454,6 +454,39 @@ class PatchPakBuilderTests(unittest.TestCase):
             verify_patch_pak(real_pak, repak, mod_id="bool-count")
         self.assertIn("file count", str(ctx.exception))
 
+    def test_build_patch_pak_rejects_mutated_snapshot_during_verification(self):
+        staged = self.make_staged()
+        expected = {
+            item.path: item.sha256 for item in staged.changed_files
+        }
+
+        class MutatingRepakCli(FakeRepakCli):
+            def hash_list(self, pak_path):
+                Path(pak_path).write_bytes(b"mutated verified bytes")
+                return super().hash_list(pak_path)
+
+        fake = MutatingRepakCli(listing=expected)
+        output = self.base / "mutated-snapshot.pak"
+        with self.assertRaises(PatchPakError) as ctx:
+            build_patch_pak(staged, output, fake)
+        self.assertIn("changed during verification", str(ctx.exception))
+        self.assertFalse(output.exists())
+
+    def test_build_patch_pak_rejects_invalid_staged_root(self):
+        staged = self.make_staged()
+        expected = {
+            item.path: item.sha256 for item in staged.changed_files
+        }
+        fake = FakeRepakCli(listing=expected)
+        for bad_root in (None, b"bytes-root", ""):
+            with self.subTest(root=bad_root):
+                bad_staged = replace(staged, root=bad_root)
+                with self.assertRaises(PatchPakError):
+                    build_patch_pak(
+                        bad_staged, self.base / "bad-root.pak", fake
+                    )
+                self.assertFalse((self.base / "bad-root.pak").exists())
+
     def test_build_patch_pak_rejects_malformed_hash_list_results(self):
         staged = self.make_staged()
         expected = {

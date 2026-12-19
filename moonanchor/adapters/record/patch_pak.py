@@ -252,11 +252,24 @@ def _validate_output_path(staged: StagedBuild, output_pak: object) -> Path:
         or "\x00" in os.fspath(output_pak)
     ):
         raise PatchPakError("patch pak output path must be a non-empty path")
+    try:
+        raw_stage_root = os.fspath(staged.root)
+    except TypeError as exc:
+        raise PatchPakError("staged build root must be a non-empty path") from exc
+    if (
+        not isinstance(raw_stage_root, str)
+        or not raw_stage_root
+        or "\x00" in raw_stage_root
+    ):
+        raise PatchPakError("staged build root must be a non-empty path")
     output = Path(output_pak)
     if output.suffix.casefold() != ".pak":
         raise PatchPakError("patch pak output must use a .pak extension")
     _assert_no_link_components(output, "patch pak output")
-    stage_root = Path(os.fspath(staged.root)).resolve(strict=False)
+    try:
+        stage_root = Path(raw_stage_root).resolve(strict=False)
+    except OSError as exc:
+        raise PatchPakError(f"cannot resolve staged build root: {exc}") from exc
     resolved_output = output.resolve(strict=False)
     if _is_within(resolved_output, stage_root):
         raise PatchPakError("patch pak output must not be inside the staged build")
@@ -640,7 +653,22 @@ def build_patch_pak(
             if _is_link(temporary_pak, "packed patch pak") or not temporary_pak.is_file():
                 raise PatchPakError("repak backend did not produce a patch pak file")
             try:
-                info = repak.pak_info(temporary_pak)
+                packed_data = temporary_pak.read_bytes()
+            except OSError as exc:
+                raise PatchPakError(
+                    f"cannot read packed patch pak: {exc}"
+                ) from exc
+            digest = _sha256(packed_data)
+            size = len(packed_data)
+            snapshot_pak = Path(output_temp) / "verified.pak"
+            try:
+                snapshot_pak.write_bytes(packed_data)
+            except OSError as exc:
+                raise PatchPakError(
+                    f"cannot snapshot packed patch pak: {exc}"
+                ) from exc
+            try:
+                info = repak.pak_info(snapshot_pak)
             except (ContractError, RepakError) as exc:
                 raise PatchPakError(
                     f"cannot inspect Record patch pak with repak: {exc}"
@@ -668,7 +696,7 @@ def build_patch_pak(
                         f"file count {info.file_count!r} does not match {len(selected)}"
                     )
             try:
-                actual = repak.hash_list(temporary_pak)
+                actual = repak.hash_list(snapshot_pak)
             except (ContractError, RepakError) as exc:
                 raise PatchPakError(
                     f"cannot verify Record patch pak with repak: {exc}"
@@ -691,17 +719,19 @@ def build_patch_pak(
                     f"mismatched={len(mismatched)}"
                 )
             try:
-                temporary_data = temporary_pak.read_bytes()
+                verified_data = snapshot_pak.read_bytes()
             except OSError as exc:
                 raise PatchPakError(
-                    f"cannot read packed patch pak: {exc}"
+                    f"cannot read verified patch pak snapshot: {exc}"
                 ) from exc
-            digest = _sha256(temporary_data)
-            size = len(temporary_data)
+            if verified_data != packed_data:
+                raise PatchPakError(
+                    "patch pak changed during verification"
+                )
             _assert_no_link_components(output, "patch pak output")
             if output.exists():
                 raise PatchPakError(f"patch pak output already exists: {output}")
-            _publish_no_overwrite(temporary_pak, output)
+            _publish_no_overwrite(snapshot_pak, output)
     except OSError as exc:
         raise PatchPakError(f"cannot package Record patch pak: {exc}") from exc
     return _make_verified_patch_pak(
@@ -712,7 +742,7 @@ def build_patch_pak(
         pak_version=version,
         mount_point=mount_point,
         files=tuple(expected[path] for path in sorted(expected)),
-        data=temporary_data,
+        data=packed_data,
     )
 
 
