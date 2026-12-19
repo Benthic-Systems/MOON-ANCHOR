@@ -25,6 +25,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import struct
 import tempfile
 import zipfile
 
@@ -66,6 +67,15 @@ _MAX_PAK_BYTES = 128 * 1024 * 1024
 _MAX_CONTENT_BYTES = 64 * 1024
 _MAX_SOURCE_FILES = 100
 _MAX_ARCHIVE_MEMBERS = 128
+_MAX_CENTRAL_DIRECTORY_BYTES = 1024 * 1024
+
+_EOCD_SIGNATURE = b"PK\x05\x06"
+_EOCD_SIZE = 22
+_ZIP64_LOCATOR_SIGNATURE = b"PK\x06\x07"
+_ZIP64_LOCATOR_SIZE = 20
+_ZIP64_EOCD_SIGNATURE = b"PK\x06\x06"
+_ZIP64_EOCD_SIZE = 56
+_ZIP_MAX_COMMENT = 65535
 
 
 @dataclass(frozen=True)
@@ -447,8 +457,121 @@ def _zip_read(
     return data
 
 
+def _read_zip_at(stream, offset: int, size: int, label: str) -> bytes:
+    if offset < 0:
+        raise BundleError(f"cannot read mod bundle: invalid {label} offset")
+    stream.seek(offset)
+    data = stream.read(size)
+    if len(data) != size:
+        raise BundleError(f"cannot read mod bundle: incomplete {label}")
+    return data
+
+
+def _inspect_archive_end(stream) -> tuple[int, int]:
+    """Read EOCD/ZIP64 counts before ZipFile builds central-directory data."""
+    stream.seek(0, os.SEEK_END)
+    file_size = stream.tell()
+    if file_size < _EOCD_SIZE:
+        raise BundleError(
+            "cannot read mod bundle: missing end of central directory"
+        )
+    tail_size = min(
+        file_size,
+        _ZIP_MAX_COMMENT + _EOCD_SIZE + _ZIP64_LOCATOR_SIZE,
+    )
+    tail_offset = file_size - tail_size
+    tail = _read_zip_at(stream, tail_offset, tail_size, "archive tail")
+    search_start = max(0, tail_size - (_ZIP_MAX_COMMENT + _EOCD_SIZE))
+    position = tail.rfind(_EOCD_SIGNATURE, search_start)
+    if position < 0 or position + _EOCD_SIZE > tail_size:
+        raise BundleError(
+            "cannot read mod bundle: missing end of central directory"
+        )
+    (
+        _signature,
+        _disk_number,
+        _directory_disk,
+        _disk_entries,
+        entries,
+        directory_size,
+        _directory_offset,
+        _comment_size,
+    ) = struct.unpack(
+        "<4sHHHHIIH", tail[position : position + _EOCD_SIZE]
+    )
+    locator_position = position - _ZIP64_LOCATOR_SIZE
+    if (
+        locator_position >= 0
+        and tail[locator_position : locator_position + 4]
+        == _ZIP64_LOCATOR_SIGNATURE
+    ):
+        (
+            _locator_signature,
+            locator_disk,
+            zip64_offset,
+            total_disks,
+        ) = struct.unpack(
+            "<4sIQI",
+            tail[locator_position : position],
+        )
+        if locator_disk != 0 or total_disks > 1:
+            raise BundleError(
+                "cannot read mod bundle: multi-disk archives are unsupported"
+            )
+        expected_offset = tail_offset + locator_position - _ZIP64_EOCD_SIZE
+        if zip64_offset > expected_offset:
+            raise BundleError(
+                "cannot read mod bundle: invalid ZIP64 end offset"
+            )
+        extras = expected_offset - zip64_offset
+        record = _read_zip_at(
+            stream, zip64_offset, _ZIP64_EOCD_SIZE, "ZIP64 end record"
+        )
+        if (
+            not record.startswith(_ZIP64_EOCD_SIGNATURE)
+            and zip64_offset != expected_offset
+        ):
+            extras = 0
+            record = _read_zip_at(
+                stream,
+                expected_offset,
+                _ZIP64_EOCD_SIZE,
+                "ZIP64 end record",
+            )
+        if not record.startswith(_ZIP64_EOCD_SIGNATURE):
+            raise BundleError(
+                "cannot read mod bundle: missing ZIP64 end record"
+            )
+        (
+            _zip64_signature,
+            record_size,
+            _create_version,
+            _read_version,
+            _zip64_disk,
+            _zip64_directory_disk,
+            _zip64_disk_entries,
+            entries,
+            directory_size,
+            directory_offset,
+        ) = struct.unpack("<4sQ2H2I4Q", record)
+        if (
+            directory_offset + directory_size != zip64_offset
+            or record_size + 12 != _ZIP64_EOCD_SIZE + extras
+        ):
+            raise BundleError(
+                "cannot read mod bundle: corrupt ZIP64 end record"
+            )
+    if entries > _MAX_ARCHIVE_MEMBERS:
+        raise BundleError("bundle has too many archive members")
+    if directory_size > _MAX_CENTRAL_DIRECTORY_BYTES:
+        raise BundleError("bundle central directory is too large")
+    return entries, directory_size
+
+
 def _read_archive(stream) -> tuple[dict[str, object], bytes]:
     try:
+        _inspect_archive_end(stream)
+        stream.seek(0)
         with zipfile.ZipFile(stream, "r") as archive:
             infos = archive.infolist()
             if len(infos) > _MAX_ARCHIVE_MEMBERS:

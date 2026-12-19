@@ -25,6 +25,9 @@ All notable changes to MOON ANCHOR are documented here.
   archives, exports, and CLI bundle/install/list/status/uninstall flows.
 
 ### Changed
+- Bundle loading preflights EOCD/ZIP64 end records to reject excessive
+  archive member counts and central-directory sizes before `ZipFile` parses
+  them.
 - Version bumped to `0.14.0`; README, API, SCOPE, FRAMEWORK, mod-author
   guide, and security guide updated for portable bundles and multi-mod
   behavior.

@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import struct
 import sys
 import tempfile
 import unittest
@@ -136,6 +137,42 @@ def write_archive_entries(path, entries):
         with zipfile.ZipFile(path, "w") as archive:
             for name, data in entries:
                 archive.writestr(name, data)
+
+
+def rewrite_as_zip64(data, entries):
+    eocd = data[-22:]
+    if eocd[:4] != b"PK\x05\x06":
+        raise AssertionError("missing EOCD")
+    fields = struct.unpack("<4sHHHHIIH", eocd)
+    comment_size = fields[-1]
+    comment = data[len(data) - comment_size :]
+    zip64_offset = len(data) - 22
+    zip64 = struct.pack(
+        "<4sQ2H2I4Q",
+        b"PK\x06\x06",
+        44,
+        45,
+        45,
+        0,
+        0,
+        entries,
+        entries,
+        fields[5],
+        fields[6],
+    )
+    locator = struct.pack("<4sIQI", b"PK\x06\x07", 0, zip64_offset, 1)
+    sentinel = struct.pack(
+        "<4sHHHHIIH",
+        b"PK\x05\x06",
+        0,
+        0,
+        0xFFFF,
+        0xFFFF,
+        0xFFFFFFFF,
+        0xFFFFFFFF,
+        comment_size,
+    )
+    return data[:-22] + zip64 + locator + sentinel + comment
 
 
 def replace_entry(entries, name, transform):
@@ -636,6 +673,56 @@ class ModBundleValidationTests(unittest.TestCase):
             load_mod_bundle(self.base / "missing.moonmod")
         with self.assertRaises(BundleError):
             load_mod_bundle(self.base)
+
+    def test_archive_limits_are_checked_before_zipfile_parsing(self):
+        many = self.base / "many-members.moonmod"
+        with zipfile.ZipFile(many, "w") as archive:
+            for index in range(bundle_module._MAX_ARCHIVE_MEMBERS + 1):
+                archive.writestr(f"entry-{index}.txt", b"x")
+        with mock.patch.object(
+            bundle_module.zipfile,
+            "ZipFile",
+            side_effect=AssertionError("ZipFile constructed"),
+        ):
+            for label, path in (
+                ("many members", many),
+                (
+                    "zip64 count",
+                    self.mutate_zip64(self.entries, 129, "zip64-count"),
+                ),
+                (
+                    "central directory",
+                    self.bundle_path,
+                ),
+            ):
+                with self.subTest(label=label):
+                    if label == "central directory":
+                        with mock.patch.object(
+                            bundle_module,
+                            "_MAX_CENTRAL_DIRECTORY_BYTES",
+                            1,
+                        ):
+                            with self.assertRaises(BundleError) as ctx:
+                                load_mod_bundle(path)
+                    else:
+                        with self.assertRaises(BundleError) as ctx:
+                            load_mod_bundle(path)
+                    self.assertTrue(
+                        "too many archive members" in str(ctx.exception)
+                        or "central directory is too large"
+                        in str(ctx.exception)
+                    )
+        valid_zip64 = self.mutate_zip64(
+            self.entries, len(self.entries), "valid-zip64"
+        )
+        loaded = load_mod_bundle(valid_zip64)
+        self.assertEqual(loaded.mod_id, "bundle-mod")
+
+    def mutate_zip64(self, entries, member_count, name):
+        raw = self.bundle_path.read_bytes()
+        target = self.base / f"{name}.moonmod"
+        target.write_bytes(rewrite_as_zip64(raw, member_count))
+        return target
 
     def test_verify_rejects_constructed_bad_bundle(self):
         loaded = load_mod_bundle(self.bundle_path)

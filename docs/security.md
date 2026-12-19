@@ -12,11 +12,13 @@ modifying a game installation.
 - Mod operations are data, not programs. Validation, inspection, preview, and
   build interpret known operation handlers only; mod packages never contain
   scripts or executables that the framework runs. `.moonmod` bundles are
-  untrusted archives: metadata schema, archive member set, duplicate/extra/
-  missing entries, paths, sizes, checksums, manifest/content consistency, and
-  profile/pak metadata are validated, archive members are never extracted to
-  caller-controlled paths, and the contained pak is re-verified with `repak`
-  before the normal no-overwrite installer payload is created.
+  untrusted archives: end records are preflighted to bound member counts and
+  central-directory size before ZIP parsing, metadata schema, archive member
+  set, duplicate/extra/missing entries, paths, sizes, checksums,
+  manifest/content consistency, and profile/pak metadata are validated,
+  archive members are never extracted to caller-controlled paths, and the
+  contained pak is re-verified with `repak` before the normal no-overwrite
+  installer payload is created.
 - Map operations interpret only self-contained scalar key/value bodies
   (`Bool`, `Float`, `Int`, `Str`) and reject FName, object-reference, and
   complex map types; unedited opaque bytes are preserved verbatim.
