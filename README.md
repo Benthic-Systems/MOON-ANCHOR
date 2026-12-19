@@ -18,7 +18,7 @@ builds, and installs them safely, and never executes mod content.
 
 ## Status
 
-Alpha (`v0.15.0`). In-game load/override confirmation remains an explicit
+Alpha (`v0.16.0`). In-game load/override confirmation remains an explicit
 user-local opt-in check; an Unreal sample project is still future work.
 Fate/EXTRA Record compatibility is unverified; integration needs a supported
 route or written permission plus safe, authorized validation.
@@ -38,7 +38,7 @@ and install it into a virtual environment:
 
 ```powershell
 python -m venv moonanchor-env
-.\moonanchor-env\Scripts\python -m pip install .\moonanchor-0.15.0-py3-none-any.whl
+.\moonanchor-env\Scripts\python -m pip install .\moonanchor-0.16.0-py3-none-any.whl
 .\moonanchor-env\Scripts\moonanchor --version
 ```
 

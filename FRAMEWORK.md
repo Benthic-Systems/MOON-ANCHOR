@@ -343,6 +343,12 @@ live Record acceptance check.
    published `docs/compatibility.md` (support matrix, formats, operation
    coverage, API stability, known limitations) and documented the release
    candidate/1.0 gate in `docs/releasing.md`.
+10. **Release-candidate rehearsal** (done for repository scope; publication
+    remains gated): added a non-publishing `workflow_dispatch` release
+    rehearsal that derives the version/tag from the package and verifies tag
+    pushes separately, sdist build/install verification, `SHA256SUMS`
+    verification with required artifact types, and a live Record acceptance
+    runbook/evidence template in `docs/acceptance-record.md`.
 
 ## Roadmap to public download and install
 

@@ -10,5 +10,6 @@ Use these guides for authoring, extending and reviewing the framework.
 ## Reference
 
 - [Security](security.md) — security boundaries.
+- [Record live acceptance runbook](acceptance-record.md) — user-local in-game check.
 - [Framework](../FRAMEWORK.md) — architecture and milestones.
 - [Python API](../API.md) — package reference.

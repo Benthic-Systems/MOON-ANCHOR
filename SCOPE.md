@@ -2,7 +2,7 @@
 
 MOON ANCHOR is a local-first, declarative content modding framework for
 Fate/EXTRA Record and compatible Unreal Engine 4 titles. It is currently an
-alpha (`v0.15.0`) framework core plus an offline browser AP planner.
+alpha (`v0.16.0`) framework core plus an offline browser AP planner.
 
 ## In scope now
 

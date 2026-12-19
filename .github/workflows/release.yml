@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -11,6 +12,9 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -22,19 +26,24 @@ jobs:
         with:
           node-version: "24"
 
-      - name: Verify tag matches package version
+      - name: Determine release version
+        id: version
         run: |
-          python - <<'PY'
+          python - <<'PY' >> "$GITHUB_OUTPUT"
           import os
           import moonanchor
 
-          expected = f"v{moonanchor.__version__}"
-          actual = os.environ["GITHUB_REF_NAME"]
-          if actual != expected:
-              raise SystemExit(
-                  f"release tag {actual!r} does not match package version "
-                  f"{expected!r}"
-              )
+          version = moonanchor.__version__
+          expected = f"v{version}"
+          if os.environ["GITHUB_EVENT_NAME"] == "push":
+              actual = os.environ["GITHUB_REF_NAME"]
+              if actual != expected:
+                  raise SystemExit(
+                      f"release tag {actual!r} does not match package version "
+                      f"{expected!r}"
+                  )
+          print(f"version={version}")
+          print(f"tag={expected}")
           PY
 
       - name: Run Python tests
@@ -51,10 +60,14 @@ jobs:
       - name: Verify installed wheel CLI
         run: python -B tools/verify_wheel.py dist
 
+      - name: Verify sdist builds and installs
+        run: python -B tools/verify_sdist.py dist
+
       - name: Prepare release assets
         run: |
-          python tools/release_notes.py "$GITHUB_REF_NAME" > dist/release-notes.md
+          python tools/release_notes.py "${{ steps.version.outputs.tag }}" > dist/release-notes.md
           (cd dist && sha256sum *.whl *.tar.gz > SHA256SUMS)
+          python -B tools/verify_checksums.py dist --require "*.whl" --require "*.tar.gz"
           mkdir release-assets
           cp dist/*.whl dist/*.tar.gz dist/SHA256SUMS release-assets/
           cp dist/release-notes.md release-assets/
@@ -69,7 +82,7 @@ jobs:
 
   publish:
     needs: build
-    if: ${{ vars.RELEASE_AUTHORIZED == 'true' }}
+    if: ${{ github.event_name == 'push' && vars.RELEASE_AUTHORIZED == 'true' }}
     runs-on: ubuntu-latest
     environment: release
     permissions:

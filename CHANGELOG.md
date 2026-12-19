@@ -2,6 +2,25 @@
 
 All notable changes to MOON ANCHOR are documented here.
 
+## [0.16.0] - 2026-12-19
+
+### Added
+- Non-publishing `workflow_dispatch` release rehearsal: the release workflow
+  derives the version and expected tag from `moonanchor.__version__`, verifies
+  the tag only on tag pushes, and keeps the `publish` job limited to tag pushes
+  with `RELEASE_AUTHORIZED=true`.
+- `tools/verify_sdist.py` to build and install the sdist in a fresh virtual
+  environment and verify the installed CLI, and `tools/verify_checksums.py` to
+  validate `SHA256SUMS` entries and required artifact types.
+- `docs/acceptance-record.md` live Record acceptance runbook and evidence
+  template for the user-local in-game override check.
+
+### Changed
+- Release assets use the package-derived tag for release-note extraction, and
+  the workflow verifies the sdist and checksums before uploading artifacts.
+- Version bumped to `0.16.0`; README, API, SCOPE, and FRAMEWORK updated with
+  release-candidate rehearsal readiness.
+
 ## [0.15.0] - 2026-12-19
 
 ### Added

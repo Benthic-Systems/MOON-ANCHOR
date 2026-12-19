@@ -1,3 +1,4 @@
+import hashlib
 import importlib
 import importlib.util
 from pathlib import Path
@@ -15,14 +16,18 @@ import moonanchor
 from moonanchor import cli
 
 
-def load_release_notes_module():
-    path = ROOT / "tools" / "release_notes.py"
-    spec = importlib.util.spec_from_file_location(
-        "moonanchor_release_notes", path
-    )
+def load_tool_module(name: str, filename: str):
+    path = ROOT / "tools" / filename
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def load_release_notes_module():
+    return load_tool_module(
+        "moonanchor_release_notes", "release_notes.py"
+    )
 
 
 class ReleaseMetadataTests(unittest.TestCase):
@@ -238,13 +243,18 @@ class ReleaseWorkflowTests(unittest.TestCase):
             "moonanchor.__version__",
             "python -B -m unittest discover -s tests",
             "node tools/ap-planner/test-card-ledger-v2.cjs",
+            "workflow_dispatch:",
             "python -m build",
             "tools/verify_wheel.py dist",
+            "tools/verify_sdist.py dist",
+            "tools/verify_checksums.py dist --require",
             "tools/release_notes.py",
             "SHA256SUMS",
             "gh release create",
             "environment: release",
+            "github.event_name == 'push'",
             "vars.RELEASE_AUTHORIZED == 'true'",
+            "steps.version.outputs.tag",
         )
         for needle in required:
             with self.subTest(needle=needle):
@@ -329,6 +339,102 @@ class ReleaseWorkflowTests(unittest.TestCase):
         ):
             with self.subTest(needle=needle):
                 self.assertIn(needle, script)
+
+    def test_branch_dispatch_is_non_publishing_rehearsal(self):
+        self.assertIn("workflow_dispatch:", self.workflow)
+        self.assertIn(
+            'if os.environ["GITHUB_EVENT_NAME"] == "push":',
+            self.workflow,
+        )
+        self.assertIn(
+            "if: ${{ github.event_name == 'push' && "
+            "vars.RELEASE_AUTHORIZED == 'true' }}",
+            self.workflow,
+        )
+        self.assertIn("workflow_dispatch", self.guide)
+        self.assertIn("non-publishing rehearsal", self.guide)
+
+    def test_verify_sdist_rejects_missing_or_ambiguous_sdists(self):
+        script = ROOT / "tools" / "verify_sdist.py"
+        with tempfile.TemporaryDirectory() as temp:
+            dist = Path(temp)
+            missing = subprocess.run(
+                [sys.executable, "-B", str(script), str(dist)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=10,
+            )
+            self.assertEqual(missing.returncode, 1)
+            self.assertIn("expected one moonanchor sdist", missing.stderr)
+            for version in ("0.12.0", "0.12.1"):
+                (dist / f"moonanchor-{version}.tar.gz").write_bytes(b"")
+            ambiguous = subprocess.run(
+                [sys.executable, "-B", str(script), str(dist)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=10,
+            )
+            self.assertEqual(ambiguous.returncode, 1)
+            self.assertIn("found 2", ambiguous.stderr)
+
+    def test_verify_checksums_accepts_valid_and_rejects_tampering(self):
+        tool = load_tool_module(
+            "moonanchor_verify_checksums", "verify_checksums.py"
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            wheel = directory / "moonanchor-0.15.0-py3-none-any.whl"
+            sdist = directory / "moonanchor-0.15.0.tar.gz"
+            wheel.write_bytes(b"wheel-data")
+            sdist.write_bytes(b"sdist-data")
+            lines = []
+            for item in (wheel, sdist):
+                digest = hashlib.sha256(item.read_bytes()).hexdigest()
+                lines.append(f"{digest}  {item.name}")
+            (directory / "SHA256SUMS").write_text(
+                "\n".join(lines) + "\n", encoding="utf-8"
+            )
+            verified = tool.verify_checksums(
+                directory, requirements=["*.whl", "*.tar.gz"]
+            )
+            self.assertEqual(verified, (wheel.name, sdist.name))
+            with self.assertRaises(ValueError):
+                tool.verify_checksums(
+                    directory, requirements=["*.zip"]
+                )
+            sdist.write_bytes(b"tampered")
+            with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                tool.verify_checksums(directory)
+            (directory / "SHA256SUMS").write_text(
+                "not a checksum\n", encoding="utf-8"
+            )
+            with self.assertRaisesRegex(ValueError, "malformed"):
+                tool.verify_checksums(directory)
+            digest = hashlib.sha256(b"x").hexdigest()
+            (directory / "SHA256SUMS").write_text(
+                f"{digest}  ../escape\n", encoding="utf-8"
+            )
+            with self.assertRaisesRegex(ValueError, "unsafe"):
+                tool.verify_checksums(directory)
+
+    def test_live_acceptance_runbook_covers_gated_steps(self):
+        runbook = (
+            ROOT / "docs" / "acceptance-record.md"
+        ).read_text(encoding="utf-8")
+        for needle in (
+            "game is closed",
+            "install-pak",
+            "--apply",
+            "In-game result visible",
+            "Uninstall apply result",
+            "Restoration verified",
+            "SHA256",
+            "list",
+        ):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, runbook)
 
     def test_release_guide_covers_gates_and_verification(self):
         for needle in (

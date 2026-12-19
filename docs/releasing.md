@@ -8,6 +8,9 @@ The package version is single-sourced from `moonanchor.__version__`; the
 
 Do not push a release tag until these are resolved:
 
+The live check runbook and evidence template live in
+[docs/acceptance-record.md](acceptance-record.md).
+
 1. **Distribution authorization:** `SCOPE.md` requires a supported route or
    written permission plus safe, authorized validation for Fate/EXTRA Record
    integration before public distribution. Until this is settled, the release
@@ -22,9 +25,12 @@ Do not push a release tag until these are resolved:
 4. **Release notes:** `moonanchor.__version__`, `CHANGELOG.md` (new section
    at the top), `API.md`, `README.md`, and `SCOPE.md` agree on the version.
 
-Publishing is disabled by default. The `publish` job only runs when the
-repository variable `RELEASE_AUTHORIZED` is `true` and uses the GitHub
-environment `release`. Before setting the variable, configure `release` with
+Publishing is disabled by default. The `publish` job only runs on a tag
+push when the repository variable `RELEASE_AUTHORIZED` is `true` and uses the
+GitHub environment `release`. A `workflow_dispatch` run on a branch is a
+non-publishing rehearsal: it verifies the package version, runs the same tests,
+builds and verifies the wheel and sdist, extracts release notes, and verifies
+`SHA256SUMS`, but never publishes. Before setting the variable, configure `release` with
 required reviewers. Set `RELEASE_AUTHORIZED=true` only after gates 1-4 are
 resolved. A tag push without the variable still runs all checks and uploads
 the workflow artifacts, but does not create a GitHub Release.
@@ -59,6 +65,10 @@ The `Release` workflow in `.github/workflows/release.yml` then:
   temporary virtual environment and checks the installed module path/version,
   the `moonanchor --version` console script, and sample validation (the PR
   test workflow also runs this wheel check on Linux and Windows);
+- runs `tools/verify_sdist.py dist`, which builds and installs the sdist into a
+  fresh temporary virtual environment and checks the same installed CLI;
+- verifies every `SHA256SUMS` entry and required artifact type with
+  `tools/verify_checksums.py dist --require "*.whl" --require "*.tar.gz"`;
 - extracts the release notes from `CHANGELOG.md` with
   `tools/release_notes.py`;
 - writes `dist/SHA256SUMS` and uploads the wheel, sdist, checksums, and notes
