@@ -12,6 +12,7 @@ property tag.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import hashlib
 import struct
 
 from ...contracts import API_VERSION, AssetBundle, ContractError
@@ -25,6 +26,9 @@ _PKG_UNVERSIONED_PROPERTIES = 0x00002000
 _MAX_COLLECTION_ENTRIES = 10_000_000
 _NATIVE_STRUCTS = frozenset(
     {"Vector", "Rotator", "Quat", "LinearColor", "Color"}
+)
+_MAP_FNAME_FREE_TYPES = frozenset(
+    {"IntProperty", "FloatProperty", "BoolProperty", "StrProperty", "ObjectProperty"}
 )
 _KNOWN_TYPES = frozenset(
     {
@@ -144,6 +148,7 @@ class _PropertyWire:
     tail: bytes
     body: bytes
     snapshot: tuple[object, ...]
+    source_digest: bytes = field(default=b"", repr=False, compare=False)
     array_struct: _ArrayStructWire | None = None
 
 
@@ -153,6 +158,7 @@ class _RowNameWire:
     index: int
     number: int
     raw: bytes
+    source_digest: bytes = field(default=b"", repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -384,6 +390,7 @@ def _fname_display(name: str, number: int) -> str:
 class _Package:
     def __init__(self, uasset: bytes) -> None:
         self.uasset = uasset
+        self.digest = hashlib.sha256(uasset).digest()
         self.names: tuple[str, ...] = ()
         self.name_to_index: dict[str, int] = {}
         self.imports: list[dict[str, object]] = []
@@ -740,7 +747,7 @@ def _encode_text(pkg: _Package, value: object) -> bytes:
     flags = _check_u32(value.flags, "text flags")
     if value.history == "none":
         text = value.culture_invariant_string
-        if text is None or text == "":
+        if text is None:
             body = struct.pack("<i", 0)
         else:
             body = struct.pack("<i", 1) + _write_fstring(text, "text")
@@ -984,6 +991,7 @@ def _decode_property(pkg: _Package, reader: _Reader) -> DataTableProperty | None
         tail=tail,
         body=body_bytes,
         snapshot=_property_state(prop),
+        source_digest=pkg.digest,
         array_struct=array_struct,
     )
     return DataTableProperty(
@@ -1104,17 +1112,23 @@ def _encode_array_property(
         count = len(values)
         chunks = [struct.pack("<i", count)]
         original_array = wire.array_struct if wire is not None else None
+        same_package = wire is not None and wire.source_digest == pkg.digest
         if count > 0 or original_array is not None:
-            if original_array is not None and prop.name == original_array.name.display:
+            if (
+                same_package
+                and original_array is not None
+                and prop.name == original_array.name.display
+            ):
                 name_bytes = original_array.name.raw
             else:
                 name_bytes = pkg.fname_bytes(prop.name, "array inner name")
-            if original_array is not None:
+            if same_package and original_array is not None:
                 type_bytes = original_array.type.raw
             else:
                 type_bytes = pkg.fname_bytes("StructProperty", "array inner type")
             if (
-                original_array is not None
+                same_package
+                and original_array is not None
                 and struct_type == original_array.struct_type.display
             ):
                 struct_bytes = original_array.struct_type.raw
@@ -1188,31 +1202,12 @@ def _encode_body(
     raise DataTableError(f"unsupported DataTable property type: {kind!r}")
 
 
-def _encode_property(pkg: _Package, prop: DataTableProperty) -> bytes:
-    if not isinstance(prop, DataTableProperty):
-        raise DataTableError("DataTable row properties must be DataTableProperty values")
-    wire = prop._wire
-    state = _property_state(prop)
-    if wire is not None and state == wire.snapshot:
-        return wire.raw
-    if wire is not None:
-        original_metadata = wire.snapshot[:-1]
-        if _property_metadata(prop) != original_metadata:
-            raise DataTableError(
-                "editing DataTable property metadata is not supported; only values may change"
-            )
-        body = _encode_body(pkg, prop, wire)
-        tail = wire.tail
-        if prop.type == "BoolProperty":
-            if len(tail) < 5:
-                raise DataTableError("BoolProperty tag is truncated")
-            tail = tail[:4] + bytes([1 if prop.value else 0]) + tail[5:]
-        return wire.prefix + struct.pack("<i", len(body)) + tail + body
-
-    # Newly constructed property (no decoded wire metadata).
+def _serialize_property_from_model(
+    pkg: _Package, prop: DataTableProperty, wire: _PropertyWire | None
+) -> bytes:
     name_bytes = pkg.fname_bytes(prop.name, "property name")
     type_bytes = pkg.fname_bytes(prop.type, "property type")
-    body = _encode_body(pkg, prop, None)
+    body = _encode_body(pkg, prop, wire)
     tail = bytearray(struct.pack("<i", prop.array_index))
     if prop.type == "StructProperty":
         if not isinstance(prop.struct_type, str) or not prop.struct_type:
@@ -1249,6 +1244,40 @@ def _encode_property(pkg: _Package, prop: DataTableProperty) -> bytes:
         + bytes(tail)
         + body
     )
+
+
+def _encode_property(pkg: _Package, prop: DataTableProperty) -> bytes:
+    if not isinstance(prop, DataTableProperty):
+        raise DataTableError("DataTable row properties must be DataTableProperty values")
+    wire = prop._wire
+    state = _property_state(prop)
+    if wire is not None:
+        if _property_metadata(prop) != wire.snapshot[:-1]:
+            raise DataTableError(
+                "editing DataTable property metadata is not supported; only values may change"
+            )
+        if wire.source_digest == pkg.digest:
+            if state == wire.snapshot:
+                return wire.raw
+            body = _encode_body(pkg, prop, wire)
+            tail = wire.tail
+            if prop.type == "BoolProperty":
+                if len(tail) < 5:
+                    raise DataTableError("BoolProperty tag is truncated")
+                tail = tail[:4] + bytes([1 if prop.value else 0]) + tail[5:]
+            return wire.prefix + struct.pack("<i", len(body)) + tail + body
+        # Raw decoded wire bytes contain source-package FName indices. Rebuild
+        # them with the destination package's name table instead of copying them.
+        if prop.type == "MapProperty" and (
+            prop.key_type not in _MAP_FNAME_FREE_TYPES
+            or prop.value_type not in _MAP_FNAME_FREE_TYPES
+        ):
+            raise DataTableError(
+                "cannot copy an opaque MapProperty with FName-bearing key/value "
+                "types between packages"
+            )
+        return _serialize_property_from_model(pkg, prop, wire)
+    return _serialize_property_from_model(pkg, prop, None)
 
 
 @dataclass(frozen=True)
@@ -1354,6 +1383,7 @@ def _decode_bundle(bundle: AssetBundle) -> _DecodedBundle:
                     index=row_name.index,
                     number=row_name.number,
                     raw=row_name.raw,
+                    source_digest=pkg.digest,
                 ),
             )
         )
@@ -1376,7 +1406,11 @@ def _decode_bundle(bundle: AssetBundle) -> _DecodedBundle:
 
 def _encode_row_name(pkg: _Package, row: DataTableRow) -> bytes:
     wire = row._name_wire
-    if wire is not None and row.name == wire.display:
+    if (
+        wire is not None
+        and wire.source_digest == pkg.digest
+        and row.name == wire.display
+    ):
         return wire.raw
     return pkg.fname_bytes(row.name, "row name")
 

@@ -100,6 +100,7 @@ NAMES = [
     "Glow",
     "Spin",
     "Rotation",
+    "EmptyCaption",
 ]
 
 
@@ -190,6 +191,15 @@ def text_table_prop(name, table_id, key):
     return prop(name, "TextProperty", body)
 
 
+def text_none_prop(name, culture_invariant_string, flags=0):
+    body = struct.pack("<Ib", flags, -1)
+    if culture_invariant_string is None:
+        body += struct.pack("<i", 0)
+    else:
+        body += struct.pack("<i", 1) + fstring(culture_invariant_string)
+    return prop(name, "TextProperty", body)
+
+
 def struct_body(*properties):
     return b"".join(properties) + fname("None")
 
@@ -239,6 +249,7 @@ def build_fixture(*, duplicate_row=False, raw_rows=None):
             name_prop("Label", "ItemA"),
             prop("Title", "StrProperty", fstring("Hello")),
             text_base_prop("Caption", "DT_TestNamespace", "TextKey", "TextSource"),
+            text_none_prop("EmptyCaption", "", flags=0),
             prop(
                 "Icon",
                 "SoftObjectProperty",
@@ -431,6 +442,17 @@ def build_fixture(*, duplicate_row=False, raw_rows=None):
     }
 
 
+def build_permuted_fixture():
+    """Build an equivalent package whose name table indices are reversed."""
+    global NAMES
+    original = NAMES
+    try:
+        NAMES = list(reversed(original))
+        return build_fixture()
+    finally:
+        NAMES = original
+
+
 class DataTableCodecTests(unittest.TestCase):
     def setUp(self):
         self.fixture = build_fixture()
@@ -462,6 +484,12 @@ class DataTableCodecTests(unittest.TestCase):
                 namespace="DT_TestNamespace",
                 key="TextKey",
                 source_string="TextSource",
+            ),
+        )
+        self.assertEqual(
+            alpha.get("EmptyCaption").value,
+            DataTableText(
+                "none", flags=0, culture_invariant_string=""
             ),
         )
         self.assertEqual(
@@ -735,6 +763,126 @@ class DataTableCodecTests(unittest.TestCase):
             codec.encode(
                 replace(decoded, rows=(bad, decoded.rows[1])),
                 rebuilt,
+            )
+
+    def test_text_none_preserves_empty_vs_none_when_flags_change(self):
+        codec = DataTableCodec()
+        value = codec.decode(self.bundle)
+        alpha = value.row("Alpha")
+        empty_prop = alpha.get("EmptyCaption")
+        self.assertEqual(
+            empty_prop.value,
+            DataTableText("none", flags=0, culture_invariant_string=""),
+        )
+        flagged_prop = replace(
+            empty_prop,
+            value=DataTableText("none", flags=5, culture_invariant_string=""),
+        )
+        flagged_table = replace(
+            value,
+            rows=tuple(
+                replace(
+                    alpha,
+                    properties=tuple(
+                        flagged_prop if item.name == "EmptyCaption" else item
+                        for item in alpha.properties
+                    ),
+                )
+                if row.name == "Alpha"
+                else row
+                for row in value.rows
+            ),
+        )
+        flagged_bundle = codec.encode(flagged_table, self.bundle)
+        flagged = codec.decode(flagged_bundle)
+        flagged_alpha = flagged.row("Alpha")
+        self.assertEqual(
+            flagged_alpha.get("EmptyCaption").value,
+            DataTableText("none", flags=5, culture_invariant_string=""),
+        )
+
+        none_prop = replace(
+            flagged_alpha.get("EmptyCaption"),
+            value=DataTableText("none", flags=7, culture_invariant_string=None),
+        )
+        none_table = replace(
+            flagged,
+            rows=tuple(
+                replace(
+                    flagged_alpha,
+                    properties=tuple(
+                        none_prop if item.name == "EmptyCaption" else item
+                        for item in flagged_alpha.properties
+                    ),
+                )
+                if row.name == "Alpha"
+                else row
+                for row in flagged.rows
+            ),
+        )
+        none_bundle = codec.encode(none_table, flagged_bundle)
+        decoded = codec.decode(none_bundle)
+        self.assertEqual(
+            decoded.row("Alpha").get("EmptyCaption").value,
+            DataTableText("none", flags=7, culture_invariant_string=None),
+        )
+
+    def test_copying_properties_rewires_fnames_for_destination_package(self):
+        codec = DataTableCodec()
+        source = codec.decode(self.bundle)
+        destination_fixture = build_permuted_fixture()
+        self.assertNotEqual(
+            self.fixture["uasset"], destination_fixture["uasset"]
+        )
+        destination = codec.decode(destination_fixture["bundle"])
+        source_alpha = source.row("Alpha")
+        copied_properties = tuple(
+            replace(item, value="ItemB") if item.name == "Label" else item
+            for item in source_alpha.properties
+            if item.name != "Lookup"
+        )
+        copied_alpha = replace(source_alpha, properties=copied_properties)
+        copied_table = replace(
+            destination,
+            rows=(copied_alpha, destination.rows[1]),
+        )
+        rebuilt = codec.encode(copied_table, destination_fixture["bundle"])
+        decoded = codec.decode(rebuilt)
+        self.assertEqual([row.name for row in decoded.rows], ["Alpha", "Row_1"])
+        decoded_alpha = decoded.row("Alpha")
+        for prop in source_alpha.properties:
+            if prop.name == "Lookup":
+                continue
+            expected = "ItemB" if prop.name == "Label" else prop.value
+            self.assertEqual(decoded_alpha.get(prop.name).value, expected)
+
+        copied_row1 = source.row("Row_1")
+        copied_table = replace(
+            destination,
+            rows=(destination.rows[0], copied_row1),
+        )
+        decoded_row1 = codec.decode(
+            codec.encode(copied_table, destination_fixture["bundle"])
+        ).row("Row_1")
+        self.assertEqual(decoded_row1.get("Title").value, "Second")
+        self.assertEqual(
+            decoded_row1.get("Caption").value,
+            DataTableText("string_table", flags=0, table_id="ST_Test", key="ST_Key"),
+        )
+
+        opaque_map = source_alpha.get("Lookup")
+        dest_alpha = destination.row("Alpha")
+        with_map = replace(
+            dest_alpha,
+            properties=tuple(
+                opaque_map if item.name == "Lookup" else item
+                for item in dest_alpha.properties
+            ),
+        )
+        with self.assertRaises(DataTableError):
+            codec.encode(
+                replace(destination, rows=(with_map, destination.rows[1])),
+                destination_fixture["bundle"],
             )
 
     def test_new_property_without_wire_metadata(self):
