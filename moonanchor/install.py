@@ -774,6 +774,42 @@ class Installer:
             lambda: self._plan_install_unlocked(staged)
         )
 
+    def _check_directory_case_collisions(
+        self,
+        new_dir_prefixes: dict[str, str],
+        listings: dict[Path, dict[str, list[str]]],
+    ) -> None:
+        for display in new_dir_prefixes.values():
+            parts = display.split("/")
+            parent = self.root.joinpath(*parts[:-1])
+            name = parts[-1]
+            if not parent.is_dir():
+                continue
+            entries = listings.get(parent)
+            if entries is None:
+                entries = {}
+                try:
+                    for entry in parent.iterdir():
+                        try:
+                            if not entry.is_dir():
+                                continue
+                        except OSError:
+                            continue
+                        entries.setdefault(entry.name.casefold(), []).append(
+                            entry.name
+                        )
+                except OSError as exc:
+                    raise InstallError(
+                        f"cannot inspect destination parent {parent}: {exc}"
+                    ) from exc
+                listings[parent] = entries
+            for existing in entries.get(name.casefold(), ()):
+                if existing != name:
+                    raise InstallError(
+                        f"install directory {display!r} case-collides with "
+                        f"existing directory {existing!r}"
+                    )
+
     def _canonical_path_key(self, relative: str) -> str:
         path = self.root.joinpath(*relative.split("/"))
         try:
@@ -805,14 +841,20 @@ class Installer:
                     record.mod_id,
                 )
         owned_prefixes: dict[str, tuple[str, str]] = {}
+        owned_dir_prefixes: dict[str, tuple[str, str]] = {}
         for owner_key, (installed_path, owner) in owned.items():
             parts = owner_key.split("/")
+            display_parts = installed_path.split("/")
             for index in range(1, len(parts)):
-                owned_prefixes.setdefault(
-                    "/".join(parts[:index]), (installed_path, owner)
+                prefix = "/".join(parts[:index])
+                owned_prefixes.setdefault(prefix, (installed_path, owner))
+                owned_dir_prefixes.setdefault(
+                    prefix,
+                    ("/".join(display_parts[:index]), owner),
                 )
         new_keys: dict[str, str] = {}
         new_prefixes: dict[str, str] = {}
+        new_dir_prefixes: dict[str, str] = {}
         for file_item in files:
             self._check_install_file(file_item)
             key = self._canonical_path_key(file_item.path)
@@ -822,10 +864,18 @@ class Installer:
                 )
             new_keys[key] = file_item.path
             parts = key.split("/")
+            display_parts = file_item.path.split("/")
             for index in range(1, len(parts)):
-                new_prefixes.setdefault(
-                    "/".join(parts[:index]), file_item.path
-                )
+                prefix = "/".join(parts[:index])
+                new_prefixes.setdefault(prefix, file_item.path)
+                display = "/".join(display_parts[:index])
+                previous_display = new_dir_prefixes.get(prefix)
+                if previous_display is not None and previous_display != display:
+                    raise InstallError(
+                        f"install directories collide after case folding: "
+                        f"{display!r} conflicts with {previous_display!r}"
+                    )
+                new_dir_prefixes[prefix] = display
         for key, path in new_keys.items():
             if key in new_prefixes:
                 raise InstallError(
@@ -834,6 +884,7 @@ class Installer:
                 )
         planned: list[InstallPlannedFile] = []
         seen_paths: set[str] = set()
+        listings: dict[Path, dict[str, list[str]]] = {}
         for planned_item in sorted(files, key=lambda value: value.path):
             path = planned_item.path
             key = self._canonical_path_key(path)
@@ -853,6 +904,7 @@ class Installer:
                     f"{installed_path!r} managed by mod {owner!r}"
                 )
             parts = key.split("/")
+            display_parts = path.split("/")
             for index in range(1, len(parts)):
                 prefix = "/".join(parts[:index])
                 if prefix in owned:
@@ -861,6 +913,19 @@ class Installer:
                         f"path {path!r} is beneath installed file "
                         f"{installed_path!r} managed by mod {owner!r}"
                     )
+            path_dir_prefixes: dict[str, str] = {}
+            for index in range(1, len(parts)):
+                prefix = "/".join(parts[:index])
+                display = "/".join(display_parts[:index])
+                path_dir_prefixes[prefix] = display
+                owned_dir = owned_dir_prefixes.get(prefix)
+                if owned_dir is not None and owned_dir[0] != display:
+                    raise InstallError(
+                        f"install directory {display!r} conflicts with "
+                        f"installed directory {owned_dir[0]!r} managed by "
+                        f"mod {owned_dir[1]!r}"
+                    )
+            self._check_directory_case_collisions(path_dir_prefixes, listings)
             if key != _path_key(path):
                 raise InstallError(
                     f"install path must use its canonical name: {path!r}"

@@ -76,11 +76,18 @@ def validate_asset_path(path: object, *, allow_reserved: bool = False) -> str:
 
 
 def strip_extended_path_prefix(path: Path) -> Path:
-    """Normalize Windows extended-length ``\\\\?\\`` paths for containment checks."""
+    """Normalize Windows drive and UNC extended-length paths for checks."""
     text = str(path)
-    if text.startswith("\\\\?\\UNC\\"):
+    if text[:8].upper() == "\\\\?\\UNC\\":
         return Path("\\\\" + text[8:])
-    if text.startswith("\\\\?\\"):
+    if (
+        text[:4] == "\\\\?\\"
+        and len(text) >= 7
+        and text[4].isascii()
+        and text[4].isalpha()
+        and text[5] == ":"
+        and text[6] in ("\\", "/")
+    ):
         return Path(text[4:])
     return path
 

@@ -21,10 +21,11 @@ All notable changes to MOON ANCHOR are documented here.
   manifests, staged builds, patch paks, and the installer while legacy
   records (including reserved IDs and extended-prefix roots) remain loadable,
   verifiable, and uninstallable; `plan_install` rejects casefolded
-  file/directory prefix collisions in and between install payloads and
-  installed records, canonicalizes existing paths so Windows short-name
-  aliases cannot bypass ownership checks, and rejects casefold-colliding
-  created directories before publishing records.
+  file/directory prefix collisions, display-name case conflicts within new or
+  installed directories and against existing on-disk directories, and
+  canonicalizes existing paths so Windows short-name aliases cannot bypass
+  ownership checks. Extended-path normalization only strips drive/UNC forms,
+  preserving absolute volume-GUID paths.
 - Installer planning rejects destinations beneath existing non-directory
   parents and casefolded file/directory prefix collisions; failed installs
   prune stored backup blobs only after a successful rollback, and rollback

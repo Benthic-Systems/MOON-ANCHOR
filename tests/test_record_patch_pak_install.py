@@ -1576,7 +1576,7 @@ class InstallPayloadCoreTests(unittest.TestCase):
         self.assertEqual(target.read_bytes(), original)
         self.assertFalse((installs / "aux.json").exists())
 
-    def test_casefold_colliding_directories_are_rejected_and_rolled_back(self):
+    def test_casefold_colliding_directories_are_rejected_at_plan(self):
         first_dir = "straße" if os.name == "nt" else "A"
         second_dir = "strasse" if os.name == "nt" else "a"
         data_a = b"a"
@@ -1600,12 +1600,66 @@ class InstallPayloadCoreTests(unittest.TestCase):
             allow_replace=False,
         )
         with self.assertRaises(InstallError) as ctx:
+            self.installer.plan_install(payload)
+        self.assertIn("collid", str(ctx.exception).lower())
+        with self.assertRaises(InstallError):
             self.installer.apply_install(payload)
-        self.assertIn("case-colliding destination directories", str(ctx.exception))
         self.assertEqual(list(self.root.rglob("*")), [])
         self.assertFalse(
             (self.state / "installs/case-dirs-mod.json").exists()
         )
+
+    def test_plan_rejects_case_conflicting_directory_of_installed_mod(self):
+        data_a = b"a"
+        data_b = b"b"
+        self.installer.apply_install(
+            InstallPayload(
+                "owner-dir-mod",
+                (
+                    InstallPayloadFile(
+                        path="Record/A/a.bin",
+                        data=data_a,
+                        sha256=sha256(data_a),
+                        size=len(data_a),
+                    ),
+                ),
+                allow_replace=False,
+            )
+        )
+        challenger = InstallPayload(
+            "challenger-mod",
+            (
+                InstallPayloadFile(
+                    path="Record/a/b.bin",
+                    data=data_b,
+                    sha256=sha256(data_b),
+                    size=len(data_b),
+                ),
+            ),
+            allow_replace=False,
+        )
+        with self.assertRaises(InstallError) as ctx:
+            self.installer.plan_install(challenger)
+        self.assertIn("conflict", str(ctx.exception).lower())
+
+    def test_plan_rejects_case_conflicting_preexisting_directory(self):
+        (self.root / "Record/A").mkdir(parents=True)
+        data = b"data"
+        payload = InstallPayload(
+            "preexisting-dir-mod",
+            (
+                InstallPayloadFile(
+                    path="Record/a/new.bin",
+                    data=data,
+                    sha256=sha256(data),
+                    size=len(data),
+                ),
+            ),
+            allow_replace=False,
+        )
+        with self.assertRaises(InstallError) as ctx:
+            self.installer.plan_install(payload)
+        self.assertIn("case-collid", str(ctx.exception).lower())
 
     def test_same_process_state_lock_waiter_honors_timeout(self):
         from moonanchor import install as install_module
@@ -2062,6 +2116,19 @@ class InstallPayloadCoreTests(unittest.TestCase):
             str(strip_extended_path_prefix(Path("\\\\?\\UNC\\server\\share\\File"))),
             "\\\\server\\share\\File",
         )
+        self.assertEqual(
+            str(strip_extended_path_prefix(Path("\\\\?\\unc\\server\\share\\File"))),
+            "\\\\server\\share\\File",
+        )
+        volume_path = Path("\\\\?\\Volume{1234}\\Game")
+        self.assertEqual(
+            str(strip_extended_path_prefix(volume_path)),
+            "\\\\?\\Volume{1234}\\Game",
+        )
+        if os.name == "nt":
+            self.assertTrue(
+                strip_extended_path_prefix(volume_path).is_absolute()
+            )
         self.assertEqual(expected_root, self.root.resolve())
 
     @unittest.skipUnless(os.name == "nt", "Windows extended path semantics")
