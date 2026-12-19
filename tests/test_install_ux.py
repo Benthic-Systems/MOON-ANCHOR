@@ -165,7 +165,7 @@ class DefaultStateDirTests(unittest.TestCase):
         for value in ("", "bad\x00path", 123):
             with self.subTest(game_root=value):
                 with self.assertRaises(ValueError):
-                    default_state_dir(value)
+                    default_state_dir(value, {})
 
 
 class InstallerListTests(unittest.TestCase):
@@ -415,6 +415,22 @@ class ProcessCheckTests(unittest.TestCase):
             "/games/a.exe",
         )
         self.assertIsNone(processes_module._wine_path_to_host("C:\\games"))
+        self.assertTrue(
+            processes_module._is_wine_or_proton_process(
+                "/usr/bin/wine64-preloader", None
+            )
+        )
+        self.assertTrue(
+            processes_module._is_wine_or_proton_process(
+                "/opt/Proton - Experimental/files/bin/wine", None
+            )
+        )
+        self.assertFalse(
+            processes_module._is_wine_or_proton_process(
+                "/usr/bin/python3",
+                b"python3\x00--root\x00/home/wine/game\x00",
+            )
+        )
         maps = processes_module._extract_maps_paths(
             b"7f00-7f01 r-xp 00000000 08:01 123 /games/root/Game.exe\n"
             b"7f02-7f03 rw-p 00000000 00:00 0 [heap]\n"
@@ -471,7 +487,7 @@ class ProcessCheckTests(unittest.TestCase):
         wine.parent.mkdir(parents=True)
         wine.write_bytes(b"")
 
-        cmdline_pid = proc / "123"
+        cmdline_pid = proc / "101"
         cmdline_pid.mkdir(parents=True)
         os.symlink(wine, cmdline_pid / "exe")
         game_exe = self.root / "Record" / "Game.exe"
@@ -482,7 +498,7 @@ class ProcessCheckTests(unittest.TestCase):
             f"wine64\x00{wine_path}\x00".encode("utf-8")
         )
 
-        maps_pid = proc / "124"
+        maps_pid = proc / "102"
         maps_pid.mkdir()
         os.symlink(wine, maps_pid / "exe")
         (maps_pid / "cmdline").write_bytes(b"wine64\x00")
@@ -491,7 +507,7 @@ class ProcessCheckTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-        outside_pid = proc / "125"
+        outside_pid = proc / "103"
         outside_pid.mkdir()
         shell = self.base / "bin" / "sh"
         shell.parent.mkdir()
@@ -501,11 +517,18 @@ class ProcessCheckTests(unittest.TestCase):
             f"sh\x00{game_exe}\x00".encode("utf-8")
         )
 
+        self_pid = proc / str(os.getpid())
+        self_pid.mkdir()
+        os.symlink(wine, self_pid / "exe")
+        (self_pid / "cmdline").write_bytes(
+            f"wine64\x00{wine_path}\x00".encode("utf-8")
+        )
+
         matches = find_running_game_processes(
             self.root,
             processes=lambda: processes_module._iter_proc_processes(proc),
         )
-        self.assertEqual({item.pid for item in matches}, {123, 124})
+        self.assertEqual({item.pid for item in matches}, {101, 102})
 
 
 class CliInstallUxTests(unittest.TestCase):

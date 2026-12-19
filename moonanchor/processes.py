@@ -95,6 +95,23 @@ def _extract_maps_paths(data: bytes) -> tuple[str, ...]:
     return tuple(paths)
 
 
+def _is_wine_or_proton_process(
+    exe_target: str | None, cmdline: bytes | None
+) -> bool:
+    names: list[str] = []
+    if exe_target:
+        names.append(exe_target)
+    if cmdline:
+        argv0 = cmdline.split(b"\x00", 1)[0]
+        names.append(argv0.decode("utf-8", errors="replace"))
+    for name in names:
+        basename = re.split(r"[\\/]", name.strip().strip("\"'"))[-1]
+        basename = basename.casefold()
+        if basename.startswith("wine") or basename.startswith("proton"):
+            return True
+    return False
+
+
 def _iter_windows_processes() -> Iterator[tuple[int, tuple[str, ...]]]:
     if sys.platform != "win32":
         return
@@ -210,6 +227,8 @@ def _iter_proc_processes(
         if not entry.name.isdigit():
             continue
         pid = int(entry.name)
+        if pid == os.getpid():
+            continue
         candidates: list[str] = []
         seen: set[str] = set()
 
@@ -229,14 +248,7 @@ def _iter_proc_processes(
                 exe_target = exe_target[: -len(suffix)]
             add(exe_target)
         cmdline = _read_proc_file(entry / "cmdline", 64 * 1024)
-        indicator = ""
-        if exe_target:
-            indicator += exe_target.casefold()
-        if cmdline:
-            indicator += "\x00" + cmdline.decode(
-                "utf-8", errors="replace"
-            ).casefold()
-        if "wine" in indicator or "proton" in indicator:
+        if _is_wine_or_proton_process(exe_target, cmdline):
             if cmdline:
                 for candidate in _extract_cmdline_paths(cmdline):
                     add(candidate)
