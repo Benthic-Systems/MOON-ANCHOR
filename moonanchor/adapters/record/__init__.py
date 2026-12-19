@@ -21,11 +21,16 @@ from .locres import LocResCodec, LocResEntry, LocResError, LocResFile, LocResNam
 from .mcpk import McpkArchive, McpkCodec, McpkDirectory, McpkError, McpkFile
 from .operations import (
     DataTableOperationError,
+    DataTableRemoveMapEntryHandler,
+    DataTableSetArrayHandler,
     DataTableSetCellHandler,
+    DataTableSetMapEntryHandler,
     DataTableSetStructFieldHandler,
     DataTableSetStructHandler,
     DataTableSetTextHandler,
+    LocResAddStringHandler,
     LocResOperationError,
+    LocResRemoveStringHandler,
     LocResReplaceStringHandler,
 )
 from .patch_pak import (
@@ -59,9 +64,12 @@ __all__ = [
     "DataTableOperationError",
     "DataTableProperty",
     "DataTableQuat",
+    "DataTableRemoveMapEntryHandler",
     "DataTableRotator",
     "DataTableRow",
+    "DataTableSetArrayHandler",
     "DataTableSetCellHandler",
+    "DataTableSetMapEntryHandler",
     "DataTableSetStructFieldHandler",
     "DataTableSetStructHandler",
     "DataTableSetTextHandler",
@@ -69,12 +77,14 @@ __all__ = [
     "DataTableStruct",
     "DataTableText",
     "DataTableVector",
+    "LocResAddStringHandler",
     "LocResCodec",
     "LocResEntry",
     "LocResError",
     "LocResFile",
     "LocResNamespace",
     "LocResOperationError",
+    "LocResRemoveStringHandler",
     "LocResReplaceStringHandler",
     "LocResString",
     "McpkArchive",
@@ -115,7 +125,12 @@ def record_registry(profile=None):
     registry.register_operation(DataTableSetTextHandler())
     registry.register_operation(DataTableSetStructHandler())
     registry.register_operation(DataTableSetStructFieldHandler())
+    registry.register_operation(DataTableSetArrayHandler())
+    registry.register_operation(DataTableSetMapEntryHandler())
+    registry.register_operation(DataTableRemoveMapEntryHandler())
     registry.register_operation(LocResReplaceStringHandler())
+    registry.register_operation(LocResAddStringHandler())
+    registry.register_operation(LocResRemoveStringHandler())
     if profile is not None:
         registry.register_profile(profile)
     return registry

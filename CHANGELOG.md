@@ -2,6 +2,38 @@
 
 All notable changes to MOON ANCHOR are documented here.
 
+## [0.10.0] - 2026-12-19
+
+### Added
+- `datatable.set_array` replaces one `ArrayProperty` DataTable cell from a
+  JSON list, resizing it when needed. Supported elements are scalar arrays
+  (`Int`, `Float`, `Bool`, `Byte`, `Enum`, `Name`, `Str`), FText arrays
+  (reusing the `datatable.set_text` value schema and preserving existing
+  element flags by index when omitted), native struct arrays (reusing the
+  `datatable.set_struct` schema), and tagged struct arrays (JSON objects
+  keyed by every field name, including recursively nested tagged structs).
+- `datatable.set_struct_field` can now replace array-valued fields inside a
+  tagged struct using the same array value schema.
+- `datatable.set_map_entry` sets or appends one entry in a `MapProperty`
+  cell whose key and value types are self-contained scalars (`Bool`, `Float`,
+  `Int`, or `Str`), preserving existing entry order; no-op updates return
+  the original model. `datatable.remove_map_entry` removes one existing key.
+  Maps containing FName/object references, structs, arrays, or other complex
+  types remain opaque and are rejected with a clear error; malformed,
+  non-finite, or duplicate-key map bodies are rejected.
+- `locres.add_string` appends one entry and string-table row to a version 2
+  or 3 `.locres` file, reusing or creating the namespace and rejecting
+  duplicate keys. Namespace and key hashes use CRC32 (version 2) or folded
+  CityHash64 UTF-16 (version 3); `source` computes the stored source hash
+  with CRC32 and `source_hash` provides an explicit unsigned 32-bit override.
+- `locres.remove_string` removes one entry while keeping unrelated indices,
+  encodings, and the orphaned string-table row stable, decrementing
+  `ref_count` only when it matched the number of referencing entries.
+- All new handlers are registered and exported, implement `conflict_key`
+  and `describe_change`, reject ambiguous or malformed targets, preserve
+  unedited wire data, and are covered by round-trip, validation, conflict,
+  report, build, and preflight tests.
+
 ## [0.9.0] - 2026-12-19
 
 ### Added

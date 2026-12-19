@@ -12,6 +12,9 @@ modifying a game installation.
 - Mod operations are data, not programs. Validation, inspection, preview, and
   build interpret known operation handlers only; mod packages never contain
   scripts or executables that the framework runs.
+- Map operations interpret only self-contained scalar key/value bodies
+  (`Bool`, `Float`, `Int`, `Str`) and reject FName, object-reference, and
+  complex map types; unedited opaque bytes are preserved verbatim.
 - Game assets and external tools are untrusted inputs. Adapters validate
   paths, check regular files, bound collection/string sizes, reject unsafe
   links or escapes, and verify hashes before trusting decoded data or packaged

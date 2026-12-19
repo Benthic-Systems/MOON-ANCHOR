@@ -12,6 +12,7 @@ from .datatable import (
     DataTableColor,
     DataTableError,
     DataTableLinearColor,
+    DataTableOpaque,
     DataTableProperty,
     DataTableQuat,
     DataTableRotator,
@@ -19,6 +20,9 @@ from .datatable import (
     DataTableStruct,
     DataTableText,
     DataTableVector,
+    _Reader as _DataTableReader,
+    _read_fstring as _read_datatable_fstring,
+    _write_fstring as _write_datatable_fstring,
 )
 from .locres import (
     LocResEntry,
@@ -26,6 +30,8 @@ from .locres import (
     LocResFile,
     LocResNamespace,
     LocResString,
+    _locres_key_hash,
+    _str_crc32,
 )
 
 
@@ -41,6 +47,10 @@ def _validate_name(value: object, label: str) -> str:
     if not isinstance(value, str) or not value or "\x00" in value:
         raise DataTableOperationError(
             f"{label} must be a non-empty string without NUL characters"
+        )
+    if _contains_surrogate(value):
+        raise DataTableOperationError(
+            f"{label} must not contain surrogate characters"
         )
     return value
 
@@ -147,11 +157,19 @@ def _coerce_scalar(
             raise DataTableOperationError(
                 "StrProperty cell value must not contain NUL characters"
             )
+        if _contains_surrogate(value):
+            raise DataTableOperationError(
+                "StrProperty cell value must not contain surrogate characters"
+            )
         return value
     if kind in ("NameProperty", "EnumProperty"):
         if not isinstance(value, str) or not value or "\x00" in value:
             raise DataTableOperationError(
                 f"{kind} cell value must be a non-empty string without NUL characters"
+            )
+        if _contains_surrogate(value):
+            raise DataTableOperationError(
+                f"{kind} cell value must not contain surrogate characters"
             )
         return value
     if kind == "ByteProperty":
@@ -159,6 +177,10 @@ def _coerce_scalar(
             if not isinstance(value, str) or not value or "\x00" in value:
                 raise DataTableOperationError(
                     "ByteProperty enum cell value must be a non-empty string"
+                )
+            if _contains_surrogate(value):
+                raise DataTableOperationError(
+                    "ByteProperty enum cell value must not contain surrogate characters"
                 )
             return value
         if (
@@ -173,6 +195,652 @@ def _coerce_scalar(
     raise DataTableOperationError(
         f"{op_name} does not support editing {kind} properties"
     )
+
+
+_MAX_ARRAY_ITEMS = 10_000_000
+_MAX_MAP_ENTRIES = 10_000_000
+_MAX_DECLARATIVE_DEPTH = 64
+_MAP_SCALAR_TYPES = frozenset(
+    {"BoolProperty", "FloatProperty", "IntProperty", "StrProperty"}
+)
+_SUPPORTED_ARRAY_ELEMENT_TYPES = frozenset(
+    {
+        "IntProperty",
+        "FloatProperty",
+        "BoolProperty",
+        "ByteProperty",
+        "EnumProperty",
+        "NameProperty",
+        "StrProperty",
+        "TextProperty",
+        "StructProperty",
+    }
+)
+
+
+def _contains_surrogate(value: str) -> bool:
+    return any(0xD800 <= ord(char) <= 0xDFFF for char in value)
+_NATIVE_STRUCT_VALUE_TYPES = (
+    (DataTableVector, "Vector"),
+    (DataTableRotator, "Rotator"),
+    (DataTableQuat, "Quat"),
+    (DataTableLinearColor, "LinearColor"),
+    (DataTableColor, "Color"),
+)
+
+
+def _validate_plain_value(
+    value: object,
+    *,
+    op_name: str,
+    label: str = "value",
+    depth: int = 0,
+) -> None:
+    if depth > _MAX_DECLARATIVE_DEPTH:
+        raise DataTableOperationError(
+            f"{op_name} {label} is nested too deeply"
+        )
+    if value is None or isinstance(value, bool):
+        return
+    if isinstance(value, str):
+        if "\x00" in value:
+            raise DataTableOperationError(
+                f"{op_name} {label} must not contain NUL characters"
+            )
+        if _contains_surrogate(value):
+            raise DataTableOperationError(
+                f"{op_name} {label} must not contain surrogate characters"
+            )
+        return
+    if isinstance(value, int):
+        return
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise DataTableOperationError(
+                f"{op_name} {label} must contain finite numbers"
+            )
+        return
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            if not isinstance(key, str) or not key:
+                raise DataTableOperationError(
+                    f"{op_name} {label} object field names must be non-empty "
+                    "strings"
+                )
+            if _contains_surrogate(key):
+                raise DataTableOperationError(
+                    f"{op_name} {label} object field names must not contain "
+                    "surrogate characters"
+                )
+            _validate_plain_value(
+                item,
+                op_name=op_name,
+                label=f"{label} field {key!r}",
+                depth=depth + 1,
+            )
+        return
+    if isinstance(value, (list, tuple)):
+        if len(value) > _MAX_ARRAY_ITEMS:
+            raise DataTableOperationError(
+                f"{op_name} {label} has too many elements"
+            )
+        for index, item in enumerate(value):
+            _validate_plain_value(
+                item,
+                op_name=op_name,
+                label=f"{label} element {index}",
+                depth=depth + 1,
+            )
+        return
+    raise DataTableOperationError(f"{op_name} {label} must be plain JSON data")
+
+
+def _coerce_text_value(
+    prop: DataTableProperty, value: object, *, op_name: str
+) -> DataTableText:
+    if not isinstance(prop.value, DataTableText):
+        raise DataTableOperationError(
+            f"{op_name} requires a decoded FText value"
+        )
+    spec = _parse_text_value(value, op_name=op_name)
+    return _text_from_spec(spec, prop.value.flags, op_name=op_name)
+
+
+def _array_struct_type(
+    prop: DataTableProperty, values: tuple[object, ...]
+) -> str | None:
+    wire = prop._wire
+    if wire is not None and wire.array_struct is not None:
+        display = wire.array_struct.struct_type.display
+        if display and display != "None":
+            return display
+    if isinstance(prop.struct_type, str) and prop.struct_type:
+        return prop.struct_type
+    for item in values:
+        if isinstance(item, DataTableStruct):
+            return item.struct_type
+        for cls, type_name in _NATIVE_STRUCT_VALUE_TYPES:
+            if isinstance(item, cls):
+                return type_name
+    return None
+
+
+def _coerce_array_scalar(
+    inner_type: str, value: object, *, label: str, op_name: str
+) -> object:
+    if inner_type == "IntProperty":
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or not -(2**31) <= value < 2**31
+        ):
+            raise DataTableOperationError(
+                f"{op_name} {label} must be a signed 32-bit integer"
+            )
+        return value
+    if inner_type == "FloatProperty":
+        return _finite_float32(value, f"{op_name} {label}")
+    if inner_type == "BoolProperty":
+        if not isinstance(value, bool):
+            raise DataTableOperationError(
+                f"{op_name} {label} must be a boolean"
+            )
+        return value
+    if inner_type == "ByteProperty":
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or not 0 <= value <= 255
+        ):
+            raise DataTableOperationError(
+                f"{op_name} {label} must be an unsigned byte"
+            )
+        return value
+    if inner_type in ("EnumProperty", "NameProperty"):
+        if not isinstance(value, str) or not value or "\x00" in value:
+            raise DataTableOperationError(
+                f"{op_name} {label} must be a non-empty string without NUL "
+                "characters"
+            )
+        if _contains_surrogate(value):
+            raise DataTableOperationError(
+                f"{op_name} {label} must not contain surrogate characters"
+            )
+        return value
+    if inner_type == "StrProperty":
+        if not isinstance(value, str):
+            raise DataTableOperationError(
+                f"{op_name} {label} must be a string"
+            )
+        if "\x00" in value:
+            raise DataTableOperationError(
+                f"{op_name} {label} must not contain NUL characters"
+            )
+        if _contains_surrogate(value):
+            raise DataTableOperationError(
+                f"{op_name} {label} must not contain surrogate characters"
+            )
+        return value
+    raise DataTableOperationError(
+        f"{op_name} does not support ArrayProperty inner type "
+        f"{inner_type!r}"
+    )
+
+
+def _coerce_tagged_struct(
+    struct: DataTableStruct, value: object, *, op_name: str
+) -> DataTableStruct:
+    if not isinstance(struct, DataTableStruct):
+        raise DataTableOperationError(
+            f"{op_name} requires a decoded DataTableStruct value"
+        )
+    if not isinstance(value, Mapping):
+        raise DataTableOperationError(
+            f"{op_name} struct {struct.struct_type!r} value must be an "
+            "object keyed by field name"
+        )
+    properties = struct.properties
+    if any(item.array_index != 0 for item in properties):
+        raise DataTableOperationError(
+            f"{op_name} cannot replace struct {struct.struct_type!r} with "
+            "array-indexed fields as an object"
+        )
+    names = [item.name for item in properties]
+    if len(set(names)) != len(names):
+        raise DataTableOperationError(
+            f"{op_name} cannot replace struct {struct.struct_type!r} with "
+            "duplicate field names as an object"
+        )
+    expected = set(names)
+    keys = set(value)
+    missing = expected - keys
+    if missing:
+        raise DataTableOperationError(
+            f"{op_name} struct {struct.struct_type!r} value is missing "
+            "field(s): " + ", ".join(sorted(missing))
+        )
+    unknown = keys - expected
+    if unknown:
+        raise DataTableOperationError(
+            f"{op_name} struct {struct.struct_type!r} value has unknown "
+            "field(s): " + ", ".join(sorted(unknown))
+        )
+    updated = []
+    for child in properties:
+        coerced = _coerce_property_value(
+            child, value[child.name], op_name=op_name
+        )
+        updated.append(replace(child, value=coerced))
+    return DataTableStruct(struct.struct_type, tuple(updated))
+
+
+def _coerce_array_property(
+    prop: DataTableProperty, value: object, *, op_name: str
+) -> tuple[object, ...]:
+    if prop.type != "ArrayProperty":
+        raise DataTableOperationError(
+            f"{op_name} requires an ArrayProperty cell, got {prop.type}"
+        )
+    if not isinstance(prop.inner_type, str) or not prop.inner_type:
+        raise DataTableOperationError(
+            f"{op_name} requires an ArrayProperty with an inner type"
+        )
+    if not isinstance(value, (list, tuple)):
+        raise DataTableOperationError(
+            f"{op_name} value must be a list of array elements"
+        )
+    if len(value) > _MAX_ARRAY_ITEMS:
+        raise DataTableOperationError(
+            f"{op_name} value has too many array elements"
+        )
+    if not isinstance(prop.value, tuple):
+        raise DataTableOperationError(
+            f"{op_name} requires a decoded ArrayProperty tuple value"
+        )
+    inner_type = prop.inner_type
+    if inner_type not in _SUPPORTED_ARRAY_ELEMENT_TYPES:
+        raise DataTableOperationError(
+            f"{op_name} does not support ArrayProperty inner type "
+            f"{inner_type!r}"
+        )
+    old_values = prop.value
+    if inner_type == "StructProperty":
+        struct_type = _array_struct_type(prop, old_values)
+        if struct_type in _NATIVE_STRUCT_SPECS:
+            return tuple(
+                _coerce_native_struct(
+                    struct_type, item, op_name=op_name
+                )
+                for item in value
+            )
+        template = next(
+            (
+                item
+                for item in old_values
+                if isinstance(item, DataTableStruct)
+            ),
+            None,
+        )
+        if template is None:
+            if value:
+                if struct_type is None:
+                    raise DataTableOperationError(
+                        f"{op_name} cannot edit a non-empty struct array "
+                        "whose struct type is unknown"
+                    )
+                raise DataTableOperationError(
+                    f"{op_name} cannot infer the fields of "
+                    f"{struct_type!r} struct array elements from an empty "
+                    "array"
+                )
+            return ()
+        result = []
+        for index, item in enumerate(value):
+            base = (
+                old_values[index]
+                if index < len(old_values)
+                and isinstance(old_values[index], DataTableStruct)
+                else template
+            )
+            result.append(
+                _coerce_tagged_struct(base, item, op_name=op_name)
+            )
+        return tuple(result)
+    result = []
+    for index, item in enumerate(value):
+        old_item = old_values[index] if index < len(old_values) else None
+        label = f"array element {index}"
+        if inner_type == "TextProperty":
+            spec = _parse_text_value(item, op_name=op_name)
+            old_flags = (
+                old_item.flags
+                if isinstance(old_item, DataTableText)
+                else 0
+            )
+            result.append(
+                _text_from_spec(spec, old_flags, op_name=op_name)
+            )
+        else:
+            result.append(
+                _coerce_array_scalar(
+                    inner_type,
+                    item,
+                    label=label,
+                    op_name=op_name,
+                )
+            )
+    return tuple(result)
+
+
+def _coerce_property_value(
+    prop: DataTableProperty, value: object, *, op_name: str
+) -> object:
+    kind = prop.type
+    if kind == "TextProperty":
+        return _coerce_text_value(prop, value, op_name=op_name)
+    if kind == "StructProperty":
+        if prop.struct_type in _NATIVE_STRUCT_SPECS:
+            return _coerce_native_struct(
+                prop.struct_type, value, op_name=op_name
+            )
+        if not isinstance(prop.value, DataTableStruct):
+            raise DataTableOperationError(
+                f"{op_name} requires a decoded DataTableStruct value for "
+                f"struct {prop.struct_type!r}"
+            )
+        return _coerce_tagged_struct(prop.value, value, op_name=op_name)
+    if kind == "ArrayProperty":
+        return _coerce_array_property(prop, value, op_name=op_name)
+    return _coerce_scalar(prop, value, op_name=op_name)
+
+
+def _validate_map_scalar(
+    value: object, label: str, *, op_name: str
+) -> None:
+    if isinstance(value, bool):
+        return
+    if isinstance(value, (int, float)):
+        _finite_float32(value, f"{op_name} {label}")
+        return
+    if isinstance(value, str):
+        if "\x00" in value:
+            raise DataTableOperationError(
+                f"{op_name} {label} must not contain NUL characters"
+            )
+        if _contains_surrogate(value):
+            raise DataTableOperationError(
+                f"{op_name} {label} must not contain surrogate characters"
+            )
+        return
+    raise DataTableOperationError(
+        f"{op_name} {label} must be a scalar value"
+    )
+
+
+def _coerce_map_scalar(
+    value: object,
+    type_name: str,
+    label: str,
+    *,
+    op_name: str,
+    exact_int_float: bool = False,
+) -> object:
+    if type_name == "IntProperty":
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or not -(2**31) <= value < 2**31
+        ):
+            raise DataTableOperationError(
+                f"{op_name} {label} must be a signed 32-bit integer"
+            )
+        return value
+    if type_name == "FloatProperty":
+        canonical = _finite_float32(value, f"{op_name} {label}")
+        if (
+            exact_int_float
+            and isinstance(value, int)
+            and not isinstance(value, bool)
+            and canonical != value
+        ):
+            raise DataTableOperationError(
+                f"{op_name} {label} integer must be exactly representable "
+                "as a 32-bit float key"
+            )
+        return canonical
+    if type_name == "BoolProperty":
+        if not isinstance(value, bool):
+            raise DataTableOperationError(
+                f"{op_name} {label} must be a boolean"
+            )
+        return value
+    if type_name == "StrProperty":
+        if not isinstance(value, str):
+            raise DataTableOperationError(
+                f"{op_name} {label} must be a string"
+            )
+        if "\x00" in value:
+            raise DataTableOperationError(
+                f"{op_name} {label} must not contain NUL characters"
+            )
+        if _contains_surrogate(value):
+            raise DataTableOperationError(
+                f"{op_name} {label} must not contain surrogate characters"
+            )
+        return value
+    raise DataTableOperationError(
+        f"{op_name} does not support MapProperty element type {type_name!r}"
+    )
+
+
+def _read_map_scalar(
+    reader: _DataTableReader,
+    type_name: str,
+    label: str,
+    *,
+    op_name: str,
+) -> object:
+    if type_name == "IntProperty":
+        return reader.i32()
+    if type_name == "FloatProperty":
+        value = reader.f32()
+        if not math.isfinite(value):
+            raise DataTableOperationError(
+                f"{op_name} cannot edit a MapProperty containing non-finite "
+                f"{label}"
+            )
+        return value
+    if type_name == "BoolProperty":
+        return reader.bool_byte()
+    if type_name == "StrProperty":
+        return _read_datatable_fstring(reader)
+    raise DataTableOperationError(
+        f"{op_name} does not support MapProperty element type {type_name!r}"
+    )
+
+
+def _write_map_scalar(
+    value: object, type_name: str, label: str, *, op_name: str
+) -> bytes:
+    if type_name == "IntProperty":
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or not -(2**31) <= value < 2**31
+        ):
+            raise DataTableOperationError(
+                f"{op_name} map key/value must be signed 32-bit integers"
+            )
+        return struct.pack("<i", value)
+    if type_name == "FloatProperty":
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise DataTableOperationError(
+                f"{op_name} map key/value must be finite numbers"
+            )
+        number = float(value)
+        if not math.isfinite(number):
+            raise DataTableOperationError(
+                f"{op_name} map key/value must be finite numbers"
+            )
+        try:
+            return struct.pack("<f", number)
+        except (OverflowError, struct.error) as exc:
+            raise DataTableOperationError(
+                f"{op_name} map key/value must fit in a finite 32-bit float"
+            ) from exc
+    if type_name == "BoolProperty":
+        if not isinstance(value, bool):
+            raise DataTableOperationError(
+                f"{op_name} map key/value must be booleans"
+            )
+        return bytes([1 if value else 0])
+    if type_name == "StrProperty":
+        try:
+            return _write_datatable_fstring(value, label)
+        except (DataTableError, UnicodeEncodeError) as exc:
+            raise DataTableOperationError(
+                f"{op_name} {label} is invalid: {exc}"
+            ) from exc
+    raise DataTableOperationError(
+        f"{op_name} does not support MapProperty element type {type_name!r}"
+    )
+
+
+def _map_key_equal(left: object, right: object) -> bool:
+    if isinstance(left, bool) or isinstance(right, bool):
+        return type(left) is type(right) and left == right
+    if isinstance(left, (int, float)) and isinstance(
+        right, (int, float)
+    ):
+        return left == right
+    return type(left) is type(right) and left == right
+
+
+def _map_value_equal(
+    left: object, right: object, type_name: str
+) -> bool:
+    if type_name == "FloatProperty":
+        return struct.pack("<f", float(left)) == struct.pack(
+            "<f", float(right)
+        )
+    return type(left) is type(right) and left == right
+
+
+def _decode_map_entries(
+    prop: DataTableProperty, *, op_name: str
+) -> list[tuple[object, object, bytes, bytes]]:
+    key_type = prop.key_type
+    value_type = prop.value_type
+    if (
+        not isinstance(key_type, str)
+        or not isinstance(value_type, str)
+        or key_type not in _MAP_SCALAR_TYPES
+        or value_type not in _MAP_SCALAR_TYPES
+    ):
+        raise DataTableOperationError(
+            f"{op_name} only supports MapProperty cells with "
+            "BoolProperty, FloatProperty, IntProperty, or StrProperty keys "
+            f"and values; got key {key_type!r} and value {value_type!r}"
+        )
+    if not isinstance(prop.value, DataTableOpaque) or not isinstance(
+        prop.value.data, bytes
+    ):
+        raise DataTableOperationError(
+            f"{op_name} requires a decoded opaque MapProperty body"
+        )
+    body = prop.value.data
+    reader = _DataTableReader(body)
+    try:
+        count = reader.i32()
+        if count < 0 or count > _MAX_MAP_ENTRIES:
+            raise DataTableOperationError(
+                f"{op_name} requires a well-formed MapProperty body (invalid "
+                "entry count)"
+            )
+        entries: list[tuple[object, object, bytes, bytes]] = []
+        seen_keys: set[object] = set()
+        for index in range(count):
+            key_start = reader.pos
+            key = _read_map_scalar(
+                reader,
+                key_type,
+                f"map entry {index} key",
+                op_name=op_name,
+            )
+            key_raw = body[key_start : reader.pos]
+            value_start = reader.pos
+            value = _read_map_scalar(
+                reader,
+                value_type,
+                f"map entry {index} value",
+                op_name=op_name,
+            )
+            value_raw = body[value_start : reader.pos]
+            if key in seen_keys:
+                raise DataTableOperationError(
+                    f"{op_name} cannot edit a MapProperty body with duplicate "
+                    "keys"
+                )
+            seen_keys.add(key)
+            entries.append((key, value, key_raw, value_raw))
+        if reader.pos != len(body):
+            raise DataTableOperationError(
+                f"{op_name} requires a well-formed MapProperty body "
+                "(trailing bytes)"
+            )
+    except DataTableOperationError:
+        raise
+    except DataTableError as exc:
+        raise DataTableOperationError(
+            f"{op_name} requires a well-formed MapProperty body: {exc}"
+        ) from exc
+    return entries
+
+
+def _encode_map_entries(
+    entries: list[tuple[bytes, bytes]], *, op_name: str
+) -> bytes:
+    if len(entries) > _MAX_MAP_ENTRIES:
+        raise DataTableOperationError(
+            f"{op_name} MapProperty has too many entries"
+        )
+    chunks = [struct.pack("<i", len(entries))]
+    for key_raw, value_raw in entries:
+        if not isinstance(key_raw, bytes) or not isinstance(
+            value_raw, bytes
+        ):
+            raise DataTableOperationError(
+                f"{op_name} map entry wire data must be bytes"
+            )
+        chunks.append(key_raw)
+        chunks.append(value_raw)
+    return b"".join(chunks)
+
+
+def _map_key_descriptor(key: object) -> str:
+    if isinstance(key, bool):
+        return f"bool {key!r}"
+    if isinstance(key, int):
+        try:
+            canonical = _finite_float32(key, "map key")
+        except DataTableOperationError:
+            return f"number {key}"
+        if canonical == key:
+            if canonical.is_integer():
+                return f"number {int(canonical)}"
+            return f"number {canonical!r}"
+        return f"number {key}"
+    if isinstance(key, float):
+        try:
+            canonical = _finite_float32(key, "map key")
+        except DataTableOperationError:
+            return f"number {key!r}"
+        if canonical == 0.0:
+            canonical = 0.0
+        if canonical.is_integer():
+            return f"number {int(canonical)}"
+        return f"number {canonical!r}"
+    return f"string {key!r}"
 
 
 _TEXT_HISTORY_FIELDS = {
@@ -265,6 +933,11 @@ def _parse_text_value(value: object, *, op_name: str) -> dict[str, object]:
                 "characters"
             )
         spec["text"] = text
+    for item in spec.values():
+        if isinstance(item, str) and _contains_surrogate(item):
+            raise DataTableOperationError(
+                f"{op_name} value must not contain surrogate characters"
+            )
     return spec
 
 
@@ -813,21 +1486,19 @@ def _coerce_struct_field_value(
     prop: DataTableProperty, value: object, *, op_name: str
 ) -> object:
     if prop.type == "TextProperty":
-        if not isinstance(prop.value, DataTableText):
-            raise DataTableOperationError(
-                f"{op_name} requires a decoded FText value"
-            )
-        spec = _parse_text_value(value, op_name=op_name)
-        return _text_from_spec(spec, prop.value.flags, op_name=op_name)
+        return _coerce_text_value(prop, value, op_name=op_name)
     if prop.type == "StructProperty":
         if prop.struct_type not in _NATIVE_STRUCT_SPECS:
             raise DataTableOperationError(
                 f"{op_name} only supports editing scalar, FText, and native "
-                "struct fields; use a deeper path for nested tagged structs"
+                "struct fields, plus array fields; use a deeper path for "
+                "nested tagged structs"
             )
         return _coerce_native_struct(
             prop.struct_type, value, op_name=op_name
         )
+    if prop.type == "ArrayProperty":
+        return _coerce_array_property(prop, value, op_name=op_name)
     return _coerce_scalar(prop, value, op_name=op_name)
 
 
@@ -887,21 +1558,19 @@ class DataTableSetStructFieldHandler:
             )
         path = tuple(_validate_name(item, "path field") for item in raw_path)
         value = operation.params["value"]
-        if isinstance(value, float) and not math.isfinite(value):
-            raise DataTableOperationError("value must be a finite number")
-        if isinstance(value, str) and "\x00" in value:
-            raise DataTableOperationError(
-                "value must not contain NUL characters"
-            )
         if isinstance(value, Mapping) and not value:
             raise DataTableOperationError(
                 "datatable.set_struct_field value object must not be empty"
             )
+        _validate_plain_value(
+            value,
+            op_name=DataTableSetStructFieldHandler.op,
+        )
         if not isinstance(
-            value, (bool, int, float, str, Mapping)
+            value, (bool, int, float, str, Mapping, list, tuple)
         ):
             raise DataTableOperationError(
-                "value must be a scalar or object"
+                "value must be a scalar, list, or object"
             )
         return row, prop, array_index, path, value
 
@@ -970,6 +1639,591 @@ class DataTableSetStructFieldHandler:
         )
 
 
+class DataTableSetArrayHandler:
+    """Replace one ``ArrayProperty`` DataTable cell declaratively.
+
+    ``value`` is a JSON list of array elements. Supported element types are
+    scalar properties (``IntProperty``, ``FloatProperty``, ``BoolProperty``,
+    ``ByteProperty``, ``EnumProperty``, ``NameProperty``, ``StrProperty``),
+    ``TextProperty`` (using the ``datatable.set_text`` value schema per
+    element, preserving existing element flags by index when omitted),
+    ``StructProperty`` arrays of native structs (using the
+    ``datatable.set_struct`` value schema per element), and arrays of tagged
+    structs (using a JSON object mapping every struct field name to its
+    value). The whole array is replaced, so its length may change.
+    """
+
+    op = "datatable.set_array"
+    codec_id = "record.datatable"
+    api_version = API_VERSION
+
+    _REQUIRED_PARAMS = frozenset({"row", "property", "value"})
+    _ALLOWED_PARAMS = _REQUIRED_PARAMS | {"array_index"}
+
+    @staticmethod
+    def _params(
+        operation: object,
+    ) -> tuple[str, str, int, tuple[object, ...]]:
+        if not isinstance(operation, ModOperation):
+            raise DataTableOperationError("operation must be a ModOperation")
+        if operation.op != DataTableSetArrayHandler.op:
+            raise DataTableOperationError(
+                f"datatable.set_array cannot apply operation {operation.op!r}"
+            )
+        keys = set(operation.params)
+        missing = DataTableSetArrayHandler._REQUIRED_PARAMS - keys
+        if missing:
+            raise DataTableOperationError(
+                "datatable.set_array is missing parameter(s): "
+                + ", ".join(sorted(missing))
+            )
+        unknown = keys - DataTableSetArrayHandler._ALLOWED_PARAMS
+        if unknown:
+            raise DataTableOperationError(
+                "datatable.set_array has unknown parameter(s): "
+                + ", ".join(sorted(unknown))
+            )
+        row = _validate_name(operation.params["row"], "row")
+        prop = _validate_name(operation.params["property"], "property")
+        array_index = _validate_array_index(
+            operation.params.get("array_index", 0)
+        )
+        value = operation.params["value"]
+        if not isinstance(value, (list, tuple)):
+            raise DataTableOperationError(
+                "datatable.set_array value must be a list of array elements"
+            )
+        if len(value) > _MAX_ARRAY_ITEMS:
+            raise DataTableOperationError(
+                "datatable.set_array value has too many array elements"
+            )
+        for index, item in enumerate(value):
+            if item is None:
+                raise DataTableOperationError(
+                    f"datatable.set_array value element {index} must not be "
+                    "null"
+                )
+            _validate_plain_value(
+                item,
+                op_name=DataTableSetArrayHandler.op,
+                label=f"value element {index}",
+            )
+        return row, prop, array_index, tuple(value)
+
+    def validate(self, operation: ModOperation) -> None:
+        self._params(operation)
+
+    def conflict_key(self, operation: ModOperation) -> str:
+        row, prop, array_index, _ = self._params(operation)
+        return f"row {row!r} property {prop!r} array_index {array_index}"
+
+    def apply(self, value: object, operation: ModOperation) -> DataTable:
+        row_name, prop_name, array_index, items = self._params(operation)
+        row, prop = _cell(
+            value,
+            row_name,
+            prop_name,
+            array_index,
+            op_name=DataTableSetArrayHandler.op,
+        )
+        if prop.type != "ArrayProperty":
+            raise DataTableOperationError(
+                "datatable.set_array requires an ArrayProperty cell, got "
+                f"{prop.type}"
+            )
+        coerced = _coerce_array_property(
+            prop, items, op_name=DataTableSetArrayHandler.op
+        )
+        updated_prop = replace(prop, value=coerced)
+        return _replace_property(value, row, prop, updated_prop)
+
+    def describe_change(
+        self, operation: ModOperation, before: object, after: object
+    ) -> str:
+        row_name, prop_name, array_index, _ = self._params(operation)
+        _, old_prop = _cell(
+            before,
+            row_name,
+            prop_name,
+            array_index,
+            op_name=DataTableSetArrayHandler.op,
+        )
+        _, new_prop = _cell(
+            after,
+            row_name,
+            prop_name,
+            array_index,
+            op_name=DataTableSetArrayHandler.op,
+        )
+        return (
+            f"row {row_name!r} property {prop_name!r} array_index "
+            f"{array_index}: {old_prop.value!r} -> {new_prop.value!r}"
+        )
+
+
+class DataTableSetMapEntryHandler:
+    """Set or add one entry in a scalar ``MapProperty`` DataTable cell.
+
+    Supported maps have self-contained scalar key and value types:
+    ``BoolProperty``, ``FloatProperty``, ``IntProperty``, and
+    ``StrProperty``. Maps containing FName indices, package-local object
+    references, structs, arrays, or other complex types remain opaque and
+    are rejected. Existing key order is preserved; new keys are appended.
+    """
+
+    op = "datatable.set_map_entry"
+    codec_id = "record.datatable"
+    api_version = API_VERSION
+
+    _REQUIRED_PARAMS = frozenset({"row", "property", "key", "value"})
+    _ALLOWED_PARAMS = _REQUIRED_PARAMS | {"array_index"}
+
+    @staticmethod
+    def _params(
+        operation: object,
+    ) -> tuple[str, str, int, object, object]:
+        if not isinstance(operation, ModOperation):
+            raise DataTableOperationError("operation must be a ModOperation")
+        if operation.op != DataTableSetMapEntryHandler.op:
+            raise DataTableOperationError(
+                "datatable.set_map_entry cannot apply operation "
+                f"{operation.op!r}"
+            )
+        keys = set(operation.params)
+        missing = DataTableSetMapEntryHandler._REQUIRED_PARAMS - keys
+        if missing:
+            raise DataTableOperationError(
+                "datatable.set_map_entry is missing parameter(s): "
+                + ", ".join(sorted(missing))
+            )
+        unknown = keys - DataTableSetMapEntryHandler._ALLOWED_PARAMS
+        if unknown:
+            raise DataTableOperationError(
+                "datatable.set_map_entry has unknown parameter(s): "
+                + ", ".join(sorted(unknown))
+            )
+        row = _validate_name(operation.params["row"], "row")
+        prop = _validate_name(operation.params["property"], "property")
+        array_index = _validate_array_index(
+            operation.params.get("array_index", 0)
+        )
+        key = operation.params["key"]
+        map_value = operation.params["value"]
+        _validate_map_scalar(
+            key, "key", op_name=DataTableSetMapEntryHandler.op
+        )
+        _validate_map_scalar(
+            map_value, "value", op_name=DataTableSetMapEntryHandler.op
+        )
+        return row, prop, array_index, key, map_value
+
+    def validate(self, operation: ModOperation) -> None:
+        self._params(operation)
+
+    def conflict_key(self, operation: ModOperation) -> str:
+        row, prop, array_index, key, _ = self._params(operation)
+        return (
+            f"row {row!r} property {prop!r} array_index {array_index} "
+            f"map key {_map_key_descriptor(key)}"
+        )
+
+    def apply(self, value: object, operation: ModOperation) -> DataTable:
+        row_name, prop_name, array_index, key, map_value = self._params(
+            operation
+        )
+        row, prop = _cell(
+            value,
+            row_name,
+            prop_name,
+            array_index,
+            op_name=DataTableSetMapEntryHandler.op,
+        )
+        if prop.type != "MapProperty":
+            raise DataTableOperationError(
+                "datatable.set_map_entry requires a MapProperty cell, got "
+                f"{prop.type}"
+            )
+        entries = _decode_map_entries(
+            prop, op_name=DataTableSetMapEntryHandler.op
+        )
+        key_type = str(prop.key_type)
+        value_type = str(prop.value_type)
+        new_key = _coerce_map_scalar(
+            key,
+            key_type,
+            "map key",
+            op_name=DataTableSetMapEntryHandler.op,
+            exact_int_float=True,
+        )
+        new_value = _coerce_map_scalar(
+            map_value,
+            value_type,
+            "map value",
+            op_name=DataTableSetMapEntryHandler.op,
+        )
+        found = None
+        for index, (existing_key, existing_value, _, _) in enumerate(entries):
+            if _map_key_equal(new_key, existing_key):
+                if _map_value_equal(
+                    existing_value, new_value, value_type
+                ):
+                    return value
+                found = index
+                break
+        new_value_raw = _write_map_scalar(
+            new_value,
+            value_type,
+            "map value",
+            op_name=DataTableSetMapEntryHandler.op,
+        )
+        if found is None:
+            new_key_raw = _write_map_scalar(
+                new_key,
+                key_type,
+                "map key",
+                op_name=DataTableSetMapEntryHandler.op,
+            )
+            entries.append(
+                (new_key, new_value, new_key_raw, new_value_raw)
+            )
+        else:
+            old_key, _, old_key_raw, _ = entries[found]
+            entries[found] = (
+                old_key,
+                new_value,
+                old_key_raw,
+                new_value_raw,
+            )
+        body = _encode_map_entries(
+            [(item[2], item[3]) for item in entries],
+            op_name=DataTableSetMapEntryHandler.op,
+        )
+        updated_prop = replace(prop, value=DataTableOpaque(body))
+        return _replace_property(value, row, prop, updated_prop)
+
+    def describe_change(
+        self, operation: ModOperation, before: object, after: object
+    ) -> str:
+        row_name, prop_name, array_index, key, _ = self._params(operation)
+        _, old_prop = _cell(
+            before,
+            row_name,
+            prop_name,
+            array_index,
+            op_name=DataTableSetMapEntryHandler.op,
+        )
+        _, new_prop = _cell(
+            after,
+            row_name,
+            prop_name,
+            array_index,
+            op_name=DataTableSetMapEntryHandler.op,
+        )
+        old_entries = _decode_map_entries(
+            old_prop, op_name=DataTableSetMapEntryHandler.op
+        )
+        new_entries = _decode_map_entries(
+            new_prop, op_name=DataTableSetMapEntryHandler.op
+        )
+        key_type = str(old_prop.key_type)
+        coerced_key = _coerce_map_scalar(
+            key,
+            key_type,
+            "map key",
+            op_name=DataTableSetMapEntryHandler.op,
+            exact_int_float=True,
+        )
+        old_value = next(
+            (
+                value
+                for existing_key, value, _, _ in old_entries
+                if _map_key_equal(coerced_key, existing_key)
+            ),
+            None,
+        )
+        new_value = next(
+            (
+                value
+                for existing_key, value, _, _ in new_entries
+                if _map_key_equal(coerced_key, existing_key)
+            ),
+            None,
+        )
+        return (
+            f"row {row_name!r} property {prop_name!r} array_index "
+            f"{array_index} map key {key!r}: "
+            f"{old_value!r} -> {new_value!r}"
+        )
+
+
+class DataTableRemoveMapEntryHandler:
+    """Remove one entry from a scalar ``MapProperty`` DataTable cell.
+
+    Supported maps and conflict rules match ``datatable.set_map_entry``.
+    Missing keys, duplicate keys in malformed maps, and unsupported element
+    types are rejected. The remaining map entries keep their original order.
+    """
+
+    op = "datatable.remove_map_entry"
+    codec_id = "record.datatable"
+    api_version = API_VERSION
+
+    _REQUIRED_PARAMS = frozenset({"row", "property", "key"})
+    _ALLOWED_PARAMS = _REQUIRED_PARAMS | {"array_index"}
+
+    @staticmethod
+    def _params(
+        operation: object,
+    ) -> tuple[str, str, int, object]:
+        if not isinstance(operation, ModOperation):
+            raise DataTableOperationError("operation must be a ModOperation")
+        if operation.op != DataTableRemoveMapEntryHandler.op:
+            raise DataTableOperationError(
+                "datatable.remove_map_entry cannot apply operation "
+                f"{operation.op!r}"
+            )
+        keys = set(operation.params)
+        missing = DataTableRemoveMapEntryHandler._REQUIRED_PARAMS - keys
+        if missing:
+            raise DataTableOperationError(
+                "datatable.remove_map_entry is missing parameter(s): "
+                + ", ".join(sorted(missing))
+            )
+        unknown = keys - DataTableRemoveMapEntryHandler._ALLOWED_PARAMS
+        if unknown:
+            raise DataTableOperationError(
+                "datatable.remove_map_entry has unknown parameter(s): "
+                + ", ".join(sorted(unknown))
+            )
+        row = _validate_name(operation.params["row"], "row")
+        prop = _validate_name(operation.params["property"], "property")
+        array_index = _validate_array_index(
+            operation.params.get("array_index", 0)
+        )
+        key = operation.params["key"]
+        _validate_map_scalar(
+            key, "key", op_name=DataTableRemoveMapEntryHandler.op
+        )
+        return row, prop, array_index, key
+
+    def validate(self, operation: ModOperation) -> None:
+        self._params(operation)
+
+    def conflict_key(self, operation: ModOperation) -> str:
+        row, prop, array_index, key = self._params(operation)
+        return (
+            f"row {row!r} property {prop!r} array_index {array_index} "
+            f"map key {_map_key_descriptor(key)}"
+        )
+
+    def apply(self, value: object, operation: ModOperation) -> DataTable:
+        row_name, prop_name, array_index, key = self._params(operation)
+        row, prop = _cell(
+            value,
+            row_name,
+            prop_name,
+            array_index,
+            op_name=DataTableRemoveMapEntryHandler.op,
+        )
+        if prop.type != "MapProperty":
+            raise DataTableOperationError(
+                "datatable.remove_map_entry requires a MapProperty cell, "
+                f"got {prop.type}"
+            )
+        entries = _decode_map_entries(
+            prop, op_name=DataTableRemoveMapEntryHandler.op
+        )
+        key_type = str(prop.key_type)
+        target_key = _coerce_map_scalar(
+            key,
+            key_type,
+            "map key",
+            op_name=DataTableRemoveMapEntryHandler.op,
+            exact_int_float=True,
+        )
+        matches = [
+            index
+            for index, (existing_key, _, _, _) in enumerate(entries)
+            if _map_key_equal(target_key, existing_key)
+        ]
+        if not matches:
+            raise DataTableOperationError(
+                f"datatable.remove_map_entry target map has no entry for "
+                f"key {key!r}"
+            )
+        if len(matches) > 1:
+            raise DataTableOperationError(
+                "datatable.remove_map_entry target map has duplicate keys "
+                f"for {key!r}; refusing an ambiguous removal"
+            )
+        del entries[matches[0]]
+        body = _encode_map_entries(
+            [(item[2], item[3]) for item in entries],
+            op_name=DataTableRemoveMapEntryHandler.op,
+        )
+        updated_prop = replace(prop, value=DataTableOpaque(body))
+        return _replace_property(value, row, prop, updated_prop)
+
+    def describe_change(
+        self, operation: ModOperation, before: object, after: object
+    ) -> str:
+        row_name, prop_name, array_index, key = self._params(operation)
+        _, old_prop = _cell(
+            before,
+            row_name,
+            prop_name,
+            array_index,
+            op_name=DataTableRemoveMapEntryHandler.op,
+        )
+        _, new_prop = _cell(
+            after,
+            row_name,
+            prop_name,
+            array_index,
+            op_name=DataTableRemoveMapEntryHandler.op,
+        )
+        old_entries = _decode_map_entries(
+            old_prop, op_name=DataTableRemoveMapEntryHandler.op
+        )
+        new_entries = _decode_map_entries(
+            new_prop, op_name=DataTableRemoveMapEntryHandler.op
+        )
+        key_type = str(old_prop.key_type)
+        coerced_key = _coerce_map_scalar(
+            key,
+            key_type,
+            "map key",
+            op_name=DataTableRemoveMapEntryHandler.op,
+            exact_int_float=True,
+        )
+        old_value = next(
+            (
+                value
+                for existing_key, value, _, _ in old_entries
+                if _map_key_equal(coerced_key, existing_key)
+            ),
+            None,
+        )
+        new_value = next(
+            (
+                value
+                for existing_key, value, _, _ in new_entries
+                if _map_key_equal(coerced_key, existing_key)
+            ),
+            None,
+        )
+        return (
+            f"row {row_name!r} property {prop_name!r} array_index "
+            f"{array_index} map key {key!r}: "
+            f"{old_value!r} -> {new_value!r}"
+        )
+
+
+def _validate_locres_model(value: object, *, op_name: str) -> LocResFile:
+    if not isinstance(value, LocResFile):
+        raise LocResOperationError(
+            f"{op_name} requires a decoded LocResFile value"
+        )
+    if value.version not in (2, 3):
+        raise LocResOperationError(
+            f"{op_name} requires a locres version 2 or 3 file"
+        )
+    if not isinstance(value.strings, tuple):
+        raise LocResOperationError(
+            f"{op_name} requires a valid decoded LocResFile"
+        )
+    for item in value.strings:
+        if not isinstance(item, LocResString):
+            raise LocResOperationError(
+                f"{op_name} requires a valid decoded LocResFile"
+            )
+        if not isinstance(item.text, str):
+            raise LocResOperationError(
+                f"{op_name} requires a valid decoded LocResFile"
+            )
+        if (
+            isinstance(item.ref_count, bool)
+            or not isinstance(item.ref_count, int)
+            or not -(2**31) <= item.ref_count < 2**31
+        ):
+            raise LocResOperationError(
+                f"{op_name} requires a valid decoded LocResFile"
+            )
+    if not isinstance(value.namespaces, tuple):
+        raise LocResOperationError(
+            f"{op_name} requires a valid decoded LocResFile"
+        )
+    for namespace_item in value.namespaces:
+        if not isinstance(namespace_item, LocResNamespace):
+            raise LocResOperationError(
+                f"{op_name} requires a valid decoded LocResFile"
+            )
+        if not isinstance(namespace_item.name, str):
+            raise LocResOperationError(
+                f"{op_name} requires a valid decoded LocResFile"
+            )
+        if not isinstance(namespace_item.entries, tuple):
+            raise LocResOperationError(
+                f"{op_name} requires a valid decoded LocResFile"
+            )
+        for entry in namespace_item.entries:
+            if not isinstance(entry, LocResEntry):
+                raise LocResOperationError(
+                    f"{op_name} requires a valid decoded LocResFile"
+                )
+            if not isinstance(entry.key, str):
+                raise LocResOperationError(
+                    f"{op_name} requires a valid decoded LocResFile"
+                )
+            if (
+                isinstance(entry.string_index, bool)
+                or not isinstance(entry.string_index, int)
+                or entry.string_index < 0
+            ):
+                raise LocResOperationError(
+                    f"{op_name} requires a valid decoded LocResFile"
+                )
+    return value
+
+
+def _validate_locres_indices(model: LocResFile, *, op_name: str) -> None:
+    for item in model.namespaces:
+        for entry in item.entries:
+            if entry.string_index >= len(model.strings):
+                raise LocResOperationError(
+                    f"{op_name} requires a valid decoded LocResFile "
+                    "(out-of-range string index)"
+                )
+
+
+def _locres_lookup_text(
+    model: LocResFile, namespace: str, key: str, *, op_name: str
+) -> str | None:
+    namespace_matches = [
+        item for item in model.namespaces if item.name == namespace
+    ]
+    if not namespace_matches:
+        return None
+    matches = [
+        entry
+        for item in namespace_matches
+        for entry in item.entries
+        if entry.key == key
+    ]
+    if not matches:
+        return None
+    if len(matches) > 1:
+        raise LocResOperationError(
+            f"{op_name} found {len(matches)} entries for namespace "
+            f"{namespace!r} key {key!r}; refusing an ambiguous lookup"
+        )
+    if matches[0].string_index >= len(model.strings):
+        raise LocResOperationError(
+            f"{op_name} found an entry with an out-of-range string index"
+        )
+    return model.strings[matches[0].string_index].text
+
+
 class LocResReplaceStringHandler:
     """Replace one localized string in a decoded ``LocResFile``.
 
@@ -1017,16 +2271,28 @@ class LocResReplaceStringHandler:
             raise LocResOperationError("namespace must be a string")
         if "\x00" in namespace:
             raise LocResOperationError("namespace must not contain NUL characters")
+        if _contains_surrogate(namespace):
+            raise LocResOperationError(
+                "namespace must not contain surrogate characters"
+            )
         key = operation.params["key"]
         if not isinstance(key, str) or not key:
             raise LocResOperationError("key must be a non-empty string")
         if "\x00" in key:
             raise LocResOperationError("key must not contain NUL characters")
+        if _contains_surrogate(key):
+            raise LocResOperationError(
+                "key must not contain surrogate characters"
+            )
         value = operation.params["value"]
         if not isinstance(value, str):
             raise LocResOperationError("value must be a string")
         if "\x00" in value:
             raise LocResOperationError("value must not contain NUL characters")
+        if _contains_surrogate(value):
+            raise LocResOperationError(
+                "value must not contain surrogate characters"
+            )
         return namespace, key, value
 
     def validate(self, operation: ModOperation) -> None:
@@ -1049,66 +2315,9 @@ class LocResReplaceStringHandler:
 
     @staticmethod
     def _validate_model(value: object) -> LocResFile:
-        if not isinstance(value, LocResFile):
-            raise LocResOperationError(
-                "locres.replace_string requires a decoded LocResFile value"
-            )
-        if not isinstance(value.strings, tuple):
-            raise LocResOperationError(
-                "locres.replace_string requires a valid decoded LocResFile"
-            )
-        for item in value.strings:
-            if not isinstance(item, LocResString):
-                raise LocResOperationError(
-                    "locres.replace_string requires a valid decoded LocResFile"
-                )
-            if not isinstance(item.text, str):
-                raise LocResOperationError(
-                    "locres.replace_string requires a valid decoded LocResFile"
-                )
-            if (
-                isinstance(item.ref_count, bool)
-                or not isinstance(item.ref_count, int)
-                or not -(2**31) <= item.ref_count < 2**31
-            ):
-                raise LocResOperationError(
-                    "locres.replace_string requires a valid decoded LocResFile"
-                )
-        if not isinstance(value.namespaces, tuple):
-            raise LocResOperationError(
-                "locres.replace_string requires a valid decoded LocResFile"
-            )
-        for namespace_item in value.namespaces:
-            if not isinstance(namespace_item, LocResNamespace):
-                raise LocResOperationError(
-                    "locres.replace_string requires a valid decoded LocResFile"
-                )
-            if not isinstance(namespace_item.name, str):
-                raise LocResOperationError(
-                    "locres.replace_string requires a valid decoded LocResFile"
-                )
-            if not isinstance(namespace_item.entries, tuple):
-                raise LocResOperationError(
-                    "locres.replace_string requires a valid decoded LocResFile"
-                )
-            for entry in namespace_item.entries:
-                if not isinstance(entry, LocResEntry):
-                    raise LocResOperationError(
-                        "locres.replace_string requires a valid decoded LocResFile"
-                    )
-                if not isinstance(entry.key, str):
-                    raise LocResOperationError(
-                        "locres.replace_string requires a valid decoded LocResFile"
-                    )
-                if (
-                    isinstance(entry.string_index, bool)
-                    or not isinstance(entry.string_index, int)
-                    or entry.string_index < 0
-                ):
-                    raise LocResOperationError(
-                        "locres.replace_string requires a valid decoded LocResFile"
-                    )
-        return value
+        return _validate_locres_model(
+            value, op_name=LocResReplaceStringHandler.op
+        )
 
     @classmethod
     def _resolve(
@@ -1146,6 +2355,10 @@ class LocResReplaceStringHandler:
 
     def apply(self, value: object, operation: ModOperation) -> LocResFile:
         namespace, key, new_text = self._params(operation)
+        value = self._validate_model(value)
+        _validate_locres_indices(
+            value, op_name=LocResReplaceStringHandler.op
+        )
         value, entry, current = self._resolve(value, namespace, key)
         if current.text == new_text:
             return value
@@ -1192,12 +2405,356 @@ class LocResReplaceStringHandler:
         return replace(value, strings=strings, namespaces=namespaces)
 
 
+class LocResAddStringHandler:
+    """Add one localized string entry to a decoded ``LocResFile``.
+
+    ``key`` selects the entry inside optional ``namespace`` (defaults to the
+    empty namespace); an existing namespace is used or a new namespace is
+    appended. Existing keys are rejected so replacement stays explicit in
+    ``locres.replace_string``. A fresh string-table entry is appended for the
+    new text, preserving all existing string indices. Namespace and key
+    hashes use the file version's optimized hash (CRC32 for version 2,
+    CityHash64 UTF-16 folded for version 3). ``source_hash`` defaults to the
+    CRC32 hash of the optional ``source`` string (default empty), matching
+    the FText source-string hash stored in locres entries.
+    """
+
+    op = "locres.add_string"
+    codec_id = "record.locres"
+    api_version = API_VERSION
+
+    _REQUIRED_PARAMS = frozenset({"key", "value"})
+    _ALLOWED_PARAMS = _REQUIRED_PARAMS | {
+        "namespace",
+        "source",
+        "source_hash",
+    }
+
+    @staticmethod
+    def _params(operation: object) -> tuple[str, str, str, int]:
+        if not isinstance(operation, ModOperation):
+            raise LocResOperationError("operation must be a ModOperation")
+        if operation.op != LocResAddStringHandler.op:
+            raise LocResOperationError(
+                f"locres.add_string cannot apply operation {operation.op!r}"
+            )
+        keys = set(operation.params)
+        missing = LocResAddStringHandler._REQUIRED_PARAMS - keys
+        if missing:
+            raise LocResOperationError(
+                "locres.add_string is missing parameter(s): "
+                + ", ".join(sorted(missing))
+            )
+        unknown = keys - LocResAddStringHandler._ALLOWED_PARAMS
+        if unknown:
+            raise LocResOperationError(
+                "locres.add_string has unknown parameter(s): "
+                + ", ".join(sorted(unknown))
+            )
+        namespace = operation.params.get("namespace", "")
+        if not isinstance(namespace, str):
+            raise LocResOperationError("namespace must be a string")
+        if "\x00" in namespace:
+            raise LocResOperationError(
+                "namespace must not contain NUL characters"
+            )
+        if _contains_surrogate(namespace):
+            raise LocResOperationError(
+                "namespace must not contain surrogate characters"
+            )
+        key = operation.params["key"]
+        if not isinstance(key, str) or not key:
+            raise LocResOperationError("key must be a non-empty string")
+        if "\x00" in key:
+            raise LocResOperationError("key must not contain NUL characters")
+        if _contains_surrogate(key):
+            raise LocResOperationError(
+                "key must not contain surrogate characters"
+            )
+        value = operation.params["value"]
+        if not isinstance(value, str):
+            raise LocResOperationError("value must be a string")
+        if "\x00" in value:
+            raise LocResOperationError(
+                "value must not contain NUL characters"
+            )
+        if _contains_surrogate(value):
+            raise LocResOperationError(
+                "value must not contain surrogate characters"
+            )
+        if "source" in operation.params and "source_hash" in operation.params:
+            raise LocResOperationError(
+                "locres.add_string accepts either source or source_hash, "
+                "not both"
+            )
+        if "source_hash" in operation.params:
+            source_hash = operation.params["source_hash"]
+            if (
+                isinstance(source_hash, bool)
+                or not isinstance(source_hash, int)
+                or not 0 <= source_hash <= 0xFFFFFFFF
+            ):
+                raise LocResOperationError(
+                    "source_hash must be an unsigned 32-bit integer"
+                )
+        else:
+            source = operation.params.get("source", "")
+            if not isinstance(source, str):
+                raise LocResOperationError("source must be a string")
+            if "\x00" in source:
+                raise LocResOperationError(
+                    "source must not contain NUL characters"
+                )
+            if _contains_surrogate(source):
+                raise LocResOperationError(
+                    "source must not contain surrogate characters"
+                )
+            source_hash = _str_crc32(source)
+        return namespace, key, value, source_hash
+
+    def validate(self, operation: ModOperation) -> None:
+        self._params(operation)
+
+    def conflict_key(self, operation: ModOperation) -> str:
+        namespace, key, _, _ = self._params(operation)
+        return f"namespace {namespace!r} key {key!r}"
+
+    def apply(self, value: object, operation: ModOperation) -> LocResFile:
+        namespace, key, new_text, source_hash = self._params(operation)
+        model = _validate_locres_model(value, op_name=self.op)
+        _validate_locres_indices(model, op_name=self.op)
+        namespace_matches = [
+            item for item in model.namespaces if item.name == namespace
+        ]
+        if len(namespace_matches) > 1:
+            raise LocResOperationError(
+                f"locres has {len(namespace_matches)} namespaces named "
+                f"{namespace!r}; refusing an ambiguous insertion"
+            )
+        new_index = len(model.strings)
+        entry = LocResEntry(
+            key_hash=_locres_key_hash(key, model.version),
+            key=key,
+            source_hash=source_hash,
+            string_index=new_index,
+        )
+        new_string = LocResString(text=new_text, ref_count=1)
+        if not namespace_matches:
+            new_namespace = LocResNamespace(
+                name_hash=_locres_key_hash(namespace, model.version),
+                name=namespace,
+                entries=(entry,),
+            )
+            return replace(
+                model,
+                strings=model.strings + (new_string,),
+                namespaces=model.namespaces + (new_namespace,),
+            )
+        namespace_item = namespace_matches[0]
+        if any(
+            candidate.key == key for candidate in namespace_item.entries
+        ):
+            raise LocResOperationError(
+                f"locres namespace {namespace!r} already has key {key!r}"
+            )
+        updated_namespace = replace(
+            namespace_item,
+            entries=namespace_item.entries + (entry,),
+        )
+        namespaces = tuple(
+            updated_namespace if item is namespace_item else item
+            for item in model.namespaces
+        )
+        return replace(
+            model,
+            strings=model.strings + (new_string,),
+            namespaces=namespaces,
+        )
+
+    def describe_change(
+        self, operation: ModOperation, before: object, after: object
+    ) -> str:
+        namespace, key, _, _ = self._params(operation)
+        old_model = _validate_locres_model(before, op_name=self.op)
+        new_model = _validate_locres_model(after, op_name=self.op)
+        old_text = _locres_lookup_text(
+            old_model, namespace, key, op_name=self.op
+        )
+        new_text = _locres_lookup_text(
+            new_model, namespace, key, op_name=self.op
+        )
+        return (
+            f"namespace {namespace!r} key {key!r}: "
+            f"{old_text!r} -> {new_text!r}"
+        )
+
+
+class LocResRemoveStringHandler:
+    """Remove one localized string entry from a decoded ``LocResFile``.
+
+    ``key`` selects the entry inside optional ``namespace`` (defaults to the
+    empty namespace). Missing namespaces/keys and duplicate keys are
+    rejected. Untouched entries keep their string indices; the removed
+    entry's string-table row is retained (so other indices stay stable) and
+    its ``ref_count`` is decremented when it matched the number of
+    referencing entries.
+    """
+
+    op = "locres.remove_string"
+    codec_id = "record.locres"
+    api_version = API_VERSION
+
+    _REQUIRED_PARAMS = frozenset({"key"})
+    _ALLOWED_PARAMS = _REQUIRED_PARAMS | {"namespace"}
+
+    @staticmethod
+    def _params(operation: object) -> tuple[str, str]:
+        if not isinstance(operation, ModOperation):
+            raise LocResOperationError("operation must be a ModOperation")
+        if operation.op != LocResRemoveStringHandler.op:
+            raise LocResOperationError(
+                "locres.remove_string cannot apply operation "
+                f"{operation.op!r}"
+            )
+        keys = set(operation.params)
+        missing = LocResRemoveStringHandler._REQUIRED_PARAMS - keys
+        if missing:
+            raise LocResOperationError(
+                "locres.remove_string is missing parameter(s): "
+                + ", ".join(sorted(missing))
+            )
+        unknown = keys - LocResRemoveStringHandler._ALLOWED_PARAMS
+        if unknown:
+            raise LocResOperationError(
+                "locres.remove_string has unknown parameter(s): "
+                + ", ".join(sorted(unknown))
+            )
+        namespace = operation.params.get("namespace", "")
+        if not isinstance(namespace, str):
+            raise LocResOperationError("namespace must be a string")
+        if "\x00" in namespace:
+            raise LocResOperationError(
+                "namespace must not contain NUL characters"
+            )
+        if _contains_surrogate(namespace):
+            raise LocResOperationError(
+                "namespace must not contain surrogate characters"
+            )
+        key = operation.params["key"]
+        if not isinstance(key, str) or not key:
+            raise LocResOperationError("key must be a non-empty string")
+        if "\x00" in key:
+            raise LocResOperationError("key must not contain NUL characters")
+        if _contains_surrogate(key):
+            raise LocResOperationError(
+                "key must not contain surrogate characters"
+            )
+        return namespace, key
+
+    def validate(self, operation: ModOperation) -> None:
+        self._params(operation)
+
+    def conflict_key(self, operation: ModOperation) -> str:
+        namespace, key = self._params(operation)
+        return f"namespace {namespace!r} key {key!r}"
+
+    @staticmethod
+    def _resolve(
+        model: LocResFile, namespace: str, key: str
+    ) -> tuple[LocResNamespace, LocResEntry]:
+        namespace_found = False
+        matches: list[tuple[LocResNamespace, LocResEntry]] = []
+        for item in model.namespaces:
+            if item.name != namespace:
+                continue
+            namespace_found = True
+            for entry in item.entries:
+                if entry.key == key:
+                    matches.append((item, entry))
+        if not namespace_found:
+            raise LocResOperationError(
+                f"locres has no namespace named {namespace!r}"
+            )
+        if not matches:
+            raise LocResOperationError(
+                f"locres namespace {namespace!r} has no key named {key!r}"
+            )
+        if len(matches) > 1:
+            raise LocResOperationError(
+                f"locres namespace {namespace!r} has {len(matches)} entries "
+                f"for key {key!r}; refusing an ambiguous removal"
+            )
+        return matches[0]
+
+    def apply(self, value: object, operation: ModOperation) -> LocResFile:
+        namespace, key = self._params(operation)
+        model = _validate_locres_model(value, op_name=self.op)
+        _validate_locres_indices(model, op_name=self.op)
+        namespace_item, entry = self._resolve(model, namespace, key)
+        if entry.string_index >= len(model.strings):
+            raise LocResOperationError(
+                "locres.remove_string target references an out-of-range "
+                "string index"
+            )
+        updated_namespace = replace(
+            namespace_item,
+            entries=tuple(
+                candidate
+                for candidate in namespace_item.entries
+                if candidate is not entry
+            ),
+        )
+        namespaces = tuple(
+            updated_namespace if item is namespace_item else item
+            for item in model.namespaces
+        )
+        referencing = sum(
+            1
+            for item in model.namespaces
+            for candidate in item.entries
+            if candidate.string_index == entry.string_index
+        )
+        current = model.strings[entry.string_index]
+        strings = model.strings
+        if current.ref_count == referencing and current.ref_count > 0:
+            updated_string = replace(
+                current, ref_count=current.ref_count - 1
+            )
+            strings = tuple(
+                updated_string if index == entry.string_index else item
+                for index, item in enumerate(model.strings)
+            )
+        return replace(model, strings=strings, namespaces=namespaces)
+
+    def describe_change(
+        self, operation: ModOperation, before: object, after: object
+    ) -> str:
+        namespace, key = self._params(operation)
+        old_model = _validate_locres_model(before, op_name=self.op)
+        new_model = _validate_locres_model(after, op_name=self.op)
+        old_text = _locres_lookup_text(
+            old_model, namespace, key, op_name=self.op
+        )
+        new_text = _locres_lookup_text(
+            new_model, namespace, key, op_name=self.op
+        )
+        return (
+            f"namespace {namespace!r} key {key!r}: "
+            f"{old_text!r} -> {new_text!r}"
+        )
+
+
 __all__ = [
     "DataTableOperationError",
+    "DataTableRemoveMapEntryHandler",
+    "DataTableSetArrayHandler",
     "DataTableSetCellHandler",
+    "DataTableSetMapEntryHandler",
     "DataTableSetStructFieldHandler",
     "DataTableSetStructHandler",
     "DataTableSetTextHandler",
+    "LocResAddStringHandler",
     "LocResOperationError",
+    "LocResRemoveStringHandler",
     "LocResReplaceStringHandler",
 ]

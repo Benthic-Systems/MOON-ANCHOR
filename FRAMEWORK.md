@@ -73,8 +73,9 @@ The initial Record adapter package lives in `moonanchor/adapters/record/`:
   `Script.uep` MCPK container while preserving opaque stored payloads;
 - `DataTableCodec` decodes and re-encodes UE4.27 DataTable `.uasset` +
   `.uexp` bundles, preserving wire details for byte-exact no-op round trips and
-  reserializing edited values with updated export sizes/offsets; opaque map
-  bodies are preserved until their element schemas are modelled;
+  reserializing edited values with updated export sizes/offsets; map bodies
+  stay opaque in the codec model, with self-contained scalar maps editable
+  through their dedicated handlers;
 - `DataTableSetCellHandler` (`datatable.set_cell`) applies typed scalar cell
   edits (`Int`, `Float`, `Bool`, `Str`, `Name`, `Enum`, and `Byte` properties)
   immutably while preserving wire metadata for untouched fields;
@@ -86,12 +87,29 @@ The initial Record adapter package lives in `moonanchor/adapters/record/`:
   `Vector`, `Rotator`, `Quat`, `LinearColor`, and `Color` struct cells from
   typed JSON objects, canonicalizing float components to float32;
 - `DataTableSetStructFieldHandler` (`datatable.set_struct_field`) edits one
-  scalar, FText, or native-struct field inside a tagged `DataTableStruct` by
-  a field-name path, traversing nested tagged structs without adding or
-  removing fields and rejecting missing or ambiguous fields;
+  scalar, FText, native-struct, or array field inside a tagged
+  `DataTableStruct` by a field-name path, traversing nested tagged structs
+  without adding or removing fields and rejecting missing or ambiguous fields;
+- `DataTableSetArrayHandler` (`datatable.set_array`) replaces one
+  `ArrayProperty` cell from a JSON list, resizing it and supporting scalar,
+  FText (preserving element flags by index), native-struct, and tagged-struct
+  elements (with recursive tagged-struct object schemas);
+- `DataTableSetMapEntryHandler` (`datatable.set_map_entry`) sets or appends
+  one entry in a self-contained scalar `MapProperty` (`Bool`, `Float`, `Int`,
+  or `Str` keys/values), preserving entry order, while
+  `DataTableRemoveMapEntryHandler` (`datatable.remove_map_entry`) removes one
+  existing entry; FName/object-reference and complex maps remain opaque and
+  malformed or duplicate-key map bodies are rejected;
 - `LocResReplaceStringHandler` (`locres.replace_string`) replaces one
   localized string by namespace and key in a decoded `LocResFile`, preserving
   untouched entries and rejecting missing or ambiguous entries;
+- `LocResAddStringHandler` (`locres.add_string`) appends one localized entry
+  and string-table row, reusing or creating the namespace, rejecting duplicate
+  keys, hashing namespaces/keys with version 2 CRC32 or version 3 folded
+  CityHash64 UTF-16, and computing or overriding the source-string hash;
+- `LocResRemoveStringHandler` (`locres.remove_string`) removes one entry while
+  keeping unrelated string indices/encodings stable and decrementing a
+  consistent `ref_count`;
 - `OperationConflictHandler` is an optional handler capability whose
   `conflict_key()` identifies the logical edit location (for example one cell
   or key) so the build pipeline rejects conflicting operations on one target
@@ -226,13 +244,17 @@ synthetic packages and stand-in roots and never modify an installed game.
    round trip, including safe `Record/Content/Paks/<mod_id>_P.pak` placement and
    no-overwrite behavior, is covered by automated tests. The slice is an
    acceptance test for the architecture, not the architecture itself.
-4. **Community beta (in progress):** added `locres.replace_string`, tagged
-   DataTable FText/native-struct/struct-field operations, optional handler
-   conflict-location and resolved-change diagnostics, a no-staging `preflight`
-   check, mod-author/adapter-author/security guides, and a runnable
-   third-party plugin compatibility suite with expanded public API coverage.
-   Remaining work is continued operation breadth (for example more collection
-   or archive edit handlers) and the explicit user-local in-game check.
+4. **Community beta (done for repository scope; the explicit user-local
+   in-game visual check remains an opt-in acceptance step):** added
+   `locres.replace_string`/`add_string`/`remove_string`, tagged DataTable
+   FText/native-struct/struct-field operations, collection operations for
+   arrays and self-contained scalar maps, optional handler conflict-location
+   and resolved-change diagnostics, a no-staging `preflight` check,
+   mod-author/adapter-author/security guides, and a runnable third-party
+   plugin compatibility suite with expanded public API coverage. All
+   operations are covered by synthetic round-trip, validation, conflict,
+   report, preflight, and build tests; in-game load/override confirmation
+   remains user-local because automated tests never touch an installed game.
 
 ## Non-goals for now
 
