@@ -78,16 +78,20 @@ schemas, and conflict rules. In summary:
   `moonanchor.adapters.record.__all__` (see [API.md](../API.md)). Compatibility
   and robustness tests verify that these documented exports resolve and that
   the plugin protocols remain compatible under `API_VERSION = 1`.
-- Package releases follow `0.x` semantic versioning while alpha; 1.0 requires
-  the release gates in [docs/releasing.md](releasing.md), including the
-  user-local live Record acceptance check and distribution authorization.
+- Package releases follow semantic versioning from `1.0.0`. The release
+  gates in [docs/releasing.md](releasing.md), including the user-local live
+  Record acceptance check and distribution authorization, were completed for
+  `1.0.0`.
 
 ## Known limitations
 
 - Live in-game load/override confirmation for the Record demo remains a
-  user-local opt-in acceptance step and is not automated.
-- Public release publishing is disabled by default until distribution
-  authorization is resolved.
+  user-local opt-in acceptance step and is not automated; the `1.0.0`
+  title-flow DataTable override check is recorded in
+  [docs/acceptance-record.md](acceptance-record.md).
+- Public release publishing remains gated by the repository variable
+  `RELEASE_AUTHORIZED=true` and the protected `release` environment; the
+  `1.0.0` authorization status is recorded in [SCOPE.md](../SCOPE.md).
 - Running-game detection is best-effort for processes the user can inspect
   and fails closed on unsupported platforms or enumeration failures.
 - Catalog hosting and catalog download UX are not implemented; catalogs are

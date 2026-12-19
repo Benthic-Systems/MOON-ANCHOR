@@ -13,9 +13,10 @@ The live check runbook and evidence template live in
 
 1. **Distribution authorization:** `SCOPE.md` requires a supported route or
    written permission plus safe, authorized validation for Fate/EXTRA Record
-   integration before public distribution. Until this is settled, the release
-   workflow is repository-ready only and no public release tag should be
-   pushed.
+   integration before public distribution. Status is recorded in `SCOPE.md`
+   (confirmed for `v1.0.0` on 2026-12-19). Until authorization is recorded,
+   the release workflow is repository-ready only and no public release tag
+   should be pushed.
 2. **Verification:** the full Python suite and AP planner tests pass, and the
    live Record acceptance check status is recorded. Automated tests use
    synthetic fixtures and never modify an installed game.
@@ -98,6 +99,10 @@ Before tagging the final `1.0.0` release:
    release workflow (`RELEASE_AUTHORIZED` + protected `release`
    environment). Until the live check and authorization are resolved, keep
    alpha `0.x` versions and do not push a public release tag.
+
+For `v1.0.0`, the live check passed (evidence in
+[acceptance-record.md](acceptance-record.md)) and distribution authorization
+was confirmed and recorded in [SCOPE.md](../SCOPE.md) on 2026-12-19.
 
 Release-candidate validation runs from branch/CI builds without pushing a
 `v*` tag, because version/tag validation currently accepts only final
