@@ -558,7 +558,7 @@ test('static theme: local fonts and brand tokens',()=>{
 	assert.match(html,/:root\{[^}]*--value:#e8c27a/);
 	assert.match(html,/:root\[data-servant="archer-emiya"\]\{--accent:#8fa3b8\}/);
 	assert.match(html,/:root\[data-servant="caster-tamamo"\]\{--accent:#5b8cf0\}/);
-	assert.match(html,/<svg class="eclipse" width="44" height="44" viewBox="0 0 72 72" aria-hidden="true">/);
+	assert.doesNotMatch(html,/class="eclipse"/,'no branding mark in the header');
 });
 test('static accessibility: live regions, labels, and select options match data',()=>{
 	const libraryTag=tagById('library');
