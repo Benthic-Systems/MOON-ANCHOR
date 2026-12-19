@@ -5,8 +5,9 @@ unchanged base-game assets. Legacy staged builds without recorded changed state
 are rejected. The external ``repak`` backend packs a temporary directory into a
 UE4.27 V11 pak with a ``../../../`` mount point, then the result's reported
 mount point, version, file count, and exact staged path/SHA-256 set are
-verified before being moved into place. No encryption key or game installation
-is required.
+verified before being atomically published under a new output path. Concurrent
+publication attempts cannot overwrite one another. No encryption key or game
+installation is required.
 """
 from __future__ import annotations
 
@@ -86,6 +87,24 @@ def _is_within(candidate: Path, root: Path) -> bool:
     except ValueError:
         return False
     return True
+
+
+def _publish_no_overwrite(source: Path, destination: Path) -> None:
+    """Atomically publish ``source`` at ``destination`` without overwriting it."""
+    try:
+        os.link(source, destination)
+    except FileExistsError as exc:
+        raise PatchPakError(
+            f"patch pak output already exists: {destination}"
+        ) from exc
+    except OSError as exc:
+        raise PatchPakError(
+            f"cannot publish patch pak atomically: {exc}"
+        ) from exc
+    try:
+        source.unlink()
+    except OSError:
+        pass
 
 
 def _sha256(data: bytes) -> str:
@@ -317,10 +336,7 @@ def build_patch_pak(
             _assert_no_link_components(output, "patch pak output")
             if output.exists():
                 raise PatchPakError(f"patch pak output already exists: {output}")
-            try:
-                os.replace(temporary_pak, output)
-            except OSError as exc:
-                raise PatchPakError(f"cannot move patch pak into place: {exc}") from exc
+            _publish_no_overwrite(temporary_pak, output)
     except OSError as exc:
         raise PatchPakError(f"cannot package Record patch pak: {exc}") from exc
     return PatchPak(

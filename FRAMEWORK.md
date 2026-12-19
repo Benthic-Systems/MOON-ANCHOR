@@ -84,7 +84,8 @@ The initial Record adapter package lives in `moonanchor/adapters/record/`:
   UE4.27 V11 pak with a `../../../` mount point, rejecting pak-folder
   replacements, unchanged base assets, and legacy stages without changed
   metadata; it checks `repak info` mount point/version/entry count and exact
-  staged path/SHA-256 hashes before moving the output into place.
+  staged path/SHA-256 hashes before atomically publishing the output without
+  overwriting existing or concurrently created files.
 
 ### 3. Mod operations and build pipeline
 
