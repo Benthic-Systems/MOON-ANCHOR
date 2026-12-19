@@ -424,6 +424,14 @@ def _verify_patch_pak_snapshot(
                 raise PatchPakError(
                     f"cannot verify Record patch pak with repak: {exc}"
                 ) from exc
+            try:
+                verified_data = snapshot.read_bytes()
+            except OSError as exc:
+                raise PatchPakError(
+                    f"cannot re-read patch pak snapshot: {exc}"
+                ) from exc
+            if verified_data != data:
+                raise PatchPakError("patch pak changed during verification")
     except OSError as exc:
         raise PatchPakError(f"cannot verify patch pak snapshot {source}: {exc}") from exc
     return info, hashes

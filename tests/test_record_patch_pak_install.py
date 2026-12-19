@@ -431,6 +431,19 @@ class PatchPakInstallTests(unittest.TestCase):
             self.pak_bytes,
         )
 
+    def test_verify_patch_pak_rejects_snapshot_change_during_verification(self):
+        class MutatingRepak(PinnedRepakCli):
+            def hash_list(self, pak_path):
+                Path(pak_path).write_bytes(b"mutated snapshot")
+                return super().hash_list(pak_path)
+
+        repak = MutatingRepak(
+            info=self.info, listing=dict(self.listing)
+        )
+        with self.assertRaises(PatchPakError) as ctx:
+            self.verify(repak=repak)
+        self.assertIn("changed during verification", str(ctx.exception))
+
     def test_patch_pak_install_path_uses_patch_suffix_and_rejects_unsafe_ids(self):
         self.assertEqual(
             patch_pak_install_path("my-mod"),
@@ -1562,6 +1575,104 @@ class InstallPayloadCoreTests(unittest.TestCase):
         installer.apply_uninstall("aux")
         self.assertEqual(target.read_bytes(), original)
         self.assertFalse((installs / "aux.json").exists())
+
+    def test_casefold_colliding_directories_are_rejected_and_rolled_back(self):
+        first_dir = "straße" if os.name == "nt" else "A"
+        second_dir = "strasse" if os.name == "nt" else "a"
+        data_a = b"a"
+        data_b = b"b"
+        payload = InstallPayload(
+            "case-dirs-mod",
+            (
+                InstallPayloadFile(
+                    path=f"Record/{first_dir}/x.bin",
+                    data=data_a,
+                    sha256=sha256(data_a),
+                    size=len(data_a),
+                ),
+                InstallPayloadFile(
+                    path=f"Record/{second_dir}/y.bin",
+                    data=data_b,
+                    sha256=sha256(data_b),
+                    size=len(data_b),
+                ),
+            ),
+            allow_replace=False,
+        )
+        with self.assertRaises(InstallError) as ctx:
+            self.installer.apply_install(payload)
+        self.assertIn("case-colliding destination directories", str(ctx.exception))
+        self.assertEqual(list(self.root.rglob("*")), [])
+        self.assertFalse(
+            (self.state / "installs/case-dirs-mod.json").exists()
+        )
+
+    def test_same_process_state_lock_waiter_honors_timeout(self):
+        from moonanchor import install as install_module
+
+        self.installer.apply_install(self.payload)
+        held = threading.Event()
+        release = threading.Event()
+
+        def hold_lock():
+            with self.installer._state_lock():
+                held.set()
+                release.wait(timeout=10)
+
+        holder = threading.Thread(target=hold_lock)
+        holder.start()
+        try:
+            self.assertTrue(held.wait(timeout=10))
+            with mock.patch.object(install_module, "_STATE_LOCK_TIMEOUT", 0.2):
+                with self.assertRaises(InstallError) as ctx:
+                    self.installer.verify_install("payload-mod")
+            self.assertIn("timed out waiting for state lock", str(ctx.exception))
+        finally:
+            release.set()
+            holder.join(timeout=15)
+            self.assertFalse(holder.is_alive())
+
+    @unittest.skipUnless(os.name == "nt", "Windows extended-length path semantics")
+    def test_legacy_extended_root_record_can_be_verified_and_uninstalled(self):
+        target_relative = "Record/Content/Legacy/file.bin"
+        target = self.root.joinpath(*target_relative.split("/"))
+        target.parent.mkdir(parents=True)
+        installed = b"installed"
+        original = b"original"
+        target.write_bytes(installed)
+        state = self.base / "extended-root-state"
+        blobs = state / "blobs"
+        blobs.mkdir(parents=True)
+        (blobs / sha256(original)).write_bytes(original)
+        installs = state / "installs"
+        installs.mkdir()
+        record = {
+            "version": 1,
+            "root": "\\\\?\\" + str(self.root.resolve()),
+            "mod_id": "legacy-root-mod",
+            "files": [
+                {
+                    "path": target_relative,
+                    "sha256": sha256(installed),
+                    "size": len(installed),
+                    "existed_before": True,
+                    "original_sha256": sha256(original),
+                    "original_size": len(original),
+                }
+            ],
+            "created_dirs": [],
+        }
+        (installs / "legacy-root-mod.json").write_text(
+            json.dumps(record), encoding="utf-8"
+        )
+        installer = Installer(self.root, state)
+        self.assertEqual(
+            installer.verify_install("legacy-root-mod").mod_id,
+            "legacy-root-mod",
+        )
+        installer.apply_uninstall("legacy-root-mod")
+        self.assertEqual(target.read_bytes(), original)
+        self.assertFalse((installs / "legacy-root-mod.json").exists())
 
     def test_plan_install_rejects_existing_parent_file(self):
         parent_file = self.root / "Record/Content/New"

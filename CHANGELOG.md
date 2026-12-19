@@ -13,15 +13,18 @@ All notable changes to MOON ANCHOR are documented here.
   state-directory lock with regular-file and path-identity checks, concurrent
   directory creation is handled without losing shared-directory cleanup,
   read-only planning/verification use a read-only/shared lock and retry if a
-  lock appears, extended-length path prefixes are normalized for roots and
-  records, and Windows extended-length paths are normalized during containment
-  checks across installer, patch-pak, and profile paths.
+  lock appears (thread lock waits also honor the lock timeout), extended-length
+  path prefixes are normalized for roots and records, and Windows
+  extended-length paths are normalized during containment checks across
+  installer, patch-pak, and profile paths.
 - Centralized mod-ID validation rejects reserved Windows device names across
   manifests, staged builds, patch paks, and the installer while legacy
-  records with reserved IDs remain loadable, verifiable, and uninstallable;
-  `plan_install` rejects casefolded file/directory prefix collisions in and
-  between install payloads and installed records, and canonicalizes existing
-  paths so Windows short-name aliases cannot bypass ownership checks.
+  records (including reserved IDs and extended-prefix roots) remain loadable,
+  verifiable, and uninstallable; `plan_install` rejects casefolded
+  file/directory prefix collisions in and between install payloads and
+  installed records, canonicalizes existing paths so Windows short-name
+  aliases cannot bypass ownership checks, and rejects casefold-colliding
+  created directories before publishing records.
 - Installer planning rejects destinations beneath existing non-directory
   parents and casefolded file/directory prefix collisions; failed installs
   prune stored backup blobs only after a successful rollback, and rollback
@@ -41,10 +44,11 @@ All notable changes to MOON ANCHOR are documented here.
   its ancestors, and file/directory prefix collisions;
   `patch_pak_install_payload` accepts only
   verified patch paks from `verify_patch_pak`/`build_patch_pak` and produces a
-  no-overwrite installer payload; `build_patch_pak` validates returned
-  `hash_list` mappings and verifies/publishes an immutable packed snapshot;
-  `stage_build` validates `result.mod_id` before creating a stage directory;
-  and manifest content containment normalizes Windows extended-length paths.
+  no-overwrite installer payload; `verify_patch_pak` and `build_patch_pak`
+  validate returned `hash_list` mappings and re-check their immutable packed
+  snapshots before publishing/returning; `stage_build` validates
+  `result.mod_id` before creating a stage directory; and manifest content
+  containment normalizes Windows extended-length paths.
 - CLI command `install-pak` with dry-run/apply, `--mod-id` (defaulting to the
   file stem with a conventional trailing `_P` stripped), `--repak` or
   `MOONANCHOR_REPAK`, and integration with `verify-install` and `uninstall`.

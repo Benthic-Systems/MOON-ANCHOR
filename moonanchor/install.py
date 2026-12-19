@@ -350,95 +350,102 @@ class Installer:
             flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
         else:
             flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
-        with _state_thread_lock(key):
+        deadline = time.monotonic() + _STATE_LOCK_TIMEOUT
+        thread_lock = _state_thread_lock(key)
+        remaining = deadline - time.monotonic()
+        acquired = remaining > 0 and thread_lock.acquire(timeout=remaining)
+        if not acquired:
+            raise InstallError(f"timed out waiting for state lock: {lock_path}")
+        descriptor: int | None = None
+        locked = False
+        try:
             open_mode = 0 if read_only else 0o600
             try:
                 descriptor = os.open(lock_path, flags, open_mode)
             except OSError as exc:
                 raise InstallError(f"cannot open state lock {lock_path}: {exc}") from exc
-            locked = False
             try:
-                try:
-                    opened = os.fstat(descriptor)
-                    path_stat = os.stat(lock_path, follow_symlinks=False)
-                except OSError as exc:
-                    raise InstallError(
-                        f"cannot inspect state lock {lock_path}: {exc}"
-                    ) from exc
-                if not stat.S_ISREG(opened.st_mode) or not stat.S_ISREG(
-                    path_stat.st_mode
-                ):
-                    raise InstallError(
-                        f"state lock is not a regular file: {lock_path}"
-                    )
-                if (opened.st_dev, opened.st_ino) != (
-                    path_stat.st_dev,
-                    path_stat.st_ino,
-                ):
-                    raise InstallError(
-                        f"state lock changed while opening: {lock_path}"
-                    )
-                if os.name == "nt":
-                    import msvcrt
-                else:
-                    import fcntl
+                opened = os.fstat(descriptor)
+                path_stat = os.stat(lock_path, follow_symlinks=False)
+            except OSError as exc:
+                raise InstallError(
+                    f"cannot inspect state lock {lock_path}: {exc}"
+                ) from exc
+            if not stat.S_ISREG(opened.st_mode) or not stat.S_ISREG(
+                path_stat.st_mode
+            ):
+                raise InstallError(
+                    f"state lock is not a regular file: {lock_path}"
+                )
+            if (opened.st_dev, opened.st_ino) != (
+                path_stat.st_dev,
+                path_stat.st_ino,
+            ):
+                raise InstallError(
+                    f"state lock changed while opening: {lock_path}"
+                )
+            if os.name == "nt":
+                import msvcrt
+            else:
+                import fcntl
 
-                deadline = time.monotonic() + _STATE_LOCK_TIMEOUT
-                while True:
-                    try:
-                        if os.name == "nt":
-                            os.lseek(descriptor, 0, os.SEEK_SET)
-                            msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
-                        else:
-                            mode = (
-                                fcntl.LOCK_SH if read_only else fcntl.LOCK_EX
-                            )
-                            fcntl.flock(descriptor, mode | fcntl.LOCK_NB)
-                        locked = True
-                        break
-                    except OSError as exc:
-                        if getattr(exc, "errno", None) not in (
-                            errno.EACCES,
-                            errno.EAGAIN,
-                            errno.EDEADLK,
-                        ):
-                            raise InstallError(
-                                f"cannot acquire state lock {lock_path}: {exc}"
-                            ) from exc
-                        if time.monotonic() >= deadline:
-                            raise InstallError(
-                                f"timed out waiting for state lock: {lock_path}"
-                            ) from exc
-                        time.sleep(0.02)
+            while True:
                 try:
-                    held_stat = os.stat(lock_path, follow_symlinks=False)
+                    if os.name == "nt":
+                        os.lseek(descriptor, 0, os.SEEK_SET)
+                        msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+                    else:
+                        mode = (
+                            fcntl.LOCK_SH if read_only else fcntl.LOCK_EX
+                        )
+                        fcntl.flock(descriptor, mode | fcntl.LOCK_NB)
+                    locked = True
+                    break
                 except OSError as exc:
-                    raise InstallError(
-                        f"cannot inspect held state lock {lock_path}: {exc}"
-                    ) from exc
-                if (
-                    not stat.S_ISREG(held_stat.st_mode)
-                    or (held_stat.st_dev, held_stat.st_ino)
-                    != (opened.st_dev, opened.st_ino)
-                ):
-                    raise InstallError(
-                        f"state lock changed while acquiring: {lock_path}"
-                    )
-                yield
-            finally:
-                if locked:
-                    try:
-                        if os.name == "nt":
-                            os.lseek(descriptor, 0, os.SEEK_SET)
-                            msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
-                        else:
-                            fcntl.flock(descriptor, fcntl.LOCK_UN)
-                    except OSError:
-                        pass
+                    if getattr(exc, "errno", None) not in (
+                        errno.EACCES,
+                        errno.EAGAIN,
+                        errno.EDEADLK,
+                    ):
+                        raise InstallError(
+                            f"cannot acquire state lock {lock_path}: {exc}"
+                        ) from exc
+                    if time.monotonic() >= deadline:
+                        raise InstallError(
+                            f"timed out waiting for state lock: {lock_path}"
+                        ) from exc
+                    time.sleep(0.02)
+            try:
+                held_stat = os.stat(lock_path, follow_symlinks=False)
+            except OSError as exc:
+                raise InstallError(
+                    f"cannot inspect held state lock {lock_path}: {exc}"
+                ) from exc
+            if (
+                not stat.S_ISREG(held_stat.st_mode)
+                or (held_stat.st_dev, held_stat.st_ino)
+                != (opened.st_dev, opened.st_ino)
+            ):
+                raise InstallError(
+                    f"state lock changed while acquiring: {lock_path}"
+                )
+            yield
+        finally:
+            if locked and descriptor is not None:
+                try:
+                    if os.name == "nt":
+                        os.lseek(descriptor, 0, os.SEEK_SET)
+                        msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
+                    else:
+                        fcntl.flock(descriptor, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+            if descriptor is not None:
                 try:
                     os.close(descriptor)
                 except OSError:
                     pass
+            thread_lock.release()
 
     def _store_blob(self, data: bytes) -> str:
         digest = _sha256(data)
@@ -511,7 +518,13 @@ class Installer:
         root_value = document["root"]
         if not isinstance(root_value, str) or not root_value:
             raise InstallError("install record game root is invalid")
-        if os.path.normcase(root_value) != os.path.normcase(self._root_key):
+        try:
+            normalized_root = strip_extended_path_prefix(Path(root_value))
+        except (OSError, ValueError, TypeError) as exc:
+            raise InstallError("install record game root is invalid") from exc
+        if os.path.normcase(str(normalized_root)) != os.path.normcase(
+            self._root_key
+        ):
             raise InstallError(
                 f"install record for {mod_id!r} belongs to another game root"
             )
@@ -605,6 +618,14 @@ class Installer:
             raise InstallError("refusing to write a record for another game root")
         if not 1 <= len(record.files) <= _MAX_RECORD_FILES:
             raise InstallError("install record file list is invalid")
+        seen_dirs: set[str] = set()
+        for relative in record.created_dirs:
+            key = _path_key(relative)
+            if key in seen_dirs:
+                raise InstallError(
+                    f"duplicate directory in install record: {relative!r}"
+                )
+            seen_dirs.add(key)
         path = self._record_path(record.mod_id)
         document = {
             "version": _RECORD_VERSION,
@@ -915,6 +936,10 @@ class Installer:
                     created.append(relative)
                     seen.add(key)
                 continue
+            if key in seen:
+                raise InstallError(
+                    f"case-colliding destination directories: {relative!r}"
+                )
             try:
                 current.mkdir()
             except FileExistsError:
