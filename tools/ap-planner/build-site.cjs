@@ -1,7 +1,7 @@
 'use strict';
 
 // Deterministic static site build for the AP planner.
-// Usage: node tools/ap-planner/build-site.cjs [outDir]
+// Usage: node tools/ap-planner/build-site.cjs [--with-icons] [outDir]
 // Defaults to <repo root>/dist.
 
 const fs = require('node:fs');
@@ -15,6 +15,8 @@ const DATA_SOURCE = path.join(SOURCE_DIR, 'card-data.js');
 const HTML_NAME = 'index.html';
 const DATA_BASENAME = 'card-data.js';
 const PLANNER_DIR = 'AP-PLANNER';
+const ICON_MANIFEST = '.card-icons-manifest.json';
+const FONTS_SOURCE = path.join(SOURCE_DIR, 'fonts');
 const LANDING_HTML = `<!doctype html>
 <html lang="en">
 <head>
@@ -59,6 +61,39 @@ function assertFile(filePath, label) {
   if (stat.size === 0) {
     fail(`${label} is empty: ${filePath}`);
   }
+}
+
+// Windows paths are case-insensitive, so compare canonicalized paths instead
+// of raw strings. realpath resolves symlinks, junctions and the on-disk casing
+// of the nearest existing ancestor; any missing segments are appended back.
+function comparablePath(target) {
+  let resolved = path.resolve(target);
+  const missing = [];
+  for (;;) {
+    try {
+      const real = fs.realpathSync.native(resolved);
+      resolved = missing.length ? path.join(real, ...missing.reverse()) : real;
+      break;
+    } catch {
+      const parent = path.dirname(resolved);
+      if (parent === resolved) break;
+      missing.push(path.basename(resolved));
+      resolved = parent;
+    }
+  }
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function isSamePath(a, b) {
+  return comparablePath(a) === comparablePath(b);
+}
+
+function isInside(child, parent) {
+  const childPath = comparablePath(child);
+  const parentPath = comparablePath(parent);
+  if (childPath === parentPath) return false;
+  const prefix = parentPath.endsWith(path.sep) ? parentPath : parentPath + path.sep;
+  return childPath.startsWith(prefix);
 }
 
 function referencesRelativeData(html, dataName) {
@@ -120,25 +155,94 @@ function removeStaleDataFiles(outDir, dataName, previousNames) {
   return stale;
 }
 
-function main() {
-  const arg = process.argv[2];
-  if (process.argv.length > 3) {
-    fail('usage: node tools/ap-planner/build-site.cjs [outDir]');
+function listFiles(dir, prefix = '') {
+  const files = [];
+  if (!fs.existsSync(dir)) return files;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      files.push(...listFiles(path.join(dir, entry.name), rel));
+    } else {
+      files.push(rel);
+    }
   }
+  return files;
+}
+
+function removeEmptyDirs(dir) {
+  if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) removeEmptyDirs(path.join(dir, entry.name));
+  }
+  if (fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
+}
+
+// The manifest records exactly which files an icon build generated, so only
+// those files are ever removed. Older builds had no manifest; their leftovers
+// cannot be told apart from unrelated files, so the build stops and asks for a
+// manual cleanup instead of guessing in either direction.
+function readIconManifest(plannerDir) {
+  const manifestPath = path.join(plannerDir, ICON_MANIFEST);
+  if (!fs.existsSync(manifestPath)) return null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    if (!Array.isArray(parsed)) throw new Error('not an array');
+    return parsed.filter((rel) => typeof rel === 'string');
+  } catch {
+    fail(`private icon manifest is corrupted: ${manifestPath}\nRemove ${path.join(plannerDir, 'images')} and ${path.join(plannerDir, 'card-icons.js')} manually, then rebuild.`);
+  }
+}
+
+function removeGeneratedIcons(plannerDir) {
+  const manifest = readIconManifest(plannerDir);
+  if (manifest === null) {
+    const iconsPath = path.join(plannerDir, 'card-icons.js');
+    let iconsText = '';
+    try {
+      iconsText = fs.readFileSync(iconsPath, 'utf8');
+    } catch {
+      iconsText = '';
+    }
+    if (iconsText.includes('AP_PLANNER_ICONS')) {
+      fail(`found card icons from an older build without a manifest: ${iconsPath}\nRemove ${path.join(plannerDir, 'images')} and ${iconsPath} manually, then rebuild.`);
+    }
+    return [];
+  }
+  const plannerRoot = path.resolve(plannerDir) + path.sep;
+  const removed = [];
+  for (const rel of manifest) {
+    const full = path.resolve(plannerDir, rel);
+    if (!full.startsWith(plannerRoot)) continue;
+    if (fs.existsSync(full)) {
+      fs.rmSync(full, { force: true });
+      removed.push(rel);
+    }
+  }
+  fs.rmSync(path.join(plannerDir, ICON_MANIFEST), { force: true });
+  removeEmptyDirs(path.join(plannerDir, 'images'));
+  return removed;
+}
+
+function main() {
+  const args = process.argv.slice(2);
+  const withIcons = args.includes('--with-icons');
+  const positional = args.filter(a => a !== '--with-icons');
+  if (positional.length > 1) {
+    fail('usage: node tools/ap-planner/build-site.cjs [--with-icons] [outDir]');
+  }
+  const arg = positional[0];
   if (arg !== undefined && arg.trim() === '') {
-    fail('usage: node tools/ap-planner/build-site.cjs [outDir]');
+    fail('usage: node tools/ap-planner/build-site.cjs [--with-icons] [outDir]');
   }
 
   const outDir = arg !== undefined
     ? path.resolve(process.cwd(), arg)
     : path.join(REPO_ROOT, 'dist');
 
-  const resolvedSource = path.resolve(SOURCE_DIR);
-  const relativeToSource = path.relative(resolvedSource, outDir);
-  if (relativeToSource === '' || (!relativeToSource.startsWith('..') && !path.isAbsolute(relativeToSource))) {
+  if (isSamePath(outDir, SOURCE_DIR) || isInside(outDir, SOURCE_DIR)) {
     fail(`refusing to write inside the planner source directory: ${outDir}`);
   }
-  if (path.resolve(outDir) === path.resolve(REPO_ROOT)) {
+  if (isSamePath(outDir, REPO_ROOT)) {
     fail(`refusing to write into the repository root: ${outDir}`);
   }
 
@@ -155,6 +259,20 @@ function main() {
   if (!referencesRelativeData(builtHtml, dataName)) {
     fail(`built ${HTML_NAME} does not reference ${dataName} relatively`);
   }
+  let finalHtml = builtHtml;
+  const iconsScript = path.join(SOURCE_DIR, 'card-icons.js');
+  const imagesDir = path.join(SOURCE_DIR, 'images');
+  if (withIcons) {
+    assertFile(iconsScript, 'card icons script');
+    if (!fs.existsSync(imagesDir) || !fs.statSync(imagesDir).isDirectory()) {
+      fail(`missing images directory: ${imagesDir}`);
+    }
+    const dataTag = `<script src="${dataName}"></script>`;
+    if (!finalHtml.includes(dataTag)) {
+      fail(`cannot locate the data script tag to inject card icons`);
+    }
+    finalHtml = finalHtml.replace(dataTag, dataTag + '\n<script src="card-icons.js"></script>');
+  }
 
   try {
     fs.mkdirSync(outDir, { recursive: true });
@@ -169,19 +287,47 @@ function main() {
   }
 
   const plannerDir = path.join(outDir, PLANNER_DIR);
-  if (path.resolve(plannerDir) === resolvedSource) {
+  if (isSamePath(plannerDir, SOURCE_DIR) || isInside(plannerDir, SOURCE_DIR) || isInside(SOURCE_DIR, plannerDir)) {
     fail(`refusing to write planner output into the planner source directory: ${plannerDir}`);
   }
+  if (fs.existsSync(plannerDir) && fs.lstatSync(plannerDir).isSymbolicLink()) {
+    fail(`refusing to write into a symlinked planner output directory: ${plannerDir}`);
+  }
   fs.mkdirSync(plannerDir, { recursive: true });
+  if (!fs.existsSync(FONTS_SOURCE) || !fs.statSync(FONTS_SOURCE).isDirectory()) {
+    fail(`missing fonts directory: ${FONTS_SOURCE}`);
+  }
+  fs.cpSync(FONTS_SOURCE, path.join(plannerDir, 'fonts'), { recursive: true });
 
   const htmlOut = path.join(plannerDir, HTML_NAME);
   const dataOut = path.join(plannerDir, dataName);
   const landingOut = path.join(outDir, HTML_NAME);
   const previousData = previousDataFiles(plannerDir);
 
-  fs.writeFileSync(htmlOut, builtHtml);
+  fs.writeFileSync(htmlOut, finalHtml);
   fs.writeFileSync(dataOut, data);
   fs.writeFileSync(landingOut, LANDING_HTML);
+  if (withIcons) {
+    removeGeneratedIcons(plannerDir);
+    const expected = ['card-icons.js', ...listFiles(imagesDir, 'images')];
+    // removeGeneratedIcons only removes manifest-listed files. Anything left at
+    // a destination path belongs to the user, so refuse to overwrite it.
+    const conflicts = expected.filter((rel) => fs.existsSync(path.join(plannerDir, rel)));
+    if (conflicts.length) {
+      fail(`refusing to overwrite files not created by the builder in ${plannerDir}:\n  ${conflicts.join('\n  ')}\nMove or remove them, then rebuild.`);
+    }
+    // Record what will be generated before copying, so a failed copy can never
+    // leave private files that a later normal build can't attribute.
+    const manifestPath = path.join(plannerDir, ICON_MANIFEST);
+    const tempManifest = manifestPath + '.tmp';
+    fs.writeFileSync(tempManifest, JSON.stringify(expected, null, 2) + '\n');
+    fs.renameSync(tempManifest, manifestPath);
+    fs.copyFileSync(iconsScript, path.join(plannerDir, 'card-icons.js'));
+    fs.cpSync(imagesDir, path.join(plannerDir, 'images'), { recursive: true });
+  } else {
+    // Never leave private game assets behind from an earlier --with-icons build.
+    removeGeneratedIcons(plannerDir);
+  }
 
   // Verify the copied output, not just the source.
   const copiedHtml = fs.readFileSync(htmlOut, 'utf8');
@@ -200,11 +346,19 @@ function main() {
   console.log(`build-site: wrote ${landingOut}`);
   console.log(`build-site: wrote ${htmlOut} (${htmlSize} bytes)`);
   console.log(`build-site: wrote ${dataOut} (${dataSize} bytes)`);
-  console.log(`build-site: OK (planner under ${PLANNER_DIR}/, no external dependencies)`);
+  console.log(`build-site: OK (planner under ${PLANNER_DIR}/${withIcons ? ', local card icons' : ''}, no external dependencies)`);
 }
 
 if (require.main === module) {
   main();
 }
 
-module.exports = { referencesRelativeData, rewriteDataReference, previousDataFiles, removeStaleDataFiles };
+module.exports = {
+  referencesRelativeData,
+  rewriteDataReference,
+  previousDataFiles,
+  removeStaleDataFiles,
+  removeGeneratedIcons,
+  isSamePath,
+  isInside,
+};
