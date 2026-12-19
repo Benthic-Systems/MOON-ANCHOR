@@ -1158,6 +1158,7 @@ test('shareable URL restores servant selection and starter flags',()=>{
 	vm.runInContext(dataScript,share.sandbox,{filename:'card-data.js'});
 	for(const code of inlineScripts)vm.runInContext(code,share.sandbox,{filename:'card-ledger-v2.html (servant hash state)'});
 	assert.equal(share.els['servant-select'].value,'archer-emiya');
+	assert.equal(share.document.documentElement.getAttribute('data-servant'),'archer-emiya','restoring a servant must also apply its theme');
 	assert.match(share.els['starter-deck'].textContent,/Sword Slice/);
 	assert.match(allText(share.els.results.children[0]),/Starter draw/);
 	assert.match(allText(share.els.metrics),/1 starter draw/);

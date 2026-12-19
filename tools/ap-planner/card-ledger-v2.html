@@ -320,7 +320,7 @@ function applyState(state){
  if(typeof state.cap==='string'&&(state.cap===''||validCount(state.cap,1,MAX_SLOTS)))capEl.value=state.cap;
  if(typeof state.sort==='string'&&['low','high','few','efficient'].indexOf(state.sort)>=0)sortEl.value=state.sort;
  updateSlotCount();
- if(servantChanged){renderLibraryPanel();clearLibraryStatus()}
+ if(servantChanged){applyServantTheme();renderLibraryPanel();clearLibraryStatus()}
  return true;
 }
 function readHashState(){
