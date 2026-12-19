@@ -29,22 +29,12 @@ a:focus-visible{outline:2px solid var(--accent);outline-offset:5px}
 .nav-links .nav-action:hover{border-color:var(--accent)}
 .hero{padding:clamp(78px,11vw,146px) 0 90px;position:relative}
 .hero::after{content:'';position:absolute;bottom:0;left:0;width:100%;height:1px;background:var(--border)}
-.hero-layout{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(250px,.65fr);gap:48px;align-items:center}
+.hero-layout{display:grid;grid-template-columns:1fr;align-items:center}
 .stamp,.eyebrow,.small-label{font:500 .75rem/1.5 var(--mono);letter-spacing:.13em;text-transform:uppercase}
 .stamp,.eyebrow{color:var(--accent)}
 .hero h1{font:600 clamp(2.6rem,5.4vw,4.8rem)/.99 var(--heading);letter-spacing:-.055em;margin:18px 0 24px;white-space:nowrap}
 .hero h1 span{color:var(--accent)}
 .lead{max-width:590px;color:var(--muted);font-size:clamp(1.08rem,2vw,1.3rem);line-height:1.6;margin:0}
-.orbit{height:290px;width:min(100%,330px);margin-inline:auto;display:grid;place-items:center;position:relative}
-.orbit-ring{position:absolute;width:244px;height:244px;border:1px solid #3a333b;border-radius:50%}
-.orbit-ring::before{content:'';position:absolute;inset:28px;border:1px dashed #332f37;border-radius:50%}
-.orbit-ring::after{content:'';position:absolute;inset:-18px;border:1px solid #24232b;border-radius:50%}
-.orbit .cross{position:absolute;width:100%;height:1px;background:#24232b;top:50%}
-.orbit .cross.vertical{transform:rotate(90deg)}
-.moon{position:relative;width:135px;height:135px;border-radius:50%;background:var(--text);box-shadow:0 0 35px #efeae012}
-.moon::after{content:'';position:absolute;width:125px;height:125px;left:39px;top:-16px;background:var(--bg);border-radius:50%}
-.orbit-dot{position:absolute;z-index:2;top:35px;right:42px;width:8px;height:8px;background:var(--accent);border-radius:50%}
-.orbit-coordinate{position:absolute;bottom:5px;left:16px;color:var(--muted);font:500 .67rem var(--mono);letter-spacing:.08em}
 section.content-section{padding:76px 0}
 .section-header{display:flex;align-items:end;justify-content:space-between;gap:25px;margin-bottom:28px}
 .section-header h2{margin:8px 0 0;font:600 clamp(1.8rem,3.5vw,2.55rem)/1.16 var(--heading)}
@@ -75,8 +65,8 @@ section.content-section{padding:76px 0}
 .note-grid .caveat{font-size:.88rem;color:var(--value)}
 .footer{padding:28px 0 42px;border-top:1px solid var(--border);display:flex;gap:16px;justify-content:space-between;flex-wrap:wrap;font-size:.83rem;color:var(--muted)}
 .footer a:hover{color:var(--accent)}
-@media(max-width:780px){.hero-layout{grid-template-columns:1fr;gap:10px}.orbit{height:205px;opacity:.72}.orbit-ring{transform:scale(.7)}.moon{transform:scale(.78)}.tool-grid,.note-grid{grid-template-columns:1fr}.section-header{display:block}.section-header p{margin-top:12px}}
-@media(max-width:550px){.wrap{width:min(100% - 32px,1160px)}.nav{min-height:68px}.mark{font-size:.95rem}.nav-links{gap:13px}.nav-links .about-link{display:none}.nav-links .nav-action{padding:7px 9px}.hero{padding:70px 0 56px}.hero h1{font-size:clamp(1.7rem,8vw,3rem)}.orbit{display:none}section.content-section{padding:55px 0}.panel{padding:22px}}
+@media(max-width:780px){.hero-layout{grid-template-columns:1fr;gap:10px}.tool-grid,.note-grid{grid-template-columns:1fr}.section-header{display:block}.section-header p{margin-top:12px}}
+@media(max-width:550px){.wrap{width:min(100% - 32px,1160px)}.nav{min-height:68px}.mark{font-size:.95rem}.nav-links{gap:13px}.nav-links .about-link{display:none}.nav-links .nav-action{padding:7px 9px}.hero{padding:70px 0 56px}.hero h1{font-size:clamp(1.7rem,8vw,3rem)}section.content-section{padding:55px 0}.panel{padding:22px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 @media(prefers-contrast:more){:root{--border:#777580;--muted:#d8d4d0}}
 </style>
@@ -90,7 +80,7 @@ section.content-section{padding:76px 0}
 <div class="stamp">FATE/EXTRA RECORD / COMMUNITY TOOLS</div>
 <h1>MOON ANCHOR</h1>
 <p class="lead">Tools for the world of Fate/EXTRA Record. Plan command card combinations in your browser and explore a local-first modding framework.</p>
-</div><div class="orbit" aria-hidden="true"><div class="cross"></div><div class="cross vertical"></div><div class="orbit-ring"></div><div class="moon"></div><div class="orbit-dot"></div><span class="orbit-coordinate">RECORD / 00 — 01</span></div></div></section>
+</div></div></section>
 <section class="content-section" id="tools"><div class="wrap">
 <div class="section-header"><div><div class="eyebrow">01 / EXPLORE</div><h2>Tools &amp; framework</h2></div><p>Built for experimentation, planning, and careful exploration of Fate/EXTRA Record.</p></div>
 <div class="tool-grid">
@@ -102,7 +92,7 @@ section.content-section{padding:76px 0}
 <a class="inline-link" href="https://github.com/Benthic-Systems/MOON-ANCHOR#readme">Read documentation <span aria-hidden="true">↗</span></a></article>
 </div></div></section>
 <section class="content-section note-section" id="about"><div class="wrap note-grid">
-<div><div class="eyebrow">02 / ABOUT THE PROJECT</div><h2>Made for Record.<br>Built to be explored.</h2></div>
+<div><div class="eyebrow">02 / ABOUT THE PROJECT</div><h2>About MOON ANCHOR</h2></div>
 <div><p>MOON ANCHOR is an independent community project centered on Fate/EXTRA Record. The AP Planner is an offline browser tool using bundled demo battle data; the framework provides experimental, local-first content workflows.</p><p class="caveat">Framework status: alpha. In-game compatibility with Fate/EXTRA Record has not been verified. The project is not affiliated with or endorsed by the game's creators or publishers.</p>
 <a class="inline-link" href="https://github.com/Benthic-Systems/MOON-ANCHOR">View source and project status ↗</a></div>
 </div></section>
