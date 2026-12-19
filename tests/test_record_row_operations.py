@@ -27,6 +27,7 @@ from moonanchor.adapters.record import (
     DataTableRemoveRowHandler,
     DataTableRenameRowHandler,
     DataTableSetCellHandler,
+    operations as record_operations,
     record_registry,
 )
 from tests.test_pipeline import TARGET, fixture_bundle, write_mod
@@ -271,6 +272,51 @@ class DataTableRowHandlerTests(unittest.TestCase):
             self.codec.encode(renamed, self.bundle)
         self.assertIn("name map", str(ctx.exception))
 
+    def test_invalid_fname_suffixes_fail_cleanly_during_encode(self):
+        invalid_names = (
+            "Row_\u0661",
+            "Row_\u00b2",
+            "Row_01",
+            "Row_2147483647",
+            "Row_2147483648",
+            "Row_4294967295",
+            "Row_" + "9" * 100,
+        )
+        for new_name in invalid_names:
+            with self.subTest(new_name=new_name):
+                renamed = self.rename_handler.apply(
+                    self.table,
+                    operation(
+                        {"row": "Alpha", "new_name": new_name},
+                        op=RENAME_OP,
+                    ),
+                )
+                with self.assertRaises(DataTableError) as ctx:
+                    self.codec.encode(renamed, self.bundle)
+                self.assertIn("name map", str(ctx.exception))
+
+                added = self.add_handler.apply(
+                    self.table,
+                    operation({"row": new_name, "prototype": "Alpha"}),
+                )
+                with self.assertRaises(DataTableError) as ctx:
+                    self.codec.encode(added, self.bundle)
+                self.assertIn("name map", str(ctx.exception))
+
+    def test_max_fname_suffix_roundtrips(self):
+        updated = self.rename_handler.apply(
+            self.table,
+            operation(
+                {"row": "Alpha", "new_name": "Row_2147483646"},
+                op=RENAME_OP,
+            ),
+        )
+        decoded = self.codec.decode(self.codec.encode(updated, self.bundle))
+        self.assertEqual(
+            [row.name for row in decoded.rows],
+            ["Row_2147483646", "Row_1"],
+        )
+
     def test_apply_rejects_bad_models_missing_rows_and_duplicates(self):
         wrong_models = (None, {}, [])
         for handler, params, op_name in (
@@ -451,6 +497,9 @@ class DataTableRowHandlerTests(unittest.TestCase):
             registered = registry.operation(handler.op)
             self.assertEqual(registered.codec_id, "record.datatable")
             self.assertEqual(registered.api_version, API_VERSION)
+            self.assertIn(
+                type(handler).__name__, record_operations.__all__
+            )
 
         added = self.add_handler.apply(self.table, add_op)
         self.assertEqual(
@@ -694,6 +743,32 @@ class RowOperationsBuildTests(unittest.TestCase):
         with self.assertRaises(BuildError) as ctx:
             build_mod(manifest, self.source, self.registry)
         self.assertIn("already has a row", str(ctx.exception))
+
+    def test_invalid_row_name_lookup_failures_are_build_errors(self):
+        for mod_id, new_name in (
+            ("unicode-suffix", "Row_\u0661"),
+            ("overflow-suffix", "Row_4294967295"),
+        ):
+            manifest = write_mod(
+                self.base / mod_id,
+                [
+                    {
+                        "op": RENAME_OP,
+                        "target": TARGET,
+                        "params": {
+                            "row": "Alpha",
+                            "new_name": new_name,
+                        },
+                    }
+                ],
+                mod_id=mod_id,
+            )
+            with self.subTest(new_name=new_name):
+                with self.assertRaises(BuildError) as ctx:
+                    build_mod(manifest, self.source, self.registry)
+                self.assertIn("name map", str(ctx.exception))
+                with self.assertRaises(BuildError):
+                    preflight_mod(manifest, self.source, self.registry)
 
 
 if __name__ == "__main__":

@@ -2988,8 +2988,11 @@ class LocResRemoveStringHandler:
 
 
 __all__ = [
+    "DataTableAddRowHandler",
     "DataTableOperationError",
     "DataTableRemoveMapEntryHandler",
+    "DataTableRemoveRowHandler",
+    "DataTableRenameRowHandler",
     "DataTableSetArrayHandler",
     "DataTableSetCellHandler",
     "DataTableSetMapEntryHandler",

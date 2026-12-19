@@ -230,8 +230,8 @@ untouched. Applying later cell, struct, array, or map operations with the new
 `row` name customizes the copied values. The new row must not already exist,
 the prototype must exist, and the new row name must resolve in the package
 FName map when encoded (an existing name, or an existing base name with a
-canonical `Name_N` instance suffix). The codec does not add new names to the
-package name map.
+canonical ASCII `Name_N` instance suffix in the signed 32-bit instance range).
+The codec does not add new names to the package name map.
 
 `datatable.remove_row` removes the named row while keeping the order, values,
 and original wire metadata of every remaining row; removing the last row is

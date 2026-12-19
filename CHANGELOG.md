@@ -23,6 +23,13 @@ All notable changes to MOON ANCHOR are documented here.
   round-trip, wire-preservation, validation, conflict, build, and preflight
   tests.
 
+### Fixed
+- DataTable FName resolution now accepts only canonical ASCII `Base_N`
+  suffixes whose signed 32-bit instance number is in range, so Unicode digits,
+  leading-zero forms, and oversized suffixes fail as `DataTableError` /
+  `BuildError` instead of aliasing another name or leaking conversion/struct
+  errors.
+
 ## [0.10.0] - 2026-12-19
 
 ### Added
