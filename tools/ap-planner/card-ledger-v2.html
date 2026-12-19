@@ -24,7 +24,9 @@ header{margin-bottom:20px;position:relative}.hero{padding:16px 0 18px;border-bot
 @media(max-width:740px){.layout{grid-template-columns:1fr}.actions button{flex:1}}
 @media(max-width:430px){h1{font-size:2.35rem}}
 @media(pointer:coarse){.card-add{min-height:44px;min-width:104px}}
-@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important;animation:none!important}
+}
+.preset-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:center}.preset-row input,.preset-row select{flex:1 1 150px;width:auto;min-width:0}
 @media(prefers-contrast:more){:root{--line:#8998b5;--muted:#d9e4fa}}
 </style>
 </head>
@@ -52,6 +54,10 @@ header{margin-bottom:20px;position:relative}.hero{padding:16px 0 18px;border-bot
 Flower Storm | 1
 Hard Strike | 2
 Rosa Shield | 1</textarea><p class="hint" id="card-help"><span id="slot-count" aria-live="polite">4 / 12 slots</span> · One name | cost per line, up to <span id="slot-max">12</span> slots. Repeated names and zero costs are allowed. Starter decks hold <span id="starter-max">13</span> cards, so the hand planner is capped below a full deck list.</p><p id="cards-error" class="hint error" role="status" aria-live="polite" hidden></p></div>
+<div class="field"><label for="preset-name">Saved plans</label>
+<div class="preset-row"><input id="preset-name" type="text" placeholder="Plan name" autocomplete="off"><button id="preset-save" class="secondary" type="button">Save</button></div>
+<div class="preset-row"><select id="preset-select" aria-label="Saved plans"></select><button id="preset-load" class="secondary" type="button">Load</button><button id="preset-delete" class="secondary" type="button">Delete</button></div>
+<p id="preset-status" class="hint" role="status" aria-live="polite"></p></div>
 <div class="actions"><button id="calculate" type="button">Calculate sets</button><button id="example" class="secondary" type="button">Reset example</button></div>
 <p id="status" role="status" aria-live="polite"></p></section>
 <section class="panel" aria-labelledby="results-title"><div class="section-head"><h2 id="results-title">Combination ledger</h2></div>
@@ -98,6 +104,7 @@ if(data&&Array.isArray(data.servants))for(const servant of data.servants)if(serv
 const starterSizes=data&&Array.isArray(data.servants)?data.servants.map(s=>s&&s.starterDeck&&Number.isInteger(s.starterDeck.size)?s.starterDeck.size:0):[];
 const STARTER_MAX=starterSizes.length?Math.max.apply(null,starterSizes):13;
 const capMaxEl=$('#cap-max'),slotMaxEl=$('#slot-max'),turnMaxEl=$('#turn-max'),starterMaxEl=$('#starter-max'),libStarterEl=$('#library-starter-size'),libSlotMaxEl=$('#library-slot-max');
+const presetNameEl=$('#preset-name'),presetSelectEl=$('#preset-select'),presetStatusEl=$('#preset-status');
 const CATEGORIES=['all'],KEYWORDS=['all'],LEVELS=[],RULE_KEYS=['HandMax','DrawNumber','DeckMax','SameCommandMax','DeckEditCommandMaxPerCategory'];
 const names=x=>x.slots.map(c=>c.name+' [slot '+c.slot+']').join(' + ');
 const scheduleText=schedule=>schedule.map((turn,i)=>'Turn '+(i+1)+': '+turn.slots.map(c=>c.name+' [slot '+c.slot+']').join(' + ')+' ('+turn.cost+' AP)').join(' · ');
@@ -191,6 +198,94 @@ function loadStarterDeck(){
  setLibraryStatus(skipped
   ?'Loaded '+loaded.length+' of '+slots.length+' starter cards into card slots (hand limit '+MAX_SLOTS+'; '+skipped+' left out).'
   :'Loaded all '+loaded.length+' starter cards into card slots.',false);
+}
+const PRESET_KEY='ap-planner-presets-v1';
+function currentState(){
+ return {budget:String(budgetEl.value),turns:String(turnsEl.value),cap:String(capEl.value),sort:String(sortEl.value),cards:String(cardsEl.value)};
+}
+function validCount(text,min,max){return /^\d+$/.test(text)&&Number(text)>=min&&Number(text)<=max}
+function validCardLines(text){
+ const lines=text.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+ if(!lines.length||lines.length>MAX_SLOTS)return false;
+ return lines.every(line=>{
+  const match=line.match(/^([^|]+?)\s*\|\s*(\d+)\s*$/);
+  return match&&match[1].trim()&&Number.isSafeInteger(Number(match[2]));
+ });
+}
+function applyState(state){
+ if(!state||typeof state!=='object')return false;
+ if(typeof state.cards==='string'&&validCardLines(state.cards))cardsEl.value=state.cards;
+ if(typeof state.budget==='string'&&validCount(state.budget,0,100000))budgetEl.value=state.budget;
+ if(typeof state.turns==='string'&&validCount(state.turns,1,MAX_SLOTS))turnsEl.value=state.turns;
+ if(typeof state.cap==='string'&&(state.cap===''||validCount(state.cap,1,MAX_SLOTS)))capEl.value=state.cap;
+ if(typeof state.sort==='string'&&['low','high','few'].indexOf(state.sort)>=0)sortEl.value=state.sort;
+ updateSlotCount();
+ return true;
+}
+function readHashState(){
+ if(typeof window==='undefined'||!window.location||typeof window.location.hash!=='string')return null;
+ const raw=window.location.hash.replace(/^#/,'');
+ if(!raw)return null;
+ const state={};
+ for(const part of raw.split('&')){
+  const eq=part.indexOf('=');
+  if(eq<0)continue;
+  try{state[decodeURIComponent(part.slice(0,eq))]=decodeURIComponent(part.slice(eq+1))}catch(e){return null}
+ }
+ return state;
+}
+function writeHashState(){
+ if(typeof window==='undefined'||!window.location||!window.history||typeof window.history.replaceState!=='function')return;
+ const state=currentState(),parts=[];
+ for(const key of Object.keys(state))parts.push(key+'='+encodeURIComponent(state[key]));
+ try{window.history.replaceState(null,'','#'+parts.join('&'))}catch(e){}
+}
+function readPresets(){
+ try{
+  const storage=typeof window!=='undefined'?window.localStorage:null;
+  if(!storage)return {};
+  const raw=storage.getItem(PRESET_KEY),parsed=raw?JSON.parse(raw):{};
+  return parsed&&typeof parsed==='object'&&!Array.isArray(parsed)?parsed:{};
+ }catch(e){return {}}
+}
+function writePresets(presets){
+ try{
+  const storage=typeof window!=='undefined'?window.localStorage:null;
+  if(!storage)return false;
+  storage.setItem(PRESET_KEY,JSON.stringify(presets));
+  return true;
+ }catch(e){return false}
+}
+function setPresetStatus(text,error){presetStatusEl.textContent=text;presetStatusEl.className=error?'hint error':'hint'}
+function renderPresets(){
+ const names=Object.keys(readPresets()).sort(),current=presetSelectEl.value;
+ presetSelectEl.replaceChildren(...names.map(name=>{const option=document.createElement('option');option.value=name;option.textContent=name;return option}));
+ presetSelectEl.value=names.indexOf(current)>=0?current:(names[0]||'');
+}
+function savePreset(){
+ const name=(presetNameEl.value||'').trim();
+ if(!name){setPresetStatus('Enter a plan name before saving.',true);return}
+ const presets=readPresets();
+ Object.defineProperty(presets,name,{value:currentState(),enumerable:true,writable:true,configurable:true});
+ if(!writePresets(presets)){setPresetStatus('Could not save the plan in this browser.',true);return}
+ presetNameEl.value='';
+ renderPresets();presetSelectEl.value=name;
+ setPresetStatus('Saved "'+name+'".',false);
+}
+function loadPreset(){
+ const name=presetSelectEl.value,presets=readPresets();
+ if(!name||!Object.prototype.hasOwnProperty.call(presets,name)){setPresetStatus('Choose a saved plan to load.',true);return}
+ applyState(presets[name]);
+ setPresetStatus('Loaded "'+name+'".',false);
+ calculate();
+}
+function deletePreset(){
+ const name=presetSelectEl.value,presets=readPresets();
+ if(!name||!Object.prototype.hasOwnProperty.call(presets,name)){setPresetStatus('Choose a saved plan to delete.',true);return}
+ delete presets[name];
+ if(!writePresets(presets)){setPresetStatus('Could not update saved plans.',true);return}
+ renderPresets();
+ setPresetStatus('Deleted "'+name+'".',false);
 }
 function renderLibrary(){
  const servant=currentServant(),level=currentLevel(),category=currentCategory(),keyword=currentKeyword(),query=(searchEl.value||'').trim().toLowerCase();
@@ -317,7 +412,7 @@ function calculate(){
   }
   viewSets=sets;viewBudget=totalBudget;viewTurns=turns;renderNext();
   report='Card Ledger — AP-only combinations\nBudget: '+budget+' AP'+(turns>1?' per turn × '+turns+' turns':'')+'\nWhat-if cap: '+(cap===null?'none':cap)+'\n'+sets.length+' matching sets\n\n'+sets.map(s=>names(s)+' — '+s.cost+' AP used, '+s.left+' remaining'+(turns>1?'\n  '+scheduleText(s.schedule):'')).join('\n')+'\n\nEntered costs and subset rules only. Demo HandMax is '+MAX_SLOTS+'; SameCommandMax is '+limitLabel(SAME_COMMAND_MAX)+'; DeckEditCommandMaxPerCategory is '+limitLabel(CATEGORY_MAX)+'; turn budgets assume AP refreshes each turn without carryover; stage-specific AP and combo effects are not modeled.';
-  copyEl.disabled=false;setStatus('Ledger updated.','ok');
+  copyEl.disabled=false;setStatus('Ledger updated.','ok');writeHashState();
  }catch(e){summaryEl.textContent='Check the input before calculating.';setStatus(e.message,'error')}
 }
 function renderNext(){
@@ -362,6 +457,9 @@ keywordEl.addEventListener('change',filterLibrary);
 searchEl.addEventListener('input',filterLibrary);
 searchEl.addEventListener('search',filterLibrary);
 $('#load-starter').addEventListener('click',loadStarterDeck);
+$('#preset-save').addEventListener('click',savePreset);
+$('#preset-load').addEventListener('click',loadPreset);
+$('#preset-delete').addEventListener('click',deletePreset);
 $('#calculate').addEventListener('click',calculate);
 $('#example').addEventListener('click',()=>{budgetEl.value='5';turnsEl.value='1';capEl.value='';sortEl.value='low';cardsEl.value=demo;updateSlotCount();clearLibraryStatus();calculate()});
 copyEl.addEventListener('click',async()=>{
@@ -371,7 +469,7 @@ copyEl.addEventListener('click',async()=>{
  copyBox=document.createElement('textarea');copyBox.value=report;copyBox.readOnly=true;copyBox.setAttribute('aria-label','Results to copy');resultsEl.before(copyBox);copyBox.focus();copyBox.select();
  setStatus('Results selected. Use your device Copy command.');
 });
-collectFilterOptions();renderFilters();renderStaticLimits();renderRules();renderLibraryPanel();updateSlotCount();
+collectFilterOptions();renderFilters();renderStaticLimits();renderRules();renderLibraryPanel();updateSlotCount();renderPresets();applyState(readHashState());
 calculate();
 })();
 </script>

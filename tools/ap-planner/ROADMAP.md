@@ -18,11 +18,11 @@ scope; entries are grouped by theme and roughly ordered by value.
 - **Turn-based planning** - AP refreshes each turn without carryover; a set is
   listed only if its cards pack into the requested turns, with one schedule
   shown per result.
+- **Shareable state** - the URL hash encodes the current parameters, and named
+  plans can be saved, loaded and deleted in `localStorage`.
 
 ## Next
 
-- **Shareable state** - encode parameters in the URL hash, and save/load presets
-  in `localStorage`.
 - **Starter deck awareness in results** - flag which combinations are legal
   draws from a starter deck.
 
