@@ -152,5 +152,5 @@ The planner is published as a static site at <https://benthic-systems.github.io/
 node tools/ap-planner/build-site.cjs
 ```
 
-This writes the planner to `dist/AP-PLANNER/` (`index.html` plus a content-hashed `card-data.<hash>.js`) and a landing page at `dist/index.html` (`dist/` is gitignored). Run the planner tests with `node tools/ap-planner/test-card-ledger-v2.cjs`.
+This writes the planner to `dist/AP-PLANNER/` (`index.html`, a content-hashed `card-data.<hash>.js`, the bundled fonts, and the original category card icons under `icons/`) and a landing page at `dist/index.html` (`dist/` is gitignored). Run the planner tests with `node tools/ap-planner/test-card-ledger-v2.cjs`.
 

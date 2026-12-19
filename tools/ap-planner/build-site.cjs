@@ -16,6 +16,7 @@ const HTML_NAME = 'index.html';
 const DATA_BASENAME = 'card-data.js';
 const PLANNER_DIR = 'AP-PLANNER';
 const FONTS_SOURCE = path.join(SOURCE_DIR, 'fonts');
+const ICONS_SOURCE = path.join(SOURCE_DIR, 'icons');
 const LANDING_HTML = `<!doctype html>
 <html lang="en">
 <head>
@@ -60,6 +61,45 @@ function assertFile(filePath, label) {
   if (stat.size === 0) {
     fail(`${label} is empty: ${filePath}`);
   }
+}
+
+function assertDir(dirPath, label) {
+  if (!fs.existsSync(dirPath) || !fs.statSync(dirPath).isDirectory()) {
+    fail(`missing ${label}: ${dirPath}`);
+  }
+}
+
+// Windows paths are case-insensitive, so compare canonicalized paths instead
+// of raw strings. realpath resolves symlinks, junctions and the on-disk casing
+// of the nearest existing ancestor; any missing segments are appended back.
+function comparablePath(target) {
+  let resolved = path.resolve(target);
+  const missing = [];
+  for (;;) {
+    try {
+      const real = fs.realpathSync.native(resolved);
+      resolved = missing.length ? path.join(real, ...missing.reverse()) : real;
+      break;
+    } catch {
+      const parent = path.dirname(resolved);
+      if (parent === resolved) break;
+      missing.push(path.basename(resolved));
+      resolved = parent;
+    }
+  }
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function isSamePath(a, b) {
+  return comparablePath(a) === comparablePath(b);
+}
+
+function isInside(child, parent) {
+  const childPath = comparablePath(child);
+  const parentPath = comparablePath(parent);
+  if (childPath === parentPath) return false;
+  const prefix = parentPath.endsWith(path.sep) ? parentPath : parentPath + path.sep;
+  return childPath.startsWith(prefix);
 }
 
 function referencesRelativeData(html, dataName) {
@@ -122,10 +162,11 @@ function removeStaleDataFiles(outDir, dataName, previousNames) {
 }
 
 function main() {
-  const arg = process.argv[2];
-  if (process.argv.length > 3) {
+  const args = process.argv.slice(2);
+  if (args.length > 1) {
     fail('usage: node tools/ap-planner/build-site.cjs [outDir]');
   }
+  const arg = args[0];
   if (arg !== undefined && arg.trim() === '') {
     fail('usage: node tools/ap-planner/build-site.cjs [outDir]');
   }
@@ -134,12 +175,10 @@ function main() {
     ? path.resolve(process.cwd(), arg)
     : path.join(REPO_ROOT, 'dist');
 
-  const resolvedSource = path.resolve(SOURCE_DIR);
-  const relativeToSource = path.relative(resolvedSource, outDir);
-  if (relativeToSource === '' || (!relativeToSource.startsWith('..') && !path.isAbsolute(relativeToSource))) {
+  if (isSamePath(outDir, SOURCE_DIR) || isInside(outDir, SOURCE_DIR)) {
     fail(`refusing to write inside the planner source directory: ${outDir}`);
   }
-  if (path.resolve(outDir) === path.resolve(REPO_ROOT)) {
+  if (isSamePath(outDir, REPO_ROOT)) {
     fail(`refusing to write into the repository root: ${outDir}`);
   }
 
@@ -170,20 +209,23 @@ function main() {
   }
 
   const plannerDir = path.join(outDir, PLANNER_DIR);
-  if (path.resolve(plannerDir) === resolvedSource) {
+  if (isSamePath(plannerDir, SOURCE_DIR) || isInside(plannerDir, SOURCE_DIR) || isInside(SOURCE_DIR, plannerDir)) {
     fail(`refusing to write planner output into the planner source directory: ${plannerDir}`);
   }
-  fs.mkdirSync(plannerDir, { recursive: true });
-  if (!fs.existsSync(FONTS_SOURCE) || !fs.statSync(FONTS_SOURCE).isDirectory()) {
-    fail(`missing fonts directory: ${FONTS_SOURCE}`);
+  if (fs.existsSync(plannerDir) && fs.lstatSync(plannerDir).isSymbolicLink()) {
+    fail(`refusing to write into a symlinked planner output directory: ${plannerDir}`);
   }
-  fs.cpSync(FONTS_SOURCE, path.join(plannerDir, 'fonts'), { recursive: true });
+  assertDir(FONTS_SOURCE, 'fonts directory');
+  assertDir(ICONS_SOURCE, 'icons directory');
+  fs.mkdirSync(plannerDir, { recursive: true });
 
   const htmlOut = path.join(plannerDir, HTML_NAME);
   const dataOut = path.join(plannerDir, dataName);
   const landingOut = path.join(outDir, HTML_NAME);
   const previousData = previousDataFiles(plannerDir);
 
+  fs.cpSync(FONTS_SOURCE, path.join(plannerDir, 'fonts'), { recursive: true });
+  fs.cpSync(ICONS_SOURCE, path.join(plannerDir, 'icons'), { recursive: true });
   fs.writeFileSync(htmlOut, builtHtml);
   fs.writeFileSync(dataOut, data);
   fs.writeFileSync(landingOut, LANDING_HTML);
@@ -194,6 +236,7 @@ function main() {
     fail(`copied ${HTML_NAME} does not reference ${dataName} relatively: ${htmlOut}`);
   }
   assertFile(dataOut, 'copied data file');
+  assertFile(path.join(plannerDir, 'icons', 'default.svg'), 'copied default card icon');
 
   const removed = removeStaleDataFiles(plannerDir, dataName, previousData);
 
@@ -205,11 +248,18 @@ function main() {
   console.log(`build-site: wrote ${landingOut}`);
   console.log(`build-site: wrote ${htmlOut} (${htmlSize} bytes)`);
   console.log(`build-site: wrote ${dataOut} (${dataSize} bytes)`);
-  console.log(`build-site: OK (planner under ${PLANNER_DIR}/, no external dependencies)`);
+  console.log(`build-site: OK (planner under ${PLANNER_DIR}/ with bundled card icons, no external dependencies)`);
 }
 
 if (require.main === module) {
   main();
 }
 
-module.exports = { referencesRelativeData, rewriteDataReference, previousDataFiles, removeStaleDataFiles };
+module.exports = {
+  referencesRelativeData,
+  rewriteDataReference,
+  previousDataFiles,
+  removeStaleDataFiles,
+  isSamePath,
+  isInside,
+};

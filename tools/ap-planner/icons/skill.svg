@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="Skill">
+  <path d="M32 8l6 18 18 6-18 6-6 18-6-18-18-6 18-6Z" fill="#9b8cf0"/>
+  <circle cx="51" cy="13" r="4" fill="#9b8cf0"/>
+  <circle cx="13" cy="51" r="3" fill="#9b8cf0"/>
+</svg>

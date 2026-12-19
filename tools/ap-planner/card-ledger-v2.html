@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' file:; style-src 'unsafe-inline'; font-src 'self' file:; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' file:; style-src 'unsafe-inline'; font-src 'self' file:; img-src 'self' file: data:; base-uri 'none'; form-action 'none'">
 <title>AP Planner</title>
 <style>
 @font-face{font-family:'Chakra Petch';font-style:normal;font-weight:600;font-display:swap;src:url(fonts/chakra-petch-600-latin.woff2) format('woff2')}
@@ -89,7 +89,7 @@ footer{border-top:1px solid var(--border);margin-top:25px;padding-top:12px;color
 .library-controls .field{margin-top:0}
 .library{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;margin:14px 0}
 .card-item{display:flex;flex-direction:column;gap:5px;border:1px solid var(--border);padding:12px;background:var(--surface);border-radius:var(--radius);min-width:0;min-height:130px}
-.card-name{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.35;min-height:2.7em;overflow-wrap:anywhere;font-family:var(--font-heading);font-weight:600}
+.card-name{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.35;min-height:2.7em;overflow-wrap:anywhere;font-family:var(--font-heading);font-weight:600}.card-icon{width:100%;height:64px;object-fit:contain;border-bottom:1px solid var(--border);padding-bottom:6px;margin-bottom:2px}
 .card-foot{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin-top:auto}
 .card-meta-row{display:flex;flex:1 1 120px;min-width:0;flex-wrap:wrap;align-items:center;gap:4px 10px}
 .cat-marker{display:inline-block;width:8px;height:8px;border-radius:50%;flex:none}
@@ -196,6 +196,8 @@ const capMaxEl=$('#cap-max'),slotMaxEl=$('#slot-max'),turnMaxEl=$('#turn-max'),s
 const starterNoteEl=$('#starter-note');
 const presetNameEl=$('#preset-name'),presetSelectEl=$('#preset-select'),presetStatusEl=$('#preset-status');
 const CATEGORIES=['all'],KEYWORDS=['all'],LEVELS=[],RULE_KEYS=['HandMax','DrawNumber','DeckMax','SameCommandMax','DeckEditCommandMaxPerCategory'];
+const CATEGORY_ICONS={Attack:'icons/attack.svg',Defense:'icons/defense.svg',Skill:'icons/skill.svg',Special:'icons/special.svg',Disturb:'icons/disturb.svg'};
+const DEFAULT_CARD_ICON='icons/default.svg';
 const names=x=>x.slots.map(c=>c.name+' [slot '+c.slot+']').join(' + ');
 const scheduleLines=schedule=>schedule.map((turn,i)=>'Turn '+(i+1)+' ('+turn.cost+' AP): '+turn.slots.map(c=>c.name+' [slot '+c.slot+']').join(' + ')).join('\n  ');
 const limitLabel=x=>Number.isFinite(x)?String(x):'none';
@@ -415,6 +417,9 @@ function renderLibrary(){
   const item=document.createElement('article'),name=document.createElement('strong'),metaRow=document.createElement('div'),cost=document.createElement('span'),categoryLabel=document.createElement('span'),keywordLabel=document.createElement('span'),foot=document.createElement('div'),add=document.createElement('button');
   const ap=card.costByLevel[level];
   item.className='card-item';name.className='card-name';name.textContent=card.name;
+  const icon=document.createElement('img');
+  icon.className='card-icon';icon.src=CATEGORY_ICONS[card.category]||DEFAULT_CARD_ICON;icon.alt='';icon.loading='lazy';
+  item.append(icon);
   metaRow.className='card-meta-row';
   cost.className='card-cost';cost.textContent=ap+' AP';
   categoryLabel.className='card-meta';categoryLabel.textContent=card.category;

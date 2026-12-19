@@ -28,6 +28,12 @@ jobs:
       - name: Build static site
         run: node tools/ap-planner/build-site.cjs dist
 
+      - name: Verify bundled card icons
+        run: |
+          for icon in attack defense skill special disturb default; do
+            test -f "dist/AP-PLANNER/icons/$icon.svg"
+          done
+
       - name: Run planner tests
         run: node tools/ap-planner/test-card-ledger-v2.cjs
 

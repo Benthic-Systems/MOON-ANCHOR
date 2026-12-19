@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="Card">
+  <circle cx="32" cy="14" r="6" stroke="#a3a0a6" stroke-width="4"/>
+  <path d="M32 20v32M22 28h20" stroke="#a3a0a6" stroke-width="4" stroke-linecap="round"/>
+  <path d="M12 40c0 8 9 14 20 14s20-6 20-14" stroke="#a3a0a6" stroke-width="4" stroke-linecap="round"/>
+  <path d="M12 40 6 46M52 40l6 6" stroke="#a3a0a6" stroke-width="4" stroke-linecap="round"/>
+</svg>

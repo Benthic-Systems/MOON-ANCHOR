@@ -438,6 +438,32 @@ test('filter options are generated from injected data',()=>{
 	assert.ok(values('keyword-filter').includes('Void'));
 	assert.ok(values('level-select').includes('9'));
 });
+test('library cards show a bundled category icon by default',()=>{
+	const custom=createSandbox();
+	vm.runInContext(dataScript,custom.sandbox,{filename:'card-data.js'});
+	for(const code of inlineScripts)vm.runInContext(code,custom.sandbox,{filename:'card-ledger-v2.html (icons)'});
+	const items=custom.els.library.children;
+	const byName=name=>items.find(item=>descendants(item).some(node=>node.textContent===name));
+	const iconOf=item=>descendants(item).find(node=>String(node.tagName).toUpperCase()==='IMG');
+	const saber=DATA.servants[0];
+	for(const card of availableAt(saber.cards,1)){
+		const icon=iconOf(byName(card.name));
+		assert.ok(icon,'missing icon for '+card.name);
+		assert.equal(icon.src,'icons/'+card.category.toLowerCase()+'.svg',card.name+' ('+card.category+')');
+		assert.equal(icon.className,'card-icon');
+	}
+});
+test('unknown card categories fall back to the default icon',()=>{
+	const custom=createSandbox();
+	const customData=JSON.parse(JSON.stringify(DATA));
+	const firstAvailable=customData.servants[0].cards.find(card=>typeof card.costByLevel['1']==='number');
+	firstAvailable.category='Cosmic';
+	custom.win.AP_PLANNER_DATA=customData;
+	for(const code of inlineScripts)vm.runInContext(code,custom.sandbox,{filename:'card-ledger-v2.html (custom category)'});
+	const item=custom.els.library.children.find(child=>descendants(child).some(node=>node.textContent===firstAvailable.name));
+	const icon=descendants(item).find(node=>String(node.tagName).toUpperCase()==='IMG');
+	assert.equal(icon.src,'icons/default.svg');
+});
 test('library initially renders Saber level 1 cards with Add buttons',()=>{
 	const saber=DATA.servants[0];
 	const expected=availableAt(saber.cards,1);
@@ -516,7 +542,7 @@ test('static HTML sets a restrictive CSP that still allows local data',()=>{
 	const contentMatch=match[0].match(/\bcontent=(?:"([^"]*)"|'([^']*)')/i);
 	const content=contentMatch&&(contentMatch[1]!==undefined?contentMatch[1]:contentMatch[2]);
 	assert.ok(content,'CSP meta tag needs content');
-	for(const token of ["default-src 'none'","base-uri 'none'","form-action 'none'","style-src 'unsafe-inline'","font-src 'self' file:","img-src data:"])assert.ok(content.includes(token),'CSP missing '+token);
+	for(const token of ["default-src 'none'","base-uri 'none'","form-action 'none'","style-src 'unsafe-inline'","font-src 'self' file:","img-src 'self' file: data:"])assert.ok(content.includes(token),'CSP missing '+token);
 	const scriptSrc=(content.match(/script-src([^;]*)/)||[])[1]||'';
 	for(const token of ["'self'","'unsafe-inline'","file:"])assert.ok(scriptSrc.includes(token),'script-src missing '+token);
 	assert.doesNotMatch(content,/https?:/);
@@ -592,7 +618,10 @@ test('build-site.cjs emits a landing page and the planner under AP-PLANNER',()=>
 		assert.notEqual(expectedDataName,'card-data.js','data file name must be content-hashed');
 		assert.deepEqual(fs.readdirSync(tempDir).sort(),['AP-PLANNER','index.html']);
 		const plannerDir=path.join(tempDir,'AP-PLANNER');
-		assert.deepEqual(fs.readdirSync(plannerDir).sort(),[expectedDataName,'fonts','index.html']);
+		assert.deepEqual(fs.readdirSync(plannerDir).sort(),[expectedDataName,'fonts','icons','index.html']);
+		const iconFiles=fs.readdirSync(path.join(plannerDir,'icons')).sort();
+		assert.deepEqual(iconFiles,fs.readdirSync(path.join(__dirname,'icons')).sort());
+		assert.ok(iconFiles.includes('default.svg'),'expected the default card icon');
 		const fontFiles=fs.readdirSync(path.join(plannerDir,'fonts')).sort();
 		assert.deepEqual(fontFiles,fs.readdirSync(path.join(__dirname,'fonts')).sort());
 		assert.ok(fontFiles.filter(name=>name.endsWith('.woff2')).length>=5,'expected the bundled woff2 fonts');
@@ -621,7 +650,7 @@ test('build rewrite accepts ./card-data.js like the validator does',()=>{
 	assert.equal(buildSite.rewriteDataReference(source,'card-data.0123456789.js'),'<script src="./card-data.0123456789.js"></script>');
 	assert.equal(buildSite.rewriteDataReference('<script src="card-data.js"></script>','card-data.0123456789.js'),'<script src="card-data.0123456789.js"></script>');
 });
-test('build-site.cjs removes only the previously referenced hashed data file',()=>{
+test('build-site.cjs removes the previously referenced hashed data file only',()=>{
 	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-stale-'));
 	try{
 		const stale='card-data.0000000000.js';
@@ -639,6 +668,63 @@ test('build-site.cjs removes only the previously referenced hashed data file',()
 		assert.equal(fs.existsSync(path.join(plannerDir,unrelated)),true,'unrelated file with the same naming pattern must be kept');
 		assert.equal(fs.readFileSync(path.join(tempDir,'notes.txt'),'utf8'),'keep');
 		assert.match(result.stdout,/removed 1 stale data file/);
+	}finally{
+		fs.rmSync(tempDir,{recursive:true,force:true});
+	}
+});
+test('build-site.cjs keeps unrelated planner files',()=>{
+	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-unrelated-'));
+	try{
+		const plannerDir=path.join(tempDir,'AP-PLANNER');
+		const imagesDir=path.join(plannerDir,'images');
+		fs.mkdirSync(imagesDir,{recursive:true});
+		fs.writeFileSync(path.join(plannerDir,'notes.txt'),'keep me');
+		fs.writeFileSync(path.join(imagesDir,'unrelated.png'),'keep me too');
+		const result=childProcess.spawnSync(process.execPath,[path.join(__dirname,'build-site.cjs'),tempDir],{encoding:'utf8'});
+		assert.equal(result.status,0,'build-site.cjs failed: '+(result.stderr||result.stdout));
+		assert.equal(fs.readFileSync(path.join(plannerDir,'notes.txt'),'utf8'),'keep me');
+		assert.equal(fs.readFileSync(path.join(imagesDir,'unrelated.png'),'utf8'),'keep me too');
+	}finally{
+		fs.rmSync(tempDir,{recursive:true,force:true});
+	}
+});
+test('bundled category icons are original SVGs',()=>{
+	const iconsDir=path.join(__dirname,'icons');
+	const expected=['attack.svg','default.svg','defense.svg','disturb.svg','skill.svg','special.svg'];
+	assert.deepEqual(fs.readdirSync(iconsDir).sort(),expected);
+	for(const name of expected){
+		const svg=fs.readFileSync(path.join(iconsDir,name),'utf8');
+		assert.match(svg,/^<svg\b/,'icon must be an SVG: '+name);
+		assert.match(svg,/xmlns="http:\/\/www\.w3\.org\/2000\/svg"/,'icon must be standalone SVG: '+name);
+		assert.match(svg,/viewBox="0 0 64 64"/,'icon must have a viewBox: '+name);
+		assert.doesNotMatch(svg,/<image\b|href=/,name+' must be original vector art, not embedded artwork');
+	}
+});
+test('path guards treat Windows paths case-insensitively',()=>{
+	const base=path.join(os.tmpdir(),'AP-Planner-Guard');
+	assert.equal(buildSite.isSamePath(base,base),true);
+	assert.equal(buildSite.isInside(path.join(base,'child'),base),true);
+	assert.equal(buildSite.isInside(base,base),false);
+	if(process.platform==='win32'){
+		const variant=path.join(os.tmpdir(),'ap-planner-guard');
+		assert.equal(buildSite.isSamePath(base,variant),true);
+		assert.equal(buildSite.isInside(path.join(variant,'child'),base),true);
+	}
+});
+test('build-site.cjs refuses to overwrite the planner source on Windows',()=>{
+	if(process.platform!=='win32') return;
+	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-guard-'));
+	try{
+		const toolsDir=path.join(tempDir,'tools');
+		const sourceCopy=path.join(toolsDir,'ap-planner');
+		fs.mkdirSync(sourceCopy,{recursive:true});
+		for(const name of ['build-site.cjs','card-ledger-v2.html','card-data.js']){
+			fs.copyFileSync(path.join(__dirname,name),path.join(sourceCopy,name));
+		}
+		const result=childProcess.spawnSync(process.execPath,[path.join(sourceCopy,'build-site.cjs'),toolsDir],{encoding:'utf8'});
+		assert.notEqual(result.status,0,'build must refuse to replace its own source directory');
+		assert.match(String(result.stderr||result.stdout),/planner source directory/i);
+		assert.deepEqual(fs.readdirSync(sourceCopy).sort(),['build-site.cjs','card-data.js','card-ledger-v2.html'],'source must be intact and unmodified');
 	}finally{
 		fs.rmSync(tempDir,{recursive:true,force:true});
 	}
@@ -1774,7 +1860,9 @@ test('library rendering, search, and filters treat HTML-like text as data',()=>{
 		assert.ok(btn);
 		const label=String((btn.getAttribute&&btn.getAttribute('aria-label'))||btn['aria-label']||'');
 		assert.ok(label.includes(malicious));
-		assert.equal(descendants(item).some(d=>String(d.tagName).toUpperCase()==='IMG'),false);
+		const icons=descendants(item).filter(d=>String(d.tagName).toUpperCase()==='IMG');
+		assert.equal(icons.length,1,'only the bundled category icon is rendered');
+		assert.equal(icons[0].src,'icons/attack.svg');
 		els['card-search'].value='<script>alert(1)</script>';
 		els['card-search'].dispatch('input');
 		assert.equal(countAddButtons(els.library),0);
@@ -1788,7 +1876,8 @@ test('library rendering, search, and filters treat HTML-like text as data',()=>{
 		els['keyword-filter'].value='<b>None</b>';
 		els['keyword-filter'].dispatch('change');
 		assert.equal(els['library-summary'].textContent,'43 available at level 1 (47 total)');
-		assert.equal(descendants(els.library).some(d=>['IMG','SVG','SCRIPT'].includes(String(d.tagName).toUpperCase())),false);
+		assert.equal(descendants(els.library).some(d=>['SVG','SCRIPT'].includes(String(d.tagName).toUpperCase())),false);
+		for(const icon of descendants(els.library).filter(d=>String(d.tagName).toUpperCase()==='IMG')) assert.match(icon.src,/^icons\/[a-z]+\.svg$/);
 	}finally{
 		saber.cards=original;
 		changeServant('saber-nero');
