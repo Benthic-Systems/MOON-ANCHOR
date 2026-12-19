@@ -15,13 +15,14 @@ scope; entries are grouped by theme and roughly ordered by value.
   local data script when the page is opened from disk.
 - **Cache-busted data file** - the static build emits `card-data.<hash>.js` and
   rewrites the page reference.
+- **Turn-based planning** - AP refreshes each turn without carryover; a set is
+  listed only if its cards pack into the requested turns, with one schedule
+  shown per result.
 - **Shareable state** - the URL hash encodes the current parameters, and named
   plans can be saved, loaded and deleted in `localStorage`.
 
 ## Next
 
-- **Turn-based planning** - support multiple turns with AP regen instead of one
-  flat budget.
 - **Starter deck awareness in results** - flag which combinations are legal
   draws from a starter deck.
 
