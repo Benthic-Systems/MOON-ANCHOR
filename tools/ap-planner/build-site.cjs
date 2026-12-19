@@ -122,6 +122,31 @@ function removeStaleDataFiles(outDir, dataName, previousNames) {
   return stale;
 }
 
+function removeGeneratedIcons(plannerDir) {
+  const manifestPath = path.join(plannerDir, ICON_MANIFEST);
+  if (!fs.existsSync(manifestPath)) return [];
+  let generated = [];
+  try {
+    const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    if (Array.isArray(parsed)) generated = parsed;
+  } catch {
+    generated = [];
+  }
+  const plannerRoot = path.resolve(plannerDir) + path.sep;
+  const removed = [];
+  for (const rel of generated) {
+    if (typeof rel !== 'string') continue;
+    const full = path.resolve(plannerDir, rel);
+    if (!full.startsWith(plannerRoot)) continue;
+    if (fs.existsSync(full)) removed.push(rel);
+    fs.rmSync(full, { force: true });
+  }
+  fs.rmSync(manifestPath, { force: true });
+  const imagesOut = path.join(plannerDir, 'images');
+  if (fs.existsSync(imagesOut) && fs.readdirSync(imagesOut).length === 0) fs.rmdirSync(imagesOut);
+  return removed;
+}
+
 function main() {
   const args = process.argv.slice(2);
   const withIcons = args.includes('--with-icons');
@@ -206,6 +231,7 @@ function main() {
   fs.writeFileSync(dataOut, data);
   fs.writeFileSync(landingOut, LANDING_HTML);
   if (withIcons) {
+    removeGeneratedIcons(plannerDir);
     fs.copyFileSync(iconsScript, path.join(plannerDir, 'card-icons.js'));
     fs.cpSync(imagesDir, path.join(plannerDir, 'images'), { recursive: true });
     const generated = ['card-icons.js'];
@@ -220,27 +246,7 @@ function main() {
     fs.writeFileSync(path.join(plannerDir, ICON_MANIFEST), JSON.stringify(generated, null, 2) + '\n');
   } else {
     // Never leave private game assets behind from an earlier --with-icons build.
-    // Only remove files the builder recorded as generated, never unrelated ones.
-    const manifestPath = path.join(plannerDir, ICON_MANIFEST);
-    if (fs.existsSync(manifestPath)) {
-      let generated = [];
-      try {
-        const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-        if (Array.isArray(parsed)) generated = parsed;
-      } catch {
-        generated = [];
-      }
-      const plannerRoot = path.resolve(plannerDir) + path.sep;
-      for (const rel of generated) {
-        if (typeof rel !== 'string') continue;
-        const full = path.resolve(plannerDir, rel);
-        if (!full.startsWith(plannerRoot)) continue;
-        fs.rmSync(full, { force: true });
-      }
-      fs.rmSync(manifestPath, { force: true });
-      const imagesOut = path.join(plannerDir, 'images');
-      if (fs.existsSync(imagesOut) && fs.readdirSync(imagesOut).length === 0) fs.rmdirSync(imagesOut);
-    }
+    removeGeneratedIcons(plannerDir);
   }
 
   // Verify the copied output, not just the source.
@@ -267,4 +273,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { referencesRelativeData, rewriteDataReference, previousDataFiles, removeStaleDataFiles };
+module.exports = { referencesRelativeData, rewriteDataReference, previousDataFiles, removeStaleDataFiles, removeGeneratedIcons };

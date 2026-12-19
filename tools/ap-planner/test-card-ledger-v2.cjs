@@ -691,6 +691,24 @@ test('normal builds leave unmanifested images alone',()=>{
 		fs.rmSync(tempDir,{recursive:true,force:true});
 	}
 });
+test('generated icon cleanup removes stale manifest files',()=>{
+	const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-manifest-'));
+	try{
+		fs.mkdirSync(path.join(dir,'images'));
+		fs.writeFileSync(path.join(dir,'images','old.png'),'old');
+		fs.writeFileSync(path.join(dir,'images','unrelated.png'),'keep');
+		fs.writeFileSync(path.join(dir,'card-icons.js'),'old mapping');
+		fs.writeFileSync(path.join(dir,'.card-icons-manifest.json'),JSON.stringify(['images/old.png','card-icons.js']));
+		const removed=buildSite.removeGeneratedIcons(dir);
+		assert.deepEqual(removed.sort(),['card-icons.js','images/old.png']);
+		assert.equal(fs.existsSync(path.join(dir,'images','old.png')),false);
+		assert.equal(fs.existsSync(path.join(dir,'images','unrelated.png')),true);
+		assert.equal(fs.existsSync(path.join(dir,'card-icons.js')),false);
+		assert.equal(fs.existsSync(path.join(dir,'.card-icons-manifest.json')),false);
+	}finally{
+		fs.rmSync(dir,{recursive:true,force:true});
+	}
+});
 test('GitHub Pages workflow builds, tests, and deploys dist',()=>{
 	const workflowPath=path.resolve(__dirname,'..','..','.github','workflows','pages.yml');
 	assert.ok(fs.existsSync(workflowPath),'missing .github/workflows/pages.yml');
