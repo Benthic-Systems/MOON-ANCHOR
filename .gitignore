@@ -4,4 +4,5 @@ __pycache__/
 *.pyc
 dist/
 data/reverse-engineering/
-data/reverse-engineering/
+tmp*/
+tmptp*/

@@ -38,6 +38,19 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _validate_fingerprint(value: object) -> str | None:
+    if value is None:
+        return None
+    if (
+        not isinstance(value, str)
+        or not value
+        or len(value) > 1024
+        or any(ord(char) < 32 or ord(char) == 127 for char in value)
+    ):
+        raise ContractError("cache fingerprint must be a non-empty string without control characters")
+    return value
+
+
 def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
@@ -145,6 +158,9 @@ class AssetCache:
             total += size
         if record.get("size") != total:
             raise CacheError(f"bundle size mismatch for {asset_path!r}")
+        fingerprint = record.get("fingerprint")
+        if fingerprint is not None and not isinstance(fingerprint, str):
+            raise CacheError(f"invalid cache fingerprint for {asset_path!r}")
 
     def _write_index(self, index: dict[str, Any]) -> None:
         encoded = json.dumps(
@@ -178,11 +194,23 @@ class AssetCache:
             raise CacheError(f"cache blob failed integrity check: {digest}")
         return data
 
-    def write_asset(self, path: str, bundle: AssetBundle) -> AssetInfo:
-        """Store a bundle atomically and return catalog-style metadata."""
+    def write_asset(
+        self,
+        path: str,
+        bundle: AssetBundle,
+        *,
+        fingerprint: str | None = None,
+    ) -> AssetInfo:
+        """Store a bundle atomically and return catalog-style metadata.
+
+        ``fingerprint`` optionally records the source revision the bundle was
+        fetched from; :meth:`matches_fingerprint` uses it to reject stale
+        entries when the installation or catalog changes.
+        """
         validate_asset_path(path)
         if not isinstance(bundle, AssetBundle):
             raise ContractError("bundle must be an AssetBundle")
+        fingerprint = _validate_fingerprint(fingerprint)
         index = self._load_index()
         files: dict[str, dict[str, object]] = {}
         total = 0
@@ -195,12 +223,22 @@ class AssetCache:
             "digest": bundle.digest,
             "size": total,
             "files": files,
+            "fingerprint": fingerprint,
         }
         index["assets"][path] = record
         self._write_index(index)
         return AssetInfo(path=path, size=total)
 
     put = write_asset
+
+    def matches_fingerprint(self, path: str, fingerprint: str) -> bool:
+        """Return whether ``path`` is cached at the given source fingerprint."""
+        validate_asset_path(path)
+        expected = _validate_fingerprint(fingerprint)
+        if expected is None:
+            raise ContractError("fingerprint must not be None")
+        record = self._load_index()["assets"].get(path)
+        return record is not None and record.get("fingerprint") == expected
 
     def read_asset(self, path: str) -> AssetBundle:
         """Load and verify a cached bundle; raise ``ContractError`` if absent."""

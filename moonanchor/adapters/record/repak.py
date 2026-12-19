@@ -52,6 +52,8 @@ class RepakCli:
         if self._aes_key:
             command.extend(["--aes-key", self._aes_key])
         command.extend(arguments)
+        error: RepakError | None = None
+        result: subprocess.CompletedProcess[bytes] | None = None
         try:
             result = subprocess.run(
                 command,
@@ -61,13 +63,20 @@ class RepakCli:
                 shell=False,
             )
         except OSError as exc:
-            raise RepakError(
+            error = RepakError(
                 f"cannot execute repak backend {self.executable}: {self._redact(str(exc))}"
-            ) from exc
-        except subprocess.TimeoutExpired as exc:
-            raise RepakError(
+            )
+        except subprocess.TimeoutExpired:
+            # Do not chain the TimeoutExpired exception: it retains the full
+            # command line, including the AES key. Raising a freshly built,
+            # sanitized error after leaving the except block drops the context.
+            error = RepakError(
                 f"repak backend timed out after {self.timeout:g}s"
-            ) from exc
+            )
+        if error is not None:
+            raise error
+        if result is None:
+            raise RepakError("repak backend did not produce a result")
         if result.returncode != 0:
             stderr = self._redact(result.stderr.decode("utf-8", errors="replace").strip())
             stdout = self._redact(result.stdout.decode("utf-8", errors="replace").strip())

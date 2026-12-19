@@ -1,12 +1,13 @@
 """Unreal Engine 4 ``.locres`` localization table codec (versions 2 and 3)."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import struct
 
 from ...contracts import API_VERSION, AssetBundle, ContractError
 
 _MAGIC = bytes.fromhex("0e147475674a03fc4a15909dc3377f1b")
+_ENCODINGS = frozenset({"empty", "narrow", "wide"})
 
 
 class LocResError(ContractError):
@@ -33,10 +34,20 @@ def _check_text(value: object, name: str) -> str:
     return value
 
 
+def _check_fstring_encoding(value: object, name: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or value not in _ENCODINGS:
+        raise LocResError(f"{name} encoding must be 'empty', 'narrow', 'wide', or None")
+    return value
+
+
 @dataclass(frozen=True)
 class LocResString:
     text: str
     ref_count: int = 0
+    # Wire encoding retained from decode so no-op round trips are byte-exact.
+    encoding: str | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -45,6 +56,7 @@ class LocResEntry:
     key: str
     source_hash: int
     string_index: int
+    key_encoding: str | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -52,6 +64,7 @@ class LocResNamespace:
     name_hash: int
     name: str
     entries: tuple[LocResEntry, ...]
+    name_encoding: str | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -95,29 +108,38 @@ class _Reader:
     def i64(self) -> int:
         return struct.unpack("<q", self.take(8))[0]
 
-    def fstring(self) -> str:
+    def fstring(self) -> tuple[str, str]:
         length = self.i32()
         if length == 0:
-            return ""
+            return "", "empty"
         if length > 0:
             raw = self.take(length)
             if not raw or raw[-1] != 0:
                 raise LocResError("FString is missing its terminating NUL")
-            return raw[:-1].decode("latin-1")
+            return raw[:-1].decode("latin-1"), "narrow"
         code_units = -length
         raw = self.take(code_units * 2)
         if len(raw) < 2 or raw[-2:] != b"\x00\x00":
             raise LocResError("UTF-16 FString is missing its terminating NUL")
         try:
-            return raw[:-2].decode("utf-16-le")
+            return raw[:-2].decode("utf-16-le"), "wide"
         except UnicodeDecodeError as exc:
             raise LocResError(f"invalid UTF-16 FString: {exc}") from exc
 
 
-def _pack_fstring(text: str) -> bytes:
+def _pack_fstring(text: str, encoding: str | None = None) -> bytes:
     _check_text(text, "locres string")
-    # Match UE's canonical serialization: plain ASCII strings use the narrow
-    # form, while strings with non-ASCII characters use UTF-16.
+    _check_fstring_encoding(encoding, "locres string")
+    if encoding == "empty" and text == "":
+        return struct.pack("<i", 0)
+    if encoding == "wide":
+        encoded = text.encode("utf-16-le") + b"\x00\x00"
+        return struct.pack("<i", -(len(encoded) // 2)) + encoded
+    if encoding == "narrow" and all(ord(char) <= 0xFF for char in text):
+        encoded = text.encode("latin-1") + b"\x00"
+        return struct.pack("<i", len(encoded)) + encoded
+    # New or edited values use UE's canonical heuristic: ASCII narrow, else
+    # UTF-16.
     if all(ord(char) < 0x80 for char in text):
         encoded = text.encode("ascii") + b"\x00"
         return struct.pack("<i", len(encoded)) + encoded
@@ -142,12 +164,12 @@ def _decode_locres(data: bytes) -> LocResFile:
     calculated_entries = 0
     for _ in range(namespace_count):
         name_hash = reader.u32()
-        name = reader.fstring()
+        name, name_encoding = reader.fstring()
         key_count = reader.u32()
         entries: list[LocResEntry] = []
         for _ in range(key_count):
             key_hash = reader.u32()
-            key = reader.fstring()
+            key, key_encoding = reader.fstring()
             source_hash = reader.u32()
             string_index = reader.i32()
             if string_index < 0:
@@ -158,11 +180,17 @@ def _decode_locres(data: bytes) -> LocResFile:
                     key=key,
                     source_hash=source_hash,
                     string_index=string_index,
+                    key_encoding=key_encoding,
                 )
             )
         calculated_entries += key_count
         namespaces.append(
-            LocResNamespace(name_hash=name_hash, name=name, entries=tuple(entries))
+            LocResNamespace(
+                name_hash=name_hash,
+                name=name,
+                entries=tuple(entries),
+                name_encoding=name_encoding,
+            )
         )
     if calculated_entries != total_entries:
         raise LocResError(
@@ -177,9 +205,11 @@ def _decode_locres(data: bytes) -> LocResFile:
         raise LocResError("locres string count must be nonnegative")
     strings: list[LocResString] = []
     for _ in range(string_count):
-        text = table_reader.fstring()
+        text, text_encoding = table_reader.fstring()
         ref_count = table_reader.i32()
-        strings.append(LocResString(text=text, ref_count=ref_count))
+        strings.append(
+            LocResString(text=text, ref_count=ref_count, encoding=text_encoding)
+        )
     if table_reader.position != len(data):
         raise LocResError("locres file has trailing bytes after the string table")
     for namespace in namespaces:
@@ -208,6 +238,7 @@ def _encode_locres(value: LocResFile) -> bytes:
             raise LocResError("locres namespaces must contain LocResNamespace values")
         _check_u32(namespace.name_hash, "namespace name_hash")
         _check_text(namespace.name, "namespace name")
+        _check_fstring_encoding(namespace.name_encoding, "namespace name")
         if not isinstance(namespace.entries, tuple):
             raise LocResError("namespace entries must be a tuple")
         for entry in namespace.entries:
@@ -215,6 +246,7 @@ def _encode_locres(value: LocResFile) -> bytes:
                 raise LocResError("namespace entries must contain LocResEntry values")
             _check_u32(entry.key_hash, "entry key_hash")
             _check_text(entry.key, "entry key")
+            _check_fstring_encoding(entry.key_encoding, "entry key")
             _check_u32(entry.source_hash, "entry source_hash")
             _check_i32(entry.string_index, "entry string_index")
             if entry.string_index < 0 or entry.string_index >= len(value.strings):
@@ -233,11 +265,11 @@ def _encode_locres(value: LocResFile) -> bytes:
     buffer.extend(struct.pack("<I", len(value.namespaces)))
     for namespace in value.namespaces:
         buffer.extend(struct.pack("<I", namespace.name_hash))
-        buffer.extend(_pack_fstring(namespace.name))
+        buffer.extend(_pack_fstring(namespace.name, namespace.name_encoding))
         buffer.extend(struct.pack("<I", len(namespace.entries)))
         for entry in namespace.entries:
             buffer.extend(struct.pack("<I", entry.key_hash))
-            buffer.extend(_pack_fstring(entry.key))
+            buffer.extend(_pack_fstring(entry.key, entry.key_encoding))
             buffer.extend(struct.pack("<I", entry.source_hash))
             buffer.extend(struct.pack("<i", entry.string_index))
 
@@ -248,8 +280,9 @@ def _encode_locres(value: LocResFile) -> bytes:
         if not isinstance(string, LocResString):
             raise LocResError("locres strings must contain LocResString values")
         _check_text(string.text, "localized string")
+        _check_fstring_encoding(string.encoding, "localized string")
         _check_i32(string.ref_count, "string ref_count")
-        buffer.extend(_pack_fstring(string.text))
+        buffer.extend(_pack_fstring(string.text, string.encoding))
         buffer.extend(struct.pack("<i", string.ref_count))
     return bytes(buffer)
 

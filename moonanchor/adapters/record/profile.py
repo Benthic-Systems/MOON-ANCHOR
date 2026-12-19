@@ -6,6 +6,8 @@ never writes into the game installation; the asset cache must live outside it.
 from __future__ import annotations
 
 from collections.abc import Mapping
+import hashlib
+import json
 import os
 from pathlib import Path
 
@@ -135,6 +137,37 @@ class RecordProfile:
         self._catalog = backend.list_catalog(self.pak_path)
         return self._catalog
 
+    def installation_fingerprint(self) -> str:
+        """Digest identifying this installation and its key archive files.
+
+        Uses the resolved install path plus size/mtime of the executable, pak,
+        and script archive so a replaced install or updated pak invalidates
+        cached assets without hashing the multi-gigabyte pak.
+        """
+        files = (
+            ("exe", self.executable_path),
+            ("pak", self.pak_path),
+            ("script", self.script_archive_path),
+        )
+        records = []
+        for label, path in files:
+            try:
+                stat = path.stat()
+            except OSError as exc:
+                raise ProfileError(f"cannot stat {label} file {path}: {exc}") from exc
+            records.append(
+                {
+                    "kind": label,
+                    "size": stat.st_size,
+                    "mtime_ns": stat.st_mtime_ns,
+                }
+            )
+        payload = {"root": str(self.root), "files": records}
+        encoded = json.dumps(
+            payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        ).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
+
     def _make_fetcher(self, catalog: AssetCatalog):
         if self.repak_path is None:
             return None
@@ -157,7 +190,12 @@ class RecordProfile:
         catalog = self.load_catalog()
         cache = AssetCache(self.cache_root)
         fetcher = self._make_fetcher(catalog)
-        return CatalogAssetSource(catalog, cache, fetcher=fetcher)
+        return CatalogAssetSource(
+            catalog,
+            cache,
+            fetcher=fetcher,
+            source_fingerprint=self.installation_fingerprint(),
+        )
 
 
 __all__ = ["ProfileError", "RecordProfile"]
