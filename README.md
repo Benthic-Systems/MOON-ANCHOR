@@ -28,6 +28,14 @@ Preview the example in the terminal.
 python -B preview.py examples/lantern/manifest.json
 ```
 
+The same operations are available through the package CLI.
+
+```powershell
+python -B -m moonanchor validate examples/lantern/manifest.json
+python -B -m moonanchor inspect examples/lantern/manifest.json
+python -B -m moonanchor preview examples/lantern/manifest.json
+```
+
 Run the test suite.
 
 ```powershell
@@ -52,9 +60,11 @@ Content files contain only nonempty `title` and `description` strings, each up t
 
 ## Repository layout
 
+- [moonanchor](moonanchor) is the stdlib-only framework core package and CLI.
 - [validate.py](validate.py) checks manifests and content files locally.
 - [importer.py](importer.py) reads validated content into memory or prints it as JSON.
 - [preview.py](preview.py) displays validated sample content in the terminal.
+- [FRAMEWORK.md](FRAMEWORK.md) describes the framework-first architecture and milestones.
 - [examples/lantern](examples/lantern) contains the original sample mod.
 - [tests](tests) contains the automated validation tests.
 - [tools/ap-planner](tools/ap-planner) contains the browser-based AP card ledger and its bundled demo card library data.
@@ -70,7 +80,7 @@ Open [tools/ap-planner/card-ledger-v2.html](tools/ap-planner/card-ledger-v2.html
 node tools/ap-planner/test-card-ledger-v2.cjs
 ```
 
-See [data/ap-planner/SOURCES.md](data/ap-planner/SOURCES.md) for evidence and data provenance.
+See [data/ap-planner/SOURCES.md](data/ap-planner/SOURCES.md) for evidence and data provenance. Planned improvements are tracked in [tools/ap-planner/ROADMAP.md](tools/ap-planner/ROADMAP.md).
 
 ### AP planner site
 
