@@ -13,9 +13,6 @@ affected versions.
   game files.
 - Encryption keys, extracted game assets, and decompiled scripts must never be
   committed. See `FRAMEWORK.md`.
-- Exception: the AP planner bundles derived card icon PNGs under
-  `tools/ap-planner/images/` (mapped by `card-icons.js`) for local display.
-  These are the only committed game-derived assets.
 
 ## Out of scope
 

@@ -438,6 +438,21 @@ test('filter options are generated from injected data',()=>{
 	assert.ok(values('keyword-filter').includes('Void'));
 	assert.ok(values('level-select').includes('9'));
 });
+test('bundled card icons cover the planner without unused PNGs',()=>{
+ const context={window:{}};
+ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'card-icons.js'),'utf8'),context);
+ const icons=context.window.AP_PLANNER_ICONS,used=new Set();
+ for(const servant of DATA.servants)for(const card of servant.cards){
+  const icon=(icons[servant.id]&&icons[servant.id][card.name])||(icons.common&&icons.common[card.name]);
+  assert.ok(icon,'missing icon for '+servant.id+' / '+card.name);
+  assert.match(icon,/^images\/[^/]+\.png$/);
+  used.add(icon);
+ }
+ for(const group of Object.values(icons))for(const icon of Object.values(group))
+  assert.ok(used.has(icon),'unused icon mapping '+icon);
+ const files=fs.readdirSync(path.join(__dirname,'images')).map(name=>'images/'+name).sort();
+ assert.deepEqual(files,[...used].sort(),'bundle only images used by the planner');
+});
 test('library cards show mapped icons when available',()=>{
 	const custom=createSandbox();
 	custom.win.AP_PLANNER_ICONS={
@@ -669,10 +684,14 @@ test('build-site.cjs keeps unrelated planner files',()=>{
 		fs.mkdirSync(imagesDir,{recursive:true});
 		fs.writeFileSync(path.join(plannerDir,'notes.txt'),'keep me');
 		fs.writeFileSync(path.join(imagesDir,'unrelated.png'),'keep me too');
+		const iconsDir=path.join(plannerDir,'icons');
+		fs.mkdirSync(iconsDir);
+		fs.writeFileSync(path.join(iconsDir,'unrelated.svg'),'keep icon');
 		const result=childProcess.spawnSync(process.execPath,[path.join(__dirname,'build-site.cjs'),tempDir],{encoding:'utf8'});
 		assert.equal(result.status,0,'build-site.cjs failed: '+(result.stderr||result.stdout));
 		assert.equal(fs.readFileSync(path.join(plannerDir,'notes.txt'),'utf8'),'keep me');
 		assert.equal(fs.readFileSync(path.join(imagesDir,'unrelated.png'),'utf8'),'keep me too');
+		assert.equal(fs.readFileSync(path.join(iconsDir,'unrelated.svg'),'utf8'),'keep icon');
 	}finally{
 		fs.rmSync(tempDir,{recursive:true,force:true});
 	}

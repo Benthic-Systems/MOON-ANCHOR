@@ -228,8 +228,6 @@ function main() {
   const landingOut = path.join(outDir, HTML_NAME);
   const previousData = previousDataFiles(plannerDir);
 
-  // Remove legacy SVG icon output from older builds.
-  fs.rmSync(path.join(plannerDir, 'icons'), { recursive: true, force: true });
   fs.cpSync(FONTS_SOURCE, path.join(plannerDir, 'fonts'), { recursive: true });
   fs.cpSync(IMAGES_SOURCE, path.join(plannerDir, 'images'), { recursive: true });
   fs.copyFileSync(ICONS_SCRIPT, path.join(plannerDir, 'card-icons.js'));
