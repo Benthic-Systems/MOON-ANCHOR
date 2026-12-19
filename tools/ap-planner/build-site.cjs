@@ -199,12 +199,6 @@ function main() {
     fail(`built ${HTML_NAME} does not reference ${dataName} relatively`);
   }
 
-  const dataTag = '<script src="' + dataName + '"></script>';
-  if (!builtHtml.includes(dataTag)) {
-    fail('cannot locate the data script tag to inject card icons');
-  }
-  const finalHtml = builtHtml.replace(dataTag, dataTag + '\n<script src="card-icons.js"></script>');
-
   try {
     fs.mkdirSync(outDir, { recursive: true });
     if (!fs.statSync(outDir).isDirectory()) {
@@ -234,10 +228,12 @@ function main() {
   const landingOut = path.join(outDir, HTML_NAME);
   const previousData = previousDataFiles(plannerDir);
 
+  // Remove legacy SVG icon output from older builds.
+  fs.rmSync(path.join(plannerDir, 'icons'), { recursive: true, force: true });
   fs.cpSync(FONTS_SOURCE, path.join(plannerDir, 'fonts'), { recursive: true });
   fs.cpSync(IMAGES_SOURCE, path.join(plannerDir, 'images'), { recursive: true });
   fs.copyFileSync(ICONS_SCRIPT, path.join(plannerDir, 'card-icons.js'));
-  fs.writeFileSync(htmlOut, finalHtml);
+  fs.writeFileSync(htmlOut, builtHtml);
   fs.writeFileSync(dataOut, data);
   fs.writeFileSync(landingOut, LANDING_HTML);
 

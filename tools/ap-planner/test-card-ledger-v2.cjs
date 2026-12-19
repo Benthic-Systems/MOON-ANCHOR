@@ -622,7 +622,7 @@ test('build-site.cjs emits a landing page and the planner under AP-PLANNER',()=>
 		const builtHtml=fs.readFileSync(path.join(plannerDir,'index.html'),'utf8');
 		const builtData=fs.readFileSync(path.join(plannerDir,expectedDataName),'utf8');
 		assert.equal(builtData,dataScript);
-		assert.equal(builtHtml,html.replace('<script src="card-data.js"></script>','<script src="'+expectedDataName+'"></script>\n<script src="card-icons.js"></script>'));
+		assert.equal(builtHtml,html.replace('<script src="card-data.js"></script>','<script src="'+expectedDataName+'"></script>'));
 		const scriptSources=[...builtHtml.matchAll(/<script\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi)].map(m=>m[1]);
 		assert.deepEqual(scriptSources,[expectedDataName,'card-icons.js']);
 		const dataIndex=builtHtml.indexOf('<script src="'+expectedDataName+'"></script>');
