@@ -163,6 +163,72 @@ class CatalogAssetSourceTests(unittest.TestCase):
         with self.assertRaises(CatalogError):
             source.read_asset("Record/Data/A.uasset")
 
+    def test_callable_source_fingerprint_is_evaluated_on_each_read(self):
+        revision = {"value": "install-a"}
+        payloads = {"install-a": b"old bytes", "install-b": b"new bytes"}
+        calls = []
+
+        def fetcher(path):
+            calls.append((revision["value"], path))
+            return AssetBundle({"A.uasset": payloads[revision["value"]]})
+
+        source = CatalogAssetSource(
+            self.catalog,
+            self.cache,
+            fetcher=fetcher,
+            source_fingerprint=lambda: revision["value"],
+        )
+        self.assertEqual(source.source_fingerprint, "install-a")
+        self.assertEqual(source.read_asset("Record/Data/A.uasset").files["A.uasset"], b"old bytes")
+        self.assertEqual(source.read_asset("Record/Data/A.uasset").files["A.uasset"], b"old bytes")
+        self.assertEqual(len(calls), 1)
+        revision["value"] = "install-b"
+        self.assertEqual(source.read_asset("Record/Data/A.uasset").files["A.uasset"], b"new bytes")
+        self.assertEqual(len(calls), 2)
+
+    def test_uasset_bundle_requires_catalogued_uexp_companion(self):
+        catalog = AssetCatalog.from_listing(
+            "Record/Data/DT_Test.uasset\nRecord/Data/DT_Test.uexp\n"
+        )
+        cache = AssetCache(Path(self.cache.root) / "pair-cache")
+        source = CatalogAssetSource(
+            catalog,
+            cache,
+            fetcher=lambda path: AssetBundle({"DT_Test.uasset": b"uasset only"}),
+            source_fingerprint="install-a",
+        )
+        with self.assertRaises(CatalogError) as ctx:
+            source.read_asset("Record/Data/DT_Test.uasset")
+        self.assertIn("DT_Test.uexp", str(ctx.exception))
+        self.assertFalse(cache.contains("Record/Data/DT_Test.uasset"))
+
+    def test_cached_bundle_missing_companion_is_refetched(self):
+        catalog = AssetCatalog.from_listing(
+            "Record/Data/DT_Test.uasset\nRecord/Data/DT_Test.uexp\n"
+        )
+        cache = AssetCache(Path(self.cache.root) / "refetch-pair-cache")
+        complete = {
+            "DT_Test.uasset": b"complete uasset",
+            "DT_Test.uexp": b"complete uexp",
+        }
+        source = CatalogAssetSource(
+            catalog,
+            cache,
+            fetcher=lambda path: AssetBundle(complete),
+            source_fingerprint="install-a",
+        )
+        # Seed a same-fingerprint cache record that predates companion checks.
+        source_fingerprint = source._entry_fingerprint(
+            catalog.get("Record/Data/DT_Test.uasset"), "install-a"
+        )
+        cache.write_asset(
+            "Record/Data/DT_Test.uasset",
+            AssetBundle({"DT_Test.uasset": b"incomplete uasset"}),
+            fingerprint=source_fingerprint,
+        )
+        bundle = source.read_asset("Record/Data/DT_Test.uasset")
+        self.assertEqual(bundle.files, complete)
+
     def test_changed_source_fingerprint_refetches_instead_of_returning_stale_cache(self):
         payloads = {"install-a": b"old bytes", "install-b": b"new bytes"}
         calls = []

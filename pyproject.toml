@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "moonanchor"
-version = "0.2.0"
+version = "0.3.0"
 description = "Local-first declarative content modding framework for Fate/EXTRA Record and UE4 titles."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -24,8 +24,8 @@ Homepage = "https://github.com/Benthic-Systems/MOON-ANCHOR"
 Repository = "https://github.com/Benthic-Systems/MOON-ANCHOR"
 Issues = "https://github.com/Benthic-Systems/MOON-ANCHOR/issues"
 
-[tool.setuptools]
-packages = ["moonanchor"]
+[tool.setuptools.packages.find]
+include = ["moonanchor*"]
 
 [tool.setuptools.package-data]
 moonanchor = ["py.typed"]

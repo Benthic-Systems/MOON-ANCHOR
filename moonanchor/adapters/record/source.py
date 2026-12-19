@@ -10,12 +10,27 @@ from ...contracts import AssetBundle, AssetInfo, ContractError, validate_asset_p
 from .catalog import AssetCatalog, CatalogEntry, CatalogError
 
 
+def _validate_source_fingerprint(value: object) -> str:
+    if (
+        not isinstance(value, str)
+        or not value
+        or len(value) > 1024
+        or any(ord(char) < 32 or ord(char) == 127 for char in value)
+    ):
+        raise ContractError(
+            "source_fingerprint must be a non-empty string without control characters"
+        )
+    return value
+
+
 class CatalogAssetSource:
     """Serve cached assets and populate the cache from an optional fetcher.
 
     Cache freshness is tied to the catalog entry metadata and an optional
     ``source_fingerprint`` (for example the installation's pak/exe/script
-    identity). When neither a source fingerprint nor per-entry catalog
+    identity). ``source_fingerprint`` may be a string or a zero-argument
+    callable evaluated on every read, so an existing source notices updates to
+    the installation. When neither a source fingerprint nor per-entry catalog
     SHA-256 metadata is available, reads fail rather than risk returning a
     stale cached asset. The fetcher receives the validated archive path and
     must return an :class:`AssetBundle` containing the requested file and any
@@ -29,7 +44,7 @@ class CatalogAssetSource:
         cache: AssetCache,
         *,
         fetcher: Callable[[str], AssetBundle] | None = None,
-        source_fingerprint: str | None = None,
+        source_fingerprint: str | Callable[[], str | None] | None = None,
     ) -> None:
         if not isinstance(catalog, AssetCatalog):
             raise ContractError("catalog must be an AssetCatalog")
@@ -37,27 +52,32 @@ class CatalogAssetSource:
             raise ContractError("cache must be an AssetCache")
         if fetcher is not None and not callable(fetcher):
             raise ContractError("fetcher must be callable or None")
-        if source_fingerprint is not None and (
-            not isinstance(source_fingerprint, str)
-            or not source_fingerprint
-            or len(source_fingerprint) > 1024
-            or any(ord(char) < 32 or ord(char) == 127 for char in source_fingerprint)
-        ):
-            raise ContractError(
-                "source_fingerprint must be a non-empty string without control characters"
-            )
+        if source_fingerprint is not None and not callable(source_fingerprint):
+            source_fingerprint = _validate_source_fingerprint(source_fingerprint)
         self.catalog = catalog
         self.cache = cache
         self._fetcher = fetcher
-        self.source_fingerprint = source_fingerprint
+        self._source_fingerprint = source_fingerprint
+
+    @property
+    def source_fingerprint(self) -> str | None:
+        return self._current_source_fingerprint()
+
+    def _current_source_fingerprint(self) -> str | None:
+        value = self._source_fingerprint
+        if callable(value):
+            value = value()
+        if value is None:
+            return None
+        return _validate_source_fingerprint(value)
 
     def list_assets(self) -> Iterable[AssetInfo]:
         return self.catalog.list_assets()
 
-    def _entry_fingerprint(self, entry: CatalogEntry) -> str:
+    def _entry_fingerprint(self, entry: CatalogEntry, source_fingerprint: str | None) -> str:
         payload = {
             "entry": entry.to_dict(),
-            "source": self.source_fingerprint,
+            "source": source_fingerprint,
         }
         encoded = json.dumps(
             payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
@@ -71,6 +91,15 @@ class CatalogAssetSource:
             raise CatalogError(
                 f"asset bundle for {asset_path!r} is missing the requested file {basename!r}"
             )
+        if asset_path.endswith(".uasset"):
+            companion = asset_path[: -len(".uasset")] + ".uexp"
+            if companion in self.catalog:
+                companion_name = companion.rsplit("/", 1)[-1]
+                if companion_name not in bundle.files:
+                    raise CatalogError(
+                        f"asset bundle for {asset_path!r} is missing catalogued companion "
+                        f"{companion_name!r}"
+                    )
         for bundle_path in bundle.paths:
             catalog_path = prefix + bundle_path
             if catalog_path not in self.catalog:
@@ -96,12 +125,13 @@ class CatalogAssetSource:
         # Raises ContractError for paths missing from the private catalog so
         # the cache cannot be populated with arbitrary names.
         entry = self.catalog.get(path)
-        if self.source_fingerprint is None and entry.sha256 is None:
+        current_source_fingerprint = self._current_source_fingerprint()
+        if current_source_fingerprint is None and entry.sha256 is None:
             raise CatalogError(
                 "cache freshness cannot be verified: configure source_fingerprint "
                 "or provide catalog SHA-256 metadata"
             )
-        fingerprint = self._entry_fingerprint(entry)
+        fingerprint = self._entry_fingerprint(entry, current_source_fingerprint)
         if self.cache.matches_fingerprint(path, fingerprint):
             cached = self.cache.read_asset(path)
             try:

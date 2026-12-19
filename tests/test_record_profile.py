@@ -117,14 +117,14 @@ class RecordProfileTests(unittest.TestCase):
             self.assertEqual(get_file.call_count, 2)
 
             # Updating the pak changes the installation fingerprint, so the
-            # old cache entry is not returned.
+            # same already-created source must not return the stale cache entry.
             first_fingerprint = profile.installation_fingerprint()
             (self.root / "Record/Content/Paks/Record-WindowsNoEditor.pak").write_bytes(
                 b"updated pak contents"
             )
             self.assertNotEqual(profile.installation_fingerprint(), first_fingerprint)
-            updated_source = profile.asset_source()
-            updated_source.read_asset("Record/Data/DT_Test.uasset")
+            fresh = source.read_asset("Record/Data/DT_Test.uasset")
+            self.assertEqual(fresh.digest, bundle.digest)
             self.assertEqual(get_file.call_count, 4)
 
     def test_missing_catalog_configuration_is_an_error(self):

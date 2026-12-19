@@ -194,7 +194,7 @@ class RecordProfile:
             catalog,
             cache,
             fetcher=fetcher,
-            source_fingerprint=self.installation_fingerprint(),
+            source_fingerprint=self.installation_fingerprint,
         )
 
 
