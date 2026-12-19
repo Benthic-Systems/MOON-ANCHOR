@@ -67,10 +67,14 @@ The initial Record adapter package lives in `moonanchor/adapters/record/`:
   index and integrity verification;
 - `LocResCodec` covers `.locres` versions 2 and 3, and `McpkCodec` covers the
   `Script.uep` MCPK container while preserving opaque stored payloads;
+- `DataTableCodec` decodes and re-encodes UE4.27 DataTable `.uasset` +
+  `.uexp` bundles, preserving wire details for byte-exact no-op round trips and
+  reserializing edited values with updated export sizes/offsets; opaque map
+  bodies are preserved until their element schemas are modelled;
 - `RepakCli` wraps the optional external `repak` binary without using a shell
   and redacts keys from errors.
 
-The DataTable (`uasset` + `uexp`) adapter and operation handlers remain to be
+DataTable operation handlers (typed cell edits in manifests) remain to be
 added on top of these foundations.
 
 ### 3. Mod operations and build pipeline
@@ -114,9 +118,9 @@ a patch pak or a patched script archive). The installer is a separate step:
    protocols for profiles, asset sources, codecs, and operation handlers;
    `registry.py` enforces versioned registration; `conformance.py` provides
    no-op round-trip checks and `MemoryAssetSource` for synthetic fixtures.
-2. **Record profile adapters** (in progress): private catalog reader, gitignored
-   asset cache, and locres/script-archive codecs with no-op round-trip
-   verification are in place; the DataTable (`uasset` + `uexp`) adapter remains.
+2. **Record profile adapters** (done): private catalog reader, gitignored
+   asset cache, and locres/script-archive/DataTable codecs with no-op
+   round-trip verification are in place.
 3. **First vertical slice:** one declarative data patch built and installed
    through the pipeline, proving the game's load/override path; uninstall and
    restore verified. The slice is an acceptance test for the architecture, not
