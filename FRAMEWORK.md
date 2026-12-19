@@ -242,12 +242,16 @@ console script; the package version is read dynamically from
 verifies the tag matches the package version, runs the Python and AP planner
 test suites, builds distributions, installs the wheel into a fresh virtual
 environment with `tools/verify_wheel.py` to verify the CLI, extracts release
-notes from `CHANGELOG.md` with `tools/release_notes.py`, writes `SHA256SUMS`,
-and publishes the wheel, sdist, checksums, and notes as a GitHub Release. The
-PR test workflow builds and verifies wheels on Linux and Windows.
-`docs/releasing.md` documents the gates and procedure; PyPI publishing is not
-enabled. Public tagging remains gated on the distribution requirements in
-`SCOPE.md` and the live Record acceptance check.
+notes from `CHANGELOG.md` with `tools/release_notes.py`, and writes
+`SHA256SUMS` for workflow artifacts. A separate least-privilege publish job
+creates the GitHub Release only when the repository variable
+`RELEASE_AUTHORIZED` is `true` and the protected `release` environment
+approves it; tag pushes otherwise just build and upload artifacts. Workflow
+actions are pinned to commit SHAs on Node 24-supporting majors. The PR test
+workflow builds and verifies wheels on Linux and Windows. `docs/releasing.md`
+documents the gates and procedure; PyPI publishing is not enabled. Public
+tagging remains gated on the distribution requirements in `SCOPE.md` and the
+live Record acceptance check.
 
 ## Milestones
 
@@ -292,8 +296,9 @@ enabled. Public tagging remains gated on the distribution requirements in
    gated): added the installable `moonanchor` console script, dynamic
    single-source package version, stdlib-only sdist/wheel build, tag-driven
    release workflow with test/version/wheel verification, changelog-derived
-   release notes, `SHA256SUMS`, GitHub Release publishing, `docs/releasing.md`,
-   and release-foundation tests.
+   release notes, `SHA256SUMS`, gated GitHub Release publishing
+   (`RELEASE_AUTHORIZED` + protected `release` environment), SHA-pinned Node 24
+   actions, `docs/releasing.md`, and release-foundation tests.
 
 ## Roadmap to public download and install
 
@@ -302,7 +307,8 @@ enabled. Public tagging remains gated on the distribution requirements in
 1. **Distribution authorization:** resolve the `SCOPE.md` requirement for a
    supported route or written permission plus safe, authorized validation
    before pushing public release tags or distributing Record-targeting
-   artifacts. Until then, `docs/releasing.md` is repository-ready only and
+   artifacts. Until then, `docs/releasing.md` is repository-ready only,
+   publishing stays disabled by default (`RELEASE_AUTHORIZED` unset), and
    releases must not be published.
 2. **End-user runtime:** default to installing the stdlib-only Python package
    (wheel via `pip`/`pipx`, Python 3.12+); a standalone Windows executable is

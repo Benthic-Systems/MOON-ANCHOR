@@ -238,6 +238,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
             "tools/release_notes.py",
             "SHA256SUMS",
             "gh release create",
+            "environment: release",
+            "vars.RELEASE_AUTHORIZED == 'true'",
         )
         for needle in required:
             with self.subTest(needle=needle):
@@ -250,9 +252,30 @@ class ReleaseWorkflowTests(unittest.TestCase):
             "os: [ubuntu-latest, windows-latest]",
             "python -m build",
             "python -B tools/verify_wheel.py dist",
+            'node-version: "24"',
         ):
             with self.subTest(needle=needle):
                 self.assertIn(needle, tests_workflow)
+        self.assertNotIn('node-version: "20"', tests_workflow)
+
+    def test_workflow_actions_are_pinned_to_commit_shas(self):
+        pattern = re.compile(
+            r"^\s*(?:- )?uses: [A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@"
+            r"[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$"
+        )
+        for relative in (
+            ".github/workflows/release.yml",
+            ".github/workflows/tests.yml",
+        ):
+            text = (ROOT / relative).read_text(encoding="utf-8")
+            uses = [
+                line for line in text.splitlines()
+                if re.match(r"^\s*(?:- )?uses:", line)
+            ]
+            self.assertTrue(uses, relative)
+            for line in uses:
+                with self.subTest(workflow=relative, line=line.strip()):
+                    self.assertRegex(line, pattern)
 
     def test_verify_wheel_rejects_missing_or_ambiguous_wheels(self):
         script = ROOT / "tools" / "verify_wheel.py"
@@ -304,10 +327,13 @@ class ReleaseWorkflowTests(unittest.TestCase):
     def test_release_guide_covers_gates_and_verification(self):
         for needle in (
             "Distribution authorization",
+            "RELEASE_AUTHORIZED",
+            "environment `release`",
             "git tag -a v<version>",
             "SHA256SUMS",
             "PyPI publishing is not enabled yet",
             "Get-FileHash",
+            "moonanchor-release-check",
         ):
             with self.subTest(needle=needle):
                 self.assertIn(needle, self.guide)

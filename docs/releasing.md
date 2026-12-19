@@ -22,6 +22,13 @@ Do not push a release tag until these are resolved:
 4. **Release notes:** `moonanchor.__version__`, `CHANGELOG.md` (new section
    at the top), `API.md`, `README.md`, and `SCOPE.md` agree on the version.
 
+Publishing is disabled by default. The `publish` job only runs when the
+repository variable `RELEASE_AUTHORIZED` is `true` and uses the GitHub
+environment `release`. Before setting the variable, configure `release` with
+required reviewers. Set `RELEASE_AUTHORIZED=true` only after gates 1-4 are
+resolved. A tag push without the variable still runs all checks and uploads
+the workflow artifacts, but does not create a GitHub Release.
+
 ## Cut a release
 
 1. Bump `__version__` in `moonanchor/__init__.py` and update the version
@@ -54,10 +61,13 @@ The `Release` workflow in `.github/workflows/release.yml` then:
   test workflow also runs this wheel check on Linux and Windows);
 - extracts the release notes from `CHANGELOG.md` with
   `tools/release_notes.py`;
-- writes `dist/SHA256SUMS` and publishes the wheel, sdist, checksums, and
-  notes as a GitHub Release.
+- writes `dist/SHA256SUMS` and uploads the wheel, sdist, checksums, and notes
+  as workflow artifacts.
 
-PyPI publishing is not enabled yet; releases are published on GitHub first.
+When `RELEASE_AUTHORIZED` is `true` and the `release` environment approves the
+deployment, the `publish` job creates the GitHub Release with those assets.
+Otherwise the artifacts remain available from the workflow run only.
+GitHub releases come first; PyPI publishing is not enabled yet.
 
 ## Verify a release
 
@@ -69,14 +79,29 @@ hash (PowerShell):
 Select-String .\SHA256SUMS -Pattern 'moonanchor-<version>-py3-none-any.whl'
 ```
 
-Compare the values, then install into a virtual environment:
+Compare the values, then install into a virtual environment and create a
+small self-contained sample to validate (no repository checkout required):
 
 ```powershell
 python -m venv moonanchor-env
 .\moonanchor-env\Scripts\python -m pip install .\moonanchor-<version>-py3-none-any.whl
 .\moonanchor-env\Scripts\moonanchor --version
-.\moonanchor-env\Scripts\moonanchor validate examples\lantern\manifest.json
+$sample = Join-Path $env:TEMP "moonanchor-release-check"
+New-Item -ItemType Directory -Force -Path $sample | Out-Null
+[IO.File]::WriteAllText(
+  (Join-Path $sample "manifest.json"),
+  '{"format_version":"1.0.0","id":"release-check","content":["item.json"]}'
+)
+[IO.File]::WriteAllText(
+  (Join-Path $sample "item.json"),
+  '{"title":"Release check","description":"Installed wheel works."}'
+)
+.\moonanchor-env\Scripts\moonanchor validate (Join-Path $sample "manifest.json")
 ```
+
+Expected validation output: `Valid format 1.0.0; checked 1 content file(s)`.
+The repository's `examples\lantern` sample is only available in a source
+checkout; any valid manifest can be passed to `moonanchor validate` instead.
 
 The same wheel installs on POSIX with `python3 -m venv`, `bin/python -m pip
 install`, and `bin/moonanchor`. Running from a checkout without installing is
