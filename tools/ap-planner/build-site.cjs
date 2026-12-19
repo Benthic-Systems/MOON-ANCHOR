@@ -18,7 +18,7 @@ const PLANNER_DIR = 'AP-PLANNER';
 const FONTS_SOURCE = path.join(SOURCE_DIR, 'fonts');
 const IMAGES_SOURCE = path.join(SOURCE_DIR, 'images');
 const ICONS_SCRIPT = path.join(SOURCE_DIR, 'card-icons.js');
-const LANDING_HTML = fs.readFileSync(path.join(SOURCE_DIR, 'landing.html'), 'utf8');
+const LANDING_SOURCE = path.join(SOURCE_DIR, 'landing.html');
 
 function fail(message) {
   console.error(`build-site: ${message}`);
@@ -164,8 +164,10 @@ function main() {
 
   assertFile(HTML_SOURCE, 'HTML source');
   assertFile(DATA_SOURCE, 'data source');
+  assertFile(LANDING_SOURCE, 'landing HTML source');
 
   const html = fs.readFileSync(HTML_SOURCE, 'utf8');
+  const landingHtml = fs.readFileSync(LANDING_SOURCE, 'utf8');
   if (!referencesRelativeData(html, DATA_BASENAME)) {
     fail(`HTML source does not reference ${DATA_BASENAME} relatively: ${HTML_SOURCE}`);
   }
@@ -210,7 +212,7 @@ function main() {
   fs.copyFileSync(ICONS_SCRIPT, path.join(plannerDir, 'card-icons.js'));
   fs.writeFileSync(htmlOut, builtHtml);
   fs.writeFileSync(dataOut, data);
-  fs.writeFileSync(landingOut, LANDING_HTML);
+  fs.writeFileSync(landingOut, landingHtml);
 
   // Verify the copied output, not just the source.
   const copiedHtml = fs.readFileSync(htmlOut, 'utf8');

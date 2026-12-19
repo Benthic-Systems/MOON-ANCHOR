@@ -21,8 +21,6 @@ a:focus-visible{outline:2px solid var(--accent);outline-offset:5px}
 .wrap{width:min(1160px,calc(100% - 48px));margin-inline:auto}
 .site-header{border-bottom:1px solid var(--border)}
 .nav{display:flex;align-items:center;justify-content:flex-end;gap:24px;min-height:76px}
-.mark{display:flex;align-items:center;gap:12px;font:600 1.06rem var(--heading);letter-spacing:.035em}
-.mark-symbol{width:30px;height:30px;display:grid;place-items:center;border:1px solid var(--accent);color:var(--accent);border-radius:3px;font-size:1.05rem}
 .nav-links{display:flex;gap:clamp(12px,3vw,32px);align-items:center;font-size:.9rem;color:var(--muted)}
 .nav-links a:hover,.inline-link:hover{color:var(--accent)}
 .nav-links .nav-action{color:var(--text);border:1px solid var(--border);padding:8px 12px;border-radius:3px}
@@ -85,15 +83,15 @@ section.content-section{padding:76px 0}
 <div class="section-header"><div><div class="eyebrow">01 / EXPLORE</div><h2>Tools &amp; framework</h2></div><p>Built for experimentation, planning, and careful exploration of Fate/EXTRA Record.</p></div>
 <div class="tool-grid">
 <article class="panel featured"><div class="card-top"><span class="small-label">Browser tool / available now</span><span class="card-index">01</span></div><h3>AP Planner</h3><p>Find command card combinations that fit your AP budget. Choose a Servant, examine cards, and compare possible sets without installing anything.</p>
-<div class="preview" aria-label="Illustrative AP Planner combination meter"><div class="preview-top"><span>Combination ledger</span><span>AP 5 / 5</span></div><div class="preview-bars"><span></span><span></span><span></span><span></span><span></span></div><div class="preview-text"><span>COMMAND CARDS</span><span>FULL AP</span></div></div>
+<div class="preview" role="img" aria-label="Illustrative AP Planner combination meter"><div class="preview-top"><span>Combination ledger</span><span>AP 5 / 5</span></div><div class="preview-bars"><span></span><span></span><span></span><span></span><span></span></div><div class="preview-text"><span>COMMAND CARDS</span><span>FULL AP</span></div></div>
 <a id="planner-link" class="inline-link" href="AP-PLANNER/">Launch AP Planner <span aria-hidden="true">↗</span></a></article>
-<article class="panel"><div class="card-top"><span class="small-label">Modding framework / alpha</span><span class="card-index">02</span></div><h3>MOON ANCHOR Framework</h3><p>A local-first, declarative framework for validating, building, and managing content modifications using transparent, reviewable files.</p>
+<article class="panel"><div class="card-top"><span class="small-label">Modding framework / v1.0.0</span><span class="card-index">02</span></div><h3>MOON ANCHOR Framework</h3><p>A local-first, declarative framework for validating, building, and managing content modifications using transparent, reviewable files.</p>
 <div class="feature-list"><div><strong>Validate</strong> mod manifests before applying changes</div><div><strong>Preview</strong> intended edits and generated output</div><div><strong>Restore</strong> with backup-aware install workflows</div></div>
 <a class="inline-link" href="https://github.com/Benthic-Systems/MOON-ANCHOR#readme">Read documentation <span aria-hidden="true">↗</span></a></article>
 </div></div></section>
 <section class="content-section note-section" id="about"><div class="wrap note-grid">
 <div><div class="eyebrow">02 / ABOUT THE PROJECT</div><h2>About MOON ANCHOR</h2></div>
-<div><p>MOON ANCHOR is an independent community project centered on Fate/EXTRA Record. The AP Planner is an offline browser tool using bundled demo battle data; the framework provides experimental, local-first content workflows.</p><p class="caveat">Framework status: alpha. In-game compatibility with Fate/EXTRA Record has not been verified. The project is not affiliated with or endorsed by the game's creators or publishers.</p>
+<div><p>MOON ANCHOR is an independent community project centered on Fate/EXTRA Record. The AP Planner is an offline browser tool using bundled demo card data; the framework provides local-first, declarative content workflows.</p><p class="caveat">Framework status: stable (v1.0.0). A user-local live title-flow acceptance check passed; game builds and formats outside the documented Record demo layout remain unverified. The project is not affiliated with or endorsed by the game's creators or publishers.</p>
 <a class="inline-link" href="https://github.com/Benthic-Systems/MOON-ANCHOR">View source and project status ↗</a></div>
 </div></section>
 </main>
