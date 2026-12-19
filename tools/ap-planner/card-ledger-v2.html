@@ -164,6 +164,7 @@ function currentServant(){
  if(!data||!Array.isArray(data.servants)||!data.servants.length)return null;
  return data.servants.find(s=>s&&s.id===servantEl.value)||data.servants[0];
 }
+function hasServant(id){return Boolean(data&&Array.isArray(data.servants)&&data.servants.some(servant=>servant&&servant.id===id))}
 function currentLevel(){return LEVELS.indexOf(levelEl.value)>=0?levelEl.value:(LEVELS[0]||'1')}
 function currentCategory(){return CATEGORIES.indexOf(categoryEl.value)>=0?categoryEl.value:'all'}
 function currentKeyword(){return KEYWORDS.indexOf(keywordEl.value)>=0?keywordEl.value:'all'}
@@ -201,7 +202,7 @@ function loadStarterDeck(){
 }
 const PRESET_KEY='ap-planner-presets-v1';
 function currentState(){
- return {budget:String(budgetEl.value),turns:String(turnsEl.value),cap:String(capEl.value),sort:String(sortEl.value),cards:String(cardsEl.value)};
+ return {budget:String(budgetEl.value),turns:String(turnsEl.value),cap:String(capEl.value),sort:String(sortEl.value),cards:String(cardsEl.value),servant:String(servantEl.value)};
 }
 function validCount(text,min,max){return /^\d+$/.test(text)&&Number(text)>=min&&Number(text)<=max}
 function validCardLines(text){
@@ -214,12 +215,19 @@ function validCardLines(text){
 }
 function applyState(state){
  if(!state||typeof state!=='object')return false;
+ let servantChanged=false;
+ if(typeof state.servant==='string'&&hasServant(state.servant)&&servantEl.value!==state.servant){
+  servantEl.value=state.servant;
+  categoryEl.value='all';keywordEl.value='all';searchEl.value='';
+  servantChanged=true;
+ }
  if(typeof state.cards==='string'&&validCardLines(state.cards))cardsEl.value=state.cards;
  if(typeof state.budget==='string'&&validCount(state.budget,0,100000))budgetEl.value=state.budget;
  if(typeof state.turns==='string'&&validCount(state.turns,1,MAX_SLOTS))turnsEl.value=state.turns;
  if(typeof state.cap==='string'&&(state.cap===''||validCount(state.cap,1,MAX_SLOTS)))capEl.value=state.cap;
  if(typeof state.sort==='string'&&['low','high','few'].indexOf(state.sort)>=0)sortEl.value=state.sort;
  updateSlotCount();
+ if(servantChanged){renderLibraryPanel();clearLibraryStatus()}
  return true;
 }
 function readHashState(){
@@ -466,7 +474,7 @@ function invalidate(){clear();clearLibraryStatus();summaryEl.textContent='Parame
 function filterLibrary(){renderLibrary();clearLibraryStatus()}
 for(const el of [budgetEl,turnsEl,capEl])el.addEventListener('input',invalidate);
 cardsEl.addEventListener('input',()=>{updateSlotCount();invalidate()});
-servantEl.addEventListener('change',()=>{categoryEl.value='all';keywordEl.value='all';searchEl.value='';renderLibraryPanel();clearLibraryStatus()});
+servantEl.addEventListener('change',()=>{categoryEl.value='all';keywordEl.value='all';searchEl.value='';renderLibraryPanel();clearLibraryStatus();if(report)calculate()});
 levelEl.addEventListener('change',filterLibrary);
 categoryEl.addEventListener('change',filterLibrary);
 keywordEl.addEventListener('change',filterLibrary);

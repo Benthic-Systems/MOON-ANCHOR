@@ -321,6 +321,20 @@ test('starter draw metric counts flagged sets',()=>{
 	prepareDefault();
 	assert.match(allText(els.metrics),/7 starter draws/);
 });
+test('switching servants refreshes starter draw flags',()=>{
+	resetLibraryToSaber();
+	calculate('100','Sword Slice | 1');
+	assert.doesNotMatch(allText(els.results.children[0]),/Starter draw/);
+	assert.match(allText(els.metrics),/0 starter draws/);
+	changeServant('archer-emiya');
+	assert.equal(els['servant-select'].value,'archer-emiya');
+	assert.match(els['starter-deck'].textContent,/Sword Slice/);
+	assert.match(allText(els.results.children[0]),/Starter draw/);
+	assert.match(allText(els.metrics),/1 starter draw/);
+	changeServant('saber-nero');
+	assert.doesNotMatch(allText(els.results.children[0]),/Starter draw/);
+	assert.match(allText(els.metrics),/0 starter draws/);
+});
 test('load starter deck fills slots up to the hand limit',()=>{
 	prepareDefault();
 	const saber=DATA.servants[0];
@@ -1000,6 +1014,7 @@ test('calculate writes shareable state to the URL hash',()=>{
 	assert.match(win.location.hash,/budget=5(?:&|$)/);
 	assert.match(win.location.hash,/turns=1(?:&|$)/);
 	assert.match(win.location.hash,/sort=low(?:&|$)/);
+	assert.match(win.location.hash,/servant=saber-nero(?:&|$)/);
 	assert.ok(win.location.hash.includes('cards='+encodeURIComponent(DEFAULT_CARDS)),'hash should encode card slots');
 });
 test('page restores state from the URL hash',()=>{
@@ -1014,15 +1029,26 @@ test('page restores state from the URL hash',()=>{
 	assert.equal(share.els.cards.value,'A | 1\nB | 1');
 	assert.equal(share.els.summary.textContent,'3 matching sets');
 });
+test('shareable URL restores servant selection and starter flags',()=>{
+	const share=createSandbox();
+	share.win.location.hash='#budget=10&turns=1&cap=&sort=low&cards='+encodeURIComponent('Sword Slice | 1')+'&servant=archer-emiya';
+	vm.runInContext(dataScript,share.sandbox,{filename:'card-data.js'});
+	for(const code of inlineScripts)vm.runInContext(code,share.sandbox,{filename:'card-ledger-v2.html (servant hash state)'});
+	assert.equal(share.els['servant-select'].value,'archer-emiya');
+	assert.match(share.els['starter-deck'].textContent,/Sword Slice/);
+	assert.match(allText(share.els.results.children[0]),/Starter draw/);
+	assert.match(allText(share.els.metrics),/1 starter draw/);
+});
 test('URL hash ignores unknown or malformed values',()=>{
 	const share=createSandbox();
-	share.win.location.hash='#budget=7&cap=oops&sort=weird&turns=bogus';
+	share.win.location.hash='#budget=7&cap=oops&sort=weird&turns=bogus&servant=missing-servant';
 	vm.runInContext(dataScript,share.sandbox,{filename:'card-data.js'});
 	for(const code of inlineScripts)vm.runInContext(code,share.sandbox,{filename:'card-ledger-v2.html (partial hash)'});
 	assert.equal(share.els.budget.value,'7');
 	assert.equal(share.els['max-cards'].value,'');
 	assert.equal(share.els['sort-order'].value,'low');
 	assert.equal(share.els.cards.value,DEFAULT_CARDS);
+	assert.equal(share.els['servant-select'].value,'saber-nero');
 });
 test('URL hash ignores out-of-range values',()=>{
 	const share=createSandbox();
@@ -1054,6 +1080,7 @@ test('saved plans persist, load, and delete',()=>{
 	assert.equal(stored['My plan'].budget,'5');
 	assert.equal(stored['My plan'].turns,'1');
 	assert.equal(stored['My plan'].cards,DEFAULT_CARDS);
+	assert.equal(stored['My plan'].servant,'saber-nero');
 	assert.equal(els['preset-select'].children.length,1);
 	els.budget.value='1';els.turns.value='3';els['max-cards'].value='1';els.cards.value='A | 1';els['sort-order'].value='high';
 	els['preset-select'].value='My plan';
@@ -1068,6 +1095,27 @@ test('saved plans persist, load, and delete',()=>{
 	assert.equal(win.localStorage.getItem('ap-planner-presets-v1'),'{}');
 	assert.equal(els['preset-select'].children.length,0);
 	assert.match(els['preset-status'].textContent,/Deleted "My plan"/);
+});
+test('saved plans preserve servant selection and starter flags',()=>{
+	win.localStorage.clear();
+	prepareDefault();
+	els.budget.value='10';els.cards.value='Sword Slice | 1';
+	changeServant('archer-emiya');
+	assert.match(allText(els.results.children[0]),/Starter draw/);
+	els['preset-name'].value='Archer plan';
+	els['preset-save'].dispatch('click');
+	const stored=JSON.parse(win.localStorage.getItem('ap-planner-presets-v1'));
+	assert.equal(stored['Archer plan'].servant,'archer-emiya');
+	changeServant('saber-nero');
+	assert.doesNotMatch(allText(els.results.children[0]),/Starter draw/);
+	els.budget.value='1';els.cards.value='Slash | 1';
+	els['preset-select'].value='Archer plan';
+	els['preset-load'].dispatch('click');
+	assert.equal(els['servant-select'].value,'archer-emiya');
+	assert.match(els['starter-deck'].textContent,/Sword Slice/);
+	assert.match(allText(els.results.children[0]),/Starter draw/);
+	resetLibraryToSaber();
+	win.localStorage.clear();
 });
 test('saving a plan requires a name',()=>{
 	win.localStorage.clear();
