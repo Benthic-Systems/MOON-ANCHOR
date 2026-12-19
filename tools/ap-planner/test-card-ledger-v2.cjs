@@ -687,20 +687,64 @@ test('build-site.cjs keeps files named like source images without an icon build'
 		fs.rmSync(tempDir,{recursive:true,force:true});
 	}
 });
-test('legacy icon builds remove the whole images directory',()=>{
+test('legacy icon builds fail safely without deleting files',()=>{
 	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-legacy-'));
 	try{
 		const plannerDir=path.join(tempDir,'AP-PLANNER');
 		const imagesDir=path.join(plannerDir,'images');
 		fs.mkdirSync(imagesDir,{recursive:true});
-		fs.writeFileSync(path.join(imagesDir,'T_Ner_012_Icon.webp'),'referenced private webp');
-		fs.writeFileSync(path.join(imagesDir,'Private Art.webp'),'referenced via an encoded name');
-		fs.writeFileSync(path.join(imagesDir,'not-in-mapping.png'),'private image missing from the mapping');
-		fs.writeFileSync(path.join(plannerDir,'card-icons.js'),'window.AP_PLANNER_ICONS = {"saber-nero":{"Slash":"images/T_Ner_012_Icon.webp","Arts":"images/Private%20Art.webp"}};\n');
+		fs.writeFileSync(path.join(imagesDir,'T_Ner_012_Icon.webp'),'private webp');
+		fs.writeFileSync(path.join(imagesDir,'Private Art.webp'),'private image with a space');
+		fs.writeFileSync(path.join(imagesDir,'holiday-photo.png'),'unrelated photo');
+		fs.writeFileSync(path.join(plannerDir,'card-icons.js'),'window.AP_PLANNER_ICONS = {"saber-nero":{"Arts":"images/Private%20Art.webp"}};\n');
+		const result=childProcess.spawnSync(process.execPath,[path.join(__dirname,'build-site.cjs'),tempDir],{encoding:'utf8'});
+		assert.notEqual(result.status,0,'a legacy icon build must stop the build rather than guess');
+		assert.match(String(result.stderr||result.stdout),/older build without a manifest/i);
+		assert.equal(fs.existsSync(path.join(plannerDir,'card-icons.js')),true,'legacy mapping must be left for the user to clean');
+		assert.deepEqual(fs.readdirSync(imagesDir).sort(),['Private Art.webp','T_Ner_012_Icon.webp','holiday-photo.png'],'no file may be deleted');
+	}finally{
+		fs.rmSync(tempDir,{recursive:true,force:true});
+	}
+});
+test('--with-icons refuses to overwrite unrelated files',()=>{
+	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-conflict-'));
+	const iconsScript=path.join(__dirname,'card-icons.js');
+	const imagesDir=path.join(__dirname,'images');
+	const createdScript=!fs.existsSync(iconsScript);
+	const createdImages=!fs.existsSync(imagesDir);
+	try{
+		if(createdScript) fs.writeFileSync(iconsScript,'window.AP_PLANNER_ICONS = {};\n');
+		if(createdImages){
+			fs.mkdirSync(imagesDir);
+			fs.writeFileSync(path.join(imagesDir,'T_Com_000_Icon.png'),'synthetic');
+		}
+		const plannerDir=path.join(tempDir,'AP-PLANNER');
+		fs.mkdirSync(plannerDir,{recursive:true});
+		fs.writeFileSync(path.join(plannerDir,'card-icons.js'),'user file, not a generated mapping');
+		const result=childProcess.spawnSync(process.execPath,[path.join(__dirname,'build-site.cjs'),'--with-icons',tempDir],{encoding:'utf8'});
+		assert.notEqual(result.status,0,'icon build must not overwrite a user file');
+		assert.match(String(result.stderr||result.stdout),/refusing to overwrite/i);
+		assert.equal(fs.readFileSync(path.join(plannerDir,'card-icons.js'),'utf8'),'user file, not a generated mapping');
+		assert.equal(fs.existsSync(path.join(plannerDir,'.card-icons-manifest.json')),false,'no manifest may be left after refusing');
+	}finally{
+		if(createdScript) fs.rmSync(iconsScript,{force:true});
+		if(createdImages) fs.rmSync(imagesDir,{recursive:true,force:true});
+		fs.rmSync(tempDir,{recursive:true,force:true});
+	}
+});
+test('manifest cleanup treats entries literally',()=>{
+	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-literal-'));
+	try{
+		const plannerDir=path.join(tempDir,'AP-PLANNER');
+		const imagesDir=path.join(plannerDir,'images');
+		fs.mkdirSync(imagesDir,{recursive:true});
+		fs.writeFileSync(path.join(imagesDir,'100%20off.png'),'generated literal name');
+		fs.writeFileSync(path.join(imagesDir,'100 off.png'),'unrelated space name');
+		fs.writeFileSync(path.join(plannerDir,'.card-icons-manifest.json'),JSON.stringify(['images/100%20off.png']));
 		const result=childProcess.spawnSync(process.execPath,[path.join(__dirname,'build-site.cjs'),tempDir],{encoding:'utf8'});
 		assert.equal(result.status,0,'build-site.cjs failed: '+(result.stderr||result.stdout));
-		assert.equal(fs.existsSync(path.join(plannerDir,'card-icons.js')),false,'legacy mapping must be removed');
-		assert.equal(fs.existsSync(imagesDir),false,'the images directory belonging to a legacy icon build must be removed');
+		assert.equal(fs.existsSync(path.join(imagesDir,'100%20off.png')),false,'manifest entry must be removed literally');
+		assert.equal(fs.existsSync(path.join(imagesDir,'100 off.png')),true,'decoded name must not be removed');
 	}finally{
 		fs.rmSync(tempDir,{recursive:true,force:true});
 	}

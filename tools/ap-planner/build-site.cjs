@@ -177,58 +177,40 @@ function removeEmptyDirs(dir) {
   if (fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
 }
 
-// The manifest records exactly which files an icon build generated. Older
-// builds had no manifest, but a generated card-icons.js proves that an icon
-// build owned the whole images directory: its mapping can be incomplete or
-// contain URL-encoded names, so the directory is removed together with it.
-// Without either marker, files are treated as unrelated and kept.
-function generatedIconFiles(plannerDir) {
-  const generated = new Set();
-  const add = (rel) => {
-    generated.add(rel);
-    if (rel.includes('%')) {
-      try {
-        generated.add(decodeURIComponent(rel));
-      } catch {
-        // Leave the literal entry only.
-      }
-    }
-  };
+// The manifest records exactly which files an icon build generated, so only
+// those files are ever removed. Older builds had no manifest; their leftovers
+// cannot be told apart from unrelated files, so the build stops and asks for a
+// manual cleanup instead of guessing in either direction.
+function readIconManifest(plannerDir) {
   const manifestPath = path.join(plannerDir, ICON_MANIFEST);
-  if (fs.existsSync(manifestPath)) {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-      if (!Array.isArray(parsed)) throw new Error('not an array');
-      for (const rel of parsed) {
-        if (typeof rel === 'string') add(rel);
-      }
-      return generated;
-    } catch {
-      fail(`private icon manifest is corrupted: ${manifestPath}\nRemove ${path.join(plannerDir, 'images')} and ${path.join(plannerDir, 'card-icons.js')} manually, then rebuild.`);
-    }
-  }
-
-  const iconsPath = path.join(plannerDir, 'card-icons.js');
-  let iconsText = '';
+  if (!fs.existsSync(manifestPath)) return null;
   try {
-    iconsText = fs.readFileSync(iconsPath, 'utf8');
+    const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    if (!Array.isArray(parsed)) throw new Error('not an array');
+    return parsed.filter((rel) => typeof rel === 'string');
   } catch {
-    iconsText = '';
+    fail(`private icon manifest is corrupted: ${manifestPath}\nRemove ${path.join(plannerDir, 'images')} and ${path.join(plannerDir, 'card-icons.js')} manually, then rebuild.`);
   }
-  if (iconsText.includes('AP_PLANNER_ICONS')) {
-    generated.add('card-icons.js');
-    for (const rel of listFiles(path.join(plannerDir, 'images'), 'images')) {
-      generated.add(rel);
-    }
-  }
-  return generated;
 }
 
 function removeGeneratedIcons(plannerDir) {
-  const generated = generatedIconFiles(plannerDir);
+  const manifest = readIconManifest(plannerDir);
+  if (manifest === null) {
+    const iconsPath = path.join(plannerDir, 'card-icons.js');
+    let iconsText = '';
+    try {
+      iconsText = fs.readFileSync(iconsPath, 'utf8');
+    } catch {
+      iconsText = '';
+    }
+    if (iconsText.includes('AP_PLANNER_ICONS')) {
+      fail(`found card icons from an older build without a manifest: ${iconsPath}\nRemove ${path.join(plannerDir, 'images')} and ${iconsPath} manually, then rebuild.`);
+    }
+    return [];
+  }
   const plannerRoot = path.resolve(plannerDir) + path.sep;
   const removed = [];
-  for (const rel of generated) {
+  for (const rel of manifest) {
     const full = path.resolve(plannerDir, rel);
     if (!full.startsWith(plannerRoot)) continue;
     if (fs.existsSync(full)) {
@@ -327,11 +309,17 @@ function main() {
   fs.writeFileSync(landingOut, LANDING_HTML);
   if (withIcons) {
     removeGeneratedIcons(plannerDir);
+    const expected = ['card-icons.js', ...listFiles(imagesDir, 'images')];
+    // removeGeneratedIcons only removes manifest-listed files. Anything left at
+    // a destination path belongs to the user, so refuse to overwrite it.
+    const conflicts = expected.filter((rel) => fs.existsSync(path.join(plannerDir, rel)));
+    if (conflicts.length) {
+      fail(`refusing to overwrite files not created by the builder in ${plannerDir}:\n  ${conflicts.join('\n  ')}\nMove or remove them, then rebuild.`);
+    }
     // Record what will be generated before copying, so a failed copy can never
     // leave private files that a later normal build can't attribute.
     const manifestPath = path.join(plannerDir, ICON_MANIFEST);
     const tempManifest = manifestPath + '.tmp';
-    const expected = ['card-icons.js', ...listFiles(imagesDir, 'images')];
     fs.writeFileSync(tempManifest, JSON.stringify(expected, null, 2) + '\n');
     fs.renameSync(tempManifest, manifestPath);
     fs.copyFileSync(iconsScript, path.join(plannerDir, 'card-icons.js'));
