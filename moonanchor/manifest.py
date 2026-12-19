@@ -39,7 +39,12 @@ def read_object(path):
         raw = stream.read(65537)
     if len(raw) > 65536:
         raise ValueError("JSON file exceeds 64 KiB")
-    value = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_pairs)
+    try:
+        value = json.loads(
+            raw.decode("utf-8"), object_pairs_hook=unique_pairs
+        )
+    except RecursionError as exc:
+        raise ValueError("JSON nesting is too deep") from exc
     if not isinstance(value, dict):
         raise ValueError("expected a JSON object")
     return value

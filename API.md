@@ -10,8 +10,22 @@ from moonanchor import LoadedMod, ContentRecord
 
 ## Version
 
-- `moonanchor.__version__` - package version string (currently `0.14.0`).
+- `moonanchor.__version__` - package version string (currently `0.15.0`).
 - `moonanchor.API_VERSION` - adapter contract version (currently `1`).
+
+## Stability policy
+
+- `API_VERSION = 1` is the adapter contract version; plugins and handlers must
+  declare `api_version = API_VERSION`.
+- Additive optional capabilities (such as `conflict_key` and
+  `describe_change`) stay within `API_VERSION = 1`; breaking protocol changes
+  require a version bump and compatibility tests.
+- Public package exports are `moonanchor.__all__`; Record adapter exports are
+  `moonanchor.adapters.record.__all__`. Compatibility and robustness tests check
+  that these exports resolve.
+- Package releases follow `0.x` semantic versioning while alpha; 1.0 requires
+  the release gates in `docs/releasing.md` and the support matrix in
+  `docs/compatibility.md`.
 
 ## Core data model
 

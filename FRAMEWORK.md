@@ -334,6 +334,15 @@ live Record acceptance check.
    and supported profile/pak validation; author `bundle` CLI and player
    `install <bundle>` flow reusing the verified patch-pak installer; documented
    multi-mod behavior. Static catalog publishing remains optional future work.
+9. **Hardening and 1.0 readiness** (done for repository scope; final
+   release-candidate/1.0 publishing remains gated on the live Record check and
+   distribution authorization): added deterministic mutation/fuzz robustness
+   tests for DataTable/LocRes/MCPK codecs, manifest containers, and `.moonmod`
+   archives plus public-API stability checks; expanded CI to Linux and Windows
+   on Python 3.12 and 3.14 with wheel package verification on both platforms;
+   published `docs/compatibility.md` (support matrix, formats, operation
+   coverage, API stability, known limitations) and documented the release
+   candidate/1.0 gate in `docs/releasing.md`.
 
 ## Roadmap to public download and install
 
@@ -358,8 +367,10 @@ live Record acceptance check.
    metadata/checksums, validated source manifest/content provenance, and
    supported profile/pak metadata; declarative manifests stay the authoring
    source. Static mod catalog/index publishing remains optional later work.
-5. **1.0 scope:** supported game builds, multi-mod conflict/load-order policy,
-   and which higher-risk operations are in or out.
+5. **1.0 scope:** supported runtime/format matrix is published in
+   `docs/compatibility.md`; multi-mod behavior is documented (separate patch
+   paks, installer overlap detection), while higher-risk operations remain
+   explicit future decisions.
 
 ### Next steps
 
@@ -367,14 +378,14 @@ live Record acceptance check.
    available: package and install the prepared single-cell patch, confirm the
    edited value appears in-game, then uninstall and verify restoration.
    Automated tests use synthetic fixtures and never modify an installed game.
-2. **Hardening and 1.0/beta (Milestone 9):** add parser/bundle/codec robustness
-   and fuzz tests, review installer/state/lock security, run CI on Windows and
-   Linux, publish a support matrix and compatibility notes, confirm plugin API
-   stability under `API_VERSION = 1`, and cut a release candidate before 1.0.
-   Optional static mod index/catalog publishing can follow in this phase.
+2. **Final 1.0 release candidate** after the live Record acceptance check and
+   distribution authorization are resolved: follow the release-candidate/1.0
+   gate in `docs/releasing.md`, keep CI/compatibility docs current, and publish
+   only through the gated release workflow. Optional static mod index/catalog
+   publishing can follow in this phase.
 3. **Documentation and public API reconciliation:** keep the mod-author,
-   adapter-author, security, and release guides aligned with released behavior;
-   the earlier documentation audit (PR #35) is complete.
+   adapter-author, security, compatibility, and release guides aligned with
+   released behavior; the earlier documentation audit (PR #35) is complete.
 4. **Optional content track (independent of the release path):** evaluate
    array element lifecycle operations, additional map/array inner types, and
    broader higher-risk operations (opaque/raw asset replacement, MCPK/script

@@ -18,7 +18,7 @@ builds, and installs them safely, and never executes mod content.
 
 ## Status
 
-Alpha (`v0.14.0`). In-game load/override confirmation remains an explicit
+Alpha (`v0.15.0`). In-game load/override confirmation remains an explicit
 user-local opt-in check; an Unreal sample project is still future work.
 Fate/EXTRA Record compatibility is unverified; integration needs a supported
 route or written permission plus safe, authorized validation.
@@ -38,7 +38,7 @@ and install it into a virtual environment:
 
 ```powershell
 python -m venv moonanchor-env
-.\moonanchor-env\Scripts\python -m pip install .\moonanchor-0.14.0-py3-none-any.whl
+.\moonanchor-env\Scripts\python -m pip install .\moonanchor-0.15.0-py3-none-any.whl
 .\moonanchor-env\Scripts\moonanchor --version
 ```
 
@@ -299,6 +299,7 @@ This writes to `dist/AP-PLANNER/` and a landing page at `dist/index.html`
 - [docs/adapter-authors.md](docs/adapter-authors.md) - plugin contracts
 - [docs/security.md](docs/security.md) - security rules
 - [docs/releasing.md](docs/releasing.md) - release gates and procedure
+- [docs/compatibility.md](docs/compatibility.md) - support matrix and compatibility
 - [FRAMEWORK.md](FRAMEWORK.md) - layers, adapters, pipeline, milestones
 - [ARCHITECTURE.md](ARCHITECTURE.md) - earlier Unreal sample idea
 - [SCOPE.md](SCOPE.md) - milestone and boundaries

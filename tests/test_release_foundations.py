@@ -41,6 +41,11 @@ class ReleaseMetadataTests(unittest.TestCase):
             "License :: OSI Approved :: MIT License",
             self.project["classifiers"],
         )
+        for version in ("3.12", "3.13", "3.14"):
+            self.assertIn(
+                f"Programming Language :: Python :: {version}",
+                self.project["classifiers"],
+            )
         self.assertEqual(
             self.pyproject["build-system"]["requires"],
             ["setuptools>=77"],
@@ -250,6 +255,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
         for needle in (
             "os: [ubuntu-latest, windows-latest]",
+            'python-version: ["3.12", "3.14"]',
             "python -m build",
             "python -B tools/verify_wheel.py dist",
             'node-version: "24"',
