@@ -383,12 +383,21 @@ def _is_link(path: Path, label: str) -> bool:
 
 
 def _assert_no_link_components(path: Path, label: str) -> None:
-    absolute = Path(os.path.abspath(path))
-    parts = absolute.parts
+    # Walk lexical components without normalizing away ``..``: on POSIX,
+    # resolving ``link/..`` first would skip checking ``link`` entirely.
+    candidate = Path(os.fspath(path))
+    if not candidate.is_absolute():
+        candidate = Path.cwd() / candidate
+    parts = candidate.parts
     if not parts:
         return
     current = Path(parts[0])
     for part in parts[1:]:
+        if part in ("", "."):
+            continue
+        if part == "..":
+            current = current.parent
+            continue
         current = current / part
         if _is_link(current, label):
             raise BuildError(f"{label} must not traverse or be a link: {path}")

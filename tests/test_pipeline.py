@@ -496,6 +496,27 @@ class StagingTests(unittest.TestCase):
             with self.assertRaises(BuildError):
                 load_staged_build(stage)
 
+    def test_stage_and_load_reject_link_before_dotdot_normalization(self):
+        link_path = self.base / "link"
+        tricky_stage = Path(str(link_path) + "/../stage")
+        self.assertIn("..", tricky_stage.parts)
+        original_is_symlink = Path.is_symlink
+
+        def fake_symlink(path):
+            return path == link_path or original_is_symlink(path)
+
+        with mock.patch.object(Path, "is_symlink", fake_symlink):
+            with self.assertRaises(BuildError) as ctx:
+                stage_build(self.result, tricky_stage)
+            self.assertIn("link", str(ctx.exception))
+            self.assertFalse((self.base / "stage").exists())
+            real_stage = stage_build(self.result, self.base / "real-stage")
+            tricky_load = Path(str(link_path) + "/../real-stage")
+            with self.assertRaises(BuildError) as load_ctx:
+                load_staged_build(tricky_load)
+            self.assertIn("link", str(load_ctx.exception))
+            self.assertTrue(real_stage.is_dir())
+
 
 class InstallerTests(unittest.TestCase):
     def setUp(self):
