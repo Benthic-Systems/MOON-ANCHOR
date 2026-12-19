@@ -1,0 +1,79 @@
+# Compatibility and support matrix
+
+MOON ANCHOR is a stdlib-only Python framework. Compatibility is intentionally
+explicit: only profiles, codecs, formats, and operation families covered by
+synthetic fixtures and tests are supported.
+
+## Runtime matrix
+
+| Area | Supported | Notes |
+| --- | --- | --- |
+| Python | 3.12+ | Core has no third-party runtime dependencies; CI runs Python 3.12 and 3.14 on Linux and Windows |
+| Windows | Yes | Primary desktop target; default state under `%LOCALAPPDATA%\MOON ANCHOR\roots\<digest>`; running-game guard uses Toolhelp32/QueryFullProcessImageNameW |
+| Linux | Yes | Default state under `$XDG_STATE_HOME/moonanchor/roots/<digest>` (or `~/.local/state/...`); running-game guard uses `/proc` plus Wine/Proton cmdline/maps scanning |
+| macOS | CLI/package/read-only commands | Default state under `~/Library/Application Support/MOON ANCHOR/roots/<digest>`; the running-game guard is unavailable and fails closed, so `--apply` refuses until a native process provider is added |
+| Node.js | 24 (optional) | Only for the browser AP planner build/tests |
+| `repak` | Optional external binary | Required for patch-pak packaging, `bundle`, `install-pak`, and bundle installation; resolved from `--repak`, `MOONANCHOR_REPAK`, or `PATH` |
+
+## Record profile and formats
+
+- **Install layout:** `Record/Binaries/Win64/Record-Win64-Shipping.exe`,
+  `Record/Content/Paks/Record-WindowsNoEditor.pak`, and
+  `Record/Content/Script.uep` are required for auto-detection/profile use.
+- **Asset catalog:** `repak list` output or a strict JSON catalog snapshot;
+  asset caches stay outside the game installation.
+- **DataTable:** UE4.27 versioned cooked `.uasset` + `.uexp` packages with one
+  DataTable export. Unsupported engine versions, unversioned properties,
+  compressed packages, or unsupported property/struct shapes are rejected while
+  untouched opaque wire data is preserved verbatim.
+- **LocRes:** versions 2 and 3.
+- **MCPK / `Script.uep`:** container round-trip and opaque payload preservation;
+  script editing is not supported.
+- **Patch pak:** UE4.27 pak V11 with `../../../` mount point; patch paks are
+  installed only as a new `Record/Content/Paks/<mod-id>_P.pak`.
+- **Manifests:** format `1.0.0` and `1.1.0`.
+- **Staged builds:** stage format version 2 (version 1 legacy stages remain
+  readable but are rejected by packaging because changed state is unknown).
+- **Install records:** state format version 1, always bound to the canonical
+  game root.
+- **Mod bundles:** `.moonmod` bundle format version 1, profile `record.pc`,
+  containing a verified V11 patch pak and validated source provenance.
+
+## Operation support
+
+See [docs/mod-authors.md](mod-authors.md) for the complete operation contracts,
+schemas, and conflict rules. In summary:
+
+- DataTable scalar cells (`Int`, `Float`, `Bool`, `Str`, `Name`, `Enum`,
+  `Byte`), FText histories (`none`, `base`, `string_table`, `raw`), native
+  structs (`Vector`, `Rotator`, `Quat`, `LinearColor`, `Color`), tagged struct
+  field paths, arrays of supported scalar/FText/native/tagged-struct elements,
+  self-contained scalar map entries, and row add/remove/rename.
+- LocRes `replace_string`, `add_string`, and `remove_string`.
+- Opaque/complex maps, unsupported array inner types, raw/opaque asset
+  replacement, and MCPK/script editing remain unsupported; unedited opaque
+  bytes are preserved.
+
+## API and format stability
+
+- Adapter contracts use `API_VERSION = 1`; plugins must declare
+  `api_version = API_VERSION`.
+- Additive optional capabilities (for example `conflict_key` and
+  `describe_change`) stay within `API_VERSION = 1`; breaking protocol changes
+  require a version bump and compatibility tests.
+- Public package exports are listed in [API.md](../API.md) and checked by the
+  compatibility and robustness test suites.
+- Package releases follow `0.x` semantic versioning while alpha; 1.0 requires
+  the release gates in [docs/releasing.md](releasing.md), including the
+  user-local live Record acceptance check and distribution authorization.
+
+## Known limitations
+
+- Live in-game load/override confirmation for the Record demo remains a
+  user-local opt-in acceptance step and is not automated.
+- Public release publishing is disabled by default until distribution
+  authorization is resolved.
+- Running-game detection is best-effort for processes the user can inspect
+  and fails closed on unsupported platforms or enumeration failures.
+- Static mod catalog/index publishing and a standalone executable wrapper are
+  not implemented.

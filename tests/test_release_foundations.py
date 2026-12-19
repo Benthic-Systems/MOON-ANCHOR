@@ -250,6 +250,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
         for needle in (
             "os: [ubuntu-latest, windows-latest]",
+            'python-version: ["3.12", "3.14"]',
             "python -m build",
             "python -B tools/verify_wheel.py dist",
             'node-version: "24"',

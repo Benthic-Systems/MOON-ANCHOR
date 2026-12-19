@@ -65,6 +65,16 @@ Live checks against a real game install are explicit user-local opt-in steps:
 show the exact change, obtain approval, close the game before applying, verify
 the change in game, then uninstall and confirm restoration.
 
+## Robustness checks
+
+Deterministic mutation/fuzz tests exercise DataTable, LocRes, MCPK, manifest
+containers, and `.moonmod` archive loading; malformed inputs must fail with the
+documented domain errors rather than unexpected exceptions. Installer tests
+cover per-game-root state isolation, symlink/link/overlap/collision rejection,
+state-lock serialization, no-overwrite publication, verification, rollback,
+and byte-exact uninstall. CI runs the Python suite and wheel build/install
+verification on Linux and Windows across supported Python versions.
+
 ## Reporting
 
 Report suspected vulnerabilities privately as described in

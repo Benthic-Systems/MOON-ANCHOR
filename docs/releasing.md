@@ -69,6 +69,22 @@ deployment, the `publish` job creates the GitHub Release with those assets.
 Otherwise the artifacts remain available from the workflow run only.
 GitHub releases come first; PyPI publishing is not enabled yet.
 
+## Release candidate and 1.0 gate
+
+Before tagging a `1.0.0` release candidate or `1.0.0`:
+
+1. resolve distribution authorization and complete the user-local live Record
+   acceptance check, recording the result;
+2. confirm the full CI matrix (Linux/Windows, supported Python versions), wheel
+   package verification, and the AP planner suite are green;
+3. update `docs/compatibility.md`, `API.md`, `FRAMEWORK.md`, `SCOPE.md`, and
+   `CHANGELOG.md` for the candidate;
+4. verify `API_VERSION = 1` compatibility tests and robustness/fuzz tests pass;
+5. bump the version and tag through the same gated release workflow
+   (`RELEASE_AUTHORIZED` + protected `release` environment). Until the live
+   check and authorization are resolved, keep alpha `0.x` versions and do not
+   push a public release tag.
+
 ## Verify a release
 
 Download the wheel and `SHA256SUMS` from the GitHub Release and verify the
