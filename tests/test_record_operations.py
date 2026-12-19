@@ -1,4 +1,5 @@
 from pathlib import Path
+import struct
 import sys
 import unittest
 
@@ -41,6 +42,7 @@ class DataTableSetCellHandlerTests(unittest.TestCase):
         cases = [
             ("Level", 42, 42),
             ("Rate", 2.5, 2.5),
+            ("Rate", 0.1, struct.unpack("<f", struct.pack("<f", 0.1))[0]),
             ("Enabled", False, False),
             ("Tint", 255, 255),
             ("Kind", "ERecTestEnum::B", "ERecTestEnum::B"),
@@ -130,6 +132,7 @@ class DataTableSetCellHandlerTests(unittest.TestCase):
             ("Rate", True),
             ("Rate", "1.5"),
             ("Rate", 10**400),
+            ("Rate", 1e40),
             ("Enabled", 1),
             ("Enabled", "true"),
             ("Title", 5),

@@ -69,6 +69,11 @@ def _validate_mod_id(value: object) -> str:
     return value
 
 
+def _path_key(relative: str) -> str:
+    """Case-folded path identity so Windows-style collisions are rejected everywhere."""
+    return relative.casefold()
+
+
 def _check_path_links(path: Path, label: str) -> None:
     try:
         if path.is_symlink() or path.is_junction():
@@ -165,6 +170,7 @@ class InstallRecordFile:
 
 @dataclass(frozen=True)
 class InstallRecord:
+    root: str
     mod_id: str
     files: tuple[InstallRecordFile, ...]
     created_dirs: tuple[str, ...]
@@ -186,6 +192,7 @@ class Installer:
         if raw_root.is_symlink() or not raw_root.is_dir():
             raise InstallError(f"game root must be an existing directory: {raw_root}")
         self.root = raw_root.resolve()
+        self._root_key = str(self.root)
         raw_state = Path(state_dir)
         _check_path_links(raw_state, "state directory")
         if raw_state.exists() and not raw_state.is_dir():
@@ -270,6 +277,7 @@ class Installer:
             raise InstallError(f"invalid install record JSON: {exc}") from exc
         if not isinstance(document, dict) or set(document) != {
             "version",
+            "root",
             "mod_id",
             "files",
             "created_dirs",
@@ -281,6 +289,13 @@ class Installer:
             or document["mod_id"] != mod_id
         ):
             raise InstallError("install record version or mod id is invalid")
+        root_value = document["root"]
+        if not isinstance(root_value, str) or not root_value:
+            raise InstallError("install record game root is invalid")
+        if os.path.normcase(root_value) != os.path.normcase(self._root_key):
+            raise InstallError(
+                f"install record for {mod_id!r} belongs to another game root"
+            )
         raw_files = document["files"]
         if not isinstance(raw_files, list) or not 1 <= len(raw_files) <= _MAX_RECORD_FILES:
             raise InstallError("install record file list is invalid")
@@ -300,9 +315,10 @@ class Installer:
                 relative = validate_asset_path(item["path"])
             except ContractError as exc:
                 raise InstallError(f"install record file {index}: {exc}") from exc
-            if relative in seen:
+            key = _path_key(relative)
+            if key in seen:
                 raise InstallError(f"duplicate path in install record: {relative!r}")
-            seen.add(relative)
+            seen.add(key)
             digest = item["sha256"]
             size = item["size"]
             existed = item["existed_before"]
@@ -350,22 +366,27 @@ class Installer:
                 relative_dir = validate_asset_path(value)
             except ContractError as exc:
                 raise InstallError(f"install record created_dirs: {exc}") from exc
-            if relative_dir in seen_dirs:
+            key = _path_key(relative_dir)
+            if key in seen_dirs:
                 raise InstallError(
                     f"duplicate directory in install record: {relative_dir!r}"
                 )
-            seen_dirs.add(relative_dir)
+            seen_dirs.add(key)
             created_dirs.append(relative_dir)
         return InstallRecord(
+            root=root_value,
             mod_id=mod_id,
             files=tuple(files),
             created_dirs=tuple(created_dirs),
         )
 
     def _write_record(self, record: InstallRecord) -> None:
+        if os.path.normcase(record.root) != os.path.normcase(self._root_key):
+            raise InstallError("refusing to write a record for another game root")
         path = self._record_path(record.mod_id)
         document = {
             "version": _RECORD_VERSION,
+            "root": record.root,
             "mod_id": record.mod_id,
             "files": [
                 {
@@ -441,23 +462,25 @@ class Installer:
         if not isinstance(staged.files, tuple) or not staged.files:
             raise InstallError("staged build has no files")
         existing = self._all_records()
-        owned: dict[str, str] = {}
+        owned: dict[str, tuple[str, str]] = {}
         for record in existing:
             if record.mod_id == staged.mod_id:
                 raise InstallError(f"mod is already installed: {staged.mod_id!r}")
             for item in record.files:
-                owned[item.path] = record.mod_id
+                owned[_path_key(item.path)] = (item.path, record.mod_id)
         planned: list[InstallPlannedFile] = []
         seen_paths: set[str] = set()
         for item in sorted(staged.files, key=lambda value: value.path):
             self._check_staged_file(item)
-            if item.path in seen_paths:
+            key = _path_key(item.path)
+            if key in seen_paths:
                 raise InstallError(f"duplicate staged output path: {item.path!r}")
-            seen_paths.add(item.path)
-            if item.path in owned:
+            seen_paths.add(key)
+            if key in owned:
+                installed_path, owner = owned[key]
                 raise InstallError(
                     f"path {item.path!r} is already managed by installed mod "
-                    f"{owned[item.path]!r}"
+                    f"{owner!r} (as {installed_path!r})"
                 )
             destination = self._ensure_destination_absent_or_file(item.path)
             if destination.exists():
@@ -586,6 +609,7 @@ class Installer:
                 _atomic_write(destination, item.data)
                 applied.append((planned, originals.get(planned.path)))
             record = InstallRecord(
+                root=self._root_key,
                 mod_id=staged.mod_id,
                 files=tuple(
                     InstallRecordFile(

@@ -47,18 +47,22 @@ def _sha256(data: bytes) -> str:
 
 
 def _validate_install_paths(paths: list[str]) -> None:
-    seen: set[str] = set()
-    prefixes: set[str] = set()
+    seen: dict[str, str] = {}
+    prefixes: dict[str, str] = {}
     for path in paths:
         validate_asset_path(path)
-        if path in seen:
-            raise BuildError(f"duplicate staged output path: {path!r}")
-        parts = path.split("/")
+        key = path.casefold()
+        if key in seen:
+            raise BuildError(
+                f"duplicate or case-colliding staged output path: {path!r} "
+                f"conflicts with {seen[key]!r}"
+            )
+        parts = key.split("/")
         for index in range(1, len(parts)):
-            prefixes.add("/".join(parts[:index]))
-        seen.add(path)
-    for path in seen:
-        if path in prefixes:
+            prefixes.setdefault("/".join(parts[:index]), path)
+        seen[key] = path
+    for key, path in seen.items():
+        if key in prefixes:
             raise BuildError(f"staged output path collides with a directory: {path!r}")
 
 
@@ -285,6 +289,9 @@ def build_mod(
             raise BuildError(
                 f"codec {codec_id!r} produced undecodable output for {target!r}: {exc}"
             ) from exc
+        # Handlers return values in the codec's canonical decoded model (for
+        # example float32-rounded FloatProperty values), so re-decoding the
+        # encoded output must reproduce the edited model exactly.
         if redecoded != value:
             raise BuildError(
                 f"codec {codec_id!r} failed structural verification after editing "
@@ -335,12 +342,32 @@ def _atomic_write(path: Path, data: bytes) -> None:
         raise
 
 
+def _is_link(path: Path, label: str) -> bool:
+    try:
+        return path.is_symlink() or path.is_junction()
+    except OSError as exc:
+        raise BuildError(f"cannot inspect {label} {path}: {exc}") from exc
+
+
+def _assert_no_link_components(path: Path, label: str) -> None:
+    absolute = Path(os.path.abspath(path))
+    parts = absolute.parts
+    if not parts:
+        return
+    current = Path(parts[0])
+    for part in parts[1:]:
+        current = current / part
+        if _is_link(current, label):
+            raise BuildError(f"{label} must not traverse or be a link: {path}")
+
+
 def _safe_child(root: Path, relative: str) -> Path:
     validate_asset_path(relative)
+    _assert_no_link_components(root, "staged path root")
     path = root
     for part in relative.split("/"):
         path = path / part
-        if path.is_symlink() or path.is_junction():
+        if _is_link(path, "staged path"):
             raise BuildError(f"staged path traverses a link: {relative!r}")
     return path
 
@@ -350,16 +377,15 @@ def stage_build(result: BuildResult, stage_dir: str | os.PathLike[str]) -> Path:
     if not isinstance(result, BuildResult):
         raise BuildError("result must be a BuildResult")
     stage = Path(stage_dir)
-    if stage.is_symlink() or (
-        stage.exists() and (not stage.is_dir() or any(stage.iterdir()))
-    ):
+    _assert_no_link_components(stage, "stage directory")
+    if stage.exists() and (not stage.is_dir() or any(stage.iterdir())):
         raise BuildError("stage directory must be empty and must not be a link")
     stage.mkdir(parents=True, exist_ok=True)
     files = result.files
     _validate_install_paths([item.path for item in files])
     for item in files:
         destination = _safe_child(stage / "files", item.path)
-        if destination.exists() or destination.is_symlink():
+        if destination.exists() or _is_link(destination, "staged path"):
             raise BuildError(f"staged path already exists: {item.path!r}")
         _atomic_write(destination, item.data)
     document = {
@@ -400,10 +426,11 @@ def _is_int(value: object) -> bool:
 def load_staged_build(stage_dir: str | os.PathLike[str]) -> StagedBuild:
     """Load and verify a staged build produced by :func:`stage_build`."""
     stage = Path(stage_dir)
-    if stage.is_symlink() or not stage.is_dir():
+    _assert_no_link_components(stage, "staged build directory")
+    if not stage.is_dir():
         raise BuildError("staged build directory is missing or linked")
     metadata_path = stage / "build.json"
-    if metadata_path.is_symlink() or not metadata_path.is_file():
+    if _is_link(metadata_path, "staged build metadata") or not metadata_path.is_file():
         raise BuildError("staged build is missing build.json")
     try:
         raw = metadata_path.read_bytes()
@@ -462,7 +489,7 @@ def load_staged_build(stage_dir: str | os.PathLike[str]) -> StagedBuild:
         if not _is_int(size) or size < 0:
             raise BuildError(f"staged build file record {index} has invalid size")
         artifact = _safe_child(stage / "files", path)
-        if artifact.is_symlink() or not artifact.is_file():
+        if _is_link(artifact, "staged artifact") or not artifact.is_file():
             raise BuildError(f"staged artifact is missing or linked: {path!r}")
         try:
             data = artifact.read_bytes()

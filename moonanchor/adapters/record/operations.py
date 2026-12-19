@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 import math
+import struct
 
 from ...contracts import API_VERSION, ModOperation
 from .datatable import DataTable, DataTableError, DataTableProperty
@@ -110,7 +111,19 @@ class DataTableSetCellHandler:
                 raise DataTableOperationError(
                     "FloatProperty cell value must be a finite number"
                 )
-            return number
+            # The decoded DataTable model stores the wire's float32 value.
+            # Canonicalize so an edit like 0.1 matches a re-decode exactly.
+            try:
+                canonical = struct.unpack("<f", struct.pack("<f", number))[0]
+            except (OverflowError, struct.error) as exc:
+                raise DataTableOperationError(
+                    "FloatProperty cell value must fit in a finite 32-bit float"
+                ) from exc
+            if not math.isfinite(canonical):
+                raise DataTableOperationError(
+                    "FloatProperty cell value must fit in a finite 32-bit float"
+                )
+            return canonical
         if kind == "BoolProperty":
             if not isinstance(value, bool):
                 raise DataTableOperationError(

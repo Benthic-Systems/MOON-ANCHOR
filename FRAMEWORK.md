@@ -103,9 +103,10 @@ A build produces staged installable files appropriate to the profile. The
 installer (`moonanchor/install.py`) is a separate step:
 
 - dry-run by default in the CLI; `--apply` is required to write files;
-- keeps install records and original backup blobs in a state directory outside
-  the game root;
-- rejects linked or escaping destination paths and overlapping installed mods;
+- keeps install records bound to the canonical game root, and original backup
+  blobs in a state directory outside the game root;
+- rejects linked/junction or escaping destination and staging paths, and
+  case-insensitive overlapping installed mod paths;
 - backs up originals and replaces files transactionally with rollback on
   failure;
 - writes an install record listing every changed file, its hash, and backup

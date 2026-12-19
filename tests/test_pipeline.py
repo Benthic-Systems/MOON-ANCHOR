@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -223,6 +224,23 @@ class BuildPipelineTests(unittest.TestCase):
             },
         )
 
+    def test_float32_rounding_passes_structural_verification(self):
+        result = self.make_build([cell_operation("Alpha", "Rate", 0.1)])
+        output = result.outputs[0]
+        self.assertTrue(output.changed)
+        rebuilt = AssetBundle({
+            Path(item.path).name: item.data for item in output.files
+        })
+        decoded = DataTableCodec().decode(rebuilt)
+        canonical = struct.unpack("<f", struct.pack("<f", 0.1))[0]
+        self.assertNotEqual(canonical, 0.1)
+        self.assertEqual(decoded.row("Alpha").get("Rate").value, canonical)
+        self.assertAlmostEqual(
+            decoded.row("Alpha").get("Rate").value,
+            0.1,
+            places=6,
+        )
+
     def test_build_rejects_bad_targets_duplicates_and_failures(self):
         failures = [
             (
@@ -403,6 +421,27 @@ class StagingTests(unittest.TestCase):
         with self.assertRaises(BuildError):
             stage_build(object(), self.base / "bad-result")
 
+    def test_stage_and_load_reject_junction_paths(self):
+        target_stage = self.base / "junction-stage"
+        original_is_junction = Path.is_junction
+
+        def fake_junction(path):
+            return path == target_stage or original_is_junction(path)
+
+        with mock.patch.object(Path, "is_junction", fake_junction):
+            with self.assertRaises(BuildError):
+                stage_build(self.result, target_stage)
+
+        stage = stage_build(self.result, self.base / "real-stage")
+        files_dir = stage / "files"
+
+        def fake_nested_junction(path):
+            return path == files_dir or original_is_junction(path)
+
+        with mock.patch.object(Path, "is_junction", fake_nested_junction):
+            with self.assertRaises(BuildError):
+                load_staged_build(stage)
+
 
 class InstallerTests(unittest.TestCase):
     def setUp(self):
@@ -556,6 +595,74 @@ class InstallerTests(unittest.TestCase):
             self.installer.apply_uninstall("pipeline-test")
         self.assertEqual(target.read_bytes(), b"tampered by user")
         self.assertTrue((self.state / "installs/pipeline-test.json").exists())
+
+    def test_install_records_are_bound_to_game_root(self):
+        self.installer.apply_install(self.staged)
+        other_root = self.base / "other-game"
+        other_root.mkdir()
+        other_installer = Installer(other_root, self.state)
+        for action in (
+            lambda: other_installer.verify_install("pipeline-test"),
+            lambda: other_installer.plan_uninstall("pipeline-test"),
+            lambda: other_installer.apply_uninstall("pipeline-test"),
+        ):
+            with self.subTest(action=action):
+                with self.assertRaises(InstallError) as ctx:
+                    action()
+                self.assertIn("another game root", str(ctx.exception))
+        self.assertFalse((other_root / TARGET).exists())
+        self.assertFalse((other_root / UEXP_TARGET).exists())
+        self.assertTrue((self.state / "installs/pipeline-test.json").exists())
+        self.assertTrue(self.installer.verify_install("pipeline-test"))
+
+    def test_overlap_detection_is_case_insensitive(self):
+        self.installer.apply_install(self.staged)
+        lower_path = TARGET.lower()
+        data = b"conflicting file"
+        staged = StagedBuild(
+            root=self.base / "case-stage",
+            mod_id="case-conflict",
+            format_version="1.1.0",
+            files=(
+                StagedFile(
+                    path=lower_path,
+                    target=lower_path,
+                    data=data,
+                    sha256=hashlib.sha256(data).hexdigest(),
+                    size=len(data),
+                ),
+            ),
+        )
+        with self.assertRaises(InstallError) as ctx:
+            self.installer.plan_install(staged)
+        self.assertIn("already managed", str(ctx.exception))
+        self.assertFalse((self.state / "installs/case-conflict.json").exists())
+
+        same_mod_case = StagedBuild(
+            root=self.base / "case-stage",
+            mod_id="case-duplicate",
+            format_version="1.1.0",
+            files=(
+                StagedFile(
+                    path=TARGET,
+                    target=TARGET,
+                    data=data,
+                    sha256=hashlib.sha256(data).hexdigest(),
+                    size=len(data),
+                ),
+                StagedFile(
+                    path=lower_path,
+                    target=lower_path,
+                    data=data,
+                    sha256=hashlib.sha256(data).hexdigest(),
+                    size=len(data),
+                ),
+            ),
+        )
+        self.installer.apply_uninstall("pipeline-test")
+        with self.assertRaises(InstallError) as ctx:
+            self.installer.plan_install(same_mod_case)
+        self.assertIn("duplicate staged output path", str(ctx.exception))
 
     def test_failed_install_rolls_back_applied_files(self):
         before = self.snapshot_root()
