@@ -11,7 +11,12 @@ modifying a game installation.
   schema fields.
 - Mod operations are data, not programs. Validation, inspection, preview, and
   build interpret known operation handlers only; mod packages never contain
-  scripts or executables that the framework runs.
+  scripts or executables that the framework runs. `.moonmod` bundles are
+  untrusted archives: metadata schema, archive member set, duplicate/extra/
+  missing entries, paths, sizes, checksums, manifest/content consistency, and
+  profile/pak metadata are validated, archive members are never extracted to
+  caller-controlled paths, and the contained pak is re-verified with `repak`
+  before the normal no-overwrite installer payload is created.
 - Map operations interpret only self-contained scalar key/value bodies
   (`Bool`, `Float`, `Int`, `Str`) and reject FName, object-reference, and
   complex map types; unedited opaque bytes are preserved verbatim.
@@ -36,7 +41,10 @@ install. Automated tests use synthetic fixtures and stand-in directories only.
 
 ## Installation safety
 
-`install`, `install-pak`, and `uninstall` are dry-run by default. Mutating
+`install`, `install-pak`, and `uninstall` are dry-run by default. `install`
+accepts a staged build directory or a validated `.moonmod` bundle; bundle
+loading verifies archive structure, hashes, and manifest/content consistency,
+and bundle installation re-verifies the contained pak with `repak`. Mutating
 operations require `--apply`, serialize through a state-directory lock, create
 records without overwriting, snapshot immutable inputs, verify hashes, roll
 back on failure, and keep backup blobs in a state directory outside the game

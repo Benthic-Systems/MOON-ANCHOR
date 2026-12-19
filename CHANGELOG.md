@@ -2,6 +2,33 @@
 
 All notable changes to MOON ANCHOR are documented here.
 
+## [0.14.0] - 2026-12-19
+
+### Added
+- Portable `.moonmod` mod bundles: deterministic stored ZIP archives with
+  strict `bundle.json` metadata/checksums, verified Record patch-pak payload,
+  validated source manifest/content provenance, duplicate/extra/missing member
+  rejection, bounded sizes, path checks, hash validation, and supported
+  profile/pak metadata checks. Archive members are never extracted to caller
+  paths.
+- Bundle APIs exported from `moonanchor.adapters.record`:
+  `build_mod_bundle`, `load_mod_bundle`, `verify_mod_bundle`, `ModBundle`,
+  `BundleSourceFile`, `BundleError`, `BUNDLE_FORMAT_VERSION`,
+  `BUNDLE_PROFILE`, and `BUNDLE_SUFFIX`.
+- Author `moonanchor bundle <stage> --manifest <manifest> --output <bundle>`
+  command and player `moonanchor install <bundle>` flow; `install` now accepts
+  a staged build directory or a `.moonmod` file and re-verifies the bundle pak
+  with `repak` before the normal dry-run/apply installer flow.
+- `tests/test_record_bundle.py` covering deterministic bundle builds,
+  load/verify round trips, format 1.0.0/1.1.0 manifests, tampered payloads,
+  hashes, members, metadata, incompatible versions/profiles, malformed
+  archives, exports, and CLI bundle/install/list/status/uninstall flows.
+
+### Changed
+- Version bumped to `0.14.0`; README, API, SCOPE, FRAMEWORK, mod-author
+  guide, and security guide updated for portable bundles and multi-mod
+  behavior.
+
 ## [0.13.0] - 2026-12-19
 
 ### Added

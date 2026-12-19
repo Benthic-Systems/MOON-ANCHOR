@@ -43,9 +43,11 @@ def build_parser():
     preflight.add_argument("manifest", type=Path)
 
     install = commands.add_parser(
-        "install", help="dry-run or apply a staged build to a game root"
+        "install",
+        help="dry-run or apply a staged build or .moonmod bundle to a game root",
     )
     install.add_argument("build", type=Path)
+    install.add_argument("--repak", type=Path, default=None)
     install.add_argument("--apply", action="store_true")
     _add_location_arguments(install)
 
@@ -89,6 +91,15 @@ def build_parser():
     package.add_argument("build", type=Path)
     package.add_argument("--output", type=Path, required=True)
     package.add_argument("--repak", type=Path, default=None)
+
+    bundle = commands.add_parser(
+        "bundle",
+        help="package a staged build and manifest into a .moonmod bundle",
+    )
+    bundle.add_argument("build", type=Path)
+    bundle.add_argument("--manifest", type=Path, required=True)
+    bundle.add_argument("--output", type=Path, required=True)
+    bundle.add_argument("--repak", type=Path, default=None)
     return parser
 
 
@@ -178,7 +189,48 @@ def _run_preflight(args) -> int:
     return 0
 
 
+def _is_bundle_path(path: Path) -> bool:
+    if path.suffix.casefold() == ".moonmod":
+        return True
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
+def _run_install_bundle(args) -> int:
+    from .adapters.record import (
+        RepakCli,
+        load_mod_bundle,
+        verify_mod_bundle,
+    )
+
+    bundle = load_mod_bundle(args.build)
+    repak_path = _resolve_repak(args)
+    payload = verify_mod_bundle(bundle, RepakCli(repak_path))
+    installer = _installer(args)
+    plan = installer.plan_install(payload)
+    if not args.apply:
+        print(_render_install_plan(plan))
+        print(
+            f"Bundle: {terminal_text(bundle.mod_id)} "
+            f"sha256={bundle.archive_sha256} size={bundle.archive_size}"
+        )
+        print(f"State directory: {terminal_text(str(installer.state_root))}")
+        print(
+            "Dry run: no files were written. Close the game, then re-run "
+            "with --apply to install."
+        )
+        return 0
+    ensure_game_not_running(installer.root)
+    record = installer.apply_install(payload)
+    print(f"Installed {terminal_text(record.mod_id)}: {len(record.files)} file(s)")
+    return 0
+
+
 def _run_install(args) -> int:
+    if _is_bundle_path(args.build):
+        return _run_install_bundle(args)
     staged = load_staged_build(args.build)
     installer = _installer(args)
     plan = installer.plan_install(staged)
@@ -326,6 +378,22 @@ def _run_package(args) -> int:
     return 0
 
 
+def _run_bundle(args) -> int:
+    from .adapters.record import RepakCli, build_mod_bundle
+
+    staged = load_staged_build(args.build)
+    repak_path = _resolve_repak(args)
+    result = build_mod_bundle(
+        staged, args.manifest, args.output, RepakCli(repak_path)
+    )
+    print(
+        f"Bundled {terminal_text(result.mod_id)}: "
+        f"{terminal_text(str(result.path))} sha256={result.archive_sha256} "
+        f"size={result.archive_size} source_files={len(result.source_files)}"
+    )
+    return 0
+
+
 def main(argv=None):
     args = build_parser().parse_args(argv)
     if args.command == "validate":
@@ -353,6 +421,8 @@ def main(argv=None):
             return _run_status(args)
         if args.command == "package":
             return _run_package(args)
+        if args.command == "bundle":
+            return _run_bundle(args)
     except (ValueError, OSError, RecursionError) as exc:
         return _fail(exc)
     raise AssertionError(f"unhandled command: {args.command}")
