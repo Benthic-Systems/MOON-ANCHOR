@@ -87,6 +87,7 @@ const ids=[
 	'servant-select','level-select','category-filter','keyword-filter','card-search',
 	'library-summary','library','library-status','starter-deck','rules-facts','slot-count',
 	'load-starter',
+	'preset-name','preset-save','preset-select','preset-load','preset-delete','preset-status',
 	'cap-max','slot-max','starter-max','library-starter-size','library-slot-max'
 ];
 const DEFAULT_CARDS='Slash | 1\nFlower Storm | 1\nHard Strike | 2\nRosa Shield | 1';
@@ -115,7 +116,15 @@ function createSandbox(){
 		createTextNode(text){const e=new Element('#text');e.textContent=String(text);return e;}
 	};
 	const nav={};
-	const win={isSecureContext:false,document,navigator:nav,confirm:()=>true};
+	const location={hash:''};
+	const history={replaceState(state,title,url){location.hash=String(url||'')}};
+	const storage=(()=>{const map=new Map();return{
+		getItem:key=>map.has(String(key))?map.get(String(key)):null,
+		setItem:(key,value)=>map.set(String(key),String(value)),
+		removeItem:key=>map.delete(String(key)),
+		clear:()=>map.clear()
+	}})();
+	const win={isSecureContext:false,document,navigator:nav,confirm:()=>true,location,history,localStorage:storage};
 	const sandbox={document,navigator:nav,window:win,console,setTimeout,clearTimeout};
 	vm.createContext(sandbox);
 	return {els,document,nav,win,sandbox};
@@ -874,6 +883,65 @@ test('sort order changes without losing sets',()=>{
 	assert.match(els.results.children[0].children[0].textContent,/A \[slot 1\]/);
 	els.example.dispatch('click');
 	assert.equal(els.summary.textContent,'15 matching sets');
+});
+// Shareable state
+test('calculate writes shareable state to the URL hash',()=>{
+	prepareDefault();
+	assert.match(win.location.hash,/budget=5(?:&|$)/);
+	assert.match(win.location.hash,/sort=low(?:&|$)/);
+	assert.ok(win.location.hash.includes('cards='+encodeURIComponent(DEFAULT_CARDS)),'hash should encode card slots');
+});
+test('page restores state from the URL hash',()=>{
+	const share=createSandbox();
+	share.win.location.hash='#budget=2&cap=&sort=high&cards='+encodeURIComponent('A | 1\nB | 1');
+	vm.runInContext(dataScript,share.sandbox,{filename:'card-data.js'});
+	for(const code of inlineScripts)vm.runInContext(code,share.sandbox,{filename:'card-ledger-v2.html (hash state)'});
+	assert.equal(share.els.budget.value,'2');
+	assert.equal(share.els['max-cards'].value,'');
+	assert.equal(share.els['sort-order'].value,'high');
+	assert.equal(share.els.cards.value,'A | 1\nB | 1');
+	assert.equal(share.els.summary.textContent,'3 matching sets');
+});
+test('URL hash ignores unknown or malformed values',()=>{
+	const share=createSandbox();
+	share.win.location.hash='#budget=7&cap=oops&sort=weird&turns=bogus';
+	vm.runInContext(dataScript,share.sandbox,{filename:'card-data.js'});
+	for(const code of inlineScripts)vm.runInContext(code,share.sandbox,{filename:'card-ledger-v2.html (partial hash)'});
+	assert.equal(share.els.budget.value,'7');
+	assert.equal(share.els['max-cards'].value,'');
+	assert.equal(share.els['sort-order'].value,'low');
+	assert.equal(share.els.cards.value,DEFAULT_CARDS);
+});
+test('saved plans persist, load, and delete',()=>{
+	win.localStorage.clear();
+	prepareDefault();
+	els['preset-name'].value='My plan';
+	els['preset-save'].dispatch('click');
+	assert.match(els['preset-status'].textContent,/Saved "My plan"/);
+	assert.equal(els['preset-status'].className,'hint');
+	const stored=JSON.parse(win.localStorage.getItem('ap-planner-presets-v1'));
+	assert.equal(stored['My plan'].budget,'5');
+	assert.equal(stored['My plan'].cards,DEFAULT_CARDS);
+	assert.equal(els['preset-select'].children.length,1);
+	els.budget.value='1';els['max-cards'].value='1';els.cards.value='A | 1';els['sort-order'].value='high';
+	els['preset-select'].value='My plan';
+	els['preset-load'].dispatch('click');
+	assert.equal(els.budget.value,'5');
+	assert.equal(els['max-cards'].value,'');
+	assert.equal(els.cards.value,DEFAULT_CARDS);
+	assert.equal(els['sort-order'].value,'low');
+	assert.match(els['preset-status'].textContent,/Loaded "My plan"/);
+	els['preset-delete'].dispatch('click');
+	assert.equal(win.localStorage.getItem('ap-planner-presets-v1'),'{}');
+	assert.equal(els['preset-select'].children.length,0);
+	assert.match(els['preset-status'].textContent,/Deleted "My plan"/);
+});
+test('saving a plan requires a name',()=>{
+	win.localStorage.clear();
+	els['preset-name'].value='  ';
+	els['preset-save'].dispatch('click');
+	assert.match(els['preset-status'].textContent,/Enter a plan name/);
+	assert.equal(els['preset-status'].className,'hint error');
 });
 test('card names render as text',()=>{
 	calculate('1','<img src=x onerror=alert(1)> | 1');
