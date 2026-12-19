@@ -77,7 +77,16 @@ The initial Record adapter package lives in `moonanchor/adapters/record/`:
   edits (`Int`, `Float`, `Bool`, `Str`, `Name`, `Enum`, and `Byte` properties)
   immutably while preserving wire metadata for untouched fields;
 - `RepakCli` wraps the optional external `repak` binary without using a shell
-  and redacts keys from errors.
+  and redacts keys from errors; it can list, read, verify (`hash-list`), and
+  pack directories with single-worker ordering;
+- `build_patch_pak` packages changed staged targets under `Record/` into a
+  new `.pak` output (existing files and non-`.pak` paths are rejected) using a
+  UE4.27 V11 pak with a `../../../` mount point, rejecting pak-folder
+  replacements, unchanged base assets, and legacy stages without changed
+  metadata; it checks `repak info` mount point/version/entry count and exact
+  staged path/SHA-256 hashes before atomically publishing the output without
+  overwriting existing or concurrently created files (Windows no-overwrite
+  rename, POSIX hard-link publication).
 
 ### 3. Mod operations and build pipeline
 
@@ -95,7 +104,10 @@ DataTable cell update or a localized string replacement. The core build module
    `build-report.txt`.
 
 Staged builds are loaded and re-verified by SHA-256 before installation, so
-tampered artifacts or metadata are rejected.
+tampered artifacts or metadata are rejected. Staged build format version 2
+records each target's changed state; version 1 stages remain readable and
+treat all files as changed, but packaging rejects them because the actual
+changed state is unknown.
 
 ### 4. Packaging and installation
 
@@ -116,9 +128,12 @@ installer (`moonanchor/install.py`) is a separate step:
 - refuses to overwrite installed files modified since installation;
 - never bundles base game assets inside a distributed mod package.
 
-Record-specific patch-pak packaging and live game load/override verification
-remain explicit opt-in adapter work; synthetic packages prove the pipeline and
-restore behavior in tests.
+Record-specific patch-pak packaging is available through the Record adapter:
+`python -m moonanchor package <stage> --output <mod.pak>` uses the configured
+`repak` executable to create and verify a patch pak containing only changed
+staged targets. Live game load/override verification remains explicit opt-in
+future work; synthetic packages prove the pipeline and restore behavior in
+tests.
 
 ### 5. Community surface
 
@@ -141,12 +156,13 @@ restore behavior in tests.
 2. **Record profile adapters** (done): private catalog reader, gitignored
    asset cache, and locres/script-archive/DataTable codecs with no-op
    round-trip verification are in place.
-3. **First vertical slice** (synthetic acceptance done; live Record override
-   remains an explicit opt-in check): one declarative DataTable cell patch is
-   built and staged through the pipeline, installed with dry-run/backup/verify,
-   then uninstalled byte-exactly with restore verified. Record-specific
-   patch-pak packaging and actual game load/override verification are still
-   pending. The slice is an acceptance test for the architecture, not the
+3. **First vertical slice** (synthetic acceptance and patch-pak packaging
+   done; live Record override remains an explicit opt-in check): one declarative
+   DataTable cell patch is built and staged through the pipeline, can be
+   packaged into a verified Record patch pak containing only changed targets, is
+   installed with dry-run/backup/verify, then uninstalled byte-exactly with
+   restore verified. Actual game load/override verification of the patch pak is
+   still pending. The slice is an acceptance test for the architecture, not the
    architecture itself.
 4. **Community beta:** additional operations, conflict diagnostics, docs, and
    plugin API stability.

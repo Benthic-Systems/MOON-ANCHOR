@@ -6,7 +6,9 @@ redacted from error messages. It is never written to disk by this module.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -16,6 +18,43 @@ from .catalog import AssetCatalog
 
 class RepakError(RuntimeError):
     """Raised when the external repak backend fails."""
+
+
+@dataclass(frozen=True)
+class PakInfo:
+    mount_point: str
+    version: str
+    file_count: int | None = None
+
+
+_SHA256_RE = re.compile(r"[0-9a-fA-F]{64}\Z")
+_FILE_COUNT_RE = re.compile(r"(\d+) file (?:entry|entries)\Z")
+_PAK_VERSIONS = frozenset(
+    {
+        "V0",
+        "V1",
+        "V2",
+        "V3",
+        "V4",
+        "V5",
+        "V6",
+        "V7",
+        "V8A",
+        "V8B",
+        "V9",
+        "V10",
+        "V11",
+    }
+)
+
+
+def _path_argument(value: str | os.PathLike[str], label: str) -> str:
+    if not isinstance(value, (str, os.PathLike)):
+        raise ContractError(f"repak {label} must be a non-empty path")
+    text = os.fspath(value)
+    if not isinstance(text, str) or not text or "\x00" in text:
+        raise ContractError(f"repak {label} must be a non-empty path")
+    return text
 
 
 class RepakCli:
@@ -47,7 +86,12 @@ class RepakCli:
             return text.replace(self._aes_key, "[redacted]")
         return text
 
-    def _run(self, arguments: list[str]) -> subprocess.CompletedProcess[bytes]:
+    def _run(
+        self,
+        arguments: list[str],
+        *,
+        env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[bytes]:
         command = [str(self.executable)]
         if self._aes_key:
             command.extend(["--aes-key", self._aes_key])
@@ -61,6 +105,7 @@ class RepakCli:
                 check=False,
                 timeout=self.timeout,
                 shell=False,
+                env=env,
             )
         except OSError as exc:
             error = RepakError(
@@ -97,5 +142,107 @@ class RepakCli:
         result = self._run(["get", os.fspath(pak_path), asset_path])
         return result.stdout
 
+    def hash_list(self, pak_path: str | os.PathLike[str]) -> dict[str, str]:
+        """Return archive path -> SHA-256 reported by ``repak hash-list``."""
+        result = self._run(["hash-list", _path_argument(pak_path, "pak path")])
+        try:
+            text = result.stdout.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise RepakError(f"repak hash listing is not valid UTF-8: {exc}") from exc
+        digests: dict[str, str] = {}
+        for number, line in enumerate(text.splitlines(), start=1):
+            digest, separator, asset_path = line.partition(" ")
+            if (
+                not separator
+                or not _SHA256_RE.fullmatch(digest)
+                or not asset_path
+            ):
+                raise RepakError(f"malformed repak hash-list line {number}")
+            try:
+                validated = validate_asset_path(asset_path)
+            except ContractError as exc:
+                raise RepakError(
+                    f"invalid path in repak hash-list line {number}: {exc}"
+                ) from exc
+            if validated in digests:
+                raise RepakError(
+                    f"duplicate path in repak hash-list: {validated!r}"
+                )
+            digests[validated] = digest.lower()
+        return digests
 
-__all__ = ["RepakCli", "RepakError"]
+    def pak_info(self, pak_path: str | os.PathLike[str]) -> PakInfo:
+        """Parse the mount point, version, and entry count from ``repak info``."""
+        result = self._run(["info", _path_argument(pak_path, "pak path")])
+        try:
+            text = result.stdout.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise RepakError(f"repak info is not valid UTF-8: {exc}") from exc
+        fields: dict[str, str] = {}
+        file_count: int | None = None
+        for number, line in enumerate(text.splitlines(), start=1):
+            key, separator, value = line.partition(":")
+            if separator:
+                normalized = key.strip().casefold()
+                if not normalized or normalized in fields:
+                    raise RepakError(f"malformed repak info line {number}")
+                fields[normalized] = value.strip()
+                continue
+            match = _FILE_COUNT_RE.fullmatch(line.strip())
+            if match is not None and file_count is None:
+                file_count = int(match.group(1))
+                continue
+            raise RepakError(f"malformed repak info line {number}")
+        mount_point = fields.get("mount point")
+        version = fields.get("version")
+        if not mount_point or not version:
+            raise RepakError("repak info is missing mount point or version")
+        return PakInfo(
+            mount_point=mount_point,
+            version=version,
+            file_count=file_count,
+        )
+
+    def pack_directory(
+        self,
+        input_dir: str | os.PathLike[str],
+        output_pak: str | os.PathLike[str],
+        *,
+        version: str = "V11",
+        mount_point: str = "../../../",
+    ) -> Path:
+        """Pack an input directory into a pak without invoking a shell."""
+        input_text = _path_argument(input_dir, "input directory")
+        output_text = _path_argument(output_pak, "output path")
+        if not isinstance(version, str) or version not in _PAK_VERSIONS:
+            raise ContractError(f"unsupported repak version: {version!r}")
+        if (
+            not isinstance(mount_point, str)
+            or not mount_point
+            or len(mount_point) > 1024
+            or any(ord(char) < 32 or ord(char) == 127 for char in mount_point)
+        ):
+            raise ContractError(
+                "repak mount point must be a non-empty string without control characters"
+            )
+        # repak can traverse input directories in parallel; a single rayon
+        # worker keeps archive entry order (and therefore pak bytes) stable.
+        env = os.environ.copy()
+        env["RAYON_NUM_THREADS"] = "1"
+        self._run(
+            [
+                "pack",
+                "--version",
+                version,
+                "--mount-point",
+                mount_point,
+                "--quiet",
+                input_text,
+                output_text,
+            ],
+            env=env,
+        )
+        return Path(output_text)
+
+
+__all__ = ["PakInfo", "RepakCli", "RepakError"]

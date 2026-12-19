@@ -4,7 +4,7 @@ MOON ANCHOR is a content modding project intended for Fate/EXTRA Record. Its sel
 
 ## Project status
 
-MOON ANCHOR is now a local-first framework core (`moonanchor`, v0.4.0): a stdlib-only manifest validator/importer/preview, versioned adapter contracts (`API_VERSION`), an in-process `AdapterRegistry`, codec round-trip conformance checks, a deterministic declarative build pipeline, and a dry-run-first transactional installer with verified uninstall/restore. The AP planner is a static, offline browser tool with bundled demo card data, rule-limit enforcement, data-driven filters, and a CSP-protected build. Record patch-pak packaging, live game load/override verification, and an Unreal sample project remain future work. The scaffold does not load mods into a game or execute mod code. Fate/EXTRA Record compatibility remains unverified; integration requires a supported route or written permission and safe, authorized validation.
+MOON ANCHOR is now a local-first framework core (`moonanchor`, v0.5.0): a stdlib-only manifest validator/importer/preview, versioned adapter contracts (`API_VERSION`), an in-process `AdapterRegistry`, codec round-trip conformance checks, a deterministic declarative build pipeline, verified Record patch-pak packaging through optional `repak`, and a dry-run-first transactional installer with verified uninstall/restore. The AP planner is a static, offline browser tool with bundled demo card data, rule-limit enforcement, data-driven filters, and a CSP-protected build. Live game load/override verification and an Unreal sample project remain future work. The scaffold does not load mods into a game or execute mod code. Fate/EXTRA Record compatibility remains unverified; integration requires a supported route or written permission and safe, authorized validation.
 
 ## Getting started
 
@@ -90,6 +90,25 @@ python -B -m moonanchor install stage\my-mod --game-root <game-dir> --state-dir 
 python -B -m moonanchor verify-install <mod-id> --game-root <game-dir> --state-dir .cache\installs
 python -B -m moonanchor uninstall <mod-id> --game-root <game-dir> --state-dir .cache\installs --apply
 ```
+
+A staged build can also be packaged into a verified Record patch pak with the
+optional `repak` backend (pass `--repak` or set `MOONANCHOR_REPAK`):
+
+```powershell
+python -B -m moonanchor package stage\my-mod --output dist\my-mod.pak --repak <path-to-repak>
+```
+
+Packaging includes only changed staged targets under `Record/`, rejects
+`Record/Content/Paks/` replacements, packs as UE4.27 V11 with a `../../../`
+mount point and no encryption key, verifies the pak's reported version, mount
+point, entry count, and exact path/SHA-256 set through `repak info` and
+`repak hash-list`, and atomically publishes the output only after verification.
+The output must be a new `.pak` path; existing files, concurrently created
+outputs, and non-`.pak` paths are rejected. Staged build metadata records which
+targets changed; version 1 stages still load but are rejected for packaging
+until rebuilt and restaged because their changed state is unknown. The
+installer does not yet place patch paks into the game or verify live game
+override behavior.
 
 ## Repository layout
 

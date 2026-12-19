@@ -1,5 +1,6 @@
 """Unified command-line entry point for MOON ANCHOR."""
 import argparse
+import os
 from pathlib import Path
 import sys
 
@@ -15,7 +16,7 @@ from .validate_cli import main as validate_main
 def build_parser():
     parser = argparse.ArgumentParser(
         prog="moonanchor",
-        description="Inspect, validate, build, and install MOON ANCHOR mod packages",
+        description="Inspect, validate, build, package, and install MOON ANCHOR mod packages",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -56,6 +57,13 @@ def build_parser():
     verify.add_argument("mod_id")
     verify.add_argument("--game-root", type=Path, required=True)
     verify.add_argument("--state-dir", type=Path, required=True)
+
+    package = commands.add_parser(
+        "package", help="package a staged build into a verified Record patch pak"
+    )
+    package.add_argument("build", type=Path)
+    package.add_argument("--output", type=Path, required=True)
+    package.add_argument("--repak", type=Path, default=None)
     return parser
 
 
@@ -131,6 +139,24 @@ def _run_verify_install(args) -> int:
     return 0
 
 
+def _run_package(args) -> int:
+    from .adapters.record import RepakCli, build_patch_pak
+
+    staged = load_staged_build(args.build)
+    repak_path = args.repak or os.environ.get("MOONANCHOR_REPAK")
+    if not repak_path:
+        raise ValueError(
+            "repak executable is required via --repak or MOONANCHOR_REPAK"
+        )
+    result = build_patch_pak(staged, args.output, RepakCli(repak_path))
+    print(
+        f"Packaged {terminal_text(result.mod_id)}: "
+        f"{terminal_text(str(result.path))} sha256={result.sha256} "
+        f"size={result.size} files={len(result.files)}"
+    )
+    return 0
+
+
 def main(argv=None):
     args = build_parser().parse_args(argv)
     if args.command == "validate":
@@ -148,6 +174,8 @@ def main(argv=None):
             return _run_uninstall(args)
         if args.command == "verify-install":
             return _run_verify_install(args)
+        if args.command == "package":
+            return _run_package(args)
     except (ValueError, OSError, RecursionError) as exc:
         return _fail(exc)
     raise AssertionError(f"unhandled command: {args.command}")

@@ -417,15 +417,44 @@ class StagingTests(unittest.TestCase):
         staged = load_staged_build(first)
         self.assertEqual(staged.mod_id, "pipeline-test")
         self.assertEqual(staged.format_version, "1.1.0")
+        self.assertEqual(staged.stage_version, 2)
         self.assertEqual(
             [item.path for item in staged.files],
             [TARGET, UEXP_TARGET],
         )
+        self.assertEqual(len(staged.changed_files), 2)
+        self.assertTrue(all(item.changed for item in staged.files))
         for item in staged.files:
             self.assertEqual(item.data, (first / "files" / item.path).read_bytes())
             self.assertEqual(item.sha256, hashlib.sha256(item.data).hexdigest())
         with self.assertRaises(BuildError):
             stage_build(self.result, first)
+
+    def test_noop_stage_marks_files_unchanged_and_loads_legacy_stage(self):
+        noop_result = build_mod(
+            write_mod(
+                self.base / "noop-mod",
+                [cell_operation("Alpha", "Level", 5)],
+                mod_id="noop-mod",
+            ),
+            MemoryAssetSource({TARGET: fixture_bundle()}),
+            record_registry(),
+        )
+        stage = stage_build(noop_result, self.base / "noop-stage")
+        staged = load_staged_build(stage)
+        self.assertTrue(all(not item.changed for item in staged.files))
+        self.assertEqual(staged.changed_files, ())
+
+        metadata = json.loads((stage / "build.json").read_text(encoding="utf-8"))
+        metadata["version"] = 1
+        for record in metadata["files"]:
+            record.pop("changed")
+        (stage / "build.json").write_text(
+            json.dumps(metadata), encoding="utf-8"
+        )
+        legacy = load_staged_build(stage)
+        self.assertEqual(legacy.stage_version, 1)
+        self.assertTrue(all(item.changed for item in legacy.files))
 
     def test_load_rejects_tampered_artifacts_and_metadata(self):
         stage = stage_build(self.result, self.base / "stage")
@@ -440,7 +469,7 @@ class StagingTests(unittest.TestCase):
         metadata = stage / "build.json"
         original_metadata = metadata.read_text(encoding="utf-8")
         tampered_docs = [
-            original_metadata.replace('"version": 1', '"version": 2'),
+            original_metadata.replace('"version": 2', '"version": 3'),
             original_metadata.replace('"mod_id": "pipeline-test"', '"mod_id": "Bad Id"'),
             original_metadata.replace(
                 '"path": "Record/Content/Test/DT_Test.uasset"',
@@ -450,6 +479,7 @@ class StagingTests(unittest.TestCase):
                 '"format_version": "1.1.0"',
                 '"format_version": "1.1.0", "unexpected": 1',
             ),
+            original_metadata.replace('"changed": true', '"changed": "yes"', 1),
             '{"version":1,"version":1,"mod_id":"pipeline-test","format_version":"1.1.0","files":[]}',
         ]
         for index, text in enumerate(tampered_docs):

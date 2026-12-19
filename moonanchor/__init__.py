@@ -44,7 +44,7 @@ from .model import ContentRecord, LoadedMod
 from .preview import render_preview
 from .registry import AdapterRegistry
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 __all__ = [
     "API_VERSION",
