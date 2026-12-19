@@ -125,12 +125,13 @@ function removeStaleDataFiles(outDir, dataName, previousNames) {
 function removeGeneratedIcons(plannerDir) {
   const manifestPath = path.join(plannerDir, ICON_MANIFEST);
   if (!fs.existsSync(manifestPath)) return [];
-  let generated = [];
+  let generated;
   try {
     const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-    if (Array.isArray(parsed)) generated = parsed;
+    if (!Array.isArray(parsed)) throw new Error('not an array');
+    generated = parsed;
   } catch {
-    generated = [];
+    fail(`private icon manifest is corrupted: ${manifestPath}\nRemove ${path.join(plannerDir, 'images')} and ${path.join(plannerDir, 'card-icons.js')} manually, then rebuild.`);
   }
   const plannerRoot = path.resolve(plannerDir) + path.sep;
   const removed = [];
@@ -145,6 +146,19 @@ function removeGeneratedIcons(plannerDir) {
   const imagesOut = path.join(plannerDir, 'images');
   if (fs.existsSync(imagesOut) && fs.readdirSync(imagesOut).length === 0) fs.rmdirSync(imagesOut);
   return removed;
+}
+
+function sourceIconFiles() {
+  const files = ['card-icons.js'];
+  const walk = (dir, prefix) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const rel = `${prefix}/${entry.name}`;
+      if (entry.isDirectory()) walk(path.join(dir, entry.name), rel);
+      else files.push(rel);
+    }
+  };
+  walk(imagesDir, 'images');
+  return files;
 }
 
 function main() {
@@ -232,18 +246,14 @@ function main() {
   fs.writeFileSync(landingOut, LANDING_HTML);
   if (withIcons) {
     removeGeneratedIcons(plannerDir);
+    // Record what will be generated before copying, so a failed copy can never
+    // leave private files that a later normal build can't attribute.
+    const manifestPath = path.join(plannerDir, ICON_MANIFEST);
+    const tempManifest = manifestPath + '.tmp';
+    fs.writeFileSync(tempManifest, JSON.stringify(sourceIconFiles(), null, 2) + '\n');
+    fs.renameSync(tempManifest, manifestPath);
     fs.copyFileSync(iconsScript, path.join(plannerDir, 'card-icons.js'));
     fs.cpSync(imagesDir, path.join(plannerDir, 'images'), { recursive: true });
-    const generated = ['card-icons.js'];
-    const walk = (dir, prefix) => {
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        const rel = `${prefix}/${entry.name}`;
-        if (entry.isDirectory()) walk(path.join(dir, entry.name), rel);
-        else generated.push(rel);
-      }
-    };
-    walk(imagesDir, 'images');
-    fs.writeFileSync(path.join(plannerDir, ICON_MANIFEST), JSON.stringify(generated, null, 2) + '\n');
   } else {
     // Never leave private game assets behind from an earlier --with-icons build.
     removeGeneratedIcons(plannerDir);

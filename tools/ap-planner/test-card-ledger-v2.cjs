@@ -709,6 +709,21 @@ test('generated icon cleanup removes stale manifest files',()=>{
 		fs.rmSync(dir,{recursive:true,force:true});
 	}
 });
+test('normal builds fail loudly on a corrupted icon manifest',()=>{
+	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-corrupt-'));
+	try{
+		const plannerDir=path.join(tempDir,'AP-PLANNER');
+		fs.mkdirSync(path.join(plannerDir,'images'),{recursive:true});
+		fs.writeFileSync(path.join(plannerDir,'images','T_Com_001_Icon.png'),'private image');
+		fs.writeFileSync(path.join(plannerDir,'card-icons.js'),'private mapping');
+		fs.writeFileSync(path.join(plannerDir,'.card-icons-manifest.json'),'not json');
+		const result=childProcess.spawnSync(process.execPath,[path.join(__dirname,'build-site.cjs'),tempDir],{encoding:'utf8'});
+		assert.notEqual(result.status,0,'corrupted manifest must not be silently ignored');
+		assert.match(String(result.stderr||result.stdout),/corrupted/i);
+	}finally{
+		fs.rmSync(tempDir,{recursive:true,force:true});
+	}
+});
 test('GitHub Pages workflow builds, tests, and deploys dist',()=>{
 	const workflowPath=path.resolve(__dirname,'..','..','.github','workflows','pages.yml');
 	assert.ok(fs.existsSync(workflowPath),'missing .github/workflows/pages.yml');
