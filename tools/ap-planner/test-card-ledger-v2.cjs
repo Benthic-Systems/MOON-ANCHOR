@@ -680,15 +680,17 @@ test('build-site.cjs removes legacy private icons without a manifest',()=>{
 		const plannerDir=path.join(tempDir,'AP-PLANNER');
 		const imagesDir=path.join(plannerDir,'images');
 		fs.mkdirSync(imagesDir,{recursive:true});
-		fs.writeFileSync(path.join(imagesDir,'T_Ner_012_Icon.png'),'referenced private image');
-		fs.writeFileSync(path.join(imagesDir,'T_Com_046_Icon.png'),'unreferenced private image');
+		fs.writeFileSync(path.join(imagesDir,'T_Ner_012_Icon.webp'),'referenced private webp');
+		fs.writeFileSync(path.join(imagesDir,'T_Ner_013_Icon.png'),'referenced private png');
+		fs.writeFileSync(path.join(imagesDir,'T_Com_999_Icon.png'),'unreferenced icon-named file');
 		fs.writeFileSync(path.join(imagesDir,'holiday-photo.png'),'unrelated');
-		fs.writeFileSync(path.join(plannerDir,'card-icons.js'),'window.AP_PLANNER_ICONS = {"saber-nero":{"Slash":"images/T_Ner_012_Icon.png"}};\n');
+		fs.writeFileSync(path.join(plannerDir,'card-icons.js'),'window.AP_PLANNER_ICONS = {"saber-nero":{"Slash":"images/T_Ner_012_Icon.webp","Thrust":"images/T_Ner_013_Icon.png"}};\n');
 		const result=childProcess.spawnSync(process.execPath,[path.join(__dirname,'build-site.cjs'),tempDir],{encoding:'utf8'});
 		assert.equal(result.status,0,'build-site.cjs failed: '+(result.stderr||result.stdout));
 		assert.equal(fs.existsSync(path.join(plannerDir,'card-icons.js')),false,'legacy mapping must be removed');
-		assert.equal(fs.existsSync(path.join(imagesDir,'T_Ner_012_Icon.png')),false,'referenced image must be removed');
-		assert.equal(fs.existsSync(path.join(imagesDir,'T_Com_046_Icon.png')),false,'game icon names must be removed');
+		assert.equal(fs.existsSync(path.join(imagesDir,'T_Ner_012_Icon.webp')),false,'referenced webp must be removed');
+		assert.equal(fs.existsSync(path.join(imagesDir,'T_Ner_013_Icon.png')),false,'referenced png must be removed');
+		assert.equal(fs.existsSync(path.join(imagesDir,'T_Com_999_Icon.png')),true,'icon naming alone must not mark a file as generated');
 		assert.equal(fs.existsSync(path.join(imagesDir,'holiday-photo.png')),true,'unrelated images must be kept');
 	}finally{
 		fs.rmSync(tempDir,{recursive:true,force:true});

@@ -16,7 +16,7 @@ const HTML_NAME = 'index.html';
 const DATA_BASENAME = 'card-data.js';
 const PLANNER_DIR = 'AP-PLANNER';
 const ICON_MANIFEST = '.card-icons-manifest.json';
-const GAME_ICON_NAME = /^T_[A-Za-z]{3}_\d{3}_Icon\.png$/;
+const ICON_REFERENCE = /images\/[^"'\s]+\.(?:png|webp|jpe?g|gif|avif|svg)/gi;
 const FONTS_SOURCE = path.join(SOURCE_DIR, 'fonts');
 const LANDING_HTML = `<!doctype html>
 <html lang="en">
@@ -180,8 +180,8 @@ function removeEmptyDirs(dir) {
 
 // The manifest records exactly which files an icon build generated. Older
 // builds had no manifest, so fall back to evidence: image references in the
-// generated script, files copied from the source images directory, and the
-// game's icon filename pattern. Anything else is treated as unrelated and kept.
+// generated script and files copied from the source images directory. Anything
+// else is treated as unrelated and kept.
 function generatedIconFiles(plannerDir, sourceImagesDir) {
   const generated = new Set();
   const manifestPath = path.join(plannerDir, ICON_MANIFEST);
@@ -208,15 +208,13 @@ function generatedIconFiles(plannerDir, sourceImagesDir) {
   }
   if (iconsText.includes('AP_PLANNER_ICONS')) {
     generated.add('card-icons.js');
-    for (const match of iconsText.matchAll(/images\/[^"'\s]+\.png/g)) {
+    for (const match of iconsText.matchAll(ICON_REFERENCE)) {
       generated.add(match[0]);
     }
   }
   for (const rel of listFiles(imagesOut, 'images')) {
     const relativeToImages = rel.slice('images/'.length);
-    if (GAME_ICON_NAME.test(path.basename(rel))) {
-      generated.add(rel);
-    } else if (sourceImagesDir && fs.existsSync(path.join(sourceImagesDir, relativeToImages))) {
+    if (sourceImagesDir && fs.existsSync(path.join(sourceImagesDir, relativeToImages))) {
       generated.add(rel);
     }
   }
