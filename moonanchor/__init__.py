@@ -26,6 +26,7 @@ from .contracts import (
     ContractError,
     GameProfile,
     ModOperation,
+    OperationConflictHandler,
     OperationHandler,
 )
 from .importer import load_mod
@@ -46,7 +47,7 @@ from .model import ContentRecord, LoadedMod
 from .preview import render_preview
 from .registry import AdapterRegistry
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 
 __all__ = [
     "API_VERSION",
@@ -76,6 +77,7 @@ __all__ = [
     "LoadedMod",
     "MemoryAssetSource",
     "ModOperation",
+    "OperationConflictHandler",
     "OperationHandler",
     "StagedBuild",
     "StagedFile",

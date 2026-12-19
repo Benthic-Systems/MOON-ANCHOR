@@ -7,10 +7,15 @@ import struct
 
 from ...contracts import API_VERSION, ModOperation
 from .datatable import DataTable, DataTableError, DataTableProperty
+from .locres import LocResError, LocResFile, LocResString
 
 
 class DataTableOperationError(DataTableError):
     """Raised when a declarative DataTable operation is invalid or unsupported."""
+
+
+class LocResOperationError(LocResError):
+    """Raised when a declarative locres operation is invalid or unsupported."""
 
 
 def _validate_name(value: object, label: str) -> str:
@@ -82,6 +87,10 @@ class DataTableSetCellHandler:
 
     def validate(self, operation: ModOperation) -> None:
         self._params(operation)
+
+    def conflict_key(self, operation: ModOperation) -> str:
+        row, prop, array_index, _ = self._params(operation)
+        return f"row {row!r} property {prop!r} array_index {array_index}"
 
     @staticmethod
     def _coerce(prop: DataTableProperty, value: object) -> object:
@@ -197,4 +206,158 @@ class DataTableSetCellHandler:
         )
 
 
-__all__ = ["DataTableOperationError", "DataTableSetCellHandler"]
+class LocResReplaceStringHandler:
+    """Replace one localized string in a decoded ``LocResFile``.
+
+    ``key`` selects the entry inside ``namespace`` (an empty string targets
+    the default namespace). Only that entry's string text is changed; the
+    entry's hashes, source hash, references, and untouched strings keep their
+    decoded values. When the selected string index is shared with other
+    entries, the new text is stored in a fresh string-table entry and only the
+    selected entry is repointed, leaving the other entries unchanged. Edited
+    strings use the codec's canonical encoding.
+    """
+
+    op = "locres.replace_string"
+    codec_id = "record.locres"
+    api_version = API_VERSION
+
+    _REQUIRED_PARAMS = frozenset({"key", "value"})
+    _ALLOWED_PARAMS = _REQUIRED_PARAMS | {"namespace"}
+
+    @staticmethod
+    def _params(operation: object) -> tuple[str, str, str]:
+        if not isinstance(operation, ModOperation):
+            raise LocResOperationError("operation must be a ModOperation")
+        if operation.op != LocResReplaceStringHandler.op:
+            raise LocResOperationError(
+                f"locres.replace_string cannot apply operation {operation.op!r}"
+            )
+        keys = set(operation.params)
+        missing = LocResReplaceStringHandler._REQUIRED_PARAMS - keys
+        if missing:
+            raise LocResOperationError(
+                "locres.replace_string is missing parameter(s): "
+                + ", ".join(sorted(missing))
+            )
+        unknown = keys - LocResReplaceStringHandler._ALLOWED_PARAMS
+        if unknown:
+            raise LocResOperationError(
+                "locres.replace_string has unknown parameter(s): "
+                + ", ".join(sorted(unknown))
+            )
+        namespace = operation.params.get("namespace", "")
+        if not isinstance(namespace, str):
+            raise LocResOperationError("namespace must be a string")
+        if "\x00" in namespace:
+            raise LocResOperationError("namespace must not contain NUL characters")
+        key = operation.params["key"]
+        if not isinstance(key, str) or not key:
+            raise LocResOperationError("key must be a non-empty string")
+        if "\x00" in key:
+            raise LocResOperationError("key must not contain NUL characters")
+        value = operation.params["value"]
+        if not isinstance(value, str):
+            raise LocResOperationError("value must be a string")
+        if "\x00" in value:
+            raise LocResOperationError("value must not contain NUL characters")
+        return namespace, key, value
+
+    def validate(self, operation: ModOperation) -> None:
+        self._params(operation)
+
+    def conflict_key(self, operation: ModOperation) -> str:
+        namespace, key, _ = self._params(operation)
+        return f"namespace {namespace!r} key {key!r}"
+
+    def apply(self, value: object, operation: ModOperation) -> LocResFile:
+        namespace, key, new_text = self._params(operation)
+        if not isinstance(value, LocResFile):
+            raise LocResOperationError(
+                "locres.replace_string requires a decoded LocResFile value"
+            )
+        if not isinstance(value.strings, tuple) or not isinstance(
+            value.namespaces, tuple
+        ):
+            raise LocResOperationError(
+                "locres.replace_string requires a valid decoded LocResFile"
+            )
+        namespace_found = False
+        matches = []
+        for item in value.namespaces:
+            if item.name != namespace:
+                continue
+            namespace_found = True
+            for entry in item.entries:
+                if entry.key == key:
+                    matches.append(entry)
+        if not namespace_found:
+            raise LocResOperationError(
+                f"locres has no namespace named {namespace!r}"
+            )
+        if not matches:
+            raise LocResOperationError(
+                f"locres namespace {namespace!r} has no key named {key!r}"
+            )
+        if len(matches) > 1:
+            raise LocResOperationError(
+                f"locres namespace {namespace!r} has {len(matches)} entries for "
+                f"key {key!r}; refusing an ambiguous replacement"
+            )
+        entry = matches[0]
+        if not 0 <= entry.string_index < len(value.strings):
+            raise LocResOperationError(
+                f"locres key {key!r} references an out-of-range string index"
+            )
+        current = value.strings[entry.string_index]
+        if current.text == new_text:
+            return value
+        matching_entries = sum(
+            1
+            for item in value.namespaces
+            for candidate in item.entries
+            if candidate.string_index == entry.string_index
+        )
+        if matching_entries <= 1:
+            updated = replace(current, text=new_text, encoding=None)
+            strings = tuple(
+                updated if index == entry.string_index else item
+                for index, item in enumerate(value.strings)
+            )
+            return replace(value, strings=strings)
+        # Shared string indices are common in compiled locres files (for
+        # example identical battle lines). Replace only the selected entry so
+        # unrelated keys that share the same string table entry stay intact.
+        adjusted = (
+            replace(current, ref_count=current.ref_count - 1)
+            if current.ref_count == matching_entries and current.ref_count > 0
+            else current
+        )
+        strings = tuple(
+            adjusted if index == entry.string_index else item
+            for index, item in enumerate(value.strings)
+        ) + (LocResString(text=new_text, ref_count=1),)
+        new_index = len(value.strings)
+        namespaces = tuple(
+            replace(
+                namespace_item,
+                entries=tuple(
+                    replace(candidate, string_index=new_index)
+                    if candidate is entry
+                    else candidate
+                    for candidate in namespace_item.entries
+                ),
+            )
+            if any(candidate is entry for candidate in namespace_item.entries)
+            else namespace_item
+            for namespace_item in value.namespaces
+        )
+        return replace(value, strings=strings, namespaces=namespaces)
+
+
+__all__ = [
+    "DataTableOperationError",
+    "DataTableSetCellHandler",
+    "LocResOperationError",
+    "LocResReplaceStringHandler",
+]

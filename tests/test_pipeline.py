@@ -93,6 +93,14 @@ class ManifestOperationsTests(unittest.TestCase):
         self.assertEqual(mod.id, "datatable-patch-example")
         self.assertEqual(mod.operations[0].op, "datatable.set_cell")
 
+    def test_example_locres_patch_manifest_validates(self):
+        example = ROOT / "examples/locres-patch/manifest.json"
+        self.assertEqual(validate(example), ("1.1.0", 1))
+        mod = load_mod(example)
+        self.assertEqual(mod.id, "locres-patch-example")
+        self.assertEqual(mod.operations[0].op, "locres.replace_string")
+        self.assertEqual(mod.operations[0].params["key"], "K3")
+
     def test_manifest_version_1_1_loads_operations(self):
         manifest = write_mod(
             self.base / "mod",

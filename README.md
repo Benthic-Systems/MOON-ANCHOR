@@ -4,7 +4,7 @@ MOON ANCHOR is a content modding project intended for Fate/EXTRA Record. Its sel
 
 ## Project status
 
-MOON ANCHOR is now a local-first framework core (`moonanchor`, v0.6.0): a stdlib-only manifest validator/importer/preview, versioned adapter contracts (`API_VERSION`), an in-process `AdapterRegistry`, codec round-trip conformance checks, a deterministic declarative build pipeline, verified Record patch-pak packaging and installation through optional `repak`, and a dry-run-first transactional installer with verified uninstall/restore. The AP planner is a static, offline browser tool with bundled demo card data, rule-limit enforcement, data-driven filters, and a CSP-protected build. In-game load/override confirmation remains an explicit user-local opt-in check, and an Unreal sample project remains future work. The scaffold does not load mods into a game itself or execute mod code. Fate/EXTRA Record compatibility remains unverified; integration requires a supported route or written permission and safe, authorized validation.
+MOON ANCHOR is now a local-first framework core (`moonanchor`, v0.7.0): a stdlib-only manifest validator/importer/preview, versioned adapter contracts (`API_VERSION`), an in-process `AdapterRegistry`, codec round-trip conformance checks, a deterministic declarative build pipeline with typed DataTable and localization operations plus conflict diagnostics, verified Record patch-pak packaging and installation through optional `repak`, and a dry-run-first transactional installer with verified uninstall/restore. The AP planner is a static, offline browser tool with bundled demo card data, rule-limit enforcement, data-driven filters, and a CSP-protected build. In-game load/override confirmation remains an explicit user-local opt-in check, and an Unreal sample project remains future work. The scaffold does not load mods into a game itself or execute mod code. Fate/EXTRA Record compatibility remains unverified; integration requires a supported route or written permission and safe, authorized validation.
 
 ## Getting started
 
@@ -62,12 +62,21 @@ Content files contain only nonempty `title` and `description` strings, each up t
 
 Manifest format `1.1.0` adds declarative operations. The example
 `examples/datatable-patch/manifest.json` describes one typed DataTable cell
-edit:
+edit, and `examples/locres-patch/manifest.json` describes one localized string
+replacement:
 
 ```powershell
 python -B -m moonanchor validate examples/datatable-patch/manifest.json
 python -B -m moonanchor inspect examples/datatable-patch/manifest.json
+python -B -m moonanchor validate examples/locres-patch/manifest.json
 ```
+
+The built-in operations are `datatable.set_cell` (typed scalar DataTable cell
+edits) and `locres.replace_string` (localized string replacement by namespace
+and key). Two operations that target the same logical cell or key are rejected
+before either is applied; different cells or keys on one target can be edited
+together. See [docs/mod-authors.md](docs/mod-authors.md) for the operation
+reference and conflict rules.
 
 Builds read pristine assets through the Record profile environment
 (`MOONANCHOR_RECORD_DIR`, `MOONANCHOR_RECORD_CACHE`,
@@ -151,6 +160,11 @@ tests use synthetic stand-in game roots and never modify an installed game.
 - [examples/lantern](examples/lantern) contains the original sample mod.
 - [examples/datatable-patch](examples/datatable-patch) contains the synthetic
   format `1.1.0` declarative DataTable operation example.
+- [examples/locres-patch](examples/locres-patch) contains the synthetic
+  format `1.1.0` declarative localization operation example.
+- [docs/mod-authors.md](docs/mod-authors.md), [docs/adapter-authors.md](docs/adapter-authors.md),
+  and [docs/security.md](docs/security.md) document operations, plugin
+  contracts, and security rules.
 - [tests](tests) contains the automated validation tests.
 - [tools/ap-planner](tools/ap-planner) contains the browser-based AP card ledger and its bundled demo card library data.
 - [data/ap-planner](data/ap-planner) documents AP planner sources and extraction status.

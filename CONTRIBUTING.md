@@ -17,10 +17,12 @@ node tools/ap-planner/test-card-ledger-v2.cjs
   build caches. See `FRAMEWORK.md` for the full security rules.
 - Validation and inspection must never execute mod content.
 - New adapters must implement the versioned protocols in `moonanchor/contracts.py`
-  and pass `check_codec_roundtrip` before edits are trusted.
+  and pass `check_codec_roundtrip` before edits are trusted. See
+  `docs/adapter-authors.md` for the plugin API and optional conflict keys.
 
 ## Pull requests
 
 - Keep changes focused and add tests for new behavior.
-- Update `README.md`, `ROADMAP.md`, or `FRAMEWORK.md` when scope changes.
+- Update `README.md`, `FRAMEWORK.md`, or the relevant guide under `docs/` when
+  scope, operations, or plugin contracts change.
 - Run the full test suite before submitting.

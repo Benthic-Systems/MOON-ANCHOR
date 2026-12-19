@@ -76,6 +76,13 @@ The initial Record adapter package lives in `moonanchor/adapters/record/`:
 - `DataTableSetCellHandler` (`datatable.set_cell`) applies typed scalar cell
   edits (`Int`, `Float`, `Bool`, `Str`, `Name`, `Enum`, and `Byte` properties)
   immutably while preserving wire metadata for untouched fields;
+- `LocResReplaceStringHandler` (`locres.replace_string`) replaces one
+  localized string by namespace and key in a decoded `LocResFile`, preserving
+  untouched entries and rejecting missing or ambiguous entries;
+- `OperationConflictHandler` is an optional handler capability whose
+  `conflict_key()` identifies the logical edit location (for example one cell
+  or key) so the build pipeline rejects conflicting operations on one target
+  with both operation indexes before applying either;
 - `RepakCli` wraps the optional external `repak` binary without using a shell
   and redacts keys from errors; it can list, read, verify (`hash-list`), and
   pack directories with single-worker ordering;
@@ -158,10 +165,14 @@ synthetic packages and stand-in roots and never modify an installed game.
 
 - stable imports from `moonanchor` plus documented CLI commands;
 - plugin entry points for profiles/codecs with an explicit API version;
+  optional capabilities such as `conflict_key` are additive within
+  `API_VERSION = 1`, while breaking protocol changes require a version bump;
 - synthetic fixture harness and unit tests runnable without the game;
 - opt-in integration tests enabled by a local environment variable pointing at
   the user's own game install;
-- contributor docs for mod authors, adapter authors, and security rules.
+- contributor docs for mod authors ([docs/mod-authors.md](docs/mod-authors.md)),
+  adapter authors ([docs/adapter-authors.md](docs/adapter-authors.md)), and
+  security rules ([docs/security.md](docs/security.md)).
 
 ## Milestones
 
@@ -184,8 +195,11 @@ synthetic packages and stand-in roots and never modify an installed game.
    round trip, including safe `Record/Content/Paks/<mod_id>_P.pak` placement and
    no-overwrite behavior, is covered by automated tests. The slice is an
    acceptance test for the architecture, not the architecture itself.
-4. **Community beta:** additional operations, conflict diagnostics, docs, and
-   plugin API stability.
+4. **Community beta (in progress):** added the `locres.replace_string`
+   operation, optional handler conflict-location diagnostics, and mod-author,
+   adapter-author, and security guides; expanded remaining work includes more
+   operations, richer diagnostics, and continued plugin API compatibility
+   coverage.
 
 ## Non-goals for now
 
