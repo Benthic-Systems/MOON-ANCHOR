@@ -272,8 +272,10 @@ actions are pinned to commit SHAs on Node 24-supporting majors. The PR test
 workflow builds and verifies wheels and sdists on Linux, Windows, and macOS.
 `docs/releasing.md`
 documents the gates and procedure; PyPI publishing is not enabled. Public
-tagging remains gated on the distribution requirements in `SCOPE.md` and the
-live Record acceptance check.
+tagging remains gated by `RELEASE_AUTHORIZED=true` and the protected
+`release` environment; distribution authorization and the live Record
+acceptance check are recorded for `v1.0.0` in `SCOPE.md` and
+`docs/acceptance-record.md`.
 
 ## Milestones
 
@@ -337,17 +339,17 @@ live Record acceptance check.
    `install <bundle>` flow reusing the verified patch-pak installer; documented
    multi-mod behavior. Static catalog generation/verification was added in
    Milestone 11; catalog hosting remains optional future work.
-9. **Hardening and 1.0 readiness** (done for repository scope; final
-   release-candidate/1.0 publishing remains gated on the live Record check and
-   distribution authorization): added deterministic mutation/fuzz robustness
+9. **Hardening and 1.0 readiness** (done): added deterministic mutation/fuzz
+   robustness
    tests for DataTable/LocRes/MCPK codecs, manifest containers, and `.moonmod`
    archives plus public-API stability checks; expanded CI to Linux, Windows, and
    macOS on Python 3.12 and 3.14 with wheel/sdist package verification;
    published `docs/compatibility.md` (support matrix, formats, operation
    coverage, API stability, known limitations) and documented the release
    candidate/1.0 gate in `docs/releasing.md`.
-10. **Release-candidate rehearsal** (done for repository scope; publication
-    remains gated): added a non-publishing `workflow_dispatch` release
+10. **Release-candidate rehearsal** (done; publication remains gated by
+    `RELEASE_AUTHORIZED` and the protected `release` environment): added a
+    non-publishing `workflow_dispatch` release
     rehearsal that derives the version/tag from the package and verifies tag
     pushes separately, sdist build/install verification, `SHA256SUMS`
     verification with required artifact types, and a live Record acceptance
@@ -380,12 +382,10 @@ live Record acceptance check.
 
 ### Decision gates
 
-1. **Distribution authorization:** resolve the `SCOPE.md` requirement for a
-   supported route or written permission plus safe, authorized validation
-   before pushing public release tags or distributing Record-targeting
-   artifacts. Until then, `docs/releasing.md` is repository-ready only,
-   publishing stays disabled by default (`RELEASE_AUTHORIZED` unset), and
-   releases must not be published.
+1. **Distribution authorization:** resolved for `v1.0.0` on 2026-12-19 and
+   recorded in `SCOPE.md`; the live Record acceptance check passed
+   (`docs/acceptance-record.md`). Publishing stays gated by
+   `RELEASE_AUTHORIZED=true` and the protected `release` environment.
 2. **End-user runtime:** default chosen as installing the stdlib-only Python
    package (wheel via `pip`/`pipx`, Python 3.12+); an optional standalone
    Windows executable archive is built in CI from the same package and remains
@@ -407,15 +407,15 @@ live Record acceptance check.
 
 ### Next steps
 
-1. **Complete the live Record acceptance check** when local game access is
-   available: package and install the prepared single-cell patch, confirm the
-   edited value appears in-game, then uninstall and verify restoration.
-   Automated tests use synthetic fixtures and never modify an installed game.
-2. **Final 1.0 release candidate** after the live Record acceptance check and
-   distribution authorization are resolved: follow the release-candidate/1.0
-   gate in `docs/releasing.md`, keep CI/compatibility docs current, and publish
-   only through the gated release workflow. Optional static mod index/catalog
-   publishing can follow in this phase.
+1. **Live Record acceptance check** (complete 2026-12-19): installed the
+   prepared single-cell title-flow patch, confirmed the visible result
+   in-game, and uninstalled with verified restoration
+   (`docs/acceptance-record.md`). Automated tests use synthetic fixtures and
+   never modify an installed game.
+2. **Final 1.0 release** (ready): followed the release-candidate/1.0 gate in
+   `docs/releasing.md`, kept CI/compatibility docs current, and published
+   through the gated release workflow after distribution authorization was
+   recorded. Optional static mod index/catalog publishing can follow.
 3. **Documentation and public API reconciliation:** keep the mod-author,
    adapter-author, security, compatibility, and release guides aligned with
    released behavior; the earlier documentation audit (PR #35) is complete.

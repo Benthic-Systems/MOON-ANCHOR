@@ -1,8 +1,8 @@
 # MOON ANCHOR scope and boundaries
 
 MOON ANCHOR is a local-first, declarative content modding framework for
-Fate/EXTRA Record and compatible Unreal Engine 4 titles. It is currently an
-alpha (`v0.20.0`) framework core plus an offline browser AP planner.
+Fate/EXTRA Record and compatible Unreal Engine 4 titles. It is a `v1.0.0`
+framework core plus an offline browser AP planner.
 
 ## In scope now
 
@@ -34,6 +34,9 @@ alpha (`v0.20.0`) framework core plus an offline browser AP planner.
   Python 3.12 and 3.14, a compatibility/support matrix, and an API stability
   policy.
 - Synthetic fixture tests runnable without the game.
+- A completed user-local live Record acceptance check confirming new-pak
+  patch-pak loading, DataTable override, status verification, and clean
+  uninstall/restore; evidence is recorded in `docs/acceptance-record.md`.
 
 ## Boundaries
 
@@ -54,10 +57,8 @@ alpha (`v0.20.0`) framework core plus an offline browser AP planner.
 
 ## Future work
 
-- Live game load/override verification for patch paks.
 - A self-owned Unreal sample project and its content loader.
-- Catalog hosting/download UX, release candidate/1.0 validation, and public
-  release gating.
+- Catalog hosting/download UX.
 - Further operation handlers (including high-risk opaque/raw asset
   replacement and script/MCPK editing decisions) and conflict diagnostics.
 - Plugin API stability and community beta.
@@ -65,10 +66,19 @@ alpha (`v0.20.0`) framework core plus an offline browser AP planner.
   toolchains; the archive metadata is deterministic per build output and the
   release checksum pins each artifact.
 
+## Distribution authorization
+
+Status: confirmed for `v1.0.0` on 2026-12-19 by the project owner, who
+confirmed the supported-route or written-permission requirement in this scope
+is satisfied. The user-local live acceptance check passed and is recorded in
+`docs/acceptance-record.md`. Authorization specifics are kept separately and
+are not committed to the repository.
+
 ## Not supported
 
 - Runtime loading of mods inside the game executable.
 - Executing arbitrary scripts shipped in a mod package.
 - Supporting a game build or engine version without a profile and tests.
-- Fate/EXTRA Record compatibility is unverified; integration requires a
+- Game builds or engine versions outside the documented Fate/EXTRA Record demo
+  layout and verified formats remain unverified; integration requires a
   supported route or written permission and safe, authorized validation.

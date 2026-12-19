@@ -10,7 +10,7 @@ from moonanchor import LoadedMod, ContentRecord
 
 ## Version
 
-- `moonanchor.__version__` - package version string (currently `0.20.0`).
+- `moonanchor.__version__` - package version string (currently `1.0.0`).
 - `moonanchor.API_VERSION` - adapter contract version (currently `1`).
 
 ## Stability policy
@@ -23,9 +23,11 @@ from moonanchor import LoadedMod, ContentRecord
 - Public package exports are `moonanchor.__all__`; Record adapter exports are
   `moonanchor.adapters.record.__all__`. Compatibility and robustness tests check
   that these exports resolve.
-- Package releases follow `0.x` semantic versioning while alpha; 1.0 requires
-  the release gates in `docs/releasing.md` and the support matrix in
-  `docs/compatibility.md`.
+- Package releases follow semantic versioning from `1.0.0`. Breaking
+  changes to public package exports or the adapter contract require a major
+  version bump; additive compatible capabilities may ship in minor releases.
+  The release gates in `docs/releasing.md` and the support matrix in
+  `docs/compatibility.md` apply to every release.
 
 ## Core data model
 

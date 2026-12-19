@@ -100,9 +100,11 @@ class ReleaseMetadataTests(unittest.TestCase):
         api = (ROOT / "API.md").read_text(encoding="utf-8")
         self.assertIn(f"currently `{version}`", api)
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertIn(f"Alpha (`v{version}`)", readme)
+        self.assertRegex(
+            readme, rf"(?:Alpha|Beta|Stable) \(`v{re.escape(version)}`\)"
+        )
         scope = (ROOT / "SCOPE.md").read_text(encoding="utf-8")
-        self.assertIn(f"alpha (`v{version}`)", scope)
+        self.assertIn(f"`v{version}`", scope)
 
 
 class ReleaseNotesTests(unittest.TestCase):

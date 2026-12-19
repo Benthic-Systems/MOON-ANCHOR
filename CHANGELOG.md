@@ -2,13 +2,22 @@
 
 All notable changes to MOON ANCHOR are documented here.
 
-## [Unreleased]
+## [1.0.0] - 2026-12-19
+
+### Added
+- Recorded the completed user-local live Record acceptance check for the
+  title-flow `DT_TitleLogoData` override in `docs/acceptance-record.md`; an
+  earlier `DT_BattleDefine.DrawNumber` probe was uninstalled cleanly and was
+  not visible in the scripted prologue hand.
+- Recorded distribution authorization confirmation for `v1.0.0` in
+  `SCOPE.md` and aligned the compatibility, framework, releasing, README, and
+  API docs with the stable `1.0.0` release.
 
 ### Changed
-- Recorded the completed user-local live Record acceptance check for the
-  title-flow `DT_TitleLogoData` override in
-  `docs/acceptance-record.md`; an earlier `DT_BattleDefine.DrawNumber` probe
-  was uninstalled cleanly and was not visible in the scripted prologue hand.
+- Version bumped to `1.0.0`; package metadata now declares stable
+  development status and releases follow semantic versioning from `1.0.0`.
+- Stabilized the native process-scan child test across macOS path
+  canonicalization and added failure diagnostics.
 
 ## [0.20.0] - 2026-12-19
 

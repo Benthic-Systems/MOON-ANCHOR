@@ -7,8 +7,8 @@ authorized to test, and keep the game closed while applying or uninstalling.
 
 ## Preconditions
 
-- Distribution authorization status is recorded separately per
-  [SCOPE.md](../SCOPE.md) before any public release.
+- Distribution authorization status is recorded in [SCOPE.md](../SCOPE.md)
+  (confirmed for `v1.0.0` on 2026-12-19) before any public release.
 - The game is closed before packaging, installing, or uninstalling.
 - The manifest and target values have been reviewed; record the exact table,
   row, property, and old to new value below.
@@ -121,4 +121,5 @@ Live Record acceptance check
 
 The live check confirms patch-pak loading, DataTable override, file/state
 verification, and clean uninstall in the retail demo. Distribution
-authorization in [SCOPE.md](../SCOPE.md) remains a separate release gate.
+authorization is recorded in [SCOPE.md](../SCOPE.md) (confirmed for `v1.0.0`
+on 2026-12-19).
