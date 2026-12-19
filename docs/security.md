@@ -18,7 +18,11 @@ modifying a game installation.
   manifest/content consistency, and profile/pak metadata are validated,
   archive members are never extracted to caller-controlled paths, and the
   contained pak is re-verified with `repak` before the normal no-overwrite
-  installer payload is created.
+  installer payload is created. Static mod catalogs are also untrusted JSON:
+  parsing bounds file size, rejects duplicate keys/unknown fields/unsafe paths,
+  and verification checks local bundle sizes, checksums, and metadata without
+  granting trust or downloading remote URLs. `install <bundle> --sha256` can
+  pin an expected bundle archive hash before installation.
 - Map operations interpret only self-contained scalar key/value bodies
   (`Bool`, `Float`, `Int`, `Str`) and reject FName, object-reference, and
   complex map types; unedited opaque bytes are preserved verbatim.
@@ -56,10 +60,16 @@ auto-detects the Record root from `MOONANCHOR_RECORD_DIR` or Steam library
 metadata, and `repak` is resolved from `--repak`, `MOONANCHOR_REPAK`, or
 `PATH`. Applying changes refuses while a visible process runs from the game
 root (Windows Toolhelp32; Linux `/proc` including Wine/Proton cmdline/maps;
-unsupported platforms and enumeration failures fail closed). Patch paks are
+macOS `libproc` executable paths via `ctypes`; unsupported platforms and
+enumeration failures fail closed). Patch paks are
 installed only as a new `Record/Content/Paks/<mod-id>_P.pak` and never replace
 existing files. `list` is read-only and summarizes validated install records;
 `status` additionally verifies installed files and backup blobs.
+
+The optional Windows standalone executable is built in CI from the same
+stdlib-only package with a pinned PyInstaller build dependency; it is not a
+separate runtime or code path. Verify the published archive's SHA-256 before
+running it, and keep `repak` as the same explicitly configured external tool.
 
 Live checks against a real game install are explicit user-local opt-in steps:
 show the exact change, obtain approval, close the game before applying, verify
@@ -73,7 +83,7 @@ documented domain errors rather than unexpected exceptions. Installer tests
 cover per-game-root state isolation, symlink/link/overlap/collision rejection,
 state-lock serialization, no-overwrite publication, verification, rollback,
 and byte-exact uninstall. CI runs the Python suite and wheel build/install
-verification on Linux and Windows with Python 3.12 and 3.14.
+verification on Linux, Windows, and macOS with Python 3.12 and 3.14.
 
 ## Reporting
 

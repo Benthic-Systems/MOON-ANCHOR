@@ -13,6 +13,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import sys
 from types import MappingProxyType
 from typing import Any, Protocol, runtime_checkable
 
@@ -73,6 +74,20 @@ def validate_asset_path(path: object, *, allow_reserved: bool = False) -> str:
         ):
             raise ContractError(f"asset path uses a reserved Windows name: {path!r}")
     return path
+
+
+def is_platform_root_system_link(path: Path) -> bool:
+    """Return whether path is an OS-owned root symlink (macOS /etc, /tmp, /var)."""
+    if sys.platform != "darwin":
+        return False
+    try:
+        candidate = Path(path)
+        return (
+            candidate.parent == Path(candidate.anchor)
+            and candidate.name in {"etc", "tmp", "var"}
+        )
+    except (OSError, ValueError):
+        return False
 
 
 def strip_extended_path_prefix(path: Path) -> Path:

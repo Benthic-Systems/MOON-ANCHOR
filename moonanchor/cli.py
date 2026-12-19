@@ -48,6 +48,7 @@ def build_parser():
     )
     install.add_argument("build", type=Path)
     install.add_argument("--repak", type=Path, default=None)
+    install.add_argument("--sha256", default=None)
     install.add_argument("--apply", action="store_true")
     _add_location_arguments(install)
 
@@ -100,6 +101,23 @@ def build_parser():
     bundle.add_argument("--manifest", type=Path, required=True)
     bundle.add_argument("--output", type=Path, required=True)
     bundle.add_argument("--repak", type=Path, default=None)
+
+    catalog = commands.add_parser(
+        "catalog", help="build or verify a static mod catalog"
+    )
+    catalog_commands = catalog.add_subparsers(
+        dest="catalog_command", required=True
+    )
+    catalog_build = catalog_commands.add_parser(
+        "build", help="build a deterministic catalog from local .moonmod bundles"
+    )
+    catalog_build.add_argument("bundles", type=Path, nargs="+")
+    catalog_build.add_argument("--output", type=Path, required=True)
+    catalog_verify = catalog_commands.add_parser(
+        "verify", help="verify local catalog bundles and metadata"
+    )
+    catalog_verify.add_argument("catalog", type=Path)
+    catalog_verify.add_argument("--bundle-dir", type=Path, default=None)
     return parser
 
 
@@ -205,7 +223,20 @@ def _run_install_bundle(args) -> int:
         verify_mod_bundle,
     )
 
+    if args.sha256 is not None:
+        expected = args.sha256.strip().lower()
+        if len(expected) != 64 or any(
+            char not in "0123456789abcdef" for char in expected
+        ):
+            raise ValueError("--sha256 must be a 64-character hex digest")
+    else:
+        expected = None
     bundle = load_mod_bundle(args.build)
+    if expected is not None and bundle.archive_sha256 != expected:
+        raise ValueError(
+            "bundle SHA-256 mismatch: "
+            f"expected {expected}, got {bundle.archive_sha256}"
+        )
     repak_path = _resolve_repak(args)
     payload = verify_mod_bundle(bundle, RepakCli(repak_path))
     installer = _installer(args)
@@ -231,6 +262,8 @@ def _run_install_bundle(args) -> int:
 def _run_install(args) -> int:
     if _is_bundle_path(args.build):
         return _run_install_bundle(args)
+    if args.sha256 is not None:
+        raise ValueError("--sha256 is only supported for .moonmod bundles")
     staged = load_staged_build(args.build)
     installer = _installer(args)
     plan = installer.plan_install(staged)
@@ -394,6 +427,35 @@ def _run_bundle(args) -> int:
     return 0
 
 
+def _run_catalog(args) -> int:
+    from .adapters.record import (
+        build_mod_catalog,
+        load_mod_catalog,
+        verify_mod_catalog,
+    )
+
+    if args.catalog_command == "build":
+        catalog = build_mod_catalog(args.bundles, args.output)
+        print(f"Built catalog: {terminal_text(str(catalog.path))}")
+        print(
+            f"Catalog entries: {len(catalog.entries)} "
+            f"profile={terminal_text(catalog.profile)}"
+        )
+        return 0
+    catalog = load_mod_catalog(args.catalog)
+    entries = verify_mod_catalog(catalog, args.bundle_dir)
+    print(
+        f"Verified catalog {terminal_text(str(catalog.path))}: "
+        f"{len(entries)} bundle(s)"
+    )
+    for entry in entries:
+        print(
+            f"  {terminal_text(entry.mod_id)}: "
+            f"{terminal_text(entry.url)} sha256={entry.bundle_sha256}"
+        )
+    return 0
+
+
 def main(argv=None):
     args = build_parser().parse_args(argv)
     if args.command == "validate":
@@ -423,6 +485,8 @@ def main(argv=None):
             return _run_package(args)
         if args.command == "bundle":
             return _run_bundle(args)
+        if args.command == "catalog":
+            return _run_catalog(args)
     except (ValueError, OSError, RecursionError) as exc:
         return _fail(exc)
     raise AssertionError(f"unhandled command: {args.command}")

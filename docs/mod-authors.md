@@ -179,18 +179,55 @@ cells stay untouched.
 }
 ```
 
+### `datatable.insert_array_element`, `datatable.remove_array_element`, and `datatable.move_array_element`
+
+Edit one `ArrayProperty` cell by inserting, removing, or moving one element
+instead of replacing the whole array. Parameters are `row`, `property`,
+optional `array_index` (default `0`), and:
+
+| Operation | Required parameters | Meaning |
+| --- | --- | --- |
+| `datatable.insert_array_element` | `index`, `value` | Insert one element before zero-based `index`; `index == length` appends |
+| `datatable.remove_array_element` | `index` | Remove the existing element at `index` |
+| `datatable.move_array_element` | `from_index`, `to_index` | Move the element at `from_index` to end at `to_index`; both refer to the original array |
+
+Supported element types and value schemas match `datatable.set_array`:
+scalar/FText/native-struct/tagged-struct arrays. New `TextProperty` elements
+use default flags `0` unless the value object supplies `flags`. Tagged-struct
+inserts need an existing element template; inserting into an empty
+tagged-struct array is rejected because fields cannot be inferred. Indexes must
+be nonnegative signed 32-bit integers, insert requires
+`0 <= index <= length`, remove/move require existing elements, and out-of-range,
+`None`, unsupported-inner-type, and oversized-array edits are rejected. A
+no-op move (`from_index == to_index`) leaves the target unchanged. All
+array-cell operations share the cell-level conflict location, so two edits to
+the same array cell in one build conflict before either is applied.
+
+```json
+{
+  "op": "datatable.insert_array_element",
+  "target": "Record/Content/Example/DT_Example.uasset",
+  "params": {
+    "row": "ExampleRow",
+    "property": "Numbers",
+    "index": 1,
+    "value": 9
+  }
+}
+```
+
 ### `datatable.set_map_entry` and `datatable.remove_map_entry`
 
 Edit one entry in a decoded `MapProperty` DataTable cell whose key and value
-types are both self-contained scalars: `BoolProperty`, `FloatProperty`,
-`IntProperty`, or `StrProperty`. Keys and values follow those scalar types
-(int32 integers, finite float32 numbers, booleans, and strings without NUL or
-surrogate code points). For `FloatProperty` maps, integer keys must be exactly
-representable as 32-bit floats; distinct int32 keys keep distinct conflict
-locations. Maps using FName-backed types (`NameProperty`, `EnumProperty`,
-byte-enum `ByteProperty`, FText string-table ids, soft objects) or object
-references, structs, arrays, or other complex types stay opaque and are
-rejected.
+types are both self-contained scalars: `BoolProperty`, `ByteProperty`,
+`FloatProperty`, `IntProperty`, or `StrProperty`. Keys and values follow
+those scalar types (int32 integers, unsigned bytes 0-255, finite float32
+numbers, booleans, and strings without NUL or surrogate code points). For
+`FloatProperty` maps, integer keys must be exactly representable as 32-bit
+floats; distinct int32 keys keep distinct conflict locations. Maps using
+FName-backed types (`NameProperty`, `EnumProperty`, FText string-table ids,
+soft objects) or object references, structs, arrays, or other complex types
+stay opaque and are rejected.
 
 | Operation | Required parameters | Meaning |
 | --- | --- | --- |
@@ -307,9 +344,11 @@ implicit versus explicit default `array_index`, or two values for the same
 locale key). Different cells or keys on the same target are allowed. Exact
 duplicate operations are also rejected.
 
-`datatable.set_cell`, `datatable.set_text`, `datatable.set_struct`, and
-`datatable.set_array` share the same row/property/array-index edit location,
-so they conflict with one another on one cell. `datatable.set_struct_field`
+`datatable.set_cell`, `datatable.set_text`, `datatable.set_struct`,
+`datatable.set_array`, `datatable.insert_array_element`,
+`datatable.remove_array_element`, and `datatable.move_array_element` share
+the same row/property/array-index edit location, so they conflict with one
+another on one cell. `datatable.set_struct_field`
 adds its path to that location, allowing different fields of the same tagged
 struct to be edited together while rejecting two edits to the same field.
 `datatable.set_map_entry` and `datatable.remove_map_entry` add the map key to
@@ -385,6 +424,34 @@ Packaging and installation are separate steps. `install`, `uninstall`, and
 `--apply`. Install records and backups live in a state directory outside the
 game root. Patch paks are placed only as a new
 `Record/Content/Paks/<mod-id>_P.pak` file and are never overwritten.
+
+### Bundles and static catalogs
+
+`bundle` produces a portable `.moonmod` archive; install it with
+`python -B -m moonanchor install dist\my-mod.moonmod` (dry run) followed by
+`--apply`. Pass `--sha256 <digest>` to pin a downloaded bundle's archive hash
+before validation and installation.
+
+Authors can publish a static catalog of local `.moonmod` files for discovery
+and integrity checks:
+
+```powershell
+python -B -m moonanchor catalog build dist\bundles\*.moonmod --output dist\catalog.json
+python -B -m moonanchor catalog verify dist\catalog.json
+```
+
+Bundles listed by `catalog build` must live under the catalog output directory;
+their catalog paths are relative paths (or plain `https://` URLs when authoring
+a hosted catalog by hand). Entries are sorted by mod id and include the bundle
+size/SHA-256, profile, manifest format version, patch-pak metadata, and source
+manifest integrity summary. Catalog JSON is deterministic, capped at 4 MiB and
+1000 entries, and rejects duplicate keys, unknown fields, unsafe paths,
+duplicate ids, and unsorted entries. `catalog verify` checks referenced local
+bundle files, their sizes and checksums, and compares bundle metadata with the
+catalog entry; remote entries cannot be verified without downloading them
+first. A catalog is discovery metadata only, not a trust grant: installing any
+downloaded bundle still runs full bundle validation and `repak` verification.
+Hosting and catalog download UX remain outside the framework.
 
 Never commit encryption keys, extracted game assets, decompiled scripts, or
 build caches. Keep local game paths, caches, and package artifacts in

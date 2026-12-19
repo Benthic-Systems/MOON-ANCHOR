@@ -8,10 +8,11 @@ synthetic fixtures and tests are supported.
 
 | Area | Supported | Notes |
 | --- | --- | --- |
-| Python | 3.12+ | Core has no third-party runtime dependencies; CI tests Python 3.12 and 3.14 on Linux and Windows, including wheel build/install verification |
+| Python | 3.12+ | Core has no third-party runtime dependencies; CI tests Python 3.12 and 3.14 on Linux, Windows, and macOS, including wheel and sdist build/install verification |
 | Windows | Yes | Primary desktop target; default state under `%LOCALAPPDATA%\MOON ANCHOR\roots\<digest>`; running-game guard uses Toolhelp32/QueryFullProcessImageNameW |
+| Windows executable wrapper | Optional | CI-built one-folder PyInstaller zip from the same stdlib-only package (Python 3.12, pinned PyInstaller); smoke-tested without system Python; `repak` remains external |
 | Linux | Yes | Default state under `$XDG_STATE_HOME/moonanchor/roots/<digest>` (or `~/.local/state/...`); running-game guard uses `/proc` plus Wine/Proton cmdline/maps scanning |
-| macOS | CLI/package/read-only commands | Default state under `~/Library/Application Support/MOON ANCHOR/roots/<digest>`; the running-game guard is unavailable and fails closed, so `--apply` refuses until a native process provider is added |
+| macOS | Yes | Default state under `~/Library/Application Support/MOON ANCHOR/roots/<digest>`; running-game guard uses `libproc` (`proc_listallpids`/`proc_pidpath`) via `ctypes` and fails closed if libproc is unavailable |
 | Node.js | 24 (optional) | Only for the browser AP planner build/tests |
 | `repak` | Optional external binary | Required for patch-pak packaging, `bundle`, `install-pak`, and bundle installation; resolved from `--repak`, `MOONANCHOR_REPAK`, or `PATH` |
 
@@ -42,6 +43,11 @@ synthetic fixtures and tests are supported.
   128 MiB, `bundle.json` at most 4 MiB, source manifest/content JSON at most
   64 KiB each, 1-100 source content files, at most 128 archive members, and at
   most 1 MiB central directory (checked before ZIP parsing).
+- **Mod catalogs:** static catalog JSON format version 1 for profile
+  `record.pc`; deterministic sorted entries, at most 4 MiB / 1000 entries,
+  strict schema/duplicate/path validation, and local bundle verification of
+  size, checksum, and metadata. Bundles in catalogs must match the verified
+  `.moonmod` format above.
 
 ## Operation support
 
@@ -51,12 +57,15 @@ schemas, and conflict rules. In summary:
 - DataTable scalar cells (`Int`, `Float`, `Bool`, `Str`, `Name`, `Enum`,
   `Byte`), FText histories (`none`, `base`, `string_table`, `raw`), native
   structs (`Vector`, `Rotator`, `Quat`, `LinearColor`, `Color`), tagged struct
-  field paths, arrays of supported scalar/FText/native/tagged-struct elements,
-  self-contained scalar map entries, and row add/remove/rename.
+  field paths, arrays of supported scalar/FText/native/tagged-struct elements
+  with replace/insert/remove/move, self-contained scalar map entries
+  (`Bool`, `Byte`, `Float`, `Int`, `Str`), and row add/remove/rename.
 - LocRes `replace_string`, `add_string`, and `remove_string`.
-- Opaque/complex maps, unsupported array inner types, raw/opaque asset
-  replacement, and MCPK/script editing remain unsupported; unedited opaque
-  bytes are preserved.
+- Opaque/complex maps (FName/object references, structs, arrays), unsupported
+  array inner types (object/soft-object references, maps, nested arrays),
+  raw/opaque asset replacement, and MCPK/script editing remain unsupported;
+  unedited opaque bytes are preserved. See
+  [operation-expansion-design.md](operation-expansion-design.md).
 
 ## API and format stability
 
@@ -81,5 +90,10 @@ schemas, and conflict rules. In summary:
   authorization is resolved.
 - Running-game detection is best-effort for processes the user can inspect
   and fails closed on unsupported platforms or enumeration failures.
-- Static mod catalog/index publishing and a standalone executable wrapper are
-  not implemented.
+- Catalog hosting and catalog download UX are not implemented; catalogs are
+  local static metadata files, and remote entries are not fetched or verified
+  programmatically.
+- The optional Windows executable wrapper is a CI-built archive only; the
+  Python package wheel is the primary supported runtime, and PyInstaller's
+  compiled bootloader output may not be bit-for-bit reproducible across
+  toolchains even though the archive layout and per-build checksum are pinned.

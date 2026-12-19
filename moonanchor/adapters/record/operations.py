@@ -201,7 +201,13 @@ _MAX_ARRAY_ITEMS = 10_000_000
 _MAX_MAP_ENTRIES = 10_000_000
 _MAX_DECLARATIVE_DEPTH = 64
 _MAP_SCALAR_TYPES = frozenset(
-    {"BoolProperty", "FloatProperty", "IntProperty", "StrProperty"}
+    {
+        "BoolProperty",
+        "ByteProperty",
+        "FloatProperty",
+        "IntProperty",
+        "StrProperty",
+    }
 )
 _SUPPORTED_ARRAY_ELEMENT_TYPES = frozenset(
     {
@@ -614,6 +620,16 @@ def _coerce_map_scalar(
                 f"{op_name} {label} must be a boolean"
             )
         return value
+    if type_name == "ByteProperty":
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or not 0 <= value <= 255
+        ):
+            raise DataTableOperationError(
+                f"{op_name} {label} must be an unsigned byte"
+            )
+        return value
     if type_name == "StrProperty":
         if not isinstance(value, str):
             raise DataTableOperationError(
@@ -652,6 +668,8 @@ def _read_map_scalar(
         return value
     if type_name == "BoolProperty":
         return reader.bool_byte()
+    if type_name == "ByteProperty":
+        return reader.u8()
     if type_name == "StrProperty":
         return _read_datatable_fstring(reader)
     raise DataTableOperationError(
@@ -694,6 +712,16 @@ def _write_map_scalar(
                 f"{op_name} map key/value must be booleans"
             )
         return bytes([1 if value else 0])
+    if type_name == "ByteProperty":
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or not 0 <= value <= 255
+        ):
+            raise DataTableOperationError(
+                f"{op_name} map key/value must be unsigned bytes"
+            )
+        return bytes([value])
     if type_name == "StrProperty":
         try:
             return _write_datatable_fstring(value, label)
@@ -1761,14 +1789,448 @@ class DataTableSetArrayHandler:
         )
 
 
+def _validate_element_index(value: object, label: str, *, op_name: str) -> int:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or not 0 <= value <= 0x7FFFFFFF
+    ):
+        raise DataTableOperationError(
+            f"{op_name} {label} must be a nonnegative signed 32-bit integer"
+        )
+    return value
+
+
+def _require_array_property(
+    prop: DataTableProperty, *, op_name: str
+) -> tuple[str, tuple[object, ...]]:
+    if prop.type != "ArrayProperty":
+        raise DataTableOperationError(
+            f"{op_name} requires an ArrayProperty cell, got {prop.type}"
+        )
+    if not isinstance(prop.inner_type, str) or not prop.inner_type:
+        raise DataTableOperationError(
+            f"{op_name} requires an ArrayProperty with an inner type"
+        )
+    if prop.inner_type not in _SUPPORTED_ARRAY_ELEMENT_TYPES:
+        raise DataTableOperationError(
+            f"{op_name} does not support ArrayProperty inner type "
+            f"{prop.inner_type!r}"
+        )
+    if not isinstance(prop.value, tuple):
+        raise DataTableOperationError(
+            f"{op_name} requires a decoded ArrayProperty tuple value"
+        )
+    return prop.inner_type, prop.value
+
+
+def _coerce_array_element(
+    prop: DataTableProperty,
+    value: object,
+    old_values: tuple[object, ...],
+    *,
+    op_name: str,
+    label: str,
+) -> object:
+    inner_type, _ = _require_array_property(prop, op_name=op_name)
+    if inner_type == "StructProperty":
+        struct_type = _array_struct_type(prop, old_values)
+        if struct_type in _NATIVE_STRUCT_SPECS:
+            return _coerce_native_struct(struct_type, value, op_name=op_name)
+        template = next(
+            (
+                item
+                for item in old_values
+                if isinstance(item, DataTableStruct)
+            ),
+            None,
+        )
+        if template is None:
+            if struct_type is None:
+                raise DataTableOperationError(
+                    f"{op_name} cannot edit a struct array whose struct type "
+                    "is unknown"
+                )
+            raise DataTableOperationError(
+                f"{op_name} cannot infer the fields of {struct_type!r} struct "
+                "array elements from an empty array"
+            )
+        return _coerce_tagged_struct(template, value, op_name=op_name)
+    if inner_type == "TextProperty":
+        spec = _parse_text_value(value, op_name=op_name)
+        return _text_from_spec(spec, 0, op_name=op_name)
+    return _coerce_array_scalar(
+        inner_type, value, label=label, op_name=op_name
+    )
+
+
+class DataTableInsertArrayElementHandler:
+    """Insert one element into an ArrayProperty DataTable cell.
+
+    The element is inserted before the zero-based index; index equal to the
+    current length appends. Supported element types and value schemas match
+    datatable.set_array. New TextProperty elements use default flags unless
+    the value object supplies flags. Struct arrays require an existing
+    element template (or a known native struct type) to infer fields.
+    """
+
+    op = "datatable.insert_array_element"
+    codec_id = "record.datatable"
+    api_version = API_VERSION
+
+    _REQUIRED_PARAMS = frozenset({"row", "property", "index", "value"})
+    _ALLOWED_PARAMS = _REQUIRED_PARAMS | {"array_index"}
+
+    @staticmethod
+    def _params(
+        operation: object,
+    ) -> tuple[str, str, int, int, object]:
+        if not isinstance(operation, ModOperation):
+            raise DataTableOperationError("operation must be a ModOperation")
+        if operation.op != DataTableInsertArrayElementHandler.op:
+            raise DataTableOperationError(
+                "datatable.insert_array_element cannot apply operation "
+                f"{operation.op!r}"
+            )
+        keys = set(operation.params)
+        missing = DataTableInsertArrayElementHandler._REQUIRED_PARAMS - keys
+        if missing:
+            raise DataTableOperationError(
+                "datatable.insert_array_element is missing parameter(s): "
+                + ", ".join(sorted(missing))
+            )
+        unknown = keys - DataTableInsertArrayElementHandler._ALLOWED_PARAMS
+        if unknown:
+            raise DataTableOperationError(
+                "datatable.insert_array_element has unknown parameter(s): "
+                + ", ".join(sorted(unknown))
+            )
+        row = _validate_name(operation.params["row"], "row")
+        prop = _validate_name(operation.params["property"], "property")
+        array_index = _validate_array_index(
+            operation.params.get("array_index", 0)
+        )
+        index = _validate_element_index(
+            operation.params["index"],
+            "index",
+            op_name=DataTableInsertArrayElementHandler.op,
+        )
+        element = operation.params["value"]
+        if element is None:
+            raise DataTableOperationError(
+                "datatable.insert_array_element value must not be null"
+            )
+        _validate_plain_value(
+            element,
+            op_name=DataTableInsertArrayElementHandler.op,
+            label="value",
+        )
+        return row, prop, array_index, index, element
+
+    def validate(self, operation: ModOperation) -> None:
+        self._params(operation)
+
+    def conflict_key(self, operation: ModOperation) -> str:
+        row, prop, array_index, _, _ = self._params(operation)
+        return f"row {row!r} property {prop!r} array_index {array_index}"
+
+    def apply(self, value: object, operation: ModOperation) -> DataTable:
+        row_name, prop_name, array_index, index, element = self._params(
+            operation
+        )
+        row, prop = _cell(
+            value,
+            row_name,
+            prop_name,
+            array_index,
+            op_name=DataTableInsertArrayElementHandler.op,
+        )
+        _, old_values = _require_array_property(
+            prop, op_name=DataTableInsertArrayElementHandler.op
+        )
+        if index > len(old_values):
+            raise DataTableOperationError(
+                "datatable.insert_array_element index "
+                f"{index} is out of range for array of length {len(old_values)}"
+            )
+        if len(old_values) >= _MAX_ARRAY_ITEMS:
+            raise DataTableOperationError(
+                "datatable.insert_array_element would exceed the maximum "
+                "array length"
+            )
+        coerced = _coerce_array_element(
+            prop,
+            element,
+            old_values,
+            op_name=DataTableInsertArrayElementHandler.op,
+            label=f"array element {index}",
+        )
+        new_values = old_values[:index] + (coerced,) + old_values[index:]
+        updated_prop = replace(prop, value=new_values)
+        return _replace_property(value, row, prop, updated_prop)
+
+    def describe_change(
+        self, operation: ModOperation, before: object, after: object
+    ) -> str:
+        row_name, prop_name, array_index, index, _ = self._params(operation)
+        _, old_prop = _cell(
+            before,
+            row_name,
+            prop_name,
+            array_index,
+            op_name=DataTableInsertArrayElementHandler.op,
+        )
+        _, new_prop = _cell(
+            after,
+            row_name,
+            prop_name,
+            array_index,
+            op_name=DataTableInsertArrayElementHandler.op,
+        )
+        old_values = tuple(old_prop.value)
+        new_values = tuple(new_prop.value)
+        displaced = old_values[index] if index < len(old_values) else None
+        inserted = new_values[index] if index < len(new_values) else None
+        return (
+            f"row {row_name!r} property {prop_name!r} array_index "
+            f"{array_index} array index {index}: {displaced!r} -> "
+            f"{inserted!r} (length {len(old_values)} -> {len(new_values)})"
+        )
+
+
+class DataTableRemoveArrayElementHandler:
+    """Remove one element from an ArrayProperty DataTable cell by index."""
+
+    op = "datatable.remove_array_element"
+    codec_id = "record.datatable"
+    api_version = API_VERSION
+
+    _REQUIRED_PARAMS = frozenset({"row", "property", "index"})
+    _ALLOWED_PARAMS = _REQUIRED_PARAMS | {"array_index"}
+
+    @staticmethod
+    def _params(
+        operation: object,
+    ) -> tuple[str, str, int, int]:
+        if not isinstance(operation, ModOperation):
+            raise DataTableOperationError("operation must be a ModOperation")
+        if operation.op != DataTableRemoveArrayElementHandler.op:
+            raise DataTableOperationError(
+                "datatable.remove_array_element cannot apply operation "
+                f"{operation.op!r}"
+            )
+        keys = set(operation.params)
+        missing = DataTableRemoveArrayElementHandler._REQUIRED_PARAMS - keys
+        if missing:
+            raise DataTableOperationError(
+                "datatable.remove_array_element is missing parameter(s): "
+                + ", ".join(sorted(missing))
+            )
+        unknown = keys - DataTableRemoveArrayElementHandler._ALLOWED_PARAMS
+        if unknown:
+            raise DataTableOperationError(
+                "datatable.remove_array_element has unknown parameter(s): "
+                + ", ".join(sorted(unknown))
+            )
+        row = _validate_name(operation.params["row"], "row")
+        prop = _validate_name(operation.params["property"], "property")
+        array_index = _validate_array_index(
+            operation.params.get("array_index", 0)
+        )
+        index = _validate_element_index(
+            operation.params["index"],
+            "index",
+            op_name=DataTableRemoveArrayElementHandler.op,
+        )
+        return row, prop, array_index, index
+
+    def validate(self, operation: ModOperation) -> None:
+        self._params(operation)
+
+    def conflict_key(self, operation: ModOperation) -> str:
+        row, prop, array_index, _ = self._params(operation)
+        return f"row {row!r} property {prop!r} array_index {array_index}"
+
+    def apply(self, value: object, operation: ModOperation) -> DataTable:
+        row_name, prop_name, array_index, index = self._params(operation)
+        row, prop = _cell(
+            value,
+            row_name,
+            prop_name,
+            array_index,
+            op_name=DataTableRemoveArrayElementHandler.op,
+        )
+        _, old_values = _require_array_property(
+            prop, op_name=DataTableRemoveArrayElementHandler.op
+        )
+        if index >= len(old_values):
+            raise DataTableOperationError(
+                "datatable.remove_array_element index "
+                f"{index} is out of range for array of length {len(old_values)}"
+            )
+        new_values = old_values[:index] + old_values[index + 1 :]
+        updated_prop = replace(prop, value=new_values)
+        return _replace_property(value, row, prop, updated_prop)
+
+    def describe_change(
+        self, operation: ModOperation, before: object, after: object
+    ) -> str:
+        row_name, prop_name, array_index, index = self._params(operation)
+        _, old_prop = _cell(
+            before,
+            row_name,
+            prop_name,
+            array_index,
+            op_name=DataTableRemoveArrayElementHandler.op,
+        )
+        _, new_prop = _cell(
+            after,
+            row_name,
+            prop_name,
+            array_index,
+            op_name=DataTableRemoveArrayElementHandler.op,
+        )
+        old_values = tuple(old_prop.value)
+        new_values = tuple(new_prop.value)
+        removed = old_values[index] if index < len(old_values) else None
+        replacement = new_values[index] if index < len(new_values) else None
+        return (
+            f"row {row_name!r} property {prop_name!r} array_index "
+            f"{array_index} array index {index}: {removed!r} -> "
+            f"{replacement!r} (length {len(old_values)} -> {len(new_values)})"
+        )
+
+
+class DataTableMoveArrayElementHandler:
+    """Move one element to another index in an ArrayProperty cell.
+
+    Both indexes refer to the original array; after moving, the element ends
+    up at to_index and all other elements keep their relative order.
+    """
+
+    op = "datatable.move_array_element"
+    codec_id = "record.datatable"
+    api_version = API_VERSION
+
+    _REQUIRED_PARAMS = frozenset({"row", "property", "from_index", "to_index"})
+    _ALLOWED_PARAMS = _REQUIRED_PARAMS | {"array_index"}
+
+    @staticmethod
+    def _params(
+        operation: object,
+    ) -> tuple[str, str, int, int, int]:
+        if not isinstance(operation, ModOperation):
+            raise DataTableOperationError("operation must be a ModOperation")
+        if operation.op != DataTableMoveArrayElementHandler.op:
+            raise DataTableOperationError(
+                "datatable.move_array_element cannot apply operation "
+                f"{operation.op!r}"
+            )
+        keys = set(operation.params)
+        missing = DataTableMoveArrayElementHandler._REQUIRED_PARAMS - keys
+        if missing:
+            raise DataTableOperationError(
+                "datatable.move_array_element is missing parameter(s): "
+                + ", ".join(sorted(missing))
+            )
+        unknown = keys - DataTableMoveArrayElementHandler._ALLOWED_PARAMS
+        if unknown:
+            raise DataTableOperationError(
+                "datatable.move_array_element has unknown parameter(s): "
+                + ", ".join(sorted(unknown))
+            )
+        row = _validate_name(operation.params["row"], "row")
+        prop = _validate_name(operation.params["property"], "property")
+        array_index = _validate_array_index(
+            operation.params.get("array_index", 0)
+        )
+        from_index = _validate_element_index(
+            operation.params["from_index"],
+            "from_index",
+            op_name=DataTableMoveArrayElementHandler.op,
+        )
+        to_index = _validate_element_index(
+            operation.params["to_index"],
+            "to_index",
+            op_name=DataTableMoveArrayElementHandler.op,
+        )
+        return row, prop, array_index, from_index, to_index
+
+    def validate(self, operation: ModOperation) -> None:
+        self._params(operation)
+
+    def conflict_key(self, operation: ModOperation) -> str:
+        row, prop, array_index, _, _ = self._params(operation)
+        return f"row {row!r} property {prop!r} array_index {array_index}"
+
+    def apply(self, value: object, operation: ModOperation) -> DataTable:
+        row_name, prop_name, array_index, from_index, to_index = self._params(
+            operation
+        )
+        row, prop = _cell(
+            value,
+            row_name,
+            prop_name,
+            array_index,
+            op_name=DataTableMoveArrayElementHandler.op,
+        )
+        _, old_values = _require_array_property(
+            prop, op_name=DataTableMoveArrayElementHandler.op
+        )
+        if from_index >= len(old_values) or to_index >= len(old_values):
+            raise DataTableOperationError(
+                "datatable.move_array_element index is out of range for "
+                f"array of length {len(old_values)}"
+            )
+        if from_index == to_index:
+            return value
+        items = list(old_values)
+        item = items.pop(from_index)
+        items.insert(to_index, item)
+        updated_prop = replace(prop, value=tuple(items))
+        return _replace_property(value, row, prop, updated_prop)
+
+    def describe_change(
+        self, operation: ModOperation, before: object, after: object
+    ) -> str:
+        row_name, prop_name, array_index, from_index, to_index = self._params(
+            operation
+        )
+        _, old_prop = _cell(
+            before,
+            row_name,
+            prop_name,
+            array_index,
+            op_name=DataTableMoveArrayElementHandler.op,
+        )
+        _, new_prop = _cell(
+            after,
+            row_name,
+            prop_name,
+            array_index,
+            op_name=DataTableMoveArrayElementHandler.op,
+        )
+        old_values = tuple(old_prop.value)
+        new_values = tuple(new_prop.value)
+        moved = (
+            old_values[from_index] if from_index < len(old_values) else None
+        )
+        return (
+            f"row {row_name!r} property {prop_name!r} array_index "
+            f"{array_index} array index {from_index} -> {to_index}: "
+            f"{moved!r} (length {len(old_values)} -> {len(new_values)})"
+        )
+
+
 class DataTableSetMapEntryHandler:
     """Set or add one entry in a scalar ``MapProperty`` DataTable cell.
 
     Supported maps have self-contained scalar key and value types:
-    ``BoolProperty``, ``FloatProperty``, ``IntProperty``, and
-    ``StrProperty``. Maps containing FName indices, package-local object
-    references, structs, arrays, or other complex types remain opaque and
-    are rejected. Existing key order is preserved; new keys are appended.
+    ``BoolProperty``, ``ByteProperty``, ``FloatProperty``,
+    ``IntProperty``, and ``StrProperty``. Maps containing FName indices,
+    package-local object references, structs, arrays, or other complex types
+    remain opaque and are rejected. Existing key order is preserved; new keys
+    are appended.
     """
 
     op = "datatable.set_map_entry"

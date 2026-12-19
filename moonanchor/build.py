@@ -27,6 +27,7 @@ from .contracts import (
     AssetSource,
     ContractError,
     ModOperation,
+    is_platform_root_system_link,
     validate_asset_path,
     validate_mod_id,
 )
@@ -604,6 +605,8 @@ def _assert_no_link_components(path: Path, label: str) -> None:
             continue
         current = current / part
         if _is_link(current, label):
+            if is_platform_root_system_link(current):
+                continue
             raise BuildError(f"{label} must not traverse or be a link: {path}")
 
 
