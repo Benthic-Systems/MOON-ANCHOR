@@ -44,6 +44,22 @@ class AssetCacheTests(unittest.TestCase):
         self.assertEqual(self.cache.read_asset(path).digest, updated.digest)
         self.assertEqual(len(self.cache.list_assets()), 1)
 
+    def test_fingerprint_tracks_source_revision(self):
+        path = "Record/Data/DT_Test.uasset"
+        self.assertFalse(self.cache.matches_fingerprint(path, "revision-a"))
+        self.cache.write_asset(path, self.bundle, fingerprint="revision-a")
+        self.assertTrue(self.cache.matches_fingerprint(path, "revision-a"))
+        self.assertFalse(self.cache.matches_fingerprint(path, "revision-b"))
+        updated = AssetBundle({"DT_Test.uasset": b"updated"})
+        self.cache.write_asset(path, updated, fingerprint="revision-b")
+        self.assertFalse(self.cache.matches_fingerprint(path, "revision-a"))
+        self.assertTrue(self.cache.matches_fingerprint(path, "revision-b"))
+        self.assertEqual(self.cache.read_asset(path).files["DT_Test.uasset"], b"updated")
+        with self.assertRaises(ContractError):
+            self.cache.write_asset(path, self.bundle, fingerprint="")
+        with self.assertRaises(ContractError):
+            self.cache.matches_fingerprint(path, None)
+
     def test_missing_and_invalid_paths(self):
         with self.assertRaises(ContractError):
             self.cache.read_asset("Record/Data/Missing.uasset")

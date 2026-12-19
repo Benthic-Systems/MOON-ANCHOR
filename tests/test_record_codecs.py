@@ -24,31 +24,68 @@ from moonanchor.adapters.record import (
 LOCRES_MAGIC = bytes.fromhex("0e147475674a03fc4a15909dc3377f1b")
 
 
-def fstring(text):
-    if all(ord(char) <= 0xFF for char in text):
+def fstring(value):
+    if isinstance(value, tuple):
+        text, form = value
+    else:
+        text, form = value, None
+    if form == "empty":
+        assert text == ""
+        return struct.pack("<i", 0)
+    if form == "wide":
+        data = text.encode("utf-16-le") + b"\x00\x00"
+        return struct.pack("<i", -(len(data) // 2)) + data
+    if form == "narrow":
         data = text.encode("latin-1") + b"\x00"
+        return struct.pack("<i", len(data)) + data
+    if all(ord(char) < 0x80 for char in text):
+        data = text.encode("ascii") + b"\x00"
         return struct.pack("<i", len(data)) + data
     data = text.encode("utf-16-le") + b"\x00\x00"
     return struct.pack("<i", -(len(data) // 2)) + data
 
 
-def build_locres(*, version=3, total_entries=None, string_index=None, trailing=b""):
-    strings = [("Hello", 2), ("World", 1), ("\u30c6\u30b9\u30c8", 1)]
-    namespaces = [
-        (
-            0x11111111,
-            "",
-            [
-                (0x22222222, "K1", 0x33333333, 0 if string_index is None else string_index),
-                (0x44444444, "K2", 0x55555555, 1),
-            ],
-        ),
-        (
-            0x66666666,
-            "NS",
-            [(0x77777777, "K3", 0x88888888, 2)],
-        ),
-    ]
+def build_locres(
+    *, version=3, total_entries=None, string_index=None, trailing=b"", zero_length=False
+):
+    if zero_length:
+        strings = [
+            (("", "empty"), 1),
+            (("ASCII wide", "wide"), 1),
+            (("caf\u00e9", "narrow"), 1),
+        ]
+        namespaces = [
+            (
+                0x11111111,
+                ("", "empty"),
+                [
+                    (0x22222222, ("K1", "narrow"), 0x33333333, 0 if string_index is None else string_index),
+                    (0x44444444, ("", "empty"), 0x55555555, 1),
+                ],
+            ),
+            (
+                0x66666666,
+                ("NS", "wide"),
+                [(0x77777777, ("K3", "narrow"), 0x88888888, 2)],
+            ),
+        ]
+    else:
+        strings = [("Hello", 2), ("World", 1), ("\u30c6\u30b9\u30c8", 1)]
+        namespaces = [
+            (
+                0x11111111,
+                "",
+                [
+                    (0x22222222, "K1", 0x33333333, 0 if string_index is None else string_index),
+                    (0x44444444, "K2", 0x55555555, 1),
+                ],
+            ),
+            (
+                0x66666666,
+                "NS",
+                [(0x77777777, "K3", 0x88888888, 2)],
+            ),
+        ]
     if total_entries is None:
         total_entries = sum(len(entries) for _, _, entries in namespaces)
     body = bytearray()
@@ -138,6 +175,24 @@ class LocResCodecTests(unittest.TestCase):
         )
         rebuilt = codec.encode(edited, self.bundle)
         self.assertEqual(codec.decode(rebuilt).translation("", "K1"), "Changed")
+
+    def test_preserves_zero_length_and_explicit_fstring_serialization(self):
+        raw = build_locres(zero_length=True)
+        value = check_codec_roundtrip(LocResCodec(), AssetBundle({"Game.locres": raw}))
+        self.assertEqual(value.translation("", "K1"), "")
+        self.assertEqual(value.translation("NS", "K3"), "caf\u00e9")
+        self.assertEqual(value.translation("", ""), "ASCII wide")
+
+    def test_invalid_fstring_encoding_metadata_is_rejected(self):
+        codec = LocResCodec()
+        value = codec.decode(self.bundle)
+        broken = LocResFile(
+            version=value.version,
+            strings=(LocResString("x", 1, "bogus"),),
+            namespaces=(),
+        )
+        with self.assertRaises(LocResError):
+            codec.encode(broken, self.bundle)
 
     def test_version_2_is_supported(self):
         raw = build_locres(version=2)

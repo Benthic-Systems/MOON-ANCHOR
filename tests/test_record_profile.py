@@ -2,6 +2,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import traceback
 import unittest
 from unittest import mock
 
@@ -115,6 +116,17 @@ class RecordProfileTests(unittest.TestCase):
             self.assertEqual(again.digest, bundle.digest)
             self.assertEqual(get_file.call_count, 2)
 
+            # Updating the pak changes the installation fingerprint, so the
+            # old cache entry is not returned.
+            first_fingerprint = profile.installation_fingerprint()
+            (self.root / "Record/Content/Paks/Record-WindowsNoEditor.pak").write_bytes(
+                b"updated pak contents"
+            )
+            self.assertNotEqual(profile.installation_fingerprint(), first_fingerprint)
+            updated_source = profile.asset_source()
+            updated_source.read_asset("Record/Data/DT_Test.uasset")
+            self.assertEqual(get_file.call_count, 4)
+
     def test_missing_catalog_configuration_is_an_error(self):
         profile = RecordProfile(self.root, cache_root=self.cache)
         with self.assertRaises(ProfileError):
@@ -166,6 +178,24 @@ class RepakCliTests(unittest.TestCase):
                 cli.list_catalog("game.pak")
         self.assertNotIn("secret", str(ctx.exception))
         self.assertIn("[redacted]", str(ctx.exception))
+
+    def test_timeout_error_does_not_retain_command_with_key(self):
+        expired = subprocess.TimeoutExpired(
+            cmd=["repak.exe", "--aes-key", "secret", "list", "game.pak"],
+            timeout=1,
+        )
+        with mock.patch("subprocess.run", side_effect=expired):
+            cli = RepakCli("repak.exe", aes_key="secret", timeout=1)
+            with self.assertRaises(RepakError) as ctx:
+                cli.list_catalog("game.pak")
+        error = ctx.exception
+        self.assertIsNone(error.__context__)
+        self.assertIsNone(error.__cause__)
+        rendered = "".join(
+            traceback.format_exception(type(error), error, error.__traceback__)
+        )
+        self.assertNotIn("secret", rendered)
+        self.assertNotIn("secret", str(error))
 
     def test_invalid_path_is_rejected_before_execution(self):
         cli = RepakCli("repak.exe")

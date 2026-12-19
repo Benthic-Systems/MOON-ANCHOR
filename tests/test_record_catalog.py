@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -113,7 +114,9 @@ class CatalogAssetSourceTests(unittest.TestCase):
             self.requests.append(path)
             return expected
 
-        source = CatalogAssetSource(self.catalog, self.cache, fetcher=fetcher)
+        source = CatalogAssetSource(
+            self.catalog, self.cache, fetcher=fetcher, source_fingerprint="install-a"
+        )
         first = source.read_asset("Record/Data/A.uasset")
         second = source.read_asset("Record/Data/A.uasset")
         self.assertEqual(first.digest, expected.digest)
@@ -128,19 +131,118 @@ class CatalogAssetSourceTests(unittest.TestCase):
         def fetcher(path):
             raise AssertionError("fetcher should not be called")
 
-        source = CatalogAssetSource(self.catalog, self.cache, fetcher=fetcher)
+        source = CatalogAssetSource(
+            self.catalog, self.cache, fetcher=fetcher, source_fingerprint="install-a"
+        )
         with self.assertRaises(ContractError):
             source.read_asset("Record/Data/Unknown.uasset")
 
     def test_missing_cache_without_fetcher_is_an_error(self):
-        source = CatalogAssetSource(self.catalog, self.cache)
+        source = CatalogAssetSource(
+            self.catalog, self.cache, source_fingerprint="install-a"
+        )
         with self.assertRaises(ContractError):
             source.read_asset("Record/Data/A.uasset")
 
     def test_fetcher_must_return_bundle(self):
-        source = CatalogAssetSource(self.catalog, self.cache, fetcher=lambda path: b"bytes")
+        source = CatalogAssetSource(
+            self.catalog,
+            self.cache,
+            fetcher=lambda path: b"bytes",
+            source_fingerprint="install-a",
+        )
         with self.assertRaises(ContractError):
             source.read_asset("Record/Data/A.uasset")
+
+    def test_listing_only_catalog_requires_source_fingerprint(self):
+        source = CatalogAssetSource(
+            self.catalog,
+            self.cache,
+            fetcher=lambda path: AssetBundle({"A.uasset": b"asset"}),
+        )
+        with self.assertRaises(CatalogError):
+            source.read_asset("Record/Data/A.uasset")
+
+    def test_changed_source_fingerprint_refetches_instead_of_returning_stale_cache(self):
+        payloads = {"install-a": b"old bytes", "install-b": b"new bytes"}
+        calls = []
+
+        def make_source(revision):
+            def fetcher(path):
+                calls.append((revision, path))
+                return AssetBundle({"A.uasset": payloads[revision]})
+
+            return CatalogAssetSource(
+                self.catalog,
+                self.cache,
+                fetcher=fetcher,
+                source_fingerprint=revision,
+            )
+
+        first = make_source("install-a").read_asset("Record/Data/A.uasset")
+        self.assertEqual(first.files["A.uasset"], b"old bytes")
+        second = make_source("install-b").read_asset("Record/Data/A.uasset")
+        self.assertEqual(second.files["A.uasset"], b"new bytes")
+        self.assertEqual(
+            calls,
+            [
+                ("install-a", "Record/Data/A.uasset"),
+                ("install-b", "Record/Data/A.uasset"),
+            ],
+        )
+
+    def test_catalog_sha256_changes_invalidate_cache_and_mismatches_are_rejected(self):
+        path = "Record/Data/A.uasset"
+        old_data = b"old asset"
+        new_data = b"new asset!!"
+        old_catalog = AssetCatalog([CatalogEntry(
+            path=path,
+            size=len(old_data),
+            sha256=hashlib.sha256(old_data).hexdigest(),
+        )])
+        calls = []
+
+        def fetch(data):
+            def fetcher(asset_path):
+                calls.append((asset_path, data))
+                return AssetBundle({"A.uasset": data})
+            return fetcher
+
+        first = CatalogAssetSource(old_catalog, self.cache, fetcher=fetch(old_data))
+        self.assertEqual(first.read_asset(path).files["A.uasset"], old_data)
+        self.assertEqual(first.read_asset(path).files["A.uasset"], old_data)
+        self.assertEqual(len(calls), 1)
+
+        new_catalog = AssetCatalog([CatalogEntry(
+            path=path,
+            size=len(new_data),
+            sha256=hashlib.sha256(new_data).hexdigest(),
+        )])
+        second = CatalogAssetSource(new_catalog, self.cache, fetcher=fetch(new_data))
+        self.assertEqual(second.read_asset(path).files["A.uasset"], new_data)
+        self.assertEqual(len(calls), 2)
+
+        wrong_catalog = AssetCatalog([CatalogEntry(
+            path=path,
+            size=len(new_data),
+            sha256=hashlib.sha256(b"expected different").hexdigest(),
+        )])
+        bad_cache = AssetCache(Path(self.cache.root) / "bad-cache")
+        bad = CatalogAssetSource(wrong_catalog, bad_cache, fetcher=fetch(new_data))
+        with self.assertRaises(CatalogError):
+            bad.read_asset(path)
+        self.assertFalse(bad_cache.contains(path))
+
+    def test_legacy_cache_record_without_fingerprint_is_refetched(self):
+        path = "Record/Data/A.uasset"
+        self.cache.write_asset(path, AssetBundle({"A.uasset": b"old"}))
+        source = CatalogAssetSource(
+            self.catalog,
+            self.cache,
+            fetcher=lambda asset_path: AssetBundle({"A.uasset": b"fresh"}),
+            source_fingerprint="install-a",
+        )
+        self.assertEqual(source.read_asset(path).files["A.uasset"], b"fresh")
 
 
 if __name__ == "__main__":
