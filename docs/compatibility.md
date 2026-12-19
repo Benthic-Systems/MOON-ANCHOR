@@ -40,7 +40,8 @@ synthetic fixtures and tests are supported.
   containing a verified V11 patch pak and validated source provenance. Enforced
   limits (writer and loader): archive at most 256 MiB, pak payload at most
   128 MiB, `bundle.json` at most 4 MiB, source manifest/content JSON at most
-  64 KiB each, 1-100 source content files, and at most 128 archive members.
+  64 KiB each, 1-100 source content files, at most 128 archive members, and at
+  most 1 MiB central directory (checked before ZIP parsing).
 
 ## Operation support
 

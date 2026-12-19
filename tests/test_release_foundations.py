@@ -41,6 +41,11 @@ class ReleaseMetadataTests(unittest.TestCase):
             "License :: OSI Approved :: MIT License",
             self.project["classifiers"],
         )
+        for version in ("3.12", "3.13", "3.14"):
+            self.assertIn(
+                f"Programming Language :: Python :: {version}",
+                self.project["classifiers"],
+            )
         self.assertEqual(
             self.pyproject["build-system"]["requires"],
             ["setuptools>=77"],

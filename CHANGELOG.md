@@ -10,8 +10,9 @@ All notable changes to MOON ANCHOR are documented here.
   assertions), mutated/random `.moonmod` archives, manifest schema/size/depth
   and byte-mutation fuzzing, and public API/export stability checks.
 - `docs/compatibility.md` documenting the runtime support matrix, Record
-  format compatibility, enforced `.moonmod` limits, operation coverage,
-  API/format stability policy, and known limitations.
+  format compatibility, enforced `.moonmod` limits (including preflight
+  member/central-directory bounds), operation coverage, API/format stability
+  policy, and known limitations.
 - API stability policy in `API.md` and the release-candidate/1.0 gate in
   `docs/releasing.md`; security docs now describe the robustness checks.
 - CI test and wheel package matrices now run on Linux and Windows with Python
