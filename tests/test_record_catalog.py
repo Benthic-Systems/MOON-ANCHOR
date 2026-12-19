@@ -266,6 +266,105 @@ class CatalogAssetSourceTests(unittest.TestCase):
         )
         self.assertTrue(cache.contains("Record/Data/DT_Test.uasset"))
 
+    def test_unverified_ubulk_companion_is_rejected_without_source_fingerprint(self):
+        path = "Record/Data/DT_Test.uasset"
+        uasset_data = b"verified uasset"
+        uexp_data = b"verified uexp"
+        ubulk_data = b"unverified ubulk"
+        catalog = AssetCatalog([
+            CatalogEntry(
+                path=path,
+                size=len(uasset_data),
+                sha256=hashlib.sha256(uasset_data).hexdigest(),
+            ),
+            CatalogEntry(
+                path="Record/Data/DT_Test.uexp",
+                size=len(uexp_data),
+                sha256=hashlib.sha256(uexp_data).hexdigest(),
+            ),
+            CatalogEntry(path="Record/Data/DT_Test.ubulk", size_known=False),
+        ])
+        bundle = AssetBundle({
+            "DT_Test.uasset": uasset_data,
+            "DT_Test.uexp": uexp_data,
+            "DT_Test.ubulk": ubulk_data,
+        })
+        cache = AssetCache(Path(self.cache.root) / "ubulk-cache")
+        source = CatalogAssetSource(catalog, cache, fetcher=lambda asset_path: bundle)
+        with self.assertRaises(CatalogError) as ctx:
+            source.read_asset(path)
+        self.assertIn("DT_Test.ubulk", str(ctx.exception))
+        self.assertFalse(cache.contains(path))
+
+        fingerprinted = CatalogAssetSource(
+            catalog,
+            cache,
+            fetcher=lambda asset_path: bundle,
+            source_fingerprint="install-a",
+        )
+        self.assertEqual(fingerprinted.read_asset(path).files, bundle.files)
+        self.assertTrue(cache.contains(path))
+
+    def test_cached_unverified_ubulk_companion_is_not_returned(self):
+        path = "Record/Data/DT_Test.uasset"
+        uasset_data = b"verified uasset"
+        uexp_data = b"verified uexp"
+        catalog = AssetCatalog([
+            CatalogEntry(
+                path=path,
+                size=len(uasset_data),
+                sha256=hashlib.sha256(uasset_data).hexdigest(),
+            ),
+            CatalogEntry(
+                path="Record/Data/DT_Test.uexp",
+                size=len(uexp_data),
+                sha256=hashlib.sha256(uexp_data).hexdigest(),
+            ),
+            CatalogEntry(path="Record/Data/DT_Test.ubulk", size_known=False),
+        ])
+        cache = AssetCache(Path(self.cache.root) / "cached-ubulk-cache")
+        bundle = AssetBundle({
+            "DT_Test.uasset": uasset_data,
+            "DT_Test.uexp": uexp_data,
+            "DT_Test.ubulk": b"unverified ubulk",
+        })
+        source = CatalogAssetSource(catalog, cache)
+        entries = source._expected_entries(catalog, path)
+        cache.write_asset(
+            path,
+            bundle,
+            fingerprint=source._bundle_fingerprint(entries, None),
+        )
+        with self.assertRaises(CatalogError):
+            source.read_asset(path)
+
+    def test_hashed_ubulk_companion_is_verified_without_source_fingerprint(self):
+        path = "Record/Data/DT_Test.uasset"
+        files = {
+            "DT_Test.uasset": b"verified uasset",
+            "DT_Test.uexp": b"verified uexp",
+            "DT_Test.ubulk": b"verified ubulk",
+        }
+        catalog = AssetCatalog([
+            CatalogEntry(
+                path="Record/Data/" + name,
+                size=len(data),
+                sha256=hashlib.sha256(data).hexdigest(),
+            )
+            for name, data in files.items()
+        ])
+        cache = AssetCache(Path(self.cache.root) / "hashed-ubulk-cache")
+        calls = []
+
+        def fetcher(asset_path):
+            calls.append(asset_path)
+            return AssetBundle(files)
+
+        source = CatalogAssetSource(catalog, cache, fetcher=fetcher)
+        self.assertEqual(source.read_asset(path).files, files)
+        self.assertEqual(source.read_asset(path).files, files)
+        self.assertEqual(calls, [path])
+
     def test_explicit_zero_size_rejects_nonempty_payload(self):
         path = "Record/Data/Zero.uasset"
         catalog = AssetCatalog([CatalogEntry(path=path, size=0)])

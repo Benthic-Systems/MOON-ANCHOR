@@ -32,10 +32,11 @@ class CatalogAssetSource:
     callable evaluated on every read, so an existing source notices updates to
     the installation. The catalog itself may also be a callable returning the
     current :class:`AssetCatalog`, allowing a profile to refresh its catalog
-    after an update. When neither a source fingerprint nor per-entry catalog
-    SHA-256 metadata is available, reads fail rather than risk returning a
-    stale cached asset. The fetcher receives the validated archive path and
-    must return an :class:`AssetBundle` containing the requested file and any
+    after an update. When no source fingerprint is available, every file in
+    the returned bundle must have catalog SHA-256 metadata; otherwise reads
+    fail rather than risk returning a stale cached asset. The fetcher receives
+    the validated archive path and must return an :class:`AssetBundle`
+    containing the requested file and any
     catalogued companion files; fetched bundles are validated against catalog
     size/SHA-256 metadata before being cached.
     """
@@ -118,7 +119,12 @@ class CatalogAssetSource:
         return self._bundle_fingerprint((entry,), source_fingerprint)
 
     def _validate_bundle(
-        self, catalog: AssetCatalog, asset_path: str, bundle: AssetBundle
+        self,
+        catalog: AssetCatalog,
+        asset_path: str,
+        bundle: AssetBundle,
+        *,
+        require_hashes: bool,
     ) -> None:
         directory, separator, basename = asset_path.rpartition("/")
         prefix = directory + "/" if separator else ""
@@ -143,6 +149,11 @@ class CatalogAssetSource:
                 )
             file_entry = catalog.get(catalog_path)
             data = bundle.files[bundle_path]
+            if require_hashes and file_entry.sha256 is None:
+                raise CatalogError(
+                    f"catalog SHA-256 metadata is required for {catalog_path!r} "
+                    "when no source_fingerprint is configured"
+                )
             if file_entry.sha256 is not None:
                 actual = hashlib.sha256(data).hexdigest()
                 if actual != file_entry.sha256:
@@ -170,10 +181,13 @@ class CatalogAssetSource:
                 "or provide catalog SHA-256 metadata"
             )
         fingerprint = self._bundle_fingerprint(entries, current_source_fingerprint)
+        require_hashes = current_source_fingerprint is None
         cached = self.cache.read_asset_matching(path, fingerprint)
         if cached is not None:
             try:
-                self._validate_bundle(catalog, path, cached)
+                self._validate_bundle(
+                    catalog, path, cached, require_hashes=require_hashes
+                )
             except CatalogError:
                 if self._fetcher is None:
                     raise
@@ -187,7 +201,7 @@ class CatalogAssetSource:
         bundle = self._fetcher(path)
         if not isinstance(bundle, AssetBundle):
             raise ContractError("asset fetcher must return an AssetBundle")
-        self._validate_bundle(catalog, path, bundle)
+        self._validate_bundle(catalog, path, bundle, require_hashes=require_hashes)
         self.cache.write_asset(path, bundle, fingerprint=fingerprint)
         return bundle
 
