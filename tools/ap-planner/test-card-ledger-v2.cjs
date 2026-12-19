@@ -83,16 +83,17 @@ class Element {
 }
 
 const ids=[
-	'budget','max-cards','cards','status','summary','results','metrics','copy','calculate','example','sort-order','more',
+	'budget','turns','max-cards','cards','status','summary','results','metrics','copy','calculate','example','sort-order','more',
 	'servant-select','level-select','category-filter','keyword-filter','card-search',
 	'library-summary','library','library-status','starter-deck','rules-facts','slot-count',
 	'load-starter',
-	'cap-max','slot-max','starter-max','library-starter-size','library-slot-max'
+	'cap-max','slot-max','turn-max','starter-max','library-starter-size','library-slot-max'
 ];
 const DEFAULT_CARDS='Slash | 1\nFlower Storm | 1\nHard Strike | 2\nRosa Shield | 1';
 function createSandbox(){
 	const els=Object.fromEntries(ids.map(id=>[id,new Element()]));
 	els.budget.value='5';
+	els.turns.value='1';
 	els['max-cards'].value='';
 	els.cards.value=DEFAULT_CARDS;
 	els['sort-order'].value='low';
@@ -237,6 +238,7 @@ function resetLibraryToSaber(){
 function prepareDefault(){
 	resetLibraryToSaber();
 	els.budget.value='5';
+	els.turns.value='1';
 	els['max-cards'].value='';
 	els['sort-order'].value='low';
 	els.cards.value=DEFAULT_CARDS;
@@ -432,16 +434,19 @@ test('static HTML: required IDs, script references, labels, buttons, and default
 	for(const id of referenced)assert.ok(idSet.has(id),'inline script references missing id '+id);
 	const labelTargets=[...html.matchAll(/<label\b[^>]*\bfor=["']([^"']+)["'][^>]*>/gi)].map(m=>m[1]);
 	for(const target of labelTargets)assert.ok(idSet.has(target),'label for missing id '+target);
-	for(const required of ['budget','max-cards','cards','sort-order','servant-select','level-select','category-filter','keyword-filter','card-search'])
+	for(const required of ['budget','turns','max-cards','cards','sort-order','servant-select','level-select','category-filter','keyword-filter','card-search'])
 		assert.ok(labelTargets.includes(required),'missing label for '+required);
 	const buttonTags=[...html.matchAll(/<button\b[^>]*>/gi)].map(m=>m[0]);
 	assert.ok(buttonTags.length>=4,'expected static buttons in HTML');
 	for(const tag of buttonTags)assert.match(tag,/\btype=["']button["']/, 'button must have type="button": '+tag);
 	assert.match(tagById('budget'),/\bvalue=["']5["']/);
+	assert.match(tagById('turns'),/\bmax=["']12["']/);
+	assert.match(tagById('turns'),/\bvalue=["']1["']/);
 	assert.match(tagById('max-cards'),/\bmax=["']12["']/);
 	assert.equal(textareaValueById('cards'),DEFAULT_CARDS);
 	assert.match(html,/<span\b[^>]*\bid=["']slot-count["'][^>]*>4 \/ 12 slots<\/span>/);
 	assert.match(html,/<span\b[^>]*\bid=["']cap-max["'][^>]*>12<\/span>/);
+	assert.match(html,/<span\b[^>]*\bid=["']turn-max["'][^>]*>12<\/span>/);
 	assert.match(html,/<span\b[^>]*\bid=["']slot-max["'][^>]*>12<\/span>/);
 	assert.match(html,/<span\b[^>]*\bid=["']starter-max["'][^>]*>13<\/span>/);
 	assert.match(html,/<span\b[^>]*\bid=["']library-starter-size["'][^>]*>13<\/span>/);
@@ -736,6 +741,31 @@ test('what-if cap filters subsets',()=>{
 	assert.equal(els.summary.textContent,'2 matching sets');
 	assert.match(els.metrics.children[1].textContent,/What-if cap 1/);
 });
+test('multiple turns pack cards that one budget cannot',()=>{
+	els.turns.value='1';
+	calculate('5','A | 4\nB | 4\nC | 2');
+	assert.equal(els.summary.textContent,'3 matching sets');
+	els.turns.value='2';
+	calculate('5','A | 4\nB | 4\nC | 2');
+	assert.equal(els.summary.textContent,'6 matching sets');
+	assert.match(els.metrics.children[0].textContent,/5 AP per turn/);
+	assert.match(els.metrics.children[2].textContent,/2 turns/);
+	const withPlan=els.results.children.find(entry=>{
+		const text=allText(entry);
+		return /Turn 1:/.test(text)&&/Turn 2:/.test(text);
+	});
+	assert.ok(withPlan,'expected at least one entry with a two-turn schedule');
+	els.turns.value='1';
+});
+test('invalid turns rejected',()=>{
+	for(const turns of ['0','13','1.5','']){
+		els.turns.value=turns;
+		calculate('5','A | 1');
+		assert.equal(els.copy.disabled,true);
+		assert.match(els.status.textContent,/Turns/);
+	}
+	els.turns.value='1';
+});
 test('same command copies are limited by bundled rules',()=>{
 	resetLibraryToSaber();
 	const max=DATA.rules.SameCommandMax;
@@ -786,14 +816,14 @@ test('browser badInput on budget rejected',()=>{
 	try{
 		calculate('5','A | 1');
 		assert.equal(els.copy.disabled,true);
-		assert.match(els.status.textContent,/AP budget/);
+		assert.match(els.status.textContent,/AP per turn/);
 	}finally{els.budget.validity.badInput=previous;}
 });
 test('invalid budgets rejected',()=>{
 	for(const b of ['1.5','100001','-1','']){
 		calculate(b,'A | 1');
 		assert.equal(els.copy.disabled,true);
-		assert.match(els.status.textContent,/AP budget/);
+		assert.match(els.status.textContent,/AP per turn/);
 	}
 });
 test('invalid card input rejected',()=>{
@@ -826,7 +856,7 @@ test('editing invalidates stale results',()=>{
 	assert.equal(els.summary.textContent,'Parameters changed. Calculate to refresh the ledger.');
 });
 test('each parameter invalidates results',()=>{
-	for(const field of ['budget','max-cards','cards']){
+	for(const field of ['budget','turns','max-cards','cards']){
 		calculate('3','A | 1');
 		els[field].dispatch('input');
 		assert.equal(els.copy.disabled,true);
