@@ -10,7 +10,7 @@ Use these guides for authoring, extending and reviewing the framework.
 ## Reference
 
 - [Security](security.md). Explains security boundaries.
-- [Record live acceptance runbook](acceptance-record.md) — user-local in-game check.
-- [Operation expansion design](operation-expansion-design.md) — array lifecycle and map scalar rules.
+- [Record live acceptance runbook](acceptance-record.md). Covers the local in-game check.
+- [Operation expansion design](operation-expansion-design.md). Describes the array lifecycle and map scalar rules.
 - [Framework](../FRAMEWORK.md). Describes the architecture and milestones.
 - [Python API](../API.md). Provides the package reference.
