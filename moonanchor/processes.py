@@ -229,9 +229,6 @@ def _iter_proc_processes(
                 exe_target = exe_target[: -len(suffix)]
             add(exe_target)
         cmdline = _read_proc_file(entry / "cmdline", 64 * 1024)
-        if cmdline:
-            for candidate in _extract_cmdline_paths(cmdline):
-                add(candidate)
         indicator = ""
         if exe_target:
             indicator += exe_target.casefold()
@@ -240,6 +237,9 @@ def _iter_proc_processes(
                 "utf-8", errors="replace"
             ).casefold()
         if "wine" in indicator or "proton" in indicator:
+            if cmdline:
+                for candidate in _extract_cmdline_paths(cmdline):
+                    add(candidate)
             maps = _read_proc_file(entry / "maps", 8 * 1024 * 1024)
             if maps:
                 for candidate in _extract_maps_paths(maps):

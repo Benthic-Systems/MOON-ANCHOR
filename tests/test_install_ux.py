@@ -491,6 +491,16 @@ class ProcessCheckTests(unittest.TestCase):
             encoding="utf-8",
         )
 
+        outside_pid = proc / "125"
+        outside_pid.mkdir()
+        shell = self.base / "bin" / "sh"
+        shell.parent.mkdir()
+        shell.write_bytes(b"")
+        os.symlink(shell, outside_pid / "exe")
+        (outside_pid / "cmdline").write_bytes(
+            f"sh\x00{game_exe}\x00".encode("utf-8")
+        )
+
         matches = find_running_game_processes(
             self.root,
             processes=lambda: processes_module._iter_proc_processes(proc),
