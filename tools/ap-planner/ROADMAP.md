@@ -33,7 +33,3 @@ scope; entries are grouped by theme and roughly ordered by value.
 - **Visual regression test** - `visual-regression.cjs` hashes viewport
   screenshots at 360/768/1440 against committed baselines and skips when no
   browser is installed.
-
-## Robustness
-
-- **Hero mark** - optional anchor glyph if the header should have a mark again.
