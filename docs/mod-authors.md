@@ -386,6 +386,34 @@ Packaging and installation are separate steps. `install`, `uninstall`, and
 game root. Patch paks are placed only as a new
 `Record/Content/Paks/<mod-id>_P.pak` file and are never overwritten.
 
+### Bundles and static catalogs
+
+`bundle` produces a portable `.moonmod` archive; install it with
+`python -B -m moonanchor install dist\my-mod.moonmod` (dry run) followed by
+`--apply`. Pass `--sha256 <digest>` to pin a downloaded bundle's archive hash
+before validation and installation.
+
+Authors can publish a static catalog of local `.moonmod` files for discovery
+and integrity checks:
+
+```powershell
+python -B -m moonanchor catalog build dist\bundles\*.moonmod --output dist\catalog.json
+python -B -m moonanchor catalog verify dist\catalog.json
+```
+
+Bundles listed by `catalog build` must live under the catalog output directory;
+their catalog paths are relative paths (or plain `https://` URLs when authoring
+a hosted catalog by hand). Entries are sorted by mod id and include the bundle
+size/SHA-256, profile, manifest format version, patch-pak metadata, and source
+manifest integrity summary. Catalog JSON is deterministic, capped at 4 MiB and
+1000 entries, and rejects duplicate keys, unknown fields, unsafe paths,
+duplicate ids, and unsorted entries. `catalog verify` checks referenced local
+bundle files, their sizes and checksums, and compares bundle metadata with the
+catalog entry; remote entries cannot be verified without downloading them
+first. A catalog is discovery metadata only, not a trust grant: installing any
+downloaded bundle still runs full bundle validation and `repak` verification.
+Hosting and catalog download UX remain outside the framework.
+
 Never commit encryption keys, extracted game assets, decompiled scripts, or
 build caches. Keep local game paths, caches, and package artifacts in
 gitignored locations.

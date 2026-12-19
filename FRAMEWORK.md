@@ -350,6 +350,12 @@ live Record acceptance check.
     verification with required artifact types, and a live Record acceptance
     runbook/evidence template in `docs/acceptance-record.md`.
 
+11. **Static mod catalog** (done for repository scope; hosting remains
+    optional): added deterministic static catalog JSON format version 1,
+    `catalog build` / `catalog verify` CLI commands, strict schema/size/path
+    validation, local bundle checksum and metadata verification, catalog
+    exports, and optional `install <bundle> --sha256` pinning.
+
 ## Roadmap to public download and install
 
 ### Decision gates

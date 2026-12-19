@@ -30,6 +30,15 @@ from .datatable import (
 )
 from .locres import LocResCodec, LocResEntry, LocResError, LocResFile, LocResNamespace, LocResString
 from .mcpk import McpkArchive, McpkCodec, McpkDirectory, McpkError, McpkFile
+from .mod_catalog import (
+    MOD_CATALOG_FORMAT_VERSION,
+    ModCatalog,
+    ModCatalogEntry,
+    ModCatalogError,
+    build_mod_catalog,
+    load_mod_catalog,
+    verify_mod_catalog,
+)
 from .operations import (
     DataTableAddRowHandler,
     DataTableOperationError,
@@ -119,12 +128,16 @@ __all__ = [
     "LocResRemoveStringHandler",
     "LocResReplaceStringHandler",
     "LocResString",
+    "MOD_CATALOG_FORMAT_VERSION",
     "McpkArchive",
     "McpkCodec",
     "McpkDirectory",
     "McpkError",
     "McpkFile",
     "ModBundle",
+    "ModCatalog",
+    "ModCatalogEntry",
+    "ModCatalogError",
     "OperationConflictHandler",
     "OperationDiagnosticHandler",
     "PakInfo",
@@ -140,14 +153,17 @@ __all__ = [
     "RepakCli",
     "RepakError",
     "build_mod_bundle",
+    "build_mod_catalog",
     "build_patch_pak",
     "discover_record_game_root",
     "find_record_game_roots",
     "find_repak_executable",
     "load_mod_bundle",
+    "load_mod_catalog",
     "patch_pak_install_path",
     "patch_pak_install_payload",
     "verify_mod_bundle",
+    "verify_mod_catalog",
     "verify_patch_pak",
 ]
 

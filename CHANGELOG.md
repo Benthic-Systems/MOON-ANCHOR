@@ -2,6 +2,23 @@
 
 All notable changes to MOON ANCHOR are documented here.
 
+## [0.17.0] - 2026-12-19
+
+### Added
+- Deterministic static mod catalogs for `.moonmod` bundles with strict JSON
+  schema, size, duplicate, path, checksum, and metadata validation; catalog
+  APIs `build_mod_catalog`, `load_mod_catalog`, `verify_mod_catalog`,
+  `ModCatalog`, `ModCatalogEntry`, `ModCatalogError`, and
+  `MOD_CATALOG_FORMAT_VERSION`.
+- CLI `catalog build <bundles...> --output <catalog.json>` and
+  `catalog verify <catalog.json> [--bundle-dir <dir>]`, plus optional
+  `install <bundle> --sha256 <digest>` pinning.
+- Catalog format, trust-model, compatibility, and mod-author documentation.
+
+### Changed
+- Version bumped to `0.17.0`; README, API, SCOPE, and FRAMEWORK updated with
+  static catalog support.
+
 ## [0.16.0] - 2026-12-19
 
 ### Added

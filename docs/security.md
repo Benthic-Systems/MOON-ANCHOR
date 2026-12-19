@@ -18,7 +18,11 @@ modifying a game installation.
   manifest/content consistency, and profile/pak metadata are validated,
   archive members are never extracted to caller-controlled paths, and the
   contained pak is re-verified with `repak` before the normal no-overwrite
-  installer payload is created.
+  installer payload is created. Static mod catalogs are also untrusted JSON:
+  parsing bounds file size, rejects duplicate keys/unknown fields/unsafe paths,
+  and verification checks local bundle sizes, checksums, and metadata without
+  granting trust or downloading remote URLs. `install <bundle> --sha256` can
+  pin an expected bundle archive hash before installation.
 - Map operations interpret only self-contained scalar key/value bodies
   (`Bool`, `Float`, `Int`, `Str`) and reject FName, object-reference, and
   complex map types; unedited opaque bytes are preserved verbatim.

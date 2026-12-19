@@ -18,7 +18,7 @@ builds, and installs them safely, and never executes mod content.
 
 ## Status
 
-Alpha (`v0.16.0`). In-game load/override confirmation remains an explicit
+Alpha (`v0.17.0`). In-game load/override confirmation remains an explicit
 user-local opt-in check; an Unreal sample project is still future work.
 Fate/EXTRA Record compatibility is unverified; integration needs a supported
 route or written permission plus safe, authorized validation.
@@ -38,7 +38,7 @@ and install it into a virtual environment:
 
 ```powershell
 python -m venv moonanchor-env
-.\moonanchor-env\Scripts\python -m pip install .\moonanchor-0.16.0-py3-none-any.whl
+.\moonanchor-env\Scripts\python -m pip install .\moonanchor-0.17.0-py3-none-any.whl
 .\moonanchor-env\Scripts\moonanchor --version
 ```
 
@@ -233,10 +233,24 @@ python -B -m moonanchor install dist\my-mod.moonmod --apply
 ```
 
 `moonanchor install` accepts either a staged build directory or a bundle file.
-Multiple mods installed together keep separate patch paks under
+Pass `--sha256 <digest>` to pin a downloaded bundle's archive hash. Multiple
+mods installed together keep separate patch paks under
 `Record/Content/Paks/<mod-id>_P.pak`; overlapping target files are rejected by
 the installer conflict checks. Uninstall each mod independently with
 `moonanchor uninstall <mod-id> --apply`.
+
+### Static mod catalogs
+
+Build and verify deterministic local catalog metadata for `.moonmod` bundles:
+
+```powershell
+python -B -m moonanchor catalog build distundles*.moonmod --output distcatalog.json
+python -B -m moonanchor catalog verify distcatalog.json
+```
+
+Catalogs are strict, schema-validated discovery metadata with bundle size and
+SHA-256 checks; they do not grant trust, and downloading/installing a bundle
+still runs full bundle validation and `repak` verification.
 
 ## AP planner
 

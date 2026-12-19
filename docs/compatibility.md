@@ -42,6 +42,11 @@ synthetic fixtures and tests are supported.
   128 MiB, `bundle.json` at most 4 MiB, source manifest/content JSON at most
   64 KiB each, 1-100 source content files, at most 128 archive members, and at
   most 1 MiB central directory (checked before ZIP parsing).
+- **Mod catalogs:** static catalog JSON format version 1 for profile
+  `record.pc`; deterministic sorted entries, at most 4 MiB / 1000 entries,
+  strict schema/duplicate/path validation, and local bundle verification of
+  size, checksum, and metadata. Bundles in catalogs must match the verified
+  `.moonmod` format above.
 
 ## Operation support
 
@@ -81,5 +86,8 @@ schemas, and conflict rules. In summary:
   authorization is resolved.
 - Running-game detection is best-effort for processes the user can inspect
   and fails closed on unsupported platforms or enumeration failures.
-- Static mod catalog/index publishing and a standalone executable wrapper are
-  not implemented.
+- Catalog hosting and catalog download UX are not implemented; catalogs are
+  local static metadata files, and remote entries are not fetched or verified
+  programmatically.
+- A standalone executable wrapper is not implemented; the Python package wheel
+  is the supported runtime.

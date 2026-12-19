@@ -10,7 +10,7 @@ from moonanchor import LoadedMod, ContentRecord
 
 ## Version
 
-- `moonanchor.__version__` - package version string (currently `0.16.0`).
+- `moonanchor.__version__` - package version string (currently `0.17.0`).
 - `moonanchor.API_VERSION` - adapter contract version (currently `1`).
 
 ## Stability policy
@@ -95,7 +95,11 @@ Mod bundles (`moonanchor.adapters.record`) include
 `build_mod_bundle(staged, manifest_path, output_path, repak)`,
 `load_mod_bundle(path)`, `verify_mod_bundle(bundle, repak)`, `ModBundle`,
 `BundleSourceFile`, `BundleError`, `BUNDLE_FORMAT_VERSION`, `BUNDLE_PROFILE`,
-and `BUNDLE_SUFFIX` (`.moonmod`).
+and `BUNDLE_SUFFIX` (`.moonmod`). Static catalogs are built and
+verified with `build_mod_catalog(bundle_paths, output_path)`,
+`load_mod_catalog(path)`, `verify_mod_catalog(catalog, bundle_dir=None)`,
+`ModCatalog`, `ModCatalogEntry`, `ModCatalogError`, and
+`MOD_CATALOG_FORMAT_VERSION` (all in `moonanchor.adapters.record`).
 
 ## CLI
 
@@ -107,7 +111,7 @@ Run via the installed `moonanchor` console script or `python -m moonanchor
 - `preview <manifest>`
 - `preflight <manifest>`
 - `build <manifest> --stage <dir>`
-- `install <build-or-bundle> [--repak <exe>] [--game-root <dir>] [--state-dir <dir>] [--apply]`
+- `install <build-or-bundle> [--repak <exe>] [--sha256 <bundle-sha256>] [--game-root <dir>] [--state-dir <dir>] [--apply]`
 - `uninstall <mod-id> [--game-root <dir>] [--state-dir <dir>] [--apply]`
 - `verify-install <mod-id> [--game-root <dir>] [--state-dir <dir>]`
 - `list [--game-root <dir>] [--state-dir <dir>]`
@@ -115,6 +119,8 @@ Run via the installed `moonanchor` console script or `python -m moonanchor
 - `install-pak <pak> [--mod-id <id>] [--game-root <dir>] [--state-dir <dir>] [--repak <exe>] [--apply]`
 - `package <build> --output <pak> [--repak <exe>]`
 - `bundle <build> --manifest <manifest> --output <bundle> [--repak <exe>]`
+- `catalog build <bundles...> --output <catalog.json>`
+- `catalog verify <catalog.json> [--bundle-dir <dir>]`
 
 `--game-root`, `--state-dir`, and `--repak` fall back to automatic
 detection, per-user defaults, and `PATH` discovery respectively. Applying
