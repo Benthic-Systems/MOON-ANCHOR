@@ -132,7 +132,10 @@ def _run_preflight(args) -> int:
     registry = record_registry()
     result = preflight_mod(args.manifest, source, registry)
     print(result.report(), end="")
-    print("Preflight only: no build artifacts were written.")
+    print(
+        "Preflight only: no build artifacts were written "
+        "(local asset cache may be updated)."
+    )
     return 0
 
 

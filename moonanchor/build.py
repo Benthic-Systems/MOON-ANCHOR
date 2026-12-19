@@ -311,13 +311,19 @@ def _operation_change_description(
     index: int,
     target: str,
 ) -> str | None:
-    method = getattr(handler, "describe_change", None)
+    try:
+        method = getattr(handler, "describe_change", None)
+    except Exception as exc:
+        raise BuildError(
+            f"operation {index} handler {operation.op!r} cannot inspect its "
+            f"describe_change hook on target {target!r}: {exc}"
+        ) from exc
     if method is None:
         return None
     if not callable(method):
         raise BuildError(
             f"operation {index} handler {operation.op!r} describe_change must "
-            "be callable"
+            f"be callable on target {target!r}"
         )
     try:
         description = method(operation, before, after)
@@ -329,7 +335,7 @@ def _operation_change_description(
     if not isinstance(description, str) or not description:
         raise BuildError(
             f"operation {index} handler {operation.op!r} describe_change must "
-            "return a non-empty string"
+            f"return a non-empty string on target {target!r}"
         )
     return description
 

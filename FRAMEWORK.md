@@ -128,7 +128,7 @@ DataTable cell update or a localized string replacement. The core build module
 validation, conflict, asset, codec, edit, encode, and structural checks in
 memory and returns `PreflightResult` with per-operation diagnostics and target
 states without writing build or stage artifacts (asset sources may use their
-normal local cache).
+normal local cache, including the default `.cache/record` cache).
 
 Staged builds are loaded and re-verified by SHA-256 before installation, so
 tampered artifacts or metadata are rejected. Staged build format version 2
@@ -213,7 +213,7 @@ synthetic packages and stand-in roots and never modify an installed game.
    acceptance test for the architecture, not the architecture itself.
 4. **Community beta (in progress):** added the `locres.replace_string`
    operation, optional handler conflict-location diagnostics, resolved
-   per-operation build/preflight change descriptions, a no-write `preflight`
+   per-operation build/preflight change descriptions, a no-staging `preflight`
    check, and mod-author, adapter-author, and security guides; expanded
    remaining work includes more operations and continued plugin API
    compatibility coverage.

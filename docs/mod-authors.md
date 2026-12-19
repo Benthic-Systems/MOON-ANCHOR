@@ -89,8 +89,9 @@ python -B -m moonanchor package stage\my-mod --output dist\my-mod.pak --repak <p
 
 `preflight` runs the same manifest, conflict, asset-source, codec, edit, and
 structural checks as `build` without writing build or stage artifacts, then
-prints the resolved per-operation changes and target states. It may still
-populate a configured local asset cache when reading uncached game assets.
+prints the resolved per-operation changes and target states. Reading uncached
+game assets may still populate the configured or default `.cache/record` local
+asset cache.
 Builds stage deterministic files plus `build.json` and `build-report.txt`.
 Both reports list each operation with `[changed]` or `[unchanged]` and its
 resolved old and new values, for example:

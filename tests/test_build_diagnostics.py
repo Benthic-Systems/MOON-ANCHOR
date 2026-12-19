@@ -101,6 +101,12 @@ class NonCallableDiagnosticHandler(ToyChangeHandler):
     describe_change = 5
 
 
+class RaisingAttributeDiagnosticHandler(ToyChangeHandler):
+    @property
+    def describe_change(self):
+        raise RuntimeError("property boom")
+
+
 class DiagnosticHandlerContractTests(unittest.TestCase):
     def test_builtin_handlers_implement_optional_diagnostic_protocol(self):
         self.assertIs(
@@ -625,6 +631,18 @@ class CustomDiagnosticHookTests(unittest.TestCase):
                 self.assertIn("operation 1", message)
                 self.assertIn("describe_change", message)
                 self.assertIn(needle, message)
+                self.assertIn(TARGET, message)
+
+    def test_describe_change_attribute_lookup_errors_are_build_errors(self):
+        handler = RaisingAttributeDiagnosticHandler()
+        manifest = self.manifest("raising-description-attribute")
+        with self.assertRaises(BuildError) as ctx:
+            build_mod(manifest, self.source, self.registry(handler))
+        message = str(ctx.exception)
+        self.assertIn("operation 1", message)
+        self.assertIn("cannot inspect its describe_change hook", message)
+        self.assertIn(TARGET, message)
+        self.assertIn("property boom", message)
 
     def test_describe_change_exceptions_are_reported_as_build_errors(self):
         errors = [
@@ -701,7 +719,7 @@ class CliPreflightTests(unittest.TestCase):
             timeout=30,
         )
 
-    def test_cli_preflight_reports_changes_and_writes_nothing(self):
+    def test_cli_preflight_reports_changes_without_build_artifacts(self):
         manifest = write_mod(
             self.base / "cli-preflight",
             [
@@ -725,7 +743,11 @@ class CliPreflightTests(unittest.TestCase):
             result.stdout,
         )
         self.assertIn(f"Target: {TARGET} [changed, codec=record.datatable]", result.stdout)
-        self.assertIn("Preflight only: no build artifacts were written.", result.stdout)
+        self.assertIn(
+            "Preflight only: no build artifacts were written "
+            "(local asset cache may be updated).",
+            result.stdout,
+        )
         self.assertFalse((self.base / "stage").exists())
         for relative, data in self.required.items():
             self.assertEqual(
