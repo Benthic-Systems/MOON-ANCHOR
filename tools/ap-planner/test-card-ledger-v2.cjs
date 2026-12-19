@@ -104,6 +104,7 @@ function createSandbox(){
 	els['keyword-filter'].value='all';
 	els['card-search'].value='';
 	const document={
+		documentElement:new Element('html'),
 		querySelector(s){
 			if(typeof s==='string'&&s[0]==='#')return els[s.slice(1)]||null;
 			return null;
@@ -515,10 +516,23 @@ test('static HTML sets a restrictive CSP that still allows local data',()=>{
 	const contentMatch=match[0].match(/\bcontent=(?:"([^"]*)"|'([^']*)')/i);
 	const content=contentMatch&&(contentMatch[1]!==undefined?contentMatch[1]:contentMatch[2]);
 	assert.ok(content,'CSP meta tag needs content');
-	for(const token of ["default-src 'none'","base-uri 'none'","form-action 'none'","style-src 'unsafe-inline'","img-src data:"])assert.ok(content.includes(token),'CSP missing '+token);
+	for(const token of ["default-src 'none'","base-uri 'none'","form-action 'none'","style-src 'unsafe-inline'","font-src 'self' file:","img-src data:"])assert.ok(content.includes(token),'CSP missing '+token);
 	const scriptSrc=(content.match(/script-src([^;]*)/)||[])[1]||'';
 	for(const token of ["'self'","'unsafe-inline'","file:"])assert.ok(scriptSrc.includes(token),'script-src missing '+token);
 	assert.doesNotMatch(content,/https?:/);
+});
+test('static theme: local fonts and brand tokens',()=>{
+	assert.equal((html.match(/@font-face/g)||[]).length,5);
+	for(const file of ['chakra-petch-600-latin.woff2','ibm-plex-sans-400-latin.woff2','ibm-plex-sans-500-latin.woff2','ibm-plex-sans-600-latin.woff2','ibm-plex-mono-500-latin.woff2'])
+		assert.ok(html.includes('fonts/'+file),'missing font reference '+file);
+	assert.doesNotMatch(html,/fonts\.googleapis|fonts\.gstatic/i);
+	assert.doesNotMatch(html,/linear-gradient|radial-gradient/i,'theme uses flat surfaces only');
+	assert.match(html,/:root\{[^}]*--bg:#07070a/);
+	assert.match(html,/:root\{[^}]*--accent:#ff4d5e/);
+	assert.match(html,/:root\{[^}]*--value:#e8c27a/);
+	assert.match(html,/:root\[data-servant="archer-emiya"\]\{--accent:#8fa3b8\}/);
+	assert.match(html,/:root\[data-servant="caster-tamamo"\]\{--accent:#5b8cf0\}/);
+	assert.match(html,/<svg width="26" height="26" viewBox="0 0 72 72" aria-hidden="true">/);
 });
 test('static accessibility: live regions, labels, and select options match data',()=>{
 	const libraryTag=tagById('library');
@@ -578,7 +592,11 @@ test('build-site.cjs emits a landing page and the planner under AP-PLANNER',()=>
 		assert.notEqual(expectedDataName,'card-data.js','data file name must be content-hashed');
 		assert.deepEqual(fs.readdirSync(tempDir).sort(),['AP-PLANNER','index.html']);
 		const plannerDir=path.join(tempDir,'AP-PLANNER');
-		assert.deepEqual(fs.readdirSync(plannerDir).sort(),[expectedDataName,'index.html']);
+		assert.deepEqual(fs.readdirSync(plannerDir).sort(),[expectedDataName,'fonts','index.html']);
+		const fontFiles=fs.readdirSync(path.join(plannerDir,'fonts')).sort();
+		assert.deepEqual(fontFiles,fs.readdirSync(path.join(__dirname,'fonts')).sort());
+		assert.ok(fontFiles.filter(name=>name.endsWith('.woff2')).length>=5,'expected the bundled woff2 fonts');
+		assert.ok(fontFiles.filter(name=>/^OFL-/.test(name)).length>=3,'expected font licenses');
 		const landing=fs.readFileSync(path.join(tempDir,'index.html'),'utf8');
 		assert.match(landing,/href="AP-PLANNER\/"/);
 		assert.match(landing,/id="planner-link"/);
@@ -1021,6 +1039,7 @@ test('inline validation flags malformed card lines',()=>{
 	els.cards.dispatch('input');
 	assert.equal(els['cards-error'].hidden,false);
 	assert.match(els['cards-error'].textContent,/Line 2/);
+	assert.match(els['cards-error'].textContent,/⚠/);
 	assert.match(els['cards-error'].textContent,/Line 3/);
 	assert.match(els['cards-error'].textContent,/Too many slots/);
 	assert.equal(els.cards.getAttribute('aria-invalid'),'true');
@@ -1052,7 +1071,7 @@ test('static design: disclosure, live summary, and responsive a11y rules',()=>{
 	assert.match(html,/<details class="field saved-plans"><summary>Saved plans<\/summary>/);
 	assert.doesNotMatch(html,/<details[^>]*\bopen\b/,'details should be closed by default');
 	assert.match(html,/\.meter\{[^}]*height:8px/);
-	assert.match(html,/\.meter\{[^}]*gap:2px/);
+	assert.match(html,/\.meter\{[^}]*gap:3px/);
 	assert.match(html,/\.card-add\{[^}]*background:transparent/);
 });
 test('stepper buttons adjust parameter values',()=>{
@@ -1095,6 +1114,22 @@ test('library cards omit the keyword when there is none',()=>{
 	const card=findCard('Attack Boost');
 	assert.ok(card,'Attack Boost should be rendered');
 	assert.equal(allText(card).includes('No keyword'),false);
+});
+test('library cards pair a category marker with the label',()=>{
+	resetLibraryToSaber();
+	const card=findCard('Slash');
+	const marker=descendants(card).find(node=>String(node.className).split(/\s+/).includes('cat-marker'));
+	assert.ok(marker,'expected a category marker');
+	assert.match(String(marker.className),/cat-Attack/);
+	assert.match(allText(card),/Attack/);
+});
+test('servant theme attribute follows the servant select',()=>{
+	changeServant('archer-emiya');
+	assert.equal(document.documentElement.getAttribute('data-servant'),'archer-emiya');
+	changeServant('caster-tamamo');
+	assert.equal(document.documentElement.getAttribute('data-servant'),'caster-tamamo');
+	changeServant(DATA.servants[0].id);
+	assert.equal(document.documentElement.getAttribute('data-servant'),DATA.servants[0].id);
 });
 // Shareable state
 test('calculate writes shareable state to the URL hash',()=>{
