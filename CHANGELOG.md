@@ -16,7 +16,8 @@ All notable changes to MOON ANCHOR are documented here.
   lock appears (thread lock waits also honor the lock timeout), extended-length
   path prefixes are normalized for roots and records, and Windows
   extended-length paths are normalized during containment checks across
-  installer, patch-pak, and profile paths.
+  installer, patch-pak, and profile paths; resolution failures such as symlink
+  loops become installer/patch-pak errors.
 - Centralized mod-ID validation rejects reserved Windows device names across
   manifests, staged builds, patch paks, and the installer while legacy
   records (including reserved IDs and extended-prefix roots) remain loadable,

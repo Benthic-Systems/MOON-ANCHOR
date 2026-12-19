@@ -1689,6 +1689,37 @@ class InstallPayloadCoreTests(unittest.TestCase):
         )
         self.assertFalse((self.state / "installs/case-file-mod.json").exists())
 
+    def test_symlink_loop_resolution_error_becomes_install_error(self):
+        target = self.root / "Record/Content/New/data.bin"
+        real_resolve = Path.resolve
+
+        def looping_resolve(path, strict=False):
+            if path == target:
+                raise RuntimeError("Symlink loop")
+            return real_resolve(path, strict=strict)
+
+        with mock.patch.object(Path, "resolve", looping_resolve):
+            with self.assertRaises(InstallError) as ctx:
+                self.installer.plan_install(self.payload)
+            self.assertIn("cannot resolve", str(ctx.exception))
+            with self.assertRaises(InstallError):
+                self.installer.apply_install(self.payload)
+        self.assertFalse(target.exists())
+        self.assertFalse((self.state / "installs/payload-mod.json").exists())
+
+    def test_installer_resolution_error_becomes_install_error(self):
+        real_resolve = Path.resolve
+
+        def looping_resolve(path, strict=False):
+            if path == self.state:
+                raise RuntimeError("Symlink loop")
+            return real_resolve(path, strict=strict)
+
+        with mock.patch.object(Path, "resolve", looping_resolve):
+            with self.assertRaises(InstallError) as ctx:
+                Installer(self.root, self.state)
+        self.assertIn("cannot resolve state directory", str(ctx.exception))
+
     def test_plan_rejects_directory_case_colliding_with_existing_file(self):
         existing = self.root / "Record/foo"
         existing.parent.mkdir(parents=True)

@@ -133,7 +133,7 @@ def _safe_below(
     try:
         resolved = strip_extended_path_prefix(current.resolve(strict=False))
         resolved_root = strip_extended_path_prefix(root.resolve(strict=False))
-    except OSError as exc:
+    except (OSError, RuntimeError) as exc:
         raise InstallError(f"cannot resolve {label} path {current}: {exc}") from exc
     if not _is_within(resolved, resolved_root):
         raise InstallError(f"{label} path escapes its root: {relative!r}")
@@ -287,15 +287,23 @@ class Installer:
         raw_root = Path(root)
         if raw_root.is_symlink() or not raw_root.is_dir():
             raise InstallError(f"game root must be an existing directory: {raw_root}")
-        self.root = strip_extended_path_prefix(raw_root.resolve())
+        try:
+            resolved_root = raw_root.resolve()
+        except (OSError, RuntimeError) as exc:
+            raise InstallError(f"cannot resolve game root {raw_root}: {exc}") from exc
+        self.root = strip_extended_path_prefix(resolved_root)
         self._root_key = str(self.root)
         raw_state = Path(state_dir)
         _check_path_links(raw_state, "state directory")
         if raw_state.exists() and not raw_state.is_dir():
             raise InstallError(f"state path is not a directory: {raw_state}")
-        self.state_root = strip_extended_path_prefix(
-            raw_state.resolve(strict=False)
-        )
+        try:
+            resolved_state = raw_state.resolve(strict=False)
+        except (OSError, RuntimeError) as exc:
+            raise InstallError(
+                f"cannot resolve state directory {raw_state}: {exc}"
+            ) from exc
+        self.state_root = strip_extended_path_prefix(resolved_state)
         if _is_within(self.state_root, self.root) or _is_within(
             self.root, self.state_root
         ):
@@ -829,7 +837,7 @@ class Installer:
             resolved = strip_extended_path_prefix(path.resolve(strict=False))
             root = strip_extended_path_prefix(self.root.resolve(strict=False))
             canonical = resolved.relative_to(root)
-        except (OSError, ValueError):
+        except (OSError, RuntimeError, ValueError):
             return _path_key(relative)
         return canonical.as_posix().casefold()
 

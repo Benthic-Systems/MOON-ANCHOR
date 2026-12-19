@@ -432,6 +432,25 @@ class PatchPakBuilderTests(unittest.TestCase):
         self.assertFalse((self.base / "stage.pak").exists())
         self.assertEqual(fake.pack_calls, [])
 
+    def test_output_resolution_runtime_error_becomes_patch_pak_error(self):
+        staged = self.make_staged()
+        expected = {item.path: item.sha256 for item in staged.changed_files}
+        fake = FakeRepakCli(listing=expected)
+        output = self.base / "loop-output.pak"
+        real_resolve = Path.resolve
+
+        def looping_resolve(path, strict=False):
+            if path == output:
+                raise RuntimeError("Symlink loop")
+            return real_resolve(path, strict=strict)
+
+        with mock.patch.object(Path, "resolve", looping_resolve):
+            with self.assertRaises(PatchPakError) as ctx:
+                build_patch_pak(staged, output, fake)
+        self.assertIn("cannot resolve patch pak output", str(ctx.exception))
+        self.assertEqual(fake.pack_calls, [])
+        self.assertFalse(output.exists())
+
     def test_output_path_containment_normalizes_windows_extended_paths(self):
         if os.name != "nt":
             self.skipTest("Windows extended-length paths")

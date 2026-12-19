@@ -296,9 +296,12 @@ def _validate_output_path(staged: StagedBuild, output_pak: object) -> Path:
     _assert_no_link_components(output, "patch pak output")
     try:
         stage_root = Path(raw_stage_root).resolve(strict=False)
-    except OSError as exc:
+    except (OSError, RuntimeError) as exc:
         raise PatchPakError(f"cannot resolve staged build root: {exc}") from exc
-    resolved_output = output.resolve(strict=False)
+    try:
+        resolved_output = output.resolve(strict=False)
+    except (OSError, RuntimeError) as exc:
+        raise PatchPakError(f"cannot resolve patch pak output: {exc}") from exc
     if _is_within(resolved_output, stage_root):
         raise PatchPakError("patch pak output must not be inside the staged build")
     if output.exists():
