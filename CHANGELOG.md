@@ -17,6 +17,8 @@ All notable changes to MOON ANCHOR are documented here.
   3.14, alongside wheel build/install verification on both platforms.
 
 ### Changed
+- Normalized temporary test roots in installer/profile tests so the full suite
+  passes on Windows runners with 8.3 short temp paths.
 - Version bumped to `0.15.0`; README, API, SCOPE, and FRAMEWORK updated with
   Milestone 9 (hardening and 1.0 readiness) complete for repository scope.
   Final release-candidate/1.0 publishing remains gated on the user-local live

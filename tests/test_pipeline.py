@@ -593,7 +593,7 @@ class InstallerTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.base = Path(temp.name)
+        self.base = Path(temp.name).resolve()
         self.root = self.base / "game"
         self.root.mkdir()
         self.target_dir = self.root / "Record/Content/Test"
