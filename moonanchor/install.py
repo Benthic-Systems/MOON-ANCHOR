@@ -222,6 +222,21 @@ def _atomic_write(path: Path, data: bytes) -> None:
         raise
 
 
+def _write_exclusive_new(path: Path, data: bytes) -> None:
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
 def _atomic_write_new(
     path: Path,
     data: bytes,
@@ -231,8 +246,8 @@ def _atomic_write_new(
     """Atomically create ``path`` without replacing a concurrently created file.
 
     Windows uses an atomic no-overwrite rename. POSIX uses hard-link
-    publication to a complete temporary file, so it requires a filesystem with
-    hard-link support.
+    publication to a complete temporary file, falling back to an exclusive
+    create/write on filesystems that do not support hard links.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary = tempfile.mkstemp(prefix=".moonanchor-", dir=path.parent)
@@ -246,7 +261,19 @@ def _atomic_write_new(
             # Windows os.rename fails with FileExistsError instead of replacing.
             os.rename(temporary_path, path)
         else:
-            os.link(temporary_path, path)
+            try:
+                os.link(temporary_path, path)
+            except FileExistsError:
+                raise
+            except OSError as exc:
+                if exc.errno not in (
+                    errno.EPERM,
+                    errno.EOPNOTSUPP,
+                    getattr(errno, "ENOTSUP", errno.EOPNOTSUPP),
+                    errno.ENOSYS,
+                ):
+                    raise
+                _write_exclusive_new(path, data)
     except FileExistsError as exc:
         message = conflict_message or f"destination appeared during install: {path}"
         raise InstallError(message) from exc
@@ -826,8 +853,13 @@ class Installer:
         return destination
 
     def _state_lock_exists(self) -> bool:
+        _check_path_links(self.state_root, "state directory")
         if not self.state_root.exists():
             return False
+        if not self.state_root.is_dir():
+            raise InstallError(
+                f"state directory is not a real directory: {self.state_root}"
+            )
         lock_path = self.state_root / _STATE_LOCK_FILE
         try:
             return bool(
@@ -846,7 +878,7 @@ class Installer:
                     return operation()
             try:
                 result = operation()
-            except BaseException:
+            except Exception:
                 if not self._state_lock_exists():
                     raise
                 continue
@@ -1118,6 +1150,12 @@ class Installer:
         planned: list[InstallPlannedFile],
         managed_dirs: set[str],
     ) -> tuple[str, ...]:
+        """Predict created_dirs for plan-time record sizing.
+
+        The prediction matches steady-state apply, but concurrent external
+        directory changes can alter the actual list. Apply re-encodes the
+        authoritative record before publishing and rolls back on failure.
+        """
         created: list[str] = []
         seen: set[str] = set()
         newly_created: set[str] = set()

@@ -1,5 +1,6 @@
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
+import errno
 import hashlib
 import io
 import json
@@ -225,7 +226,7 @@ class PatchPakInstallTests(unittest.TestCase):
             ), "repak backend"),
             ("invalid mod id", lambda: verify_patch_pak(
                 self.pak_path, self.make_repak(), mod_id="../evil"
-            ), "invalid staged build mod id"),
+            ), "invalid patch pak mod id"),
             ("missing pak", lambda: verify_patch_pak(
                 self.base / "missing.pak", self.make_repak(), mod_id="my-mod"
             ), "missing or not a regular file"),
@@ -328,18 +329,24 @@ class PatchPakInstallTests(unittest.TestCase):
         with self.assertRaises(PatchPakError) as ctx:
             patch_pak_install_payload(object())
         self.assertIn("must be a PatchPak", str(ctx.exception))
-        for label, bad in (
-            ("wrong version", replace(patch_pak, pak_version="V8B")),
+        for label, changes, needle in (
+            ("wrong version", {"pak_version": "V8B"}, "unsupported patch pak version"),
             (
                 "wrong mount",
-                replace(patch_pak, mount_point="../../../Other/"),
+                {"mount_point": "../../../Other/"},
+                "unsupported patch pak mount point",
             ),
-            ("bad digest", replace(patch_pak, sha256="bad")),
+            ("bad digest", {"sha256": "bad"}, "invalid digest or size"),
+            ("bad size", {"size": -1}, "invalid digest or size"),
         ):
             with self.subTest(case=label):
+                bad = replace(patch_pak, **changes)
+                object.__setattr__(
+                    bad, "_verification", patch_pak._verification
+                )
                 with self.assertRaises(PatchPakError) as ctx:
                     patch_pak_install_payload(bad)
-                self.assertIn("must be produced by", str(ctx.exception))
+                self.assertIn(needle, str(ctx.exception))
 
     def test_patch_pak_install_payload_rejects_bad_verified_metadata(self):
         wrong_version = verify_patch_pak(
@@ -1411,6 +1418,52 @@ class InstallPayloadCoreTests(unittest.TestCase):
             except (OSError, subprocess.TimeoutExpired):
                 pass
 
+    def test_read_operation_propagates_keyboard_interrupt_when_lock_appears(self):
+        calls = []
+
+        def interrupting_plan(staged):
+            calls.append(1)
+            self.state.mkdir(exist_ok=True)
+            (self.state / ".lock").write_bytes(b"")
+            raise KeyboardInterrupt()
+
+        with mock.patch.object(
+            self.installer,
+            "_plan_install_unlocked",
+            side_effect=interrupting_plan,
+        ):
+            with self.assertRaises(KeyboardInterrupt):
+                self.installer.plan_install(self.payload)
+        self.assertEqual(len(calls), 1)
+
+    def test_read_operations_reject_linked_state_directory_without_lock(self):
+        self.installer.apply_install(self.payload)
+        (self.state / ".lock").unlink()
+        original_is_symlink = Path.is_symlink
+
+        def fake_symlink(path):
+            return path == self.installer.state_root or original_is_symlink(path)
+
+        with mock.patch.object(Path, "is_symlink", fake_symlink):
+            for label, action in (
+                (
+                    "verify",
+                    lambda: self.installer.verify_install("payload-mod"),
+                ),
+                (
+                    "plan-uninstall",
+                    lambda: self.installer.plan_uninstall("payload-mod"),
+                ),
+                (
+                    "plan-install",
+                    lambda: self.installer.plan_install(self.payload),
+                ),
+            ):
+                with self.subTest(action=label):
+                    with self.assertRaises(InstallError) as ctx:
+                        action()
+                    self.assertIn("link", str(ctx.exception))
+
     def test_apply_uninstall_rechecks_files_after_locked_plan(self):
         self.installer.apply_install(self.payload)
         destination = self.root / "Record/Content/New/data.bin"
@@ -1495,6 +1548,57 @@ class InstallPayloadCoreTests(unittest.TestCase):
             self.assertEqual(
                 [path for path in blobs_dir.rglob("*") if path.is_file()], []
             )
+
+    def test_plan_record_prediction_matches_steady_state_apply(self):
+        captured = []
+        real_encode = self.installer._encode_record
+
+        def capture(record):
+            captured.append(record)
+            return real_encode(record)
+
+        with mock.patch.object(
+            self.installer, "_encode_record", side_effect=capture
+        ):
+            self.installer.plan_install(self.payload)
+            record = self.installer.apply_install(self.payload)
+        self.assertEqual(len(captured), 3)
+        self.assertEqual(captured[0], record)
+        self.assertEqual(captured[1], record)
+        self.assertEqual(captured[2], record)
+
+    @unittest.skipIf(os.name == "nt", "POSIX hard-link fallback")
+    def test_atomic_write_new_falls_back_when_links_unsupported(self):
+        from moonanchor import install as install_module
+
+        target = self.base / "fallback.bin"
+        for error_number in (errno.EPERM, errno.EOPNOTSUPP):
+            with self.subTest(errno=error_number):
+                target.unlink(missing_ok=True)
+                with mock.patch.object(
+                    install_module.os,
+                    "link",
+                    side_effect=OSError(error_number, "links unsupported"),
+                ):
+                    install_module._atomic_write_new(target, b"fallback")
+                self.assertEqual(target.read_bytes(), b"fallback")
+                target.write_bytes(b"existing")
+                with mock.patch.object(
+                    install_module.os,
+                    "link",
+                    side_effect=OSError(error_number, "links unsupported"),
+                ):
+                    with self.assertRaises(InstallError):
+                        install_module._atomic_write_new(target, b"new")
+                self.assertEqual(target.read_bytes(), b"existing")
+                self.assertEqual(
+                    [
+                        item
+                        for item in self.base.iterdir()
+                        if item.name.startswith(".moonanchor-")
+                    ],
+                    [],
+                )
 
     def test_plan_install_rejects_too_many_files(self):
         from moonanchor import install as install_module

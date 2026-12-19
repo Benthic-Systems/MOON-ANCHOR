@@ -318,7 +318,7 @@ def patch_pak_install_path(mod_id: object) -> str:
     try:
         validate_mod_id(mod_id)
     except ContractError as exc:
-        raise PatchPakError(f"invalid staged build mod id: {mod_id!r}") from exc
+        raise PatchPakError(f"invalid patch pak mod id: {mod_id!r}") from exc
     relative = f"{RECORD_PAK_INSTALL_DIR}/{mod_id}{RECORD_PATCH_PAK_SUFFIX}"
     try:
         validate_asset_path(relative)
