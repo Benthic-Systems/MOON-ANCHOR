@@ -330,6 +330,28 @@ class PatchPakBuilderTests(unittest.TestCase):
                 "must not replace files under Record/Content/Paks",
             ),
             (
+                "paks directory entry",
+                self.manual_staged([
+                    self.manual_file("Record/Content/Paks", b"a")
+                ]),
+                "must not replace files under Record/Content/Paks",
+            ),
+            (
+                "paks ancestor entry",
+                self.manual_staged([
+                    self.manual_file("Record/Content", b"a")
+                ]),
+                "must not replace files under Record/Content/Paks",
+            ),
+            (
+                "entry prefix collision",
+                self.manual_staged([
+                    self.manual_file("Record/A", b"a"),
+                    self.manual_file("Record/A/B", b"b"),
+                ]),
+                "path collision",
+            ),
+            (
                 "case collision",
                 self.manual_staged([
                     self.manual_file("Record/Content/A.uasset", b"a"),

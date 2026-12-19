@@ -42,7 +42,29 @@ RECORD_PAK_INSTALL_DIR = "Record/Content/Paks"
 RECORD_PATCH_PAK_SUFFIX = "_P.pak"
 
 _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
-_PAKS_PREFIX = "record/content/paks/"
+_PAKS_DIRECTORY_KEY = "record/content/paks"
+
+
+def _is_reserved_pak_path(path: str) -> bool:
+    key = path.casefold()
+    return (
+        key == _PAKS_DIRECTORY_KEY
+        or _PAKS_DIRECTORY_KEY.startswith(key + "/")
+        or key.startswith(_PAKS_DIRECTORY_KEY + "/")
+    )
+
+
+def _find_prefix_collision(
+    paths: dict[str, str],
+) -> tuple[str, str] | None:
+    seen = set(paths)
+    for key, display in paths.items():
+        parts = key.split("/")
+        for index in range(1, len(parts)):
+            prefix = "/".join(parts[:index])
+            if prefix in seen:
+                return display, paths[prefix]
+    return None
 
 
 @dataclass(frozen=True)
@@ -202,7 +224,7 @@ def _validate_staged_files(staged: StagedBuild) -> tuple[tuple[StagedFile, bytes
             raise PatchPakError(
                 f"Record patch pak path must start with 'Record/': {path!r}"
             )
-        if path.casefold().startswith(_PAKS_PREFIX):
+        if _is_reserved_pak_path(path):
             raise PatchPakError(
                 f"Record patch pak must not replace files under Record/Content/Paks: "
                 f"{path!r}"
@@ -238,6 +260,12 @@ def _validate_staged_files(staged: StagedBuild) -> tuple[tuple[StagedFile, bytes
         ):
             raise PatchPakError(f"staged file {path!r} failed integrity verification")
         selected.append((item, data))
+    collision = _find_prefix_collision(seen)
+    if collision is not None:
+        raise PatchPakError(
+            f"staged patch pak path collision: {collision[0]!r} and "
+            f"{collision[1]!r}"
+        )
     if not selected:
         raise PatchPakError("staged build has no changed files to package")
     selected.sort(key=lambda pair: pair[0].path)
@@ -418,7 +446,7 @@ def _validate_archive_entries(hashes: object) -> dict[str, str]:
                 "patch pak verification failed: entry path must start with "
                 f"'Record/': {validated!r}"
             )
-        if validated.casefold().startswith(_PAKS_PREFIX):
+        if _is_reserved_pak_path(validated):
             raise PatchPakError(
                 "patch pak verification failed: entry must not be under "
                 f"Record/Content/Paks: {validated!r}"
@@ -438,6 +466,12 @@ def _validate_archive_entries(hashes: object) -> dict[str, str]:
             )
         seen[key] = validated
         validated_hashes[validated] = asset_digest
+    collision = _find_prefix_collision(seen)
+    if collision is not None:
+        raise PatchPakError(
+            "patch pak verification failed: entry path "
+            f"{collision[0]!r} collides with {collision[1]!r}"
+        )
     return validated_hashes
 
 
@@ -506,7 +540,7 @@ def _validate_patch_pak_files(files: object) -> None:
             raise PatchPakError(
                 f"patch pak metadata file {index} has an invalid path: {exc}"
             ) from exc
-        if not path.startswith("Record/") or path.casefold().startswith(_PAKS_PREFIX):
+        if not path.startswith("Record/") or _is_reserved_pak_path(path):
             raise PatchPakError(
                 f"patch pak metadata file {index} is not a safe Record path"
             )
@@ -529,6 +563,12 @@ def _validate_patch_pak_files(files: object) -> None:
                 f"{path!r}"
             )
         seen[key] = path
+    collision = _find_prefix_collision(seen)
+    if collision is not None:
+        raise PatchPakError(
+            "patch pak metadata path collision: "
+            f"{collision[0]!r} and {collision[1]!r}"
+        )
 
 
 def patch_pak_install_payload(patch_pak: PatchPak) -> InstallPayload:

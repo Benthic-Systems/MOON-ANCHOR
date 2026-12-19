@@ -904,7 +904,8 @@ class Installer:
 
     def _rollback_applied(
         self, applied: list[tuple[InstallPlannedFile, bytes | None]]
-    ) -> None:
+    ) -> bool:
+        all_restored = True
         for planned, original in reversed(applied):
             try:
                 destination = _safe_below(self.root, planned.path, "destination")
@@ -913,7 +914,8 @@ class Installer:
                 else:
                     _atomic_write(destination, original)
             except (OSError, InstallError):
-                pass
+                all_restored = False
+        return all_restored
 
     def _remove_created_dirs(self, created_dirs: tuple[str, ...]) -> None:
         for relative in sorted(
@@ -1017,9 +1019,10 @@ class Installer:
             )
             self._write_record(record)
         except BaseException as exc:
-            self._rollback_applied(applied)
+            rollback_ok = self._rollback_applied(applied)
             self._remove_created_dirs(tuple(created_dirs))
-            self._prune_blob_digests(stored_blobs)
+            if rollback_ok:
+                self._prune_blob_digests(stored_blobs)
             if isinstance(exc, InstallError):
                 raise
             if isinstance(exc, OSError):

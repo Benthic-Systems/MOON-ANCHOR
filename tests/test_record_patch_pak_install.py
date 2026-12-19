@@ -266,6 +266,25 @@ class PatchPakInstallTests(unittest.TestCase):
                     "Record/Content/Paks/evil.pak": sha256(b"a")
                 })
             ), "must not be under Record/Content/Paks"),
+            ("paks directory entry", lambda: self.verify(
+                repak=self.make_repak(listing={
+                    "Record/Content/Paks": sha256(b"a")
+                })
+            ), "must not be under Record/Content/Paks"),
+            ("paks ancestor entry", lambda: self.verify(
+                repak=self.make_repak(listing={
+                    "Record/Content": sha256(b"a")
+                })
+            ), "must not be under Record/Content/Paks"),
+            ("record root entry", lambda: self.verify(
+                repak=self.make_repak(listing={"Record": sha256(b"a")})
+            ), "must start with 'Record/'"),
+            ("entry prefix collision", lambda: self.verify(
+                repak=self.make_repak(listing={
+                    "Record/A": sha256(b"a"),
+                    "Record/A/B": sha256(b"b"),
+                })
+            ), "collides"),
             ("bad entry path", lambda: self.verify(
                 repak=self.make_repak(listing={"Record/../evil": sha256(b"a")})
             ), "invalid entry path"),
@@ -1108,7 +1127,9 @@ class InstallPayloadCoreTests(unittest.TestCase):
 
     def test_cross_process_fresh_state_lock_serializes_conflicting_installs(self):
         root = self.base / "proc-game"
-        root.mkdir()
+        target = root / "Record/Content/Shared/target.bin"
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b"original")
         state = self.base / "proc-state"
         script = (
             "import hashlib, pathlib, sys\n"
@@ -1117,19 +1138,18 @@ class InstallPayloadCoreTests(unittest.TestCase):
             "root = pathlib.Path(sys.argv[1])\n"
             "state = pathlib.Path(sys.argv[2])\n"
             "mod_id = sys.argv[3]\n"
-            "filename = sys.argv[4]\n"
-            "data = filename.encode()\n"
+            "data = mod_id.encode()\n"
             "payload = InstallPayload(\n"
             "    mod_id,\n"
             "    (InstallPayloadFile(\n"
-            "        f'Record/Content/Paks/{filename}',\n"
+            "        'Record/Content/Shared/target.bin',\n"
             "        data, hashlib.sha256(data).hexdigest(), len(data)\n"
             "    ),),\n"
-            "    allow_replace=False,\n"
+            "    allow_replace=True,\n"
             ")\n"
             "try:\n"
             "    Installer(root, state).apply_install(payload)\n"
-            "    print('installed')\n"
+            "    print('installed', mod_id)\n"
             "except InstallError as exc:\n"
             "    print('rejected', str(exc))\n"
         )
@@ -1142,14 +1162,13 @@ class InstallPayloadCoreTests(unittest.TestCase):
                     script,
                     str(root),
                     str(state),
-                    "shared-proc-mod",
-                    filename,
+                    mod_id,
                 ],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
             )
-            for filename in ("first_P.pak", "second_P.pak")
+            for mod_id in ("proc-mod-a", "proc-mod-b")
         ]
         outcomes = []
         for process in processes:
@@ -1158,23 +1177,29 @@ class InstallPayloadCoreTests(unittest.TestCase):
             self.assertNotIn("Traceback", stderr)
             outcomes.append(stdout.strip())
         installed = [
-            outcome for outcome in outcomes if outcome == "installed"
+            outcome for outcome in outcomes if outcome.startswith("installed ")
         ]
         rejected = [
             outcome for outcome in outcomes if outcome.startswith("rejected ")
         ]
         self.assertEqual(len(installed), 1)
         self.assertEqual(len(rejected), 1)
-        installer = Installer(root, state)
-        installer.verify_install("shared-proc-mod")
-        pak_files = sorted(
+        winner_id = installed[0].split(" ", 1)[1]
+        records = sorted(
             path.name
-            for path in (root / "Record/Content/Paks").iterdir()
-            if path.is_file()
+            for path in (state / "installs").iterdir()
+            if path.name.endswith(".json")
         )
-        self.assertEqual(len(pak_files), 1)
-        installer.apply_uninstall("shared-proc-mod")
-        self.assertEqual(list(root.rglob("*")), [])
+        self.assertEqual(records, [f"{winner_id}.json"])
+        self.assertEqual(target.read_bytes(), winner_id.encode())
+        installer = Installer(root, state)
+        installer.verify_install(winner_id)
+        installer.apply_uninstall(winner_id)
+        self.assertEqual(target.read_bytes(), b"original")
+        self.assertEqual(
+            sorted(path.name for path in (state / "installs").iterdir()),
+            [],
+        )
 
     def test_cross_process_state_lock_timeout_and_release(self):
         from moonanchor import install as install_module
@@ -1506,12 +1531,61 @@ class InstallPayloadCoreTests(unittest.TestCase):
             return real_safe(root, relative, label)
 
         with mock.patch.object(install_module, "_safe_below", failing_safe):
-            self.installer._rollback_applied([
+            rollback_ok = self.installer._rollback_applied([
                 (planned_a, b"old-a"),
                 (planned_b, b"old-b"),
             ])
+        self.assertFalse(rollback_ok)
         self.assertEqual(file_b.read_bytes(), b"old-b")
         self.assertEqual(file_a.read_bytes(), b"new-a")
+
+    def test_failed_rollback_keeps_original_backup_blob(self):
+        from moonanchor import install as install_module
+
+        target = self.root / "Record/Content/New/data.bin"
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b"ORIGINAL")
+        new_data = b"NEWDATA"
+        payload = InstallPayload(
+            "rollback-blob-mod",
+            (
+                InstallPayloadFile(
+                    path="Record/Content/New/data.bin",
+                    data=new_data,
+                    sha256=sha256(new_data),
+                    size=len(new_data),
+                ),
+            ),
+        )
+        real_write = install_module._atomic_write
+
+        def failing_rollback_write(path, data):
+            if path == target and data == b"ORIGINAL":
+                raise OSError("rollback restore failed")
+            return real_write(path, data)
+
+        with (
+            mock.patch.object(
+                install_module.Installer,
+                "_write_record",
+                side_effect=InstallError("record write failed"),
+            ),
+            mock.patch.object(
+                install_module,
+                "_atomic_write",
+                side_effect=failing_rollback_write,
+            ),
+        ):
+            with self.assertRaises(InstallError) as ctx:
+                self.installer.apply_install(payload)
+        self.assertIn("record write failed", str(ctx.exception))
+        self.assertEqual(target.read_bytes(), b"NEWDATA")
+        blob_path = self.state / "blobs" / sha256(b"ORIGINAL")
+        self.assertTrue(blob_path.is_file())
+        self.assertEqual(self.installer._load_blob(sha256(b"ORIGINAL"), 8), b"ORIGINAL")
+        self.assertFalse(
+            (self.state / "installs/rollback-blob-mod.json").exists()
+        )
 
     def test_uninstall_rollback_resolution_failure_preserves_original_error(self):
         from moonanchor import install as install_module

@@ -21,11 +21,12 @@ All notable changes to MOON ANCHOR are documented here.
   payloads and installed records.
 - Installer planning rejects destinations beneath existing non-directory
   parents and casefolded file/directory prefix collisions; failed installs
-  prune stored backup blobs, and rollback helpers contain per-path failures so
-  they cannot mask the original error or stop restoring remaining files.
-  Uninstall re-validates installed file hashes after the locked plan and
-  immediately before each restore/remove, and install-record size/file-count
-  limits are enforced before publishing a record.
+  prune stored backup blobs only after a successful rollback, and rollback
+  helpers contain per-path failures so they cannot mask the original error or
+  stop restoring remaining files. Uninstall re-validates installed file hashes
+  after the locked plan and immediately before each restore/remove, and
+  install-record size/file-count limits are enforced before publishing a
+  record.
 - Fixed `moonanchor.adapters.record.__all__` to export module attribute names
   correctly for wildcard imports and added export/wildcard regression tests.
 - Record patch-pak installation: `verify_patch_pak` re-checks an immutable
@@ -33,7 +34,9 @@ All notable changes to MOON ANCHOR are documented here.
   source changes during or after verification, accepts input paks beneath
   symlinked ancestors while safely opening only a regular final file;
   `patch_pak_install_path` places it at `Record/Content/Paks/<mod-id>_P.pak`
-  for UE4.27 patch priority; `patch_pak_install_payload` accepts only
+  for UE4.27 patch priority; pak entries reject the Paks directory itself,
+  its ancestors, and file/directory prefix collisions;
+  `patch_pak_install_payload` accepts only
   verified patch paks from `verify_patch_pak`/`build_patch_pak` and produces a
   no-overwrite installer payload; `build_patch_pak` validates returned
   `hash_list` mappings and verifies/publishes an immutable packed snapshot;
