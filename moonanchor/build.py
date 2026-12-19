@@ -3,8 +3,9 @@
 The pipeline validates a mod manifest, resolves targets and operation handlers,
 loads pristine assets through an ``AssetSource``, applies declarative edits,
 verifies no-op and structural codec invariants, and stages deterministic
-outputs plus a human-readable report. It never executes mod content and never
-writes to the game installation.
+outputs plus a human-readable report. ``preflight_mod`` runs the same checks
+in memory without staging artifacts. The pipeline never executes mod content
+and never writes to the game installation.
 """
 from __future__ import annotations
 
@@ -102,6 +103,45 @@ class BuildOutput:
 
 
 @dataclass(frozen=True)
+class OperationDiagnostic:
+    """Resolved in-memory diagnostic for one manifest operation."""
+
+    index: int
+    op: str
+    target: str
+    changed: bool
+    description: str | None = None
+
+
+def _render_operation_lines(
+    operations: tuple[ModOperation, ...],
+    diagnostics: tuple[OperationDiagnostic, ...],
+) -> list[str]:
+    by_index = {
+        item.index: item
+        for item in diagnostics
+        if isinstance(item, OperationDiagnostic)
+    }
+    lines: list[str] = []
+    for index, operation in enumerate(operations, start=1):
+        diagnostic = by_index.get(index)
+        matches = (
+            diagnostic is not None
+            and diagnostic.op == operation.op
+            and diagnostic.target == operation.target
+        )
+        state = ""
+        if matches:
+            state = " [changed]" if diagnostic.changed else " [unchanged]"
+        lines.append(
+            f"  {index}. {operation.op} -> {terminal_text(operation.target)}{state}"
+        )
+        if matches and diagnostic.description is not None:
+            lines.append(f"     {terminal_text(diagnostic.description)}")
+    return lines
+
+
+@dataclass(frozen=True)
 class BuildResult:
     """Verified in-memory result of building one declarative mod."""
 
@@ -109,6 +149,7 @@ class BuildResult:
     mod_id: str
     operations: tuple[ModOperation, ...]
     outputs: tuple[BuildOutput, ...]
+    diagnostics: tuple[OperationDiagnostic, ...] = ()
 
     @property
     def files(self) -> tuple[BuildFile, ...]:
@@ -124,10 +165,7 @@ class BuildResult:
             f"Files: {len(self.files)}",
             "Operations:",
         ]
-        for index, operation in enumerate(self.operations, start=1):
-            lines.append(
-                f"  {index}. {operation.op} -> {terminal_text(operation.target)}"
-            )
+        lines.extend(_render_operation_lines(self.operations, self.diagnostics))
         for output in self.outputs:
             state = "changed" if output.changed else "unchanged"
             lines.append(
@@ -139,6 +177,44 @@ class BuildResult:
                     f"  {terminal_text(item.path)} "
                     f"sha256={item.sha256} size={item.size}"
                 )
+        return "\n".join(lines) + "\n"
+
+
+@dataclass(frozen=True)
+class PreflightTarget:
+    """One target validated in memory by preflight."""
+
+    target: str
+    codec_id: str
+    changed: bool
+
+
+@dataclass(frozen=True)
+class PreflightResult:
+    """Verified in-memory preflight result; no build artifacts are written."""
+
+    format_version: str
+    mod_id: str
+    operations: tuple[ModOperation, ...]
+    diagnostics: tuple[OperationDiagnostic, ...]
+    targets: tuple[PreflightTarget, ...]
+
+    def report(self) -> str:
+        lines = [
+            "MOON ANCHOR preflight report",
+            f"Mod: {self.mod_id}",
+            f"Format: {self.format_version}",
+            f"Operations: {len(self.operations)}",
+            f"Targets: {len(self.targets)}",
+            "Operations:",
+        ]
+        lines.extend(_render_operation_lines(self.operations, self.diagnostics))
+        for target in self.targets:
+            state = "changed" if target.changed else "unchanged"
+            lines.append(
+                f"Target: {terminal_text(target.target)} "
+                f"[{state}, codec={target.codec_id}]"
+            )
         return "\n".join(lines) + "\n"
 
 
@@ -227,6 +303,37 @@ def _operation_conflict_key(handler, operation: ModOperation, index: int) -> str
     return location
 
 
+def _operation_change_description(
+    handler,
+    operation: ModOperation,
+    before: object,
+    after: object,
+    index: int,
+    target: str,
+) -> str | None:
+    method = getattr(handler, "describe_change", None)
+    if method is None:
+        return None
+    if not callable(method):
+        raise BuildError(
+            f"operation {index} handler {operation.op!r} describe_change must "
+            "be callable"
+        )
+    try:
+        description = method(operation, before, after)
+    except Exception as exc:
+        raise BuildError(
+            f"operation {index} handler {operation.op!r} cannot describe its "
+            f"change on target {target!r}: {exc}"
+        ) from exc
+    if not isinstance(description, str) or not description:
+        raise BuildError(
+            f"operation {index} handler {operation.op!r} describe_change must "
+            "return a non-empty string"
+        )
+    return description
+
+
 def _output_file_path(target: str, bundle_path: str) -> str:
     directory, separator, _ = target.rpartition("/")
     combined = f"{directory}/{bundle_path}" if separator else bundle_path
@@ -265,7 +372,7 @@ def build_mod(
     seen_locations: dict[tuple[str, str], int] = {}
     target_order: list[str] = []
     target_codecs: dict[str, str] = {}
-    target_operations: dict[str, list[ModOperation]] = {}
+    target_operations: dict[str, list[tuple[int, ModOperation]]] = {}
     for index, operation in enumerate(mod.operations, start=1):
         key = _operation_key(operation)
         if key in seen_operations:
@@ -314,9 +421,10 @@ def build_mod(
             target_order.append(operation.target)
             target_codecs[operation.target] = codec_id
             target_operations[operation.target] = []
-        target_operations[operation.target].append(operation)
+        target_operations[operation.target].append((index, operation))
 
     outputs: list[BuildOutput] = []
+    diagnostics: dict[int, OperationDiagnostic] = {}
     staged_paths: list[str] = []
     for target in target_order:
         codec_id = target_codecs[target]
@@ -336,13 +444,30 @@ def build_mod(
                 f"codec {codec_id!r} failed no-op round-trip verification for "
                 f"{target!r}: {exc}"
             ) from exc
-        for operation in target_operations[target]:
+        for index, operation in target_operations[target]:
+            before = value
             try:
                 value = registry.apply_operation(value, operation)
             except (ContractError, ValueError) as exc:
                 raise BuildError(
-                    f"operation {operation.op!r} failed on target {target!r}: {exc}"
+                    f"operation {index} ({operation.op!r}) failed on target "
+                    f"{target!r}: {exc}"
                 ) from exc
+            description = _operation_change_description(
+                registry.operation(operation.op),
+                operation,
+                before,
+                value,
+                index,
+                target,
+            )
+            diagnostics[index] = OperationDiagnostic(
+                index=index,
+                op=operation.op,
+                target=target,
+                changed=not _structural_equal(before, value),
+                description=description,
+            )
         try:
             rebuilt = codec.encode(value, bundle)
         except (ContractError, ValueError) as exc:
@@ -396,6 +521,37 @@ def build_mod(
         mod_id=mod.id,
         operations=mod.operations,
         outputs=tuple(outputs),
+        diagnostics=tuple(diagnostics[index] for index in sorted(diagnostics)),
+    )
+
+
+def preflight_mod(
+    manifest: str | os.PathLike[str],
+    source: AssetSource,
+    registry: AdapterRegistry,
+) -> PreflightResult:
+    """Validate and resolve a declarative mod without staging artifacts.
+
+    Runs the same manifest, handler, asset-source, conflict, no-op codec,
+    edit, encode, and structural verification as :func:`build_mod`, and
+    returns the resolved per-operation diagnostics and target states. No
+    build or stage artifacts are written; any configured asset source keeps
+    its own caching behavior.
+    """
+    result = build_mod(manifest, source, registry)
+    return PreflightResult(
+        format_version=result.format_version,
+        mod_id=result.mod_id,
+        operations=result.operations,
+        diagnostics=result.diagnostics,
+        targets=tuple(
+            PreflightTarget(
+                target=output.target,
+                codec_id=output.codec_id,
+                changed=output.changed,
+            )
+            for output in result.outputs
+        ),
     )
 
 
@@ -639,10 +795,14 @@ __all__ = [
     "BuildFile",
     "BuildOutput",
     "BuildResult",
+    "OperationDiagnostic",
+    "PreflightResult",
+    "PreflightTarget",
     "STAGED_BUILD_VERSION",
     "StagedBuild",
     "StagedFile",
     "build_mod",
     "load_staged_build",
+    "preflight_mod",
     "stage_build",
 ]

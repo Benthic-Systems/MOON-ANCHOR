@@ -4,7 +4,7 @@ MOON ANCHOR is a content modding project intended for Fate/EXTRA Record. Its sel
 
 ## Project status
 
-MOON ANCHOR is now a local-first framework core (`moonanchor`, v0.7.0): a stdlib-only manifest validator/importer/preview, versioned adapter contracts (`API_VERSION`), an in-process `AdapterRegistry`, codec round-trip conformance checks, a deterministic declarative build pipeline with typed DataTable and localization operations plus conflict diagnostics, verified Record patch-pak packaging and installation through optional `repak`, and a dry-run-first transactional installer with verified uninstall/restore. The AP planner is a static, offline browser tool with bundled demo card data, rule-limit enforcement, data-driven filters, and a CSP-protected build. In-game load/override confirmation remains an explicit user-local opt-in check, and an Unreal sample project remains future work. The scaffold does not load mods into a game itself or execute mod code. Fate/EXTRA Record compatibility remains unverified; integration requires a supported route or written permission and safe, authorized validation.
+MOON ANCHOR is now a local-first framework core (`moonanchor`, v0.8.0): a stdlib-only manifest validator/importer/preview, versioned adapter contracts (`API_VERSION`), an in-process `AdapterRegistry`, codec round-trip conformance checks, a deterministic declarative build pipeline with typed DataTable and localization operations, resolved per-operation diagnostics, no-write preflight checks, verified Record patch-pak packaging and installation through optional `repak`, and a dry-run-first transactional installer with verified uninstall/restore. The AP planner is a static, offline browser tool with bundled demo card data, rule-limit enforcement, data-driven filters, and a CSP-protected build. In-game load/override confirmation remains an explicit user-local opt-in check, and an Unreal sample project remains future work. The scaffold does not load mods into a game itself or execute mod code. Fate/EXTRA Record compatibility remains unverified; integration requires a supported route or written permission and safe, authorized validation.
 
 ## Getting started
 
@@ -83,9 +83,17 @@ Builds read pristine assets through the Record profile environment
 `MOONANCHOR_RECORD_CATALOG`, and optional `MOONANCHOR_REPAK` /
 `MOONANCHOR_RECORD_PAK_KEY`). The pipeline verifies each codec's no-op round
 trip, applies operations to an isolated copy, checks the re-decoded structure,
-and stages deterministic output plus `build.json` and `build-report.txt`:
+and stages deterministic output plus `build.json` and `build-report.txt`. The
+build report lists each operation as `[changed]` or `[unchanged]` with its
+resolved edit, such as a DataTable row/property old and new value or a locres
+namespace/key old and new string.
+
+Use `preflight` to run the same checks and print the resolved changes and
+target states without writing build or stage artifacts (a configured local
+asset cache may still be populated when reading uncached assets):
 
 ```powershell
+python -B -m moonanchor preflight path\to\manifest.json
 python -B -m moonanchor build path\to\manifest.json --stage stage\my-mod
 ```
 

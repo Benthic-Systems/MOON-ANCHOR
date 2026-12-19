@@ -6,7 +6,7 @@ import math
 import struct
 
 from ...contracts import API_VERSION, ModOperation
-from .datatable import DataTable, DataTableError, DataTableProperty
+from .datatable import DataTable, DataTableError, DataTableProperty, DataTableRow
 from .locres import (
     LocResEntry,
     LocResError,
@@ -99,6 +99,27 @@ class DataTableSetCellHandler:
         return f"row {row!r} property {prop!r} array_index {array_index}"
 
     @staticmethod
+    def _cell(
+        value: object, row_name: str, prop_name: str, array_index: int
+    ) -> tuple[DataTableRow, DataTableProperty]:
+        if not isinstance(value, DataTable):
+            raise DataTableOperationError(
+                "datatable.set_cell requires a decoded DataTable value"
+            )
+        row = value.row(row_name)
+        if row is None:
+            raise DataTableOperationError(
+                f"DataTable has no row named {row_name!r}"
+            )
+        prop = row.get(prop_name, array_index)
+        if prop is None:
+            raise DataTableOperationError(
+                f"DataTable row {row_name!r} has no property {prop_name!r} "
+                f"at array index {array_index}"
+            )
+        return row, prop
+
+    @staticmethod
     def _coerce(prop: DataTableProperty, value: object) -> object:
         kind = prop.type
         if kind == "IntProperty":
@@ -183,21 +204,7 @@ class DataTableSetCellHandler:
 
     def apply(self, value: object, operation: ModOperation) -> DataTable:
         row_name, prop_name, array_index, new_value = self._params(operation)
-        if not isinstance(value, DataTable):
-            raise DataTableOperationError(
-                "datatable.set_cell requires a decoded DataTable value"
-            )
-        row = value.row(row_name)
-        if row is None:
-            raise DataTableOperationError(
-                f"DataTable has no row named {row_name!r}"
-            )
-        prop = row.get(prop_name, array_index)
-        if prop is None:
-            raise DataTableOperationError(
-                f"DataTable row {row_name!r} has no property {prop_name!r} "
-                f"at array index {array_index}"
-            )
+        row, prop = self._cell(value, row_name, prop_name, array_index)
         coerced = self._coerce(prop, new_value)
         updated_prop = replace(prop, value=coerced)
         updated_row = replace(
@@ -209,6 +216,17 @@ class DataTableSetCellHandler:
         return replace(
             value,
             rows=tuple(updated_row if item is row else item for item in value.rows),
+        )
+
+    def describe_change(
+        self, operation: ModOperation, before: object, after: object
+    ) -> str:
+        row_name, prop_name, array_index, _ = self._params(operation)
+        _, old_prop = self._cell(before, row_name, prop_name, array_index)
+        _, new_prop = self._cell(after, row_name, prop_name, array_index)
+        return (
+            f"row {row_name!r} property {prop_name!r} array_index {array_index}: "
+            f"{old_prop.value!r} -> {new_prop.value!r}"
         )
 
 
@@ -278,6 +296,17 @@ class LocResReplaceStringHandler:
         namespace, key, _ = self._params(operation)
         return f"namespace {namespace!r} key {key!r}"
 
+    def describe_change(
+        self, operation: ModOperation, before: object, after: object
+    ) -> str:
+        namespace, key, _ = self._params(operation)
+        _, _, old_string = self._resolve(before, namespace, key)
+        _, _, new_string = self._resolve(after, namespace, key)
+        return (
+            f"namespace {namespace!r} key {key!r}: "
+            f"{old_string.text!r} -> {new_string.text!r}"
+        )
+
     @staticmethod
     def _validate_model(value: object) -> LocResFile:
         if not isinstance(value, LocResFile):
@@ -341,9 +370,11 @@ class LocResReplaceStringHandler:
                     )
         return value
 
-    def apply(self, value: object, operation: ModOperation) -> LocResFile:
-        namespace, key, new_text = self._params(operation)
-        value = self._validate_model(value)
+    @classmethod
+    def _resolve(
+        cls, value: object, namespace: str, key: str
+    ) -> tuple[LocResFile, LocResEntry, LocResString]:
+        value = cls._validate_model(value)
         namespace_found = False
         matches = []
         for item in value.namespaces:
@@ -371,7 +402,11 @@ class LocResReplaceStringHandler:
             raise LocResOperationError(
                 f"locres key {key!r} references an out-of-range string index"
             )
-        current = value.strings[entry.string_index]
+        return value, entry, value.strings[entry.string_index]
+
+    def apply(self, value: object, operation: ModOperation) -> LocResFile:
+        namespace, key, new_text = self._params(operation)
+        value, entry, current = self._resolve(value, namespace, key)
         if current.text == new_text:
             return value
         matching_entries = sum(

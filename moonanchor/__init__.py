@@ -9,10 +9,14 @@ from .build import (
     BuildFile,
     BuildOutput,
     BuildResult,
+    OperationDiagnostic,
+    PreflightResult,
+    PreflightTarget,
     StagedBuild,
     StagedFile,
     build_mod,
     load_staged_build,
+    preflight_mod,
     stage_build,
 )
 from .cache import AssetCache, CacheError
@@ -27,6 +31,7 @@ from .contracts import (
     GameProfile,
     ModOperation,
     OperationConflictHandler,
+    OperationDiagnosticHandler,
     OperationHandler,
 )
 from .importer import load_mod
@@ -47,7 +52,7 @@ from .model import ContentRecord, LoadedMod
 from .preview import render_preview
 from .registry import AdapterRegistry
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"
 
 __all__ = [
     "API_VERSION",
@@ -78,7 +83,11 @@ __all__ = [
     "MemoryAssetSource",
     "ModOperation",
     "OperationConflictHandler",
+    "OperationDiagnostic",
+    "OperationDiagnosticHandler",
     "OperationHandler",
+    "PreflightResult",
+    "PreflightTarget",
     "StagedBuild",
     "StagedFile",
     "UninstallPlan",
@@ -88,6 +97,7 @@ __all__ = [
     "check_codec_roundtrip",
     "load_mod",
     "load_staged_build",
+    "preflight_mod",
     "read_validated_manifest",
     "render_preview",
     "stage_build",

@@ -38,7 +38,9 @@ The current manifest format is `1.0.0` (ordered title/description content).
 Format `1.1.0` is explicit and backward compatible: it adds a required
 `operations` array of declarative `ModOperation` entries. Validation checks
 operation identifiers, safe target paths, strict JSON params, and schema
-limits without executing mod content.
+limits without executing mod content. The unified CLI also provides
+`python -m moonanchor preflight <manifest>` to verify operations in memory and
+print resolved changes without staging artifacts.
 
 ### 2. Game profiles and asset adapters
 
@@ -83,6 +85,11 @@ The initial Record adapter package lives in `moonanchor/adapters/record/`:
   `conflict_key()` identifies the logical edit location (for example one cell
   or key) so the build pipeline rejects conflicting operations on one target
   with both operation indexes before applying either;
+- `OperationDiagnosticHandler` is an optional handler capability whose
+  `describe_change(operation, before, after)` returns a short resolved edit
+  description (for example old and new values) that build and preflight
+  reports render terminal-escaped, while handlers without it still report
+  `[changed]`/`[unchanged]`;
 - `RepakCli` wraps the optional external `repak` binary without using a shell
   and redacts keys from errors; it can list, read, verify (`hash-list`), and
   pack directories with single-worker ordering;
@@ -110,10 +117,18 @@ DataTable cell update or a localized string replacement. The core build module
 2. resolve targets, handlers (`handler.codec_id`), and duplicate/conflict
    checks;
 3. load pristine vanilla assets from the configured read-only asset source/cache;
-4. apply operations to an isolated decoded model;
+4. apply operations to an isolated decoded model and record resolved
+   per-operation diagnostics (optional `describe_change()` descriptions plus
+   changed/unchanged state);
 5. verify no-op codec round trips and structural decode equality after encode;
 6. stage deterministic output files, `build.json`, and a human-readable
-   `build-report.txt`.
+   `build-report.txt` containing the resolved changes.
+
+`preflight_mod` (CLI `python -m moonanchor preflight <manifest>`) runs the same
+validation, conflict, asset, codec, edit, encode, and structural checks in
+memory and returns `PreflightResult` with per-operation diagnostics and target
+states without writing build or stage artifacts (asset sources may use their
+normal local cache).
 
 Staged builds are loaded and re-verified by SHA-256 before installation, so
 tampered artifacts or metadata are rejected. Staged build format version 2
@@ -165,8 +180,9 @@ synthetic packages and stand-in roots and never modify an installed game.
 
 - stable imports from `moonanchor` plus documented CLI commands;
 - plugin entry points for profiles/codecs with an explicit API version;
-  optional capabilities such as `conflict_key` are additive within
-  `API_VERSION = 1`, while breaking protocol changes require a version bump;
+  optional capabilities such as `conflict_key` and `describe_change` are
+  additive within `API_VERSION = 1`, while breaking protocol changes require a
+  version bump;
 - synthetic fixture harness and unit tests runnable without the game;
 - opt-in integration tests enabled by a local environment variable pointing at
   the user's own game install;
@@ -196,10 +212,11 @@ synthetic packages and stand-in roots and never modify an installed game.
    no-overwrite behavior, is covered by automated tests. The slice is an
    acceptance test for the architecture, not the architecture itself.
 4. **Community beta (in progress):** added the `locres.replace_string`
-   operation, optional handler conflict-location diagnostics, and mod-author,
-   adapter-author, and security guides; expanded remaining work includes more
-   operations, richer diagnostics, and continued plugin API compatibility
-   coverage.
+   operation, optional handler conflict-location diagnostics, resolved
+   per-operation build/preflight change descriptions, a no-write `preflight`
+   check, and mod-author, adapter-author, and security guides; expanded
+   remaining work includes more operations and continued plugin API
+   compatibility coverage.
 
 ## Non-goals for now
 

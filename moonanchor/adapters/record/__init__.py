@@ -1,5 +1,5 @@
 """Adapters for the Fate/EXTRA Record demo profile (UE4.27, pak V11, MCPK)."""
-from ...contracts import OperationConflictHandler
+from ...contracts import OperationConflictHandler, OperationDiagnosticHandler
 from .catalog import AssetCatalog, CatalogEntry, CatalogError
 from .datatable import (
     DataTable,
@@ -77,6 +77,7 @@ __all__ = [
     "McpkError",
     "McpkFile",
     "OperationConflictHandler",
+    "OperationDiagnosticHandler",
     "PakInfo",
     "PatchPak",
     "PatchPakError",
