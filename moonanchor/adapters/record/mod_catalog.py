@@ -17,7 +17,7 @@ import re
 import stat
 from urllib.parse import urlsplit
 
-from ...contracts import strip_extended_path_prefix, validate_mod_id
+from ...contracts import validate_mod_id
 from ...manifest import SUPPORTED_FORMAT_VERSIONS
 from .bundle import (
     BUNDLE_FORMAT_VERSION,

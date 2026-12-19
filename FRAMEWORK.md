@@ -362,6 +362,11 @@ live Record acceptance check.
     `proc_pidpath`) via `ctypes`, with fail-closed loading/enumeration errors,
     synthetic provider tests, native child-process scan coverage, and macOS CI
     test/package matrix coverage.
+13. **Optional Windows standalone wrapper** (done for repository scope):
+    added a Windows-only PyInstaller one-folder build script, deterministic
+    per-build zip assembly, checksum output, smoke verifier without system
+    Python, pinned CI job in tests and release workflows, and gated release
+    asset handling. The wheel remains the primary runtime.
 
 ## Roadmap to public download and install
 
@@ -374,9 +379,9 @@ live Record acceptance check.
    publishing stays disabled by default (`RELEASE_AUTHORIZED` unset), and
    releases must not be published.
 2. **End-user runtime:** default chosen as installing the stdlib-only Python
-   package (wheel via `pip`/`pipx`, Python 3.12+); a standalone Windows
-   executable remains optional later and would only wrap this same Python
-   package in CI.
+   package (wheel via `pip`/`pipx`, Python 3.12+); an optional standalone
+   Windows executable archive is built in CI from the same package and remains
+   secondary to the wheel.
 3. **`repak` strategy:** flag/environment/PATH discovery is implemented with
    actionable errors. Decide later whether players install `repak` themselves
    or whether a narrower verification path is added. Core remains stdlib-only

@@ -80,8 +80,33 @@ jobs:
           path: release-assets/
           if-no-files-found: error
 
+  windows-exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Build standalone Windows executable
+        run: |
+          python -m pip install --disable-pip-version-check "pyinstaller==6.22.3"
+          python -B tools/build_windows_exe.py --output dist-windows
+
+      - name: Verify executable archive and checksums
+        run: |
+          python -B tools/verify_checksums.py dist-windows --require "*.zip"
+          Get-ChildItem dist-windows\*.zip | Select-Object -First 1 | ForEach-Object { python -B tools/verify_windows_exe.py $_.FullName }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-exe
+          path: dist-windows/
+          if-no-files-found: error
+
   publish:
-    needs: build
+    needs: [build, windows-exe]
     if: ${{ github.event_name == 'push' && vars.RELEASE_AUTHORIZED == 'true' }}
     runs-on: ubuntu-latest
     environment: release
@@ -93,13 +118,20 @@ jobs:
           name: release-assets
           path: release-assets
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-exe
+          path: windows-release
+
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          cp windows-release/SHA256SUMS windows-release/SHA256SUMS-windows-exe
           gh release create "$GITHUB_REF_NAME" \
             release-assets/*.whl release-assets/*.tar.gz release-assets/SHA256SUMS \
+            windows-release/*.zip windows-release/SHA256SUMS-windows-exe \
             --verify-tag \
             --title "MOON ANCHOR ${GITHUB_REF_NAME#v}" \
             --notes-file release-assets/release-notes.md

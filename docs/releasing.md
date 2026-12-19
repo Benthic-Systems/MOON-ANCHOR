@@ -72,10 +72,14 @@ The `Release` workflow in `.github/workflows/release.yml` then:
 - extracts the release notes from `CHANGELOG.md` with
   `tools/release_notes.py`;
 - writes `dist/SHA256SUMS` and uploads the wheel, sdist, checksums, and notes
-  as workflow artifacts.
+  as workflow artifacts;
+- builds the optional Windows standalone executable archive in a separate
+  Windows job with pinned PyInstaller, verifies its checksums, smoke-tests it
+  without system Python, and uploads the archive as the `windows-exe` artifact.
 
 When `RELEASE_AUTHORIZED` is `true` and the `release` environment approves the
-deployment, the `publish` job creates the GitHub Release with those assets.
+deployment, the `publish` job creates the GitHub Release with those assets,
+including `moonanchor-<version>-win64.zip` and `SHA256SUMS-windows-exe`.
 Otherwise the artifacts remain available from the workflow run only.
 GitHub releases come first; PyPI publishing is not enabled yet.
 

@@ -66,6 +66,11 @@ installed only as a new `Record/Content/Paks/<mod-id>_P.pak` and never replace
 existing files. `list` is read-only and summarizes validated install records;
 `status` additionally verifies installed files and backup blobs.
 
+The optional Windows standalone executable is built in CI from the same
+stdlib-only package with a pinned PyInstaller build dependency; it is not a
+separate runtime or code path. Verify the published archive's SHA-256 before
+running it, and keep `repak` as the same explicitly configured external tool.
+
 Live checks against a real game install are explicit user-local opt-in steps:
 show the exact change, obtain approval, close the game before applying, verify
 the change in game, then uninstall and confirm restoration.

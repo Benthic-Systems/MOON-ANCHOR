@@ -250,6 +250,11 @@ class ReleaseWorkflowTests(unittest.TestCase):
             "tools/verify_checksums.py dist --require",
             "tools/release_notes.py",
             "SHA256SUMS",
+            "SHA256SUMS-windows-exe",
+            "pyinstaller==6.22.3",
+            "tools/build_windows_exe.py",
+            "tools/verify_windows_exe.py",
+            "needs: [build, windows-exe]",
             "gh release create",
             "environment: release",
             "github.event_name == 'push'",
@@ -269,6 +274,10 @@ class ReleaseWorkflowTests(unittest.TestCase):
             "python -m build",
             "python -B tools/verify_sdist.py dist",
             "python -B tools/verify_wheel.py dist",
+            "windows-exe:",
+            'pyinstaller==6.22.3',
+            "tools/build_windows_exe.py",
+            "tools/verify_windows_exe.py",
             'node-version: "24"',
         ):
             with self.subTest(needle=needle):

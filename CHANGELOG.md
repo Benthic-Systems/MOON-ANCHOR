@@ -2,6 +2,22 @@
 
 All notable changes to MOON ANCHOR are documented here.
 
+## [0.19.0] - 2026-12-19
+
+### Added
+- Optional standalone Windows executable archive built from the same
+  stdlib-only package with pinned PyInstaller: `tools/windows_exe_entry.py`,
+  deterministic `tools/build_windows_exe.py`, and
+  `tools/verify_windows_exe.py` checksum/CLI smoke verification without a
+  system Python installation.
+- Windows executable CI job in the test and release workflows; gated release
+  publishing includes `moonanchor-<version>-win64.zip` and
+  `SHA256SUMS-windows-exe`.
+
+### Changed
+- Version bumped to `0.19.0`; README, SCOPE, FRAMEWORK, compatibility,
+  releasing, and security docs updated for the optional Windows wrapper.
+
 ## [0.18.0] - 2026-12-19
 
 ### Added
