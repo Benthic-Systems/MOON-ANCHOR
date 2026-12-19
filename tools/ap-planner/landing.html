@@ -35,12 +35,6 @@ a:focus-visible{outline:2px solid var(--accent);outline-offset:5px}
 .hero h1{font:600 clamp(2.6rem,5.4vw,4.8rem)/.99 var(--heading);letter-spacing:-.055em;margin:18px 0 24px;white-space:nowrap}
 .hero h1 span{color:var(--accent)}
 .lead{max-width:590px;color:var(--muted);font-size:clamp(1.08rem,2vw,1.3rem);line-height:1.6;margin:0}
-.actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:36px}
-.action{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:46px;padding:11px 20px;border-radius:var(--radius);border:1px solid var(--accent);font:600 .95rem var(--heading);transition:background .15s,border-color .15s,color .15s}
-.action.primary{background:var(--accent);color:var(--bg)}
-.action.primary:hover{background:#ff7180}
-.action.secondary{background:transparent;color:var(--text);border-color:#60606c}
-.action.secondary:hover{border-color:var(--accent);color:var(--accent)}
 .orbit{height:290px;width:min(100%,330px);margin-inline:auto;display:grid;place-items:center;position:relative}
 .orbit-ring{position:absolute;width:244px;height:244px;border:1px solid #3a333b;border-radius:50%}
 .orbit-ring::before{content:'';position:absolute;inset:28px;border:1px dashed #332f37;border-radius:50%}
@@ -82,8 +76,8 @@ section.content-section{padding:76px 0}
 .footer{padding:28px 0 42px;border-top:1px solid var(--border);display:flex;gap:16px;justify-content:space-between;flex-wrap:wrap;font-size:.83rem;color:var(--muted)}
 .footer a:hover{color:var(--accent)}
 @media(max-width:780px){.hero-layout{grid-template-columns:1fr;gap:10px}.orbit{height:205px;opacity:.72}.orbit-ring{transform:scale(.7)}.moon{transform:scale(.78)}.tool-grid,.note-grid{grid-template-columns:1fr}.section-header{display:block}.section-header p{margin-top:12px}}
-@media(max-width:550px){.wrap{width:min(100% - 32px,1160px)}.nav{min-height:68px}.mark{font-size:.95rem}.nav-links{gap:13px}.nav-links .about-link{display:none}.nav-links .nav-action{padding:7px 9px}.hero{padding:70px 0 56px}.hero h1{font-size:clamp(1.7rem,8vw,3rem)}.orbit{display:none}.actions .action{flex:1 1 100%}section.content-section{padding:55px 0}.panel{padding:22px}}
-@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.action{transition:none}}
+@media(max-width:550px){.wrap{width:min(100% - 32px,1160px)}.nav{min-height:68px}.mark{font-size:.95rem}.nav-links{gap:13px}.nav-links .about-link{display:none}.nav-links .nav-action{padding:7px 9px}.hero{padding:70px 0 56px}.hero h1{font-size:clamp(1.7rem,8vw,3rem)}.orbit{display:none}section.content-section{padding:55px 0}.panel{padding:22px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 @media(prefers-contrast:more){:root{--border:#777580;--muted:#d8d4d0}}
 </style>
 </head>
@@ -96,14 +90,13 @@ section.content-section{padding:76px 0}
 <div class="stamp">FATE/EXTRA RECORD / COMMUNITY TOOLS</div>
 <h1>MOON ANCHOR</h1>
 <p class="lead">Tools for the world of Fate/EXTRA Record. Plan command card combinations in your browser and explore a local-first modding framework.</p>
-<div class="actions"><a id="planner-link" class="action primary" href="AP-PLANNER/">Open AP Planner <span aria-hidden="true">↗</span></a><a class="action secondary" href="https://github.com/Benthic-Systems/MOON-ANCHOR#readme">Explore the framework <span aria-hidden="true">↗</span></a></div>
 </div><div class="orbit" aria-hidden="true"><div class="cross"></div><div class="cross vertical"></div><div class="orbit-ring"></div><div class="moon"></div><div class="orbit-dot"></div><span class="orbit-coordinate">RECORD / 00 — 01</span></div></div></section>
 <section class="content-section" id="tools"><div class="wrap">
 <div class="section-header"><div><div class="eyebrow">01 / EXPLORE</div><h2>Tools &amp; framework</h2></div><p>Built for experimentation, planning, and careful exploration of Fate/EXTRA Record.</p></div>
 <div class="tool-grid">
 <article class="panel featured"><div class="card-top"><span class="small-label">Browser tool / available now</span><span class="card-index">01</span></div><h3>AP Planner</h3><p>Find command card combinations that fit your AP budget. Choose a Servant, examine cards, and compare possible sets without installing anything.</p>
 <div class="preview" aria-label="Illustrative AP Planner combination meter"><div class="preview-top"><span>Combination ledger</span><span>AP 5 / 5</span></div><div class="preview-bars"><span></span><span></span><span></span><span></span><span></span></div><div class="preview-text"><span>COMMAND CARDS</span><span>FULL AP</span></div></div>
-<a class="inline-link" href="AP-PLANNER/">Launch AP Planner <span aria-hidden="true">↗</span></a></article>
+<a id="planner-link" class="inline-link" href="AP-PLANNER/">Launch AP Planner <span aria-hidden="true">↗</span></a></article>
 <article class="panel"><div class="card-top"><span class="small-label">Modding framework / alpha</span><span class="card-index">02</span></div><h3>MOON ANCHOR Framework</h3><p>A local-first, declarative framework for validating, building, and managing content modifications using transparent, reviewable files.</p>
 <div class="feature-list"><div><strong>Validate</strong> mod manifests before applying changes</div><div><strong>Preview</strong> intended edits and generated output</div><div><strong>Restore</strong> with backup-aware install workflows</div></div>
 <a class="inline-link" href="https://github.com/Benthic-Systems/MOON-ANCHOR#readme">Read documentation <span aria-hidden="true">↗</span></a></article>
