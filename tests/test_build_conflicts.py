@@ -11,6 +11,7 @@ from moonanchor import (
     AdapterRegistry,
     AssetBundle,
     BuildError,
+    ContractError,
     MemoryAssetSource,
     OperationConflictHandler,
     OperationHandler,
@@ -33,6 +34,10 @@ class UnkeyedHandler:
         return value
 
 
+class NonCallableKeyHandler(UnkeyedHandler):
+    conflict_key = 5
+
+
 class ConfigurableKeyHandler(UnkeyedHandler):
     result = None
     error = None
@@ -52,11 +57,11 @@ class BuildConflictDiagnosticsTests(unittest.TestCase):
         self.source = MemoryAssetSource({TARGET: self.bundle})
         self.registry = record_registry()
 
-    def cell(self, row="Alpha", prop="Level", value=9, **extra):
+    def cell(self, row="Alpha", prop="Level", value=9, target=TARGET, **extra):
         params = {"row": row, "property": prop, "value": value, **extra}
         return {
             "op": "datatable.set_cell",
-            "target": TARGET,
+            "target": target,
             "params": params,
         }
 
@@ -92,6 +97,22 @@ class BuildConflictDiagnosticsTests(unittest.TestCase):
         result = build_mod(manifest, self.source, self.registry)
         self.assertTrue(result.outputs[0].changed)
 
+    def test_same_location_on_different_targets_is_allowed(self):
+        target2 = "Record/Content/Test/DT_Test2.uasset"
+        bundle2 = AssetBundle({
+            "DT_Test2.uasset": self.bundle.files["DT_Test.uasset"],
+            "DT_Test2.uexp": self.bundle.files["DT_Test.uexp"],
+        })
+        source = MemoryAssetSource({TARGET: self.bundle, target2: bundle2})
+        manifest = write_mod(
+            self.base / "multi-target",
+            [self.cell(value=9), self.cell(value=10, target=target2)],
+            mod_id="multi-target-mod",
+        )
+        result = build_mod(manifest, source, self.registry)
+        self.assertEqual(len(result.outputs), 2)
+        self.assertTrue(all(output.changed for output in result.outputs))
+
     def test_handler_without_conflict_key_remains_buildable(self):
         handler = UnkeyedHandler()
         self.assertIsInstance(handler, OperationHandler)
@@ -111,7 +132,10 @@ class BuildConflictDiagnosticsTests(unittest.TestCase):
         cases = [
             ("empty", "", None, "non-empty string"),
             ("non-string", 5, None, "non-empty string"),
-            ("exception", None, ValueError("bad location"), "cannot identify its edit location"),
+            ("value-error", None, ValueError("bad location"), "cannot identify its edit location"),
+            ("contract-error", None, ContractError("bad location"), "cannot identify its edit location"),
+            ("type-error", None, TypeError("bad location"), "cannot identify its edit location"),
+            ("runtime-error", None, RuntimeError("boom"), "cannot identify its edit location"),
         ]
         for label, result, error, needle in cases:
             with self.subTest(case=label):
@@ -129,6 +153,19 @@ class BuildConflictDiagnosticsTests(unittest.TestCase):
                 with self.assertRaises(BuildError) as ctx:
                     build_mod(manifest, self.source, registry)
                 self.assertIn(needle, str(ctx.exception))
+
+    def test_non_callable_conflict_key_is_reported_as_build_error(self):
+        registry = AdapterRegistry()
+        registry.register_codec(DataTableCodec())
+        registry.register_operation(NonCallableKeyHandler())
+        manifest = write_mod(
+            self.base / "non-callable-key",
+            [{"op": "toy.noop", "target": TARGET, "params": {}}],
+            mod_id="bad-key-mod",
+        )
+        with self.assertRaises(BuildError) as ctx:
+            build_mod(manifest, self.source, registry)
+        self.assertIn("conflict_key must be callable", str(ctx.exception))
 
     def test_builtin_handlers_implement_optional_conflict_protocol(self):
         from moonanchor.adapters.record import LocResReplaceStringHandler

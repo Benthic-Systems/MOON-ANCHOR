@@ -210,12 +210,14 @@ class LocResReplaceStringHandler:
     """Replace one localized string in a decoded ``LocResFile``.
 
     ``key`` selects the entry inside ``namespace`` (an empty string targets
-    the default namespace). Only that entry's string text is changed; the
-    entry's hashes, source hash, references, and untouched strings keep their
-    decoded values. When the selected string index is shared with other
-    entries, the new text is stored in a fresh string-table entry and only the
-    selected entry is repointed, leaving the other entries unchanged. Edited
-    strings use the codec's canonical encoding.
+    the default namespace). The entry's key and hashes, unedited entries'
+    string indices, and untouched strings' text stay intact. When the selected
+    string index is unique, its text is replaced in place. When the index is
+    shared with other entries, a new string-table entry is appended, only the
+    selected entry is repointed to it, and the original string's ``ref_count``
+    is decremented when it matches the number of referencing entries (or
+    preserved when the existing metadata is inconsistent). Edited strings use
+    the codec's canonical encoding.
     """
 
     op = "locres.replace_string"

@@ -55,6 +55,7 @@ class LocResReplaceStringHandlerTests(unittest.TestCase):
             ({"key": "K1", "value": "Changed"}, "", "K1", "Changed"),
             ({"namespace": "", "key": "K2", "value": "\u65b0\u3057\u3044"}, "", "K2", "\u65b0\u3057\u3044"),
             ({"namespace": "NS", "key": "K3", "value": "Replaced"}, "NS", "K3", "Replaced"),
+            ({"key": "K2", "value": ""}, "", "K2", ""),
         ]
         originals = {
             ("", "K1"): "Hello",
@@ -112,6 +113,63 @@ class LocResReplaceStringHandlerTests(unittest.TestCase):
         self.assertEqual(decoded.strings[-1].ref_count, 1)
         # The original decoded model remains untouched.
         self.assertEqual(shared.translation("", "K1"), "Hello")
+
+    def test_shared_index_with_inconsistent_ref_count_preserves_metadata(self):
+        namespace = self.locres.namespaces[0]
+        shared_namespace = replace(
+            namespace,
+            entries=(
+                namespace.entries[0],
+                replace(namespace.entries[1], string_index=0),
+            ),
+        )
+        shared_strings = (
+            replace(self.locres.strings[0], ref_count=5),
+        ) + self.locres.strings[1:]
+        shared = replace(
+            self.locres,
+            strings=shared_strings,
+            namespaces=(shared_namespace,) + self.locres.namespaces[1:],
+        )
+        updated = self.handler.apply(
+            shared, operation({"key": "K1", "value": "Only K1"})
+        )
+        decoded = self.codec.decode(self.codec.encode(updated, self.bundle))
+        self.assertEqual(decoded.translation("", "K1"), "Only K1")
+        self.assertEqual(decoded.translation("", "K2"), "Hello")
+        self.assertEqual(len(decoded.strings), len(self.locres.strings) + 1)
+        self.assertEqual(decoded.strings[0].text, "Hello")
+        self.assertEqual(decoded.strings[0].ref_count, 5)
+        self.assertEqual(decoded.strings[-1].text, "Only K1")
+        self.assertEqual(decoded.strings[-1].ref_count, 1)
+
+    def test_shared_index_can_edit_entry_in_another_namespace(self):
+        namespace = self.locres.namespaces[0]
+        other_namespace = self.locres.namespaces[1]
+        shared_other = replace(
+            other_namespace,
+            entries=(
+                replace(other_namespace.entries[0], string_index=0),
+            ),
+        )
+        shared_strings = (
+            replace(self.locres.strings[0], ref_count=2),
+        ) + self.locres.strings[1:]
+        shared = replace(
+            self.locres,
+            strings=shared_strings,
+            namespaces=(namespace, shared_other),
+        )
+        updated = self.handler.apply(
+            shared, operation({"namespace": "NS", "key": "K3", "value": "NS updated"})
+        )
+        decoded = self.codec.decode(self.codec.encode(updated, self.bundle))
+        self.assertEqual(decoded.translation("NS", "K3"), "NS updated")
+        self.assertEqual(decoded.translation("", "K1"), "Hello")
+        self.assertEqual(decoded.translation("", "K2"), "World")
+        self.assertEqual(len(decoded.strings), len(self.locres.strings) + 1)
+        self.assertEqual(decoded.strings[0].ref_count, 1)
+        self.assertEqual(decoded.strings[-1].text, "NS updated")
 
     def test_noop_replacement_returns_the_original_model(self):
         before = self.codec.encode(self.locres, self.bundle)
@@ -255,6 +313,47 @@ class LocResBuildPipelineTests(unittest.TestCase):
         # Source bundle stays pristine.
         self.assertEqual(self.source.read_asset(TARGET).files["Game.locres"], self.raw)
 
+    def _shared_fixture_source(self):
+        raw = build_locres()
+        value = self.codec.decode(AssetBundle({"Game.locres": raw}))
+        namespace = value.namespaces[0]
+        shared_namespace = replace(
+            namespace,
+            entries=(
+                namespace.entries[0],
+                replace(namespace.entries[1], string_index=0),
+            ),
+        )
+        shared_strings = (
+            replace(value.strings[0], ref_count=2),
+        ) + value.strings[1:]
+        shared = replace(
+            value,
+            strings=shared_strings,
+            namespaces=(shared_namespace,) + value.namespaces[1:],
+        )
+        shipped = self.codec.encode(shared, AssetBundle({"Game.locres": raw}))
+        return MemoryAssetSource({TARGET: shipped})
+
+    def test_build_clones_shared_string_indices_for_distinct_keys(self):
+        manifest = self.manifest(
+            [
+                self.op_doc({"key": "K1", "value": "First"}),
+                self.op_doc({"key": "K2", "value": "Second"}),
+            ],
+            mod_id="shared-mod",
+        )
+        result = build_mod(manifest, self._shared_fixture_source(), record_registry())
+        output = result.outputs[0]
+        self.assertTrue(output.changed)
+        rebuilt = AssetBundle({Path(item.path).name: item.data for item in output.files})
+        decoded = self.codec.decode(rebuilt)
+        self.assertEqual(decoded.translation("", "K1"), "First")
+        self.assertEqual(decoded.translation("", "K2"), "Second")
+        self.assertEqual(decoded.translation("NS", "K3"), "\u30c6\u30b9\u30c8")
+        self.assertEqual(len(decoded.strings), 4)
+        self.assertEqual(decoded.strings[0].ref_count, 1)
+
     def test_build_marks_noop_replacement_unchanged(self):
         manifest = self.manifest([self.op_doc({"key": "K1", "value": "Hello"})])
         result = build_mod(manifest, self.source, record_registry())
@@ -264,7 +363,9 @@ class LocResBuildPipelineTests(unittest.TestCase):
         manifest = self.manifest(
             [
                 self.op_doc({"key": "K1", "value": "First"}),
-                self.op_doc({"key": "K1", "value": "Second"}),
+                self.op_doc(
+                    {"namespace": "", "key": "K1", "value": "Second"}
+                ),
             ],
             mod_id="conflict-mod",
         )

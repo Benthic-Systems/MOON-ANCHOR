@@ -214,7 +214,7 @@ def _operation_conflict_key(handler, operation: ModOperation, index: int) -> str
         )
     try:
         location = method(operation)
-    except (ContractError, ValueError, TypeError) as exc:
+    except Exception as exc:
         raise BuildError(
             f"operation {index} handler {operation.op!r} cannot identify its "
             f"edit location: {exc}"

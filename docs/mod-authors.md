@@ -55,13 +55,15 @@ Replaces the text of one entry in a UE4 `.locres` localization table.
 | `key` | yes | Non-empty key inside the namespace |
 | `value` | yes | New string text (empty strings are allowed; NUL is rejected) |
 
-The target entry's hashes, references, and every untouched string keep their
-decoded values. When the target string table index is shared by other entries,
-the new text is stored in a fresh string-table entry and only the selected
-entry is repointed, so unrelated keys with the same original text are not
-changed. A missing namespace, missing key, duplicate key, or invalid model is
-rejected. A replacement equal to the current text is a no-op and produces an
-unchanged target.
+The target entry's key and hashes and unedited entries' string indices and
+text stay intact. When the target string table index is unique, its text is
+replaced in place. When it is shared by other entries, the new text is stored
+in a fresh string-table entry, only the selected entry is repointed to it, and
+the original string's `ref_count` is decremented when it matches the number of
+referencing entries (otherwise existing metadata is preserved), so unrelated
+keys with the same original text are not changed. A missing namespace, missing
+key, duplicate key, or invalid model is rejected. A replacement equal to the
+current text is a no-op and produces an unchanged target.
 
 ## Conflicts and determinism
 
