@@ -12,6 +12,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
+const { pathToFileURL } = require('node:url');
 
 const __dirname_ = __dirname;
 const BASELINES = path.join(__dirname_, 'visual-baselines.json');
@@ -60,7 +61,7 @@ function waitForFile(file, timeoutMs) {
   throw new Error(`timed out waiting for ${file}`);
 }
 
-const fileUrl = target => 'file:///' + target.split(path.sep).join('/');
+const fileUrl = target => pathToFileURL(target).href;
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ap-planner-visual-'));
 try {

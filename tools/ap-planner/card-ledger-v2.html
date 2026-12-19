@@ -11,7 +11,7 @@
 @font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:500;font-display:swap;src:url(fonts/ibm-plex-sans-500-latin.woff2) format('woff2')}
 @font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:600;font-display:swap;src:url(fonts/ibm-plex-sans-600-latin.woff2) format('woff2')}
 @font-face{font-family:'IBM Plex Mono';font-style:normal;font-weight:500;font-display:swap;src:url(fonts/ibm-plex-mono-500-latin.woff2) format('woff2')}
-:root{color-scheme:dark;--bg:#07070a;--surface:#101016;--border:#2a2a35;--text:#efeae0;--muted:#a3a0a6;--accent:#ff4d5e;--value:#e8c27a;--success:#6ee7a0;--seg:#7d869a;--border-control:#63636f;--cat-attack:#e5605a;--cat-defense:#5b9cf0;--cat-skill:#9b8cf0;--cat-special:#e8d36a;--cat-disturb:#f08ad0;--radius:4px;--font-heading:'Chakra Petch',system-ui,sans-serif;--font-body:'IBM Plex Sans',system-ui,sans-serif;--font-mono:'IBM Plex Mono',ui-monospace,monospace}
+:root{color-scheme:dark;--bg:#07070a;--surface:#101016;--border:#2a2a35;--text:#efeae0;--muted:#a3a0a6;--accent:#ff4d5e;--value:#e8c27a;--success:#6ee7a0;--seg:#7d869a;--seg-light:#aab1c0;--border-control:#63636f;--cat-attack:#e08a3c;--cat-defense:#5b9cf0;--cat-skill:#9b8cf0;--cat-special:#e8d36a;--cat-disturb:#f08ad0;--radius:4px;--font-heading:'Chakra Petch',system-ui,sans-serif;--font-body:'IBM Plex Sans',system-ui,sans-serif;--font-mono:'IBM Plex Mono',ui-monospace,monospace}
 :root[data-servant="archer-emiya"]{--accent:#8fa3b8}
 :root[data-servant="caster-tamamo"]{--accent:#5b8cf0}
 *{box-sizing:border-box}
@@ -22,7 +22,7 @@ h1,h2,p{margin:0}
 header{margin-bottom:20px}
 .hero{padding:16px 0 18px;border-bottom:1px solid var(--border)}
 .stamp{color:var(--accent);font-size:.75rem}
-h1{font:600 clamp(2.6rem,7vw,5.4rem)/1.05 var(--font-heading);letter-spacing:-.01em;margin:8px 0 12px;display:flex;align-items:center;gap:12px}
+h1{font:600 clamp(2.6rem,7vw,5.4rem)/1.05 var(--font-heading);letter-spacing:-.01em;margin:8px 0 12px}.hero-inner{display:flex;align-items:flex-start;gap:14px}.hero-copy{min-width:0}.eclipse{flex:none;margin-top:2px}
 h1 svg{flex:none}
 .sub{color:var(--muted);font-size:1.05rem}
 .hint{color:var(--muted);font-size:.875rem;margin-top:6px}
@@ -55,14 +55,14 @@ button:disabled{opacity:.5;cursor:default}
 .assumptions summary{cursor:pointer;margin-top:8px;color:var(--accent);font-weight:500}
 .assumptions ul{margin:8px 0 0;padding-left:20px;display:grid;gap:6px}
 .metrics{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 16px}
-.tag{background:transparent;color:var(--accent);border:1px solid var(--accent);border-radius:3px;padding:4px 7px;font-size:12px}
+.tag{background:transparent;color:var(--muted);border:1px solid var(--border);border-radius:3px;padding:4px 7px;font-size:12px}
 .results{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin-top:16px}
 .entry{border:1px solid var(--border);padding:12px 14px;background:var(--surface);border-radius:var(--radius);min-width:0}
 .entry.full{border-color:var(--accent)}
 .entry-head{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
 .entry-tags{margin-left:auto;display:flex;flex-wrap:wrap;gap:4px;align-items:center}
 .full-tag{font-family:var(--font-mono);font-size:12px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--bg);background:var(--accent);border-radius:3px;padding:2px 6px}
-.starter-tag{font-family:var(--font-mono);font-size:12px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);border:1px solid var(--accent);border-radius:3px;padding:2px 6px}
+.starter-tag{font-family:var(--font-mono);font-size:12px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);border:1px solid var(--muted);border-radius:3px;padding:2px 6px}
 .set-cards{display:flex;flex-wrap:wrap;gap:4px;min-width:0}
 .pill{display:inline-flex;align-items:center;gap:3px;max-width:100%;min-width:0;border:1px solid var(--border);background:transparent;color:var(--text);border-radius:3px;padding:2px 4px 2px 9px;font-size:.85rem;overflow:hidden}
 .pill-name{min-width:0;overflow-wrap:anywhere}
@@ -73,8 +73,9 @@ button:disabled{opacity:.5;cursor:default}
 .pill-cost-input{width:5.5em;min-height:24px;padding:1px 4px;font-size:.8rem;background:var(--bg);border:1px solid var(--border-control);border-radius:3px;color:var(--text);font-family:var(--font-mono)}
 .meter{display:flex;gap:3px;height:8px;background:var(--border);border-radius:2px;overflow:hidden;margin:9px 0 4px}
 .segment{background:var(--seg);min-width:2px}
-.segment:nth-child(even){background:var(--accent)}
-.segment.zero{min-width:3px;background:var(--accent)}
+.segment:nth-child(even){background:var(--seg-light)}
+.segment.zero{min-width:3px;background:var(--text)}
+.entry.full .segment{background:var(--accent)}
 .schedule{margin-top:6px;display:grid;gap:2px;border-left:2px solid var(--border);padding-left:8px}
 .schedule-turn{margin:0;font-size:.85rem;color:var(--muted)}
 .schedule-turn strong{color:var(--accent);font-family:var(--font-mono);font-size:.78rem;font-weight:500;text-transform:uppercase;letter-spacing:.05em;margin-right:6px}
@@ -99,8 +100,8 @@ footer{border-top:1px solid var(--border);margin-top:25px;padding-top:12px;color
 .cat-Disturb{background:var(--cat-disturb)}
 .card-cost{color:var(--value);font-family:var(--font-mono);font-weight:500;font-size:.85rem}
 .card-meta{color:var(--muted);font-size:.85rem}
-.card-add{margin-top:0;align-self:center;flex:none;min-width:96px;min-height:40px;padding:6px 12px;font-size:.85rem;display:inline-flex;align-items:center;justify-content:center;background:transparent;color:var(--accent);border-color:var(--accent)}
-.card-add:hover:not(:disabled),.card-add:focus-visible{background:var(--accent);color:var(--bg);border-color:var(--accent)}
+.card-add{margin-top:0;align-self:center;flex:none;min-width:96px;min-height:40px;padding:6px 12px;font-size:.85rem;display:inline-flex;align-items:center;justify-content:center;background:transparent;color:var(--text);border-color:var(--border)}
+.card-add:hover:not(:disabled),.card-add:focus-visible{background:transparent;color:var(--accent);border-color:var(--accent)}
 .card-add.added{background:var(--success);border-color:var(--success);color:var(--bg)}
 #starter-deck{margin-top:14px}
 .preset-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:center}
@@ -118,7 +119,7 @@ footer{border-top:1px solid var(--border);margin-top:25px;padding-top:12px;color
 </head>
 <body><main>
 <header>
-<div class="hero"><div><div class="stamp">MOON ANCHOR</div><h1>AP Planner <svg width="26" height="26" viewBox="0 0 72 72" aria-hidden="true"><circle cx="36" cy="36" r="30" fill="#efeae0"/><circle cx="43" cy="33" r="28" fill="#07070a"/><circle cx="36" cy="36" r="34" fill="none" stroke="#e8c27a" stroke-opacity=".55"/></svg></h1><p class="sub">Plan command card combinations using your AP per turn.</p></div>
+<div class="hero"><div class="hero-inner"><svg class="eclipse" width="44" height="44" viewBox="0 0 72 72" aria-hidden="true"><circle cx="36" cy="36" r="30" fill="#efeae0"/><circle cx="43" cy="33" r="28" fill="#07070a"/><circle cx="36" cy="36" r="34" fill="none" stroke="#e8c27a" stroke-opacity=".55"/></svg><div class="hero-copy"><div class="stamp">MOON ANCHOR</div><h1>AP Planner</h1><p class="sub">Plan command card combinations using your AP per turn.</p></div></div>
 </div></header>
 <section class="assumptions" aria-label="Planning assumptions">
 <p><strong>Planning assumptions.</strong> Nonempty subsets of your card slots within the AP budget per turn, the optional card cap, and the bundled command/category limits.</p>
@@ -133,9 +134,9 @@ footer{border-top:1px solid var(--border);margin-top:25px;padding-top:12px;color
 </section>
 <div class="layout">
 <section class="panel" aria-labelledby="input-title"><div class="section-head"><h2 id="input-title">Set parameters</h2></div>
-<div class="field"><label for="budget">AP per turn</label><div class="stepper-row"><button id="budget-dec" class="stepper" type="button" aria-label="Decrease AP per turn">−</button><input id="budget" type="number" min="0" max="100000" step="1" value="5"><button id="budget-inc" class="stepper" type="button" aria-label="Increase AP per turn">+</button></div><p class="hint">Whole number from 0 to 100,000.</p></div>
-<div class="field"><label for="turns">Turns</label><div class="stepper-row"><button id="turns-dec" class="stepper" type="button" aria-label="Decrease Turns">−</button><input id="turns" type="number" min="1" max="100" step="1" value="1"><button id="turns-inc" class="stepper" type="button" aria-label="Increase Turns">+</button></div><p class="hint">1–<span id="turn-max">100</span>. AP refreshes each turn; unspent AP does not carry over. No game rule limits turns; the planner caps at 100.</p></div>
-<div class="field"><label for="max-cards">What-if maximum cards per set</label><input id="max-cards" type="number" min="1" max="12" step="1" aria-describedby="cap-help"><p id="cap-help" class="hint">Optional, 1–<span id="cap-max">12</span>. Leave blank for no cap.</p></div>
+<div class="field"><label for="budget">AP per turn</label><div class="stepper-row"><button id="budget-dec" class="stepper" type="button" aria-label="Decrease AP per turn">−</button><input id="budget" type="number" min="0" max="100000" step="1" value="5" aria-describedby="budget-error"><button id="budget-inc" class="stepper" type="button" aria-label="Increase AP per turn">+</button></div><p class="hint">Whole number from 0 to 100,000.</p><p id="budget-error" class="hint error" role="status" aria-live="polite" hidden></p></div>
+<div class="field"><label for="turns">Turns</label><div class="stepper-row"><button id="turns-dec" class="stepper" type="button" aria-label="Decrease Turns">−</button><input id="turns" type="number" min="1" max="100" step="1" value="1" aria-describedby="turns-error"><button id="turns-inc" class="stepper" type="button" aria-label="Increase Turns">+</button></div><p class="hint">1–<span id="turn-max">100</span>. AP refreshes each turn; unspent AP does not carry over. No game rule limits turns; the planner caps at 100.</p><p id="turns-error" class="hint error" role="status" aria-live="polite" hidden></p></div>
+<div class="field"><label for="max-cards">What-if maximum cards per set</label><input id="max-cards" type="number" min="1" max="12" step="1" aria-describedby="cap-help cap-error"><p id="cap-help" class="hint">Optional, 1–<span id="cap-max">12</span>. Leave blank for no cap.</p><p id="cap-error" class="hint error" role="status" aria-live="polite" hidden></p></div>
 <div class="field"><label for="cards">Card slots</label><textarea id="cards" spellcheck="false" aria-describedby="card-help cards-error">Slash | 1
 Flower Storm | 1
 Hard Strike | 2
@@ -176,7 +177,7 @@ Rosa Shield | 1</textarea><p class="hint" id="card-help"><span id="slot-count" a
 (()=>{
 'use strict';
 const $=s=>document.querySelector(s);
-const budgetEl=$('#budget'),turnsEl=$('#turns'),capEl=$('#max-cards'),cardsEl=$('#cards'),cardsErrorEl=$('#cards-error'),statusEl=$('#status'),summaryEl=$('#summary'),resultsEl=$('#results'),metricsEl=$('#metrics'),copyEl=$('#copy');
+const budgetEl=$('#budget'),turnsEl=$('#turns'),capEl=$('#max-cards'),cardsEl=$('#cards'),cardsErrorEl=$('#cards-error'),budgetErrorEl=$('#budget-error'),turnsErrorEl=$('#turns-error'),capErrorEl=$('#cap-error'),statusEl=$('#status'),summaryEl=$('#summary'),resultsEl=$('#results'),metricsEl=$('#metrics'),copyEl=$('#copy');
 const demo=cardsEl.value;
 let report='',viewSets=[],viewBudget=0,viewTurns=0,visible=0,copyBox=null;
 const sortEl=$('#sort-order'),moreEl=$('#more');
@@ -215,6 +216,17 @@ function validateSlots(){
  cardsErrorEl.textContent=problems.length?'⚠ '+problems.slice(0,3).join(' ')+(problems.length>3?' …':''):'';
  cardsErrorEl.hidden=!problems.length;
  if(problems.length)cardsEl.setAttribute('aria-invalid','true');else cardsEl.removeAttribute('aria-invalid');
+}
+function setFieldError(el,errorEl,message){
+ errorEl.textContent=message||'';
+ errorEl.hidden=!message;
+ if(message)el.setAttribute('aria-invalid','true');else el.removeAttribute('aria-invalid');
+}
+function validateParams(){
+ const budgetRaw=budgetEl.value.trim(),turnsRaw=turnsEl.value.trim(),capRaw=capEl.value.trim();
+ setFieldError(budgetEl,budgetErrorEl,(budgetEl.validity&&budgetEl.validity.badInput)||!/^\d+$/.test(budgetRaw)||Number(budgetRaw)>100000?'AP per turn must be a whole number from 0 to 100,000.':'');
+ setFieldError(turnsEl,turnsErrorEl,(turnsEl.validity&&turnsEl.validity.badInput)||!/^\d+$/.test(turnsRaw)||Number(turnsRaw)<1||Number(turnsRaw)>MAX_TURNS?'Turns must be a whole number from 1 to '+MAX_TURNS+'.':'');
+ setFieldError(capEl,capErrorEl,(capEl.validity&&capEl.validity.badInput)||(capRaw!==''&&(!/^\d+$/.test(capRaw)||Number(capRaw)<1||Number(capRaw)>MAX_SLOTS))?'What-if maximum must be empty or a whole number from 1 to '+MAX_SLOTS+'.':'');
 }
 function setStatus(text,kind){statusEl.textContent=text;statusEl.className=kind||''}
 function renderStaticLimits(){
@@ -507,11 +519,12 @@ function stepNumber(el,delta,min,max){
  const raw=el.value.trim(),value=raw===''?min:Number(raw);
  if(!Number.isSafeInteger(value))return;
  el.value=String(Math.min(max,Math.max(min,value+delta)));
+ validateParams();
  invalidate();
 }
 function parse(){
  if(budgetEl.validity && budgetEl.validity.badInput)throw Error('AP per turn must be a whole number from 0 to 100000.');
- if(turnsEl.validity && turnsEl.validity.badInput)throw Error('Turns must be a whole number from 1 to '+MAX_SLOTS+'.');
+ if(turnsEl.validity && turnsEl.validity.badInput)throw Error('Turns must be a whole number from 1 to '+MAX_TURNS+'.');
  if(capEl.validity && capEl.validity.badInput)throw Error('What-if maximum must be a whole number from 1 to '+MAX_SLOTS+'.');
  const budget=integer(budgetEl.value.trim(),0,100000,'AP per turn');
  const turns=integer(turnsEl.value.trim(),1,MAX_TURNS,'Turns');
@@ -560,6 +573,7 @@ function isStarterDraw(slots,starterCounts){
 }
 function calculate(){
  clear();clearLibraryStatus();
+ validateParams();
  try{
   const {budget,turns,cap,cards}=parse(),sets=[];
   const totalBudget=budget*turns;
@@ -662,7 +676,7 @@ moreEl.addEventListener('click',renderNext);
 sortEl.addEventListener('change',()=>{if(report)calculate()});
 function invalidate(){clear();clearLibraryStatus();summaryEl.textContent='Parameters changed. Calculate to refresh the ledger.';setStatus('')}
 function filterLibrary(){renderLibrary();clearLibraryStatus()}
-for(const el of [budgetEl,turnsEl,capEl])el.addEventListener('input',invalidate);
+for(const el of [budgetEl,turnsEl,capEl])el.addEventListener('input',()=>{validateParams();invalidate()});
 cardsEl.addEventListener('input',()=>{updateSlotCount();invalidate()});
 cardsEl.addEventListener('dragover',event=>{
  if(!event||!event.dataTransfer)return;
@@ -703,7 +717,7 @@ copyEl.addEventListener('click',async()=>{
  copyBox=document.createElement('textarea');copyBox.value=report;copyBox.readOnly=true;copyBox.setAttribute('aria-label','Results to copy');resultsEl.before(copyBox);copyBox.focus();copyBox.select();
  setStatus('Results selected. Use your device Copy command.');
 });
-collectFilterOptions();renderFilters();renderStaticLimits();renderRules();renderLibraryPanel();updateSlotCount();renderPresets();applyState(readHashState());applyServantTheme();
+collectFilterOptions();renderFilters();renderStaticLimits();renderRules();renderLibraryPanel();updateSlotCount();renderPresets();applyState(readHashState());applyServantTheme();validateParams();
 calculate();
 })();
 </script>
