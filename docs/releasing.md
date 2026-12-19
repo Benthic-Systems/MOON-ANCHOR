@@ -8,6 +8,9 @@ The package version is single-sourced from `moonanchor.__version__`; the
 
 Do not push a release tag until these are resolved:
 
+The live check runbook and evidence template live in
+[docs/acceptance-record.md](acceptance-record.md).
+
 1. **Distribution authorization:** `SCOPE.md` requires a supported route or
    written permission plus safe, authorized validation for Fate/EXTRA Record
    integration before public distribution. Until this is settled, the release
@@ -22,9 +25,12 @@ Do not push a release tag until these are resolved:
 4. **Release notes:** `moonanchor.__version__`, `CHANGELOG.md` (new section
    at the top), `API.md`, `README.md`, and `SCOPE.md` agree on the version.
 
-Publishing is disabled by default. The `publish` job only runs when the
-repository variable `RELEASE_AUTHORIZED` is `true` and uses the GitHub
-environment `release`. Before setting the variable, configure `release` with
+Publishing is disabled by default. The `publish` job only runs on a tag
+push when the repository variable `RELEASE_AUTHORIZED` is `true` and uses the
+GitHub environment `release`. A `workflow_dispatch` run on a branch is a
+non-publishing rehearsal: it verifies the package version, runs the same tests,
+builds and verifies the wheel and sdist, extracts release notes, and verifies
+`SHA256SUMS`, but never publishes. Before setting the variable, configure `release` with
 required reviewers. Set `RELEASE_AUTHORIZED=true` only after gates 1-4 are
 resolved. A tag push without the variable still runs all checks and uploads
 the workflow artifacts, but does not create a GitHub Release.
@@ -58,14 +64,22 @@ The `Release` workflow in `.github/workflows/release.yml` then:
 - runs `tools/verify_wheel.py dist`, which installs the wheel into a fresh
   temporary virtual environment and checks the installed module path/version,
   the `moonanchor --version` console script, and sample validation (the PR
-  test workflow also runs this wheel check on Linux and Windows);
+  test workflow also runs this wheel check on Linux, Windows, and macOS);
+- runs `tools/verify_sdist.py dist`, which builds and installs the sdist into a
+  fresh temporary virtual environment and checks the same installed CLI;
+- verifies every `SHA256SUMS` entry and required artifact type with
+  `tools/verify_checksums.py dist --require "*.whl" --require "*.tar.gz"`;
 - extracts the release notes from `CHANGELOG.md` with
   `tools/release_notes.py`;
 - writes `dist/SHA256SUMS` and uploads the wheel, sdist, checksums, and notes
-  as workflow artifacts.
+  as workflow artifacts;
+- builds the optional Windows standalone executable archive in a separate
+  Windows job with pinned PyInstaller, verifies its checksums, smoke-tests it
+  without system Python, and uploads the archive as the `windows-exe` artifact.
 
 When `RELEASE_AUTHORIZED` is `true` and the `release` environment approves the
-deployment, the `publish` job creates the GitHub Release with those assets.
+deployment, the `publish` job creates the GitHub Release with those assets,
+including `moonanchor-<version>-win64.zip` and `SHA256SUMS-windows-exe`.
 Otherwise the artifacts remain available from the workflow run only.
 GitHub releases come first; PyPI publishing is not enabled yet.
 
@@ -75,7 +89,7 @@ Before tagging the final `1.0.0` release:
 
 1. resolve distribution authorization and complete the user-local live Record
    acceptance check, recording the result;
-2. confirm the full CI matrix (Linux/Windows, Python 3.12 and 3.14), wheel
+2. confirm the full CI matrix (Linux/Windows/macOS, Python 3.12 and 3.14), wheel
    package verification, and the AP planner suite are green;
 3. update `docs/compatibility.md`, `API.md`, `FRAMEWORK.md`, `SCOPE.md`, and
    `CHANGELOG.md` for 1.0.0;
@@ -97,6 +111,14 @@ hash (PowerShell):
 ```powershell
 (Get-FileHash .\moonanchor-<version>-py3-none-any.whl -Algorithm SHA256).Hash.ToLower()
 Select-String .\SHA256SUMS -Pattern 'moonanchor-<version>-py3-none-any.whl'
+```
+
+For the optional Windows executable, compare its hash with
+`SHA256SUMS-windows-exe`:
+
+```powershell
+(Get-FileHash .\moonanchor-<version>-win64.zip -Algorithm SHA256).Hash.ToLower()
+Select-String .\SHA256SUMS-windows-exe -Pattern 'moonanchor-<version>-win64.zip'
 ```
 
 Compare the values, then install into a virtual environment and create a

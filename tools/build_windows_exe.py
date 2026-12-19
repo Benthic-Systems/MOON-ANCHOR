@@ -1,0 +1,253 @@
+"""Build the optional standalone Windows moonanchor executable archive.
+
+This script runs only in Windows build environments. PyInstaller is a build
+dependency; the resulting executable bundles the same stdlib-only Python
+package and does not add runtime dependencies beyond the optional external
+`repak` tool used for Record pak operations.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+ENTRY_SCRIPT = ROOT / "tools" / "windows_exe_entry.py"
+_FIXED_ZIP_TIME = (1980, 1, 1, 0, 0, 0)
+
+
+class WindowsExeError(ValueError):
+    """Raised when the Windows executable archive cannot be built."""
+
+
+def _package_version() -> str:
+    sys.path.insert(0, str(ROOT))
+    import moonanchor
+
+    return moonanchor.__version__
+
+
+def _iter_regular_files(root: Path) -> list[Path]:
+    files: list[Path] = []
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink() or path.is_junction():
+            raise WindowsExeError(f"built executable contains a link: {path}")
+        if path.is_file():
+            files.append(path)
+        elif path.is_dir():
+            continue
+        else:
+            raise WindowsExeError(
+                f"built executable contains an unsupported entry: {path}"
+            )
+    return files
+
+
+def _write_deterministic_zip(
+    source_dir: Path,
+    archive_path: Path,
+    root_name: str,
+) -> None:
+    files = _iter_regular_files(source_dir)
+    if not files:
+        raise WindowsExeError("built executable directory is empty")
+    entries: list[tuple[str, Path]] = []
+    for path in files:
+        relative = path.relative_to(source_dir).as_posix()
+        entries.append((f"{root_name}/{relative}", path))
+    entries.sort(key=lambda item: item[0])
+    try:
+        with archive_path.open("xb") as raw:
+            with zipfile.ZipFile(
+                raw,
+                "w",
+                compression=zipfile.ZIP_DEFLATED,
+                compresslevel=9,
+            ) as archive:
+                for arcname, path in entries:
+                    info = zipfile.ZipInfo(arcname, _FIXED_ZIP_TIME)
+                    info.compress_type = zipfile.ZIP_DEFLATED
+                    info.create_system = 3
+                    info.external_attr = 0o100644 << 16
+                    archive.writestr(
+                        info, path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9
+                    )
+    except FileExistsError as exc:
+        raise WindowsExeError(
+            f"Windows executable archive already exists: {archive_path}"
+        ) from exc
+    except (OSError, ValueError, zipfile.BadZipFile) as exc:
+        try:
+            archive_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise WindowsExeError(
+            f"cannot write Windows executable archive: {exc}"
+        ) from exc
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while True:
+            chunk = handle.read(1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def build_windows_exe(
+    output_dir: str | os.PathLike[str],
+    *,
+    python: str | None = None,
+) -> tuple[Path, Path]:
+    """Build a one-folder PyInstaller executable and deterministic zip."""
+    if sys.platform != "win32":
+        raise WindowsExeError(
+            "the standalone Windows executable can only be built on Windows"
+        )
+    if python is None:
+        python = sys.executable
+    output = Path(output_dir)
+    version = _package_version()
+    archive_path = output / f"moonanchor-{version}-win64.zip"
+    checksum_path = output / "SHA256SUMS"
+    if archive_path.exists() or archive_path.is_symlink():
+        raise WindowsExeError(
+            f"Windows executable archive already exists: {archive_path}"
+        )
+    if checksum_path.exists() or checksum_path.is_symlink():
+        raise WindowsExeError(
+            f"checksum file already exists: {checksum_path}"
+        )
+    if not ENTRY_SCRIPT.is_file():
+        raise WindowsExeError(f"missing entry script: {ENTRY_SCRIPT}")
+    try:
+        output.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise WindowsExeError(
+            f"cannot create output directory {output}: {exc}"
+        ) from exc
+    try:
+        import PyInstaller  # noqa: F401
+    except ImportError as exc:
+        raise WindowsExeError(
+            "PyInstaller is required to build the Windows executable; "
+            "install the pinned build dependency first"
+        ) from exc
+    with tempfile.TemporaryDirectory(prefix="moonanchor-exe-") as temp:
+        temp_root = Path(temp)
+        dist_dir = temp_root / "dist"
+        work_dir = temp_root / "work"
+        spec_dir = temp_root / "spec"
+        command = [
+            python,
+            "-m",
+            "PyInstaller",
+            "--noconfirm",
+            "--clean",
+            "--onedir",
+            "--console",
+            "--name",
+            "moonanchor",
+            "--distpath",
+            str(dist_dir),
+            "--workpath",
+            str(work_dir),
+            "--specpath",
+            str(spec_dir),
+            "--paths",
+            str(ROOT),
+            "--collect-submodules",
+            "moonanchor",
+            "--noupx",
+            "--exclude-module",
+            "tkinter",
+            str(ENTRY_SCRIPT),
+        ]
+        try:
+            result = subprocess.run(
+                command,
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=600,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise WindowsExeError(f"cannot run PyInstaller: {exc}") from exc
+        if result.returncode != 0:
+            tail = (result.stdout + result.stderr)[-4000:]
+            raise WindowsExeError(
+                f"PyInstaller failed ({result.returncode}): {tail}"
+            )
+        built_dir = dist_dir / "moonanchor"
+        executable = built_dir / "moonanchor.exe"
+        if not executable.is_file():
+            raise WindowsExeError(
+                f"PyInstaller did not create expected executable: {executable}"
+            )
+        staging_zip = temp_root / "bundle.zip"
+        _write_deterministic_zip(
+            built_dir, staging_zip, f"moonanchor-{version}-win64"
+        )
+        try:
+            with staging_zip.open("rb") as source, archive_path.open("xb") as target:
+                shutil.copyfileobj(source, target, length=1024 * 1024)
+        except FileExistsError as exc:
+            raise WindowsExeError(
+                f"Windows executable archive already exists: {archive_path}"
+            ) from exc
+        except OSError as exc:
+            try:
+                archive_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise WindowsExeError(
+                f"cannot publish Windows executable archive: {exc}"
+            ) from exc
+    digest = _sha256_file(archive_path)
+    try:
+        checksum_path.write_text(
+            f"{digest}  {archive_path.name}\n", encoding="ascii"
+        )
+    except OSError as exc:
+        try:
+            archive_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise WindowsExeError(f"cannot write checksum file: {exc}") from exc
+    return archive_path, checksum_path
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Build the optional standalone Windows moonanchor archive"
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=Path("dist") / "windows",
+        help="directory for the executable zip and SHA256SUMS",
+    )
+    final_args = parser.parse_args(argv)
+    try:
+        archive, checksum = build_windows_exe(final_args.output)
+    except (WindowsExeError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"Built Windows executable archive: {archive}")
+    print(f"Checksums: {checksum}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

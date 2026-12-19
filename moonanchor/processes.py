@@ -206,6 +206,140 @@ def _iter_windows_processes() -> Iterator[tuple[int, tuple[str, ...]]]:
         kernel32.CloseHandle(snapshot)
 
 
+_MACOS_PIDPATH_MAX = 4096
+_MACOS_PID_BUFFER_SLACK = 64
+_MACOS_PID_RETRIES = 4
+
+
+def _load_macos_libproc():
+    """Load macOS libproc and configure ctypes signatures for process lookup."""
+    import ctypes
+    import ctypes.util
+
+    candidates: list[str] = []
+    try:
+        found = ctypes.util.find_library("proc")
+    except OSError:
+        found = None
+    if found:
+        candidates.append(found)
+    if "/usr/lib/libproc.dylib" not in candidates:
+        candidates.append("/usr/lib/libproc.dylib")
+    last_error: OSError | None = None
+    library = None
+    for candidate in candidates:
+        try:
+            library = ctypes.CDLL(candidate)
+            break
+        except OSError as exc:
+            last_error = exc
+    if library is None:
+        detail = f": {last_error}" if last_error is not None else ""
+        raise ProcessCheckError(
+            "running-game check cannot load macOS libproc; "
+            "close the game before applying changes" + detail
+        )
+    try:
+        library.proc_listallpids.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_int,
+        ]
+        library.proc_listallpids.restype = ctypes.c_int
+        library.proc_pidpath.argtypes = [
+            ctypes.c_int,
+            ctypes.c_void_p,
+            ctypes.c_uint32,
+        ]
+        library.proc_pidpath.restype = ctypes.c_int
+    except AttributeError as exc:
+        raise ProcessCheckError(
+            "macOS libproc is missing process lookup symbols; "
+            "close the game before applying changes"
+        ) from exc
+    return library
+
+
+def _iter_macos_processes(libproc=None) -> Iterator[tuple[int, tuple[str, ...]]]:
+    """Yield visible macOS processes and executable paths via libproc."""
+    import ctypes
+
+    if libproc is None:
+        libproc = _load_macos_libproc()
+    try:
+        initial = int(libproc.proc_listallpids(None, 0))
+    except (OSError, ValueError, TypeError) as exc:
+        raise ProcessCheckError(
+            f"cannot enumerate running processes on macOS: {exc}"
+        ) from exc
+    if initial <= 0:
+        raise ProcessCheckError(
+            "cannot enumerate running processes on macOS; "
+            "close the game before applying changes"
+        )
+    capacity = initial + _MACOS_PID_BUFFER_SLACK
+    pids: list[int] = []
+    for _ in range(_MACOS_PID_RETRIES):
+        pids_buffer = (ctypes.c_int * capacity)()
+        try:
+            written = int(
+                libproc.proc_listallpids(
+                    pids_buffer, ctypes.sizeof(pids_buffer)
+                )
+            )
+        except (OSError, ValueError, TypeError) as exc:
+            raise ProcessCheckError(
+                f"cannot enumerate running processes on macOS: {exc}"
+            ) from exc
+        if written <= 0:
+            raise ProcessCheckError(
+                "cannot enumerate running processes on macOS; "
+                "close the game before applying changes"
+            )
+        stored = min(written, capacity)
+        pids = [
+            int(pids_buffer[index])
+            for index in range(stored)
+            if int(pids_buffer[index]) > 0
+        ]
+        if written < capacity:
+            break
+        capacity *= 2
+    else:
+        raise ProcessCheckError(
+            "cannot enumerate running processes on macOS; "
+            "close the game before applying changes"
+        )
+
+    current_pid = os.getpid()
+    path_buffer = ctypes.create_string_buffer(_MACOS_PIDPATH_MAX)
+    seen_pids: set[int] = set()
+    for pid in pids:
+        if pid in seen_pids or pid == current_pid:
+            continue
+        seen_pids.add(pid)
+        try:
+            length = int(
+                libproc.proc_pidpath(
+                    pid, path_buffer, ctypes.sizeof(path_buffer)
+                )
+            )
+        except (OSError, ValueError, TypeError):
+            continue
+        if length <= 0:
+            continue
+        raw = path_buffer.raw[: min(length, _MACOS_PIDPATH_MAX)]
+        raw = raw.split(b"\x00", 1)[0]
+        if not raw or b"\x00" in raw:
+            continue
+        try:
+            executable = os.fsdecode(raw)
+        except (UnicodeError, ValueError):
+            continue
+        if not executable or not os.path.isabs(executable):
+            continue
+        yield pid, (executable,)
+
+
 def _read_proc_file(path: Path, max_bytes: int) -> bytes | None:
     try:
         with path.open("rb") as handle:
@@ -270,6 +404,8 @@ def iter_running_processes(
         yield from _iter_proc_processes(
             Path("/proc") if proc_root is None else proc_root
         )
+    elif sys.platform == "darwin":
+        yield from _iter_macos_processes()
     else:
         raise ProcessCheckError(
             "running-game check is unavailable on platform "

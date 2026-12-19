@@ -18,7 +18,7 @@ builds, and installs them safely, and never executes mod content.
 
 ## Status
 
-Alpha (`v0.15.0`). In-game load/override confirmation remains an explicit
+Alpha (`v0.20.0`). In-game load/override confirmation remains an explicit
 user-local opt-in check; an Unreal sample project is still future work.
 Fate/EXTRA Record compatibility is unverified; integration needs a supported
 route or written permission plus safe, authorized validation.
@@ -38,7 +38,7 @@ and install it into a virtual environment:
 
 ```powershell
 python -m venv moonanchor-env
-.\moonanchor-env\Scripts\python -m pip install .\moonanchor-0.15.0-py3-none-any.whl
+.\moonanchor-env\Scripts\python -m pip install .\moonanchor-0.20.0-py3-none-any.whl
 .\moonanchor-env\Scripts\moonanchor --version
 ```
 
@@ -108,8 +108,10 @@ declarative `ModOperation` entries. Built-in operations are provided:
   inside tagged structs by field path
 - `datatable.set_array` - scalar, FText, native-struct, or tagged-struct array
   cell replacement
+- `datatable.insert_array_element` / `datatable.remove_array_element` /
+  `datatable.move_array_element` - array element lifecycle edits
 - `datatable.set_map_entry` / `datatable.remove_map_entry` - self-contained
-  scalar key/value `MapProperty` entry edits
+  scalar key/value `MapProperty` entry edits (Bool, Byte, Float, Int, Str)
 - `datatable.add_row` / `datatable.remove_row` / `datatable.rename_row` -
   DataTable row lifecycle operations with prototype cloning
 - `locres.replace_string` / `locres.add_string` / `locres.remove_string` -
@@ -180,7 +182,7 @@ python -B -m moonanchor uninstall <mod-id> --apply
 `list` shows installed mods, file sizes, and backup counts/sizes; `status`
 (or `status <mod-id>`) verifies installed files and backup blobs. Applying an
 install or uninstall refuses to proceed while a visible process is running
-from the game root (Windows and Linux; unsupported platforms fail closed).
+from the game root (Windows, Linux, and macOS; unsupported platforms and enumeration failures fail closed).
 Pass `--game-root`, `--state-dir`, or `--repak` to override the detected
 defaults.
 
@@ -233,10 +235,41 @@ python -B -m moonanchor install dist\my-mod.moonmod --apply
 ```
 
 `moonanchor install` accepts either a staged build directory or a bundle file.
-Multiple mods installed together keep separate patch paks under
+Pass `--sha256 <digest>` to pin a downloaded bundle's archive hash. Multiple
+mods installed together keep separate patch paks under
 `Record/Content/Paks/<mod-id>_P.pak`; overlapping target files are rejected by
 the installer conflict checks. Uninstall each mod independently with
 `moonanchor uninstall <mod-id> --apply`.
+
+### Static mod catalogs
+
+Build and verify deterministic local catalog metadata for `.moonmod` bundles:
+
+```powershell
+python -B -m moonanchor catalog build distundles*.moonmod --output distcatalog.json
+python -B -m moonanchor catalog verify distcatalog.json
+```
+
+Catalogs are strict, schema-validated discovery metadata with bundle size and
+SHA-256 checks; they do not grant trust, and downloading/installing a bundle
+still runs full bundle validation and `repak` verification.
+
+### Optional Windows executable
+
+The Python wheel remains the primary runtime. Windows builds can also produce
+an optional standalone one-folder executable archive from the same package:
+
+```powershell
+python -m pip install "pyinstaller==6.22.3"
+python -B tools/build_windows_exe.py --output dist\windows
+python -B tools/verify_checksums.py dist\windows --require "*.zip"
+Get-ChildItem dist\windows\*.zip | ForEach-Object { python -B tools/verify_windows_exe.py $_.FullName }
+```
+
+CI builds, checksum-verifies, and smoke-tests the archive without relying on a
+system Python installation. Release artifacts include
+`moonanchor-<version>-win64.zip` with `SHA256SUMS-windows-exe`; `repak`
+remains an optional external tool.
 
 ## AP planner
 

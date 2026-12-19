@@ -33,6 +33,7 @@ from ...build import StagedBuild
 from ...contracts import (
     ContractError,
     ModOperation,
+    is_platform_root_system_link,
     strip_extended_path_prefix,
     validate_mod_id,
 )
@@ -140,6 +141,8 @@ def _assert_no_link_components(path: Path, label: str) -> None:
             continue
         current = current / part
         if _is_link(current):
+            if is_platform_root_system_link(current):
+                continue
             raise BundleError(f"{label} must not traverse or be a link: {path}")
 
 

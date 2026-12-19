@@ -229,8 +229,9 @@ to a per-user directory scoped to the detected game root and outside it
 (`MOONANCHOR_STATE_DIR` override), resolves `repak` from `--repak`,
 `MOONANCHOR_REPAK`, or `PATH`, lists and verifies installed mods and backups
 with `list`/`status`, and refuses `--apply` while a visible process runs from
-the game root (including Linux Wine/Proton cmdline/maps; unsupported platforms
-and enumeration failures fail closed). For an explicit live check, a user can run `install-pak --apply` against their own
+the game root (including Linux Wine/Proton cmdline/maps; macOS uses libproc
+executable paths through ctypes; unsupported platforms and enumeration failures
+fail closed). For an explicit live check, a user can run `install-pak --apply` against their own
 game install with the game closed, launch the game to confirm the edited value
 appears, then run `uninstall --apply`; automated tests use synthetic packages
 and stand-in roots and never modify an installed game.
@@ -268,7 +269,8 @@ creates the GitHub Release only when the repository variable
 `RELEASE_AUTHORIZED` is `true` and the protected `release` environment
 approves it; tag pushes otherwise just build and upload artifacts. Workflow
 actions are pinned to commit SHAs on Node 24-supporting majors. The PR test
-workflow builds and verifies wheels on Linux and Windows. `docs/releasing.md`
+workflow builds and verifies wheels and sdists on Linux, Windows, and macOS.
+`docs/releasing.md`
 documents the gates and procedure; PyPI publishing is not enabled. Public
 tagging remains gated on the distribution requirements in `SCOPE.md` and the
 live Record acceptance check.
@@ -326,23 +328,53 @@ live Record acceptance check.
    discovery from flag/environment/PATH with actionable errors, `list`/`status`
    commands for installed mods and backups, running-game detection before
    `--apply` (Windows Toolhelp32; Linux `/proc` including Wine/Proton
-   cmdline/maps; fail-closed on unavailable enumeration), clearer dry-run
-   output, and synthetic stand-in-root tests.
+   cmdline/maps; macOS `libproc` executable paths; fail-closed on unavailable
+   enumeration), clearer dry-run output, and synthetic stand-in-root tests.
 8. **Portable mod bundles and author publishing** (done for repository scope):
    added deterministic `.moonmod` bundle reading/writing/verification with
    strict archive member, path, size, checksum, manifest/content consistency,
    and supported profile/pak validation; author `bundle` CLI and player
    `install <bundle>` flow reusing the verified patch-pak installer; documented
-   multi-mod behavior. Static catalog publishing remains optional future work.
+   multi-mod behavior. Static catalog generation/verification was added in
+   Milestone 11; catalog hosting remains optional future work.
 9. **Hardening and 1.0 readiness** (done for repository scope; final
    release-candidate/1.0 publishing remains gated on the live Record check and
    distribution authorization): added deterministic mutation/fuzz robustness
    tests for DataTable/LocRes/MCPK codecs, manifest containers, and `.moonmod`
-   archives plus public-API stability checks; expanded CI to Linux and Windows
-   on Python 3.12 and 3.14 with wheel package verification on both platforms;
+   archives plus public-API stability checks; expanded CI to Linux, Windows, and
+   macOS on Python 3.12 and 3.14 with wheel/sdist package verification;
    published `docs/compatibility.md` (support matrix, formats, operation
    coverage, API stability, known limitations) and documented the release
    candidate/1.0 gate in `docs/releasing.md`.
+10. **Release-candidate rehearsal** (done for repository scope; publication
+    remains gated): added a non-publishing `workflow_dispatch` release
+    rehearsal that derives the version/tag from the package and verifies tag
+    pushes separately, sdist build/install verification, `SHA256SUMS`
+    verification with required artifact types, and a live Record acceptance
+    runbook/evidence template in `docs/acceptance-record.md`.
+
+11. **Static mod catalog** (done for repository scope; hosting remains
+    optional): added deterministic static catalog JSON format version 1,
+    `catalog build` / `catalog verify` CLI commands, strict schema/size/path
+    validation, local bundle checksum and metadata verification, catalog
+    exports, and optional `install <bundle> --sha256` pinning.
+12. **macOS running-game guard** (done for repository scope): added a
+    stdlib-only macOS process provider using `libproc` (`proc_listallpids` and
+    `proc_pidpath`) via `ctypes`, with fail-closed loading/enumeration errors,
+    synthetic provider tests, native child-process scan coverage, and macOS CI
+    test/package matrix coverage.
+13. **Optional Windows standalone wrapper** (done for repository scope):
+    added a Windows-only PyInstaller one-folder build script, deterministic
+    per-build zip assembly, checksum output, smoke verifier without system
+    Python, pinned CI job in tests and release workflows, and gated release
+    asset handling. The wheel remains the primary runtime.
+14. **Content operation expansion** (done for repository scope): added
+    `datatable.insert_array_element`, `datatable.remove_array_element`, and
+    `datatable.move_array_element` lifecycle handlers with shared cell-level
+    conflict locations, diagnostics, codec round-trip and build/preflight
+    coverage, plus `ByteProperty` scalar map keys/values; documented semantics
+    and deferred high-risk operations in
+    `docs/operation-expansion-design.md`.
 
 ## Roadmap to public download and install
 
@@ -355,9 +387,9 @@ live Record acceptance check.
    publishing stays disabled by default (`RELEASE_AUTHORIZED` unset), and
    releases must not be published.
 2. **End-user runtime:** default chosen as installing the stdlib-only Python
-   package (wheel via `pip`/`pipx`, Python 3.12+); a standalone Windows
-   executable remains optional later and would only wrap this same Python
-   package in CI.
+   package (wheel via `pip`/`pipx`, Python 3.12+); an optional standalone
+   Windows executable archive is built in CI from the same package and remains
+   secondary to the wheel.
 3. **`repak` strategy:** flag/environment/PATH discovery is implemented with
    actionable errors. Decide later whether players install `repak` themselves
    or whether a narrower verification path is added. Core remains stdlib-only
@@ -366,7 +398,8 @@ live Record acceptance check.
    `.moonmod` bundles containing a prebuilt verified patch pak, strict
    metadata/checksums, validated source manifest/content provenance, and
    supported profile/pak metadata; declarative manifests stay the authoring
-   source. Static mod catalog/index publishing remains optional later work.
+   source. Static catalog generation and local verification are implemented;
+   catalog hosting/download UX remains optional later work.
 5. **1.0 scope:** supported runtime/format matrix is published in
    `docs/compatibility.md`; multi-mod behavior is documented (separate patch
    paks, installer overlap detection), while higher-risk operations remain
@@ -386,12 +419,13 @@ live Record acceptance check.
 3. **Documentation and public API reconciliation:** keep the mod-author,
    adapter-author, security, compatibility, and release guides aligned with
    released behavior; the earlier documentation audit (PR #35) is complete.
-4. **Optional content track (independent of the release path):** evaluate
-   array element lifecycle operations, additional map/array inner types, and
-   broader higher-risk operations (opaque/raw asset replacement, MCPK/script
-   editing). The latter need explicit format, safety, and compatibility
-   decisions; the self-owned Unreal sample project remains future work behind
-   the existing `ARCHITECTURE.md` notes.
+4. **Optional content track (independent of the release path):** array element
+   lifecycle operations and Byte map scalars are implemented and documented in
+   `docs/operation-expansion-design.md`; broader higher-risk operations
+   (opaque/raw asset replacement, MCPK/script editing, FName/object-reference
+   maps and soft/object arrays) still need explicit format, safety, and
+   compatibility decisions. The self-owned Unreal sample project remains future
+   work behind the existing `ARCHITECTURE.md` notes.
 
 ## Non-goals for now
 

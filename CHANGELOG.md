@@ -2,6 +2,93 @@
 
 All notable changes to MOON ANCHOR are documented here.
 
+## [0.20.0] - 2026-12-19
+
+### Added
+- DataTable array element lifecycle operations:
+  `datatable.insert_array_element`, `datatable.remove_array_element`, and
+  `datatable.move_array_element` with shared cell-level conflict locations,
+  resolved change descriptions, immutable behavior, no-op move handling, and
+  full codec round-trip/build/preflight tests.
+- `ByteProperty` support for self-contained scalar MapProperty keys and values
+  in `datatable.set_map_entry` / `datatable.remove_map_entry`.
+- `docs/operation-expansion-design.md` documenting array lifecycle semantics,
+  conflict granularity, Byte map scalars, and explicitly deferred higher-risk
+  operations.
+
+### Changed
+- Registered and exported the new array lifecycle handlers in the Record
+  adapter.
+- Version bumped to `0.20.0`; README, API, SCOPE, FRAMEWORK, compatibility,
+  and mod-author docs updated for the expanded operation set.
+
+## [0.19.0] - 2026-12-19
+
+### Added
+- Optional standalone Windows executable archive built from the same
+  stdlib-only package with pinned PyInstaller: `tools/windows_exe_entry.py`,
+  deterministic `tools/build_windows_exe.py`, and
+  `tools/verify_windows_exe.py` checksum/CLI smoke verification without a
+  system Python installation.
+- Windows executable CI job in the test and release workflows; gated release
+  publishing includes `moonanchor-<version>-win64.zip` and
+  `SHA256SUMS-windows-exe`.
+
+### Changed
+- Version bumped to `0.19.0`; README, SCOPE, FRAMEWORK, compatibility,
+  releasing, and security docs updated for the optional Windows wrapper.
+
+## [0.18.0] - 2026-12-19
+
+### Added
+- macOS running-game guard provider using `libproc` (`proc_listallpids` and
+  `proc_pidpath`) through `ctypes`, failing closed when libproc cannot be
+  loaded or enumeration fails.
+- Synthetic macOS process-provider tests covering PID filtering, growing PID
+  buffers, absolute path filtering, game-root matching, and fail-closed errors.
+
+### Changed
+- CI Python and package matrices now include `macos-latest` in addition to
+  Ubuntu and Windows, and the package matrix verifies sdists as well as wheels.
+- Version bumped to `0.18.0`; README, API, SCOPE, FRAMEWORK, compatibility,
+  security, and releasing docs updated for macOS apply support.
+
+## [0.17.0] - 2026-12-19
+
+### Added
+- Deterministic static mod catalogs for `.moonmod` bundles with strict JSON
+  schema, size, duplicate, path, checksum, and metadata validation; catalog
+  APIs `build_mod_catalog`, `load_mod_catalog`, `verify_mod_catalog`,
+  `ModCatalog`, `ModCatalogEntry`, `ModCatalogError`, and
+  `MOD_CATALOG_FORMAT_VERSION`.
+- CLI `catalog build <bundles...> --output <catalog.json>` and
+  `catalog verify <catalog.json> [--bundle-dir <dir>]`, plus optional
+  `install <bundle> --sha256 <digest>` pinning.
+- Catalog format, trust-model, compatibility, and mod-author documentation.
+
+### Changed
+- Version bumped to `0.17.0`; README, API, SCOPE, and FRAMEWORK updated with
+  static catalog support.
+
+## [0.16.0] - 2026-12-19
+
+### Added
+- Non-publishing `workflow_dispatch` release rehearsal: the release workflow
+  derives the version and expected tag from `moonanchor.__version__`, verifies
+  the tag only on tag pushes, and keeps the `publish` job limited to tag pushes
+  with `RELEASE_AUTHORIZED=true`.
+- `tools/verify_sdist.py` to build and install the sdist in a fresh virtual
+  environment and verify the installed CLI, and `tools/verify_checksums.py` to
+  validate `SHA256SUMS` entries and required artifact types.
+- `docs/acceptance-record.md` live Record acceptance runbook and evidence
+  template for the user-local in-game override check.
+
+### Changed
+- Release assets use the package-derived tag for release-note extraction, and
+  the workflow verifies the sdist and checksums before uploading artifacts.
+- Version bumped to `0.16.0`; README, API, SCOPE, and FRAMEWORK updated with
+  release-candidate rehearsal readiness.
+
 ## [0.15.0] - 2026-12-19
 
 ### Added

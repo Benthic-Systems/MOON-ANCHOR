@@ -25,6 +25,7 @@ import tempfile
 from ...build import STAGED_BUILD_VERSION, StagedBuild, StagedFile
 from ...contracts import (
     ContractError,
+    is_platform_root_system_link,
     strip_extended_path_prefix,
     validate_asset_path,
     validate_mod_id,
@@ -145,6 +146,8 @@ def _assert_no_link_components(path: Path, label: str) -> None:
             continue
         current = current / part
         if _is_link(current, label):
+            if is_platform_root_system_link(current):
+                continue
             raise PatchPakError(f"{label} must not traverse or be a link: {path}")
 
 

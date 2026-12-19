@@ -98,6 +98,8 @@ def map_scalar_bytes(type_name, value):
         return struct.pack("<f", value)
     if type_name == "BoolProperty":
         return bytes([1 if value else 0])
+    if type_name == "ByteProperty":
+        return bytes([value])
     if type_name == "StrProperty":
         return fstring(value)
     raise AssertionError(f"unsupported test map scalar type {type_name!r}")
@@ -140,6 +142,8 @@ def read_test_map_scalar(body, pos, type_name):
         return struct.unpack_from("<f", body, pos)[0], pos + 4
     if type_name == "BoolProperty":
         return bool(body[pos]), pos + 1
+    if type_name == "ByteProperty":
+        return body[pos], pos + 1
     if type_name == "StrProperty":
         return read_test_fstring(body, pos)
     raise AssertionError(f"unsupported test map scalar type {type_name!r}")
