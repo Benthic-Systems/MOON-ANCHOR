@@ -30,9 +30,8 @@ jobs:
 
       - name: Verify bundled card icons
         run: |
-          for icon in attack defense skill special disturb default; do
-            test -f "dist/AP-PLANNER/icons/$icon.svg"
-          done
+          test -f "dist/AP-PLANNER/card-icons.js"
+          test -d "dist/AP-PLANNER/images"
 
       - name: Run planner tests
         run: node tools/ap-planner/test-card-ledger-v2.cjs
