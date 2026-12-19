@@ -20,7 +20,7 @@ a{color:inherit;text-decoration:none}
 a:focus-visible{outline:2px solid var(--accent);outline-offset:5px}
 .wrap{width:min(1160px,calc(100% - 48px));margin-inline:auto}
 .site-header{border-bottom:1px solid var(--border)}
-.nav{display:flex;align-items:center;justify-content:space-between;gap:24px;min-height:76px}
+.nav{display:flex;align-items:center;justify-content:flex-end;gap:24px;min-height:76px}
 .mark{display:flex;align-items:center;gap:12px;font:600 1.06rem var(--heading);letter-spacing:.035em}
 .mark-symbol{width:30px;height:30px;display:grid;place-items:center;border:1px solid var(--accent);color:var(--accent);border-radius:3px;font-size:1.05rem}
 .nav-links{display:flex;gap:clamp(12px,3vw,32px);align-items:center;font-size:.9rem;color:var(--muted)}
@@ -32,7 +32,7 @@ a:focus-visible{outline:2px solid var(--accent);outline-offset:5px}
 .hero-layout{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(250px,.65fr);gap:48px;align-items:center}
 .stamp,.eyebrow,.small-label{font:500 .75rem/1.5 var(--mono);letter-spacing:.13em;text-transform:uppercase}
 .stamp,.eyebrow{color:var(--accent)}
-.hero h1{font:600 clamp(3.6rem,8.5vw,7.25rem)/.99 var(--heading);letter-spacing:-.055em;margin:18px 0 24px;text-wrap:balance}
+.hero h1{font:600 clamp(2.6rem,5.4vw,4.8rem)/.99 var(--heading);letter-spacing:-.055em;margin:18px 0 24px;white-space:nowrap}
 .hero h1 span{color:var(--accent)}
 .lead{max-width:590px;color:var(--muted);font-size:clamp(1.08rem,2vw,1.3rem);line-height:1.6;margin:0}
 .actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:36px}
@@ -82,20 +82,19 @@ section.content-section{padding:76px 0}
 .footer{padding:28px 0 42px;border-top:1px solid var(--border);display:flex;gap:16px;justify-content:space-between;flex-wrap:wrap;font-size:.83rem;color:var(--muted)}
 .footer a:hover{color:var(--accent)}
 @media(max-width:780px){.hero-layout{grid-template-columns:1fr;gap:10px}.orbit{height:205px;opacity:.72}.orbit-ring{transform:scale(.7)}.moon{transform:scale(.78)}.tool-grid,.note-grid{grid-template-columns:1fr}.section-header{display:block}.section-header p{margin-top:12px}}
-@media(max-width:550px){.wrap{width:min(100% - 32px,1160px)}.nav{min-height:68px}.mark{font-size:.95rem}.nav-links{gap:13px}.nav-links .about-link{display:none}.nav-links .nav-action{padding:7px 9px}.hero{padding:70px 0 56px}.hero h1{font-size:clamp(3.1rem,15vw,5rem)}.orbit{display:none}.actions .action{flex:1 1 100%}section.content-section{padding:55px 0}.panel{padding:22px}}
+@media(max-width:550px){.wrap{width:min(100% - 32px,1160px)}.nav{min-height:68px}.mark{font-size:.95rem}.nav-links{gap:13px}.nav-links .about-link{display:none}.nav-links .nav-action{padding:7px 9px}.hero{padding:70px 0 56px}.hero h1{font-size:clamp(1.7rem,8vw,3rem)}.orbit{display:none}.actions .action{flex:1 1 100%}section.content-section{padding:55px 0}.panel{padding:22px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.action{transition:none}}
 @media(prefers-contrast:more){:root{--border:#777580;--muted:#d8d4d0}}
 </style>
 </head>
 <body>
 <header class="site-header"><nav class="wrap nav" aria-label="Main navigation">
-<a class="mark" href="./" aria-label="MOON ANCHOR home"><span class="mark-symbol" aria-hidden="true">◐</span><span>MOON ANCHOR</span></a>
 <div class="nav-links"><a class="about-link" href="#about">About</a><a href="#tools">Tools</a><a class="nav-action" href="https://github.com/Benthic-Systems/MOON-ANCHOR">GitHub ↗</a></div>
 </nav></header>
 <main>
 <section class="hero"><div class="wrap hero-layout"><div>
 <div class="stamp">FATE/EXTRA RECORD / COMMUNITY TOOLS</div>
-<h1>MOON<br><span>ANCHOR.</span></h1>
+<h1>MOON ANCHOR</h1>
 <p class="lead">Tools for the world of Fate/EXTRA Record. Plan command card combinations in your browser and explore a local-first modding framework.</p>
 <div class="actions"><a id="planner-link" class="action primary" href="AP-PLANNER/">Open AP Planner <span aria-hidden="true">↗</span></a><a class="action secondary" href="https://github.com/Benthic-Systems/MOON-ANCHOR#readme">Explore the framework <span aria-hidden="true">↗</span></a></div>
 </div><div class="orbit" aria-hidden="true"><div class="cross"></div><div class="cross vertical"></div><div class="orbit-ring"></div><div class="moon"></div><div class="orbit-dot"></div><span class="orbit-coordinate">RECORD / 00 — 01</span></div></div></section>
