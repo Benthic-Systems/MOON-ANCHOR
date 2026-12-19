@@ -84,11 +84,11 @@ See [data/ap-planner/SOURCES.md](data/ap-planner/SOURCES.md) for evidence and da
 
 ### AP planner site
 
-The planner is published as a static site at <https://benthic-systems.github.io/MOON-ANCHOR/> from `main` by the GitHub Pages workflow in [.github/workflows/pages.yml](.github/workflows/pages.yml). To build the same static output locally, run:
+The planner is published as a static site at <https://benthic-systems.github.io/MOON-ANCHOR/AP-PLANNER/> from `main` by the GitHub Pages workflow in [.github/workflows/pages.yml](.github/workflows/pages.yml); the site root serves a small landing page linking to it. To build the same static output locally, run:
 
 ```powershell
 node tools/ap-planner/build-site.cjs
 ```
 
-This writes `dist/index.html` and `dist/card-data.js` (only the planner files; `dist/` is gitignored). Run the planner tests with `node tools/ap-planner/test-card-ledger-v2.cjs`.
+This writes the planner to `dist/AP-PLANNER/` (`index.html` plus a content-hashed `card-data.<hash>.js`) and a landing page at `dist/index.html` (`dist/` is gitignored). Run the planner tests with `node tools/ap-planner/test-card-ledger-v2.cjs`.
 

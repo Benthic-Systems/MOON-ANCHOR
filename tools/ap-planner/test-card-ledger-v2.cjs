@@ -83,7 +83,7 @@ class Element {
 }
 
 const ids=[
-	'budget','turns','max-cards','cards','cards-error','status','summary','results','metrics','copy','calculate','example','sort-order','more',
+	'budget','turns','budget-value','turns-value','budget-max','max-cards','cards','cards-error','status','summary','results','metrics','copy','calculate','example','sort-order','more',
 	'servant-select','level-select','category-filter','keyword-filter','card-search',
 	'library-summary','library','library-status','starter-deck','rules-facts','slot-count',
 	'load-starter',
@@ -305,14 +305,14 @@ test('starter deck summarizes Saber starter deck',()=>{
 });
 test('results flag starter-deck draws',()=>{
 	resetLibraryToSaber();
-	calculate('100','Slash | 1\nHard Strike | 2');
+	calculate('20','Slash | 1\nHard Strike | 2');
 	for(const entry of els.results.children)assert.match(allText(entry),/Starter draw/);
-	calculate('100','Not a starter card | 0');
+	calculate('20','Not a starter card | 0');
 	assert.doesNotMatch(allText(els.results.children[0]),/Starter draw/);
 });
 test('starter draws respect starter deck copy counts',()=>{
 	resetLibraryToSaber();
-	calculate('100','Hard Strike | 2\nHard Strike | 2');
+	calculate('20','Hard Strike | 2\nHard Strike | 2');
 	assert.equal(els.summary.textContent,'3 matching sets');
 	const flagged=els.results.children.filter(entry=>/Starter draw/.test(allText(entry)));
 	assert.equal(flagged.length,2,'only the single-copy sets are legal draws');
@@ -323,7 +323,7 @@ test('starter draw metric counts flagged sets',()=>{
 });
 test('switching servants refreshes starter draw flags',()=>{
 	resetLibraryToSaber();
-	calculate('100','Sword Slice | 1');
+	calculate('20','Sword Slice | 1');
 	assert.doesNotMatch(allText(els.results.children[0]),/Starter draw/);
 	assert.match(allText(els.metrics),/0 starter draws/);
 	changeServant('archer-emiya');
@@ -481,6 +481,8 @@ test('static HTML: required IDs, script references, labels, buttons, and default
 	assert.ok(buttonTags.length>=4,'expected static buttons in HTML');
 	for(const tag of buttonTags)assert.match(tag,/\btype=["']button["']/, 'button must have type="button": '+tag);
 	assert.match(tagById('budget'),/\bvalue=["']5["']/);
+	assert.match(tagById('budget'),/\btype=["']range["']/);
+	assert.match(tagById('turns'),/\btype=["']range["']/);
 	assert.match(tagById('turns'),/\bmax=["']12["']/);
 	assert.match(tagById('turns'),/\bvalue=["']1["']/);
 	assert.match(tagById('max-cards'),/\bmax=["']12["']/);
@@ -561,7 +563,7 @@ test('load starter deck reports missing card data without touching slots',()=>{
 	assert.equal(fallback.els['library-status'].className,'hint error');
 	assert.equal(fallback.els.cards.value,DEFAULT_CARDS);
 });
-test('build-site.cjs emits index.html and a content-hashed card-data.js',()=>{
+test('build-site.cjs emits a landing page and the planner under AP-PLANNER',()=>{
 	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-site-'));
 	try{
 		const buildScript=path.join(__dirname,'build-site.cjs');
@@ -569,16 +571,22 @@ test('build-site.cjs emits index.html and a content-hashed card-data.js',()=>{
 		assert.equal(result.status,0,'build-site.cjs failed: '+(result.stderr||result.stdout));
 		const expectedDataName='card-data.'+crypto.createHash('sha256').update(dataScript).digest('hex').slice(0,10)+'.js';
 		assert.notEqual(expectedDataName,'card-data.js','data file name must be content-hashed');
-		assert.deepEqual(fs.readdirSync(tempDir).sort(),[expectedDataName,'index.html']);
-		const builtHtml=fs.readFileSync(path.join(tempDir,'index.html'),'utf8');
-		const builtData=fs.readFileSync(path.join(tempDir,expectedDataName),'utf8');
+		assert.deepEqual(fs.readdirSync(tempDir).sort(),['AP-PLANNER','index.html']);
+		const plannerDir=path.join(tempDir,'AP-PLANNER');
+		assert.deepEqual(fs.readdirSync(plannerDir).sort(),[expectedDataName,'index.html']);
+		const landing=fs.readFileSync(path.join(tempDir,'index.html'),'utf8');
+		assert.match(landing,/href="AP-PLANNER\/"/);
+		assert.match(landing,/id="planner-link"/);
+		assert.match(landing,/location\.hash/,'landing page must forward the URL fragment to the planner');
+		const builtHtml=fs.readFileSync(path.join(plannerDir,'index.html'),'utf8');
+		const builtData=fs.readFileSync(path.join(plannerDir,expectedDataName),'utf8');
 		assert.equal(builtData,dataScript);
 		assert.equal(builtHtml,html.replace('<script src="card-data.js"></script>','<script src="'+expectedDataName+'"></script>'));
 		const scriptSources=[...builtHtml.matchAll(/<script\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi)].map(m=>m[1]);
 		assert.deepEqual(scriptSources,[expectedDataName]);
 		const dataIndex=builtHtml.indexOf('<script src="'+expectedDataName+'"></script>');
 		const inlineIndex=builtHtml.search(/<script(?![^>]*\bsrc\s*=)[^>]*>/i);
-		assert.ok(dataIndex>=0&&inlineIndex>dataIndex,'built index.html must load the hashed data file before inline script');
+		assert.ok(dataIndex>=0&&inlineIndex>dataIndex,'built planner page must load the hashed data file before inline script');
 		assert.doesNotMatch(builtHtml,/<script\b[^>]*\bsrc=["'](?:https?:)?\/\//i);
 	}finally{
 		fs.rmSync(tempDir,{recursive:true,force:true});
@@ -595,15 +603,17 @@ test('build-site.cjs removes only the previously referenced hashed data file',()
 	try{
 		const stale='card-data.0000000000.js';
 		const unrelated='card-data.aaaaaaaaaa.js';
-		fs.writeFileSync(path.join(tempDir,stale),'stale');
-		fs.writeFileSync(path.join(tempDir,unrelated),'unrelated');
-		fs.writeFileSync(path.join(tempDir,'index.html'),'<script src="'+stale+'"></script>');
+		const plannerDir=path.join(tempDir,'AP-PLANNER');
+		fs.mkdirSync(plannerDir);
+		fs.writeFileSync(path.join(plannerDir,stale),'stale');
+		fs.writeFileSync(path.join(plannerDir,unrelated),'unrelated');
+		fs.writeFileSync(path.join(plannerDir,'index.html'),'<script src="'+stale+'"></script>');
 		fs.writeFileSync(path.join(tempDir,'notes.txt'),'keep');
-		assert.deepEqual(buildSite.previousDataFiles(tempDir),[stale]);
+		assert.deepEqual(buildSite.previousDataFiles(plannerDir),[stale]);
 		const result=childProcess.spawnSync(process.execPath,[path.join(__dirname,'build-site.cjs'),tempDir],{encoding:'utf8'});
 		assert.equal(result.status,0,'build-site.cjs failed: '+(result.stderr||result.stdout));
-		assert.equal(fs.existsSync(path.join(tempDir,stale)),false,'previously referenced data file should be removed');
-		assert.equal(fs.existsSync(path.join(tempDir,unrelated)),true,'unrelated file with the same naming pattern must be kept');
+		assert.equal(fs.existsSync(path.join(plannerDir,stale)),false,'previously referenced data file should be removed');
+		assert.equal(fs.existsSync(path.join(plannerDir,unrelated)),true,'unrelated file with the same naming pattern must be kept');
 		assert.equal(fs.readFileSync(path.join(tempDir,'notes.txt'),'utf8'),'keep');
 		assert.match(result.stdout,/removed 1 stale data file/);
 	}finally{
@@ -812,7 +822,7 @@ test('invalid turns rejected',()=>{
 test('same command copies are limited by bundled rules',()=>{
 	resetLibraryToSaber();
 	const max=DATA.rules.SameCommandMax;
-	calculate('100',Array.from({length:max+1},()=>'Slash | 1').join('\n'));
+	calculate('20',Array.from({length:max+1},()=>'Slash | 1').join('\n'));
 	assert.equal(els.summary.textContent,((1<<(max+1))-2)+' matching sets');
 	for(const entry of els.results.children){
 		const text=allText(entry);
@@ -821,13 +831,13 @@ test('same command copies are limited by bundled rules',()=>{
 });
 test('command and category limits ignore name casing',()=>{
 	resetLibraryToSaber();
-	calculate('100',['Slash','slash','SLASH','sLaSh','slasH'].map(n=>n+' | 1').join('\n'));
+	calculate('20',['Slash','slash','SLASH','sLaSh','slasH'].map(n=>n+' | 1').join('\n'));
 	assert.equal(els.summary.textContent,'30 matching sets');
 	const attack=availableAt(DATA.servants[0].cards,1).filter(c=>c.category==='Attack');
 	const max=DATA.rules.DeckEditCommandMaxPerCategory;
 	const chosen=attack.slice(0,Math.floor(max/4)+1);
 	const lines=chosen.flatMap(c=>[c.name,c.name.toLowerCase(),c.name.toUpperCase(),c.name].slice(0,4).map(n=>n+' | 1')).slice(0,max+1);
-	calculate('100',lines.join('\n'));
+	calculate('20',lines.join('\n'));
 	assert.equal(els.summary.textContent,((1<<(max+1))-2)+' matching sets');
 });
 test('category limit is enforced from bundled rules',()=>{
@@ -835,7 +845,7 @@ test('category limit is enforced from bundled rules',()=>{
 	const max=DATA.rules.DeckEditCommandMaxPerCategory;
 	const attack=availableAt(DATA.servants[0].cards,1).filter(c=>c.category==='Attack').slice(0,max+1);
 	assert.equal(attack.length,max+1,'need max+1 distinct Attack cards at level 1');
-	calculate('100',attack.map(c=>c.name+' | '+c.costByLevel['1']).join('\n'));
+	calculate('20',attack.map(c=>c.name+' | '+c.costByLevel['1']).join('\n'));
 	assert.equal(els.summary.textContent,((1<<attack.length)-2)+' matching sets');
 });
 test('invalid caps rejected',()=>{
@@ -1007,6 +1017,46 @@ test('static design: disclosure, live summary, and responsive a11y rules',()=>{
 	assert.match(tagById('cards'),/aria-describedby=["'][^"']*\bcards-error\b/);
 	assert.match(html,/\.results\{[^}]*grid-template-columns:minmax\(0,1fr\)/);
 	assert.match(html,/\.pill\{[^}]*overflow-wrap:anywhere/);
+	assert.match(html,/\.panel-actions\{[^}]*position:sticky/);
+	assert.match(html,/<details class="field saved-plans"><summary>Saved plans<\/summary>/);
+	assert.doesNotMatch(html,/<details[^>]*\bopen\b/,'details should be closed by default');
+	assert.match(html,/\.meter\{[^}]*height:8px/);
+	assert.match(html,/\.meter\{[^}]*gap:2px/);
+	assert.match(html,/\.card-add\{[^}]*background:transparent/);
+});
+test('slider values update their labels',()=>{
+	els.budget.value='7';els.budget.dispatch('input');
+	assert.equal(els['budget-value'].textContent,'7');
+	els.turns.value='3';els.turns.dispatch('input');
+	assert.equal(els['turns-value'].textContent,'3');
+	els.example.dispatch('click');
+	assert.equal(els['budget-value'].textContent,'5');
+	assert.equal(els['turns-value'].textContent,'1');
+});
+test('URL hash preserves budgets above the slider default range',()=>{
+	const share=createSandbox();
+	share.win.location.hash='#budget=500&cards='+encodeURIComponent('A | 1');
+	vm.runInContext(dataScript,share.sandbox,{filename:'card-data.js'});
+	for(const code of inlineScripts)vm.runInContext(code,share.sandbox,{filename:'card-ledger-v2.html (large budget)'});
+	assert.equal(share.els.budget.value,'500');
+	assert.equal(share.els.budget.max,'500');
+	assert.equal(share.els['budget-max'].textContent,'500');
+	assert.equal(share.els['budget-value'].textContent,'500');
+	assert.equal(share.els.summary.textContent,'1 matching set');
+});
+test('starter draw tags explain themselves',()=>{
+	prepareDefault();
+	const tag=[...descendants(els.results)].find(node=>String(node.className).split(/\s+/).includes('starter-tag'));
+	assert.ok(tag,'expected a starter tag');
+	assert.match(tag.title,/starter deck/i);
+	assert.match(els['starter-deck'].textContent,/tagged "Starter draw"/);
+	assert.equal(els.metrics.children[0].textContent,'5 AP per turn');
+});
+test('library cards omit the keyword when there is none',()=>{
+	resetLibraryToSaber();
+	const card=findCard('Attack Boost');
+	assert.ok(card,'Attack Boost should be rendered');
+	assert.equal(allText(card).includes('No keyword'),false);
 });
 // Shareable state
 test('calculate writes shareable state to the URL hash',()=>{
@@ -1198,8 +1248,10 @@ test('library keyword filter supports exact keyword including None',()=>{
 	const expected=expectedVisible(saber,1,'all',keyword,'');
 	assert.ok(expected.length>0&&expected.length<level1.length);
 	assertLibraryMatches(saber,1,expected);
-	const label=keyword==='None'?/(No keyword|\bNone\b)/:new RegExp(keyword.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'));
-	for(const item of els.library.children)assert.match(allText(item),label);
+	if(keyword!=='None'){
+		const label=new RegExp(keyword.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'));
+		for(const item of els.library.children)assert.match(allText(item),label);
+	}
 	changeKeyword('all');
 	assertLibraryMatches(saber,1,level1);
 });
