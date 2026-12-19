@@ -2,24 +2,48 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import hashlib
 import os
 from pathlib import Path
 import sys
 
+from .contracts import strip_extended_path_prefix
+
 STATE_DIR_ENV = "MOONANCHOR_STATE_DIR"
 
 
+def _root_digest(game_root: str | os.PathLike[str]) -> str:
+    if not isinstance(game_root, (str, os.PathLike)):
+        raise ValueError("game root must be a non-empty path")
+    text = os.fspath(game_root)
+    if not isinstance(text, str) or not text or "\x00" in text:
+        raise ValueError("game root must be a non-empty path")
+    try:
+        resolved = Path(text).resolve(strict=False)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise ValueError(f"cannot resolve game root: {exc}") from exc
+    normalized = os.path.normcase(
+        str(strip_extended_path_prefix(resolved))
+    )
+    return hashlib.sha256(
+        normalized.encode("utf-8", "surrogatepass")
+    ).hexdigest()[:16]
+
+
 def default_state_dir(
+    game_root: str | os.PathLike[str],
     env: Mapping[str, str] | None = None,
     *,
     platform: str | None = None,
     home: str | os.PathLike[str] | None = None,
 ) -> Path:
-    """Return the default install-state directory for the current user.
+    """Return the default install-state directory for ``game_root``.
 
-    ``MOONANCHOR_STATE_DIR`` overrides the platform default. The directory is
-    always outside a game installation; ``Installer`` rejects any overlap with
-    the chosen game root. The directory is not created by this function.
+    ``MOONANCHOR_STATE_DIR`` overrides the platform default verbatim. Without
+    the override, the directory is scoped to the normalized game root under
+    the per-user application state directory so records for different game
+    installs never collide. The directory is always outside the game root
+    (``Installer`` rejects any overlap) and is not created by this function.
     """
     values = os.environ if env is None else env
     override = values.get(STATE_DIR_ENV)
@@ -27,23 +51,35 @@ def default_state_dir(
         if not isinstance(override, str) or "\x00" in override or not override.strip():
             raise ValueError(f"{STATE_DIR_ENV} must be a non-empty path")
         return Path(override)
+    root_digest = _root_digest(game_root)
     plat = sys.platform if platform is None else platform
     home_path = Path.home() if home is None else Path(home)
     if plat.startswith("win"):
         local = values.get("LOCALAPPDATA")
-        if local:
-            base = Path(local)
+        if (
+            isinstance(local, str)
+            and local
+            and Path(local).is_absolute()
+        ):
+            app_dir = Path(local) / "MOON ANCHOR"
         else:
-            base = home_path / "AppData" / "Local"
-        return base / "MOON ANCHOR"
-    if plat == "darwin":
-        return home_path / "Library" / "Application Support" / "MOON ANCHOR"
-    xdg_state_home = values.get("XDG_STATE_HOME")
-    if xdg_state_home:
-        base = Path(xdg_state_home)
+            app_dir = home_path / "AppData" / "Local" / "MOON ANCHOR"
+    elif plat == "darwin":
+        app_dir = (
+            home_path / "Library" / "Application Support" / "MOON ANCHOR"
+        )
     else:
-        base = home_path / ".local" / "state"
-    return base / "moonanchor"
+        xdg_state_home = values.get("XDG_STATE_HOME")
+        if (
+            isinstance(xdg_state_home, str)
+            and xdg_state_home
+            and Path(xdg_state_home).is_absolute()
+        ):
+            base = Path(xdg_state_home)
+        else:
+            base = home_path / ".local" / "state"
+        app_dir = base / "moonanchor"
+    return app_dir / "roots" / root_digest
 
 
 __all__ = ["STATE_DIR_ENV", "default_state_dir"]

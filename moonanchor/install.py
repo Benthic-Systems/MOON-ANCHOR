@@ -1479,7 +1479,8 @@ class Installer:
 
     def list_installs(self) -> tuple[InstallRecord, ...]:
         """Return validated install records for this game root, sorted by id."""
-        return self._read_operation(self._all_records)
+        records = self._read_operation(self._all_records)
+        return tuple(sorted(records, key=lambda record: record.mod_id))
 
     def _verify_install_locked(self, mod_id: str) -> InstallRecord:
         record = self._load_record(mod_id)

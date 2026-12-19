@@ -21,6 +21,7 @@ from moonanchor import (
     ensure_game_not_running,
     find_running_game_processes,
 )
+from moonanchor import processes as processes_module
 from moonanchor import cli as cli_module
 from moonanchor.adapters.record import (
     PakInfo,
@@ -53,45 +54,118 @@ def make_record_root(root):
 
 
 class DefaultStateDirTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name)
+
     def test_env_override_and_platform_defaults(self):
         self.assertEqual(
-            default_state_dir({"MOONANCHOR_STATE_DIR": "custom/state"}),
+            default_state_dir(
+                self.base / "game", {"MOONANCHOR_STATE_DIR": "custom/state"}
+            ),
             Path("custom/state"),
         )
+        windows = default_state_dir(
+            self.base / "game",
+            {
+                "MOONANCHOR_STATE_DIR": "",
+                "LOCALAPPDATA": str(self.base / "local"),
+            },
+            platform="win32",
+            home=self.base / "home",
+        )
         self.assertEqual(
+            windows.parent.parent,
+            self.base / "local" / "MOON ANCHOR",
+        )
+        self.assertEqual(windows.parent.name, "roots")
+        self.assertRegex(windows.name, r"^[0-9a-f]{16}$")
+        fallback = default_state_dir(
+            self.base / "game", {}, platform="win32", home=self.base / "home"
+        )
+        self.assertEqual(
+            fallback.parent.parent,
+            self.base / "home" / "AppData" / "Local" / "MOON ANCHOR",
+        )
+        darwin = default_state_dir(
+            self.base / "game", {}, platform="darwin", home=self.base / "home"
+        )
+        self.assertEqual(
+            darwin.parent.parent,
+            self.base
+            / "home"
+            / "Library"
+            / "Application Support"
+            / "MOON ANCHOR",
+        )
+        xdg = default_state_dir(
+            self.base / "game",
+            {"XDG_STATE_HOME": str(self.base / "xdg")},
+            platform="linux",
+            home=self.base / "home",
+        )
+        self.assertEqual(
+            xdg.parent.parent, self.base / "xdg" / "moonanchor"
+        )
+        default = default_state_dir(
+            self.base / "game", {}, platform="linux", home=self.base / "home"
+        )
+        self.assertEqual(
+            default.parent.parent,
+            self.base / "home" / ".local" / "state" / "moonanchor",
+        )
+
+    def test_state_dir_is_scoped_to_normalized_game_root(self):
+        first = default_state_dir(
+            self.base / "games" / "first",
+            {},
+            platform="linux",
+            home=self.base / "home",
+        )
+        second = default_state_dir(
+            self.base / "games" / "second",
+            {},
+            platform="linux",
+            home=self.base / "home",
+        )
+        self.assertNotEqual(first, second)
+        self.assertEqual(
+            first,
             default_state_dir(
-                {"MOONANCHOR_STATE_DIR": "", "LOCALAPPDATA": "/local"},
-                platform="win32",
-                home=Path("/home/user"),
-            ),
-            Path("/local") / "MOON ANCHOR",
-        )
-        self.assertEqual(
-            default_state_dir({}, platform="win32", home=Path("/home/user")),
-            Path("/home/user/AppData/Local/MOON ANCHOR"),
-        )
-        self.assertEqual(
-            default_state_dir({}, platform="darwin", home=Path("/home/user")),
-            Path("/home/user/Library/Application Support/MOON ANCHOR"),
-        )
-        self.assertEqual(
-            default_state_dir(
-                {"XDG_STATE_HOME": "/xdg"},
+                self.base / "games" / "." / "first",
+                {},
                 platform="linux",
-                home=Path("/home/user"),
+                home=self.base / "home",
             ),
-            Path("/xdg/moonanchor"),
         )
-        self.assertEqual(
-            default_state_dir({}, platform="linux", home=Path("/home/user")),
-            Path("/home/user/.local/state/moonanchor"),
-        )
+
+    def test_relative_xdg_state_home_is_ignored(self):
+        for value in ("relative", "   "):
+            with self.subTest(value=value):
+                state = default_state_dir(
+                    self.base / "game",
+                    {"XDG_STATE_HOME": value},
+                    platform="linux",
+                    home=self.base / "home",
+                )
+                self.assertEqual(
+                    state.parent.parent,
+                    self.base / "home" / ".local" / "state" / "moonanchor",
+                )
 
     def test_invalid_state_override_is_rejected(self):
         for value in ("   ", "bad\x00path", 123):
             with self.subTest(value=value):
                 with self.assertRaises(ValueError):
-                    default_state_dir({"MOONANCHOR_STATE_DIR": value})
+                    default_state_dir(
+                        self.base / "game",
+                        {"MOONANCHOR_STATE_DIR": value},
+                    )
+        for value in ("", "bad\x00path", 123):
+            with self.subTest(game_root=value):
+                with self.assertRaises(ValueError):
+                    default_state_dir(value)
 
 
 class InstallerListTests(unittest.TestCase):
@@ -126,13 +200,23 @@ class InstallerListTests(unittest.TestCase):
         installer.apply_install(
             self.make_payload("alpha-mod", "Record/Content/Test/b.txt")
         )
+        installer.apply_install(
+            self.make_payload("mod-extra", "Record/Content/Test/c.txt")
+        )
+        installer.apply_install(
+            self.make_payload("mod", "Record/Content/Test/d.txt")
+        )
         records = installer.list_installs()
-        self.assertEqual([item.mod_id for item in records], ["alpha-mod", "beta-mod"])
+        self.assertEqual(
+            [item.mod_id for item in records],
+            ["alpha-mod", "beta-mod", "mod", "mod-extra"],
+        )
         self.assertEqual(records[0].files[0].path, "Record/Content/Test/b.txt")
 
         installer.apply_uninstall("alpha-mod")
         self.assertEqual(
-            [item.mod_id for item in installer.list_installs()], ["beta-mod"]
+            [item.mod_id for item in installer.list_installs()],
+            ["beta-mod", "mod", "mod-extra"],
         )
 
 
@@ -300,12 +384,60 @@ class ProcessCheckTests(unittest.TestCase):
             (500, "bad\x00path"),
             ("not-a-tuple",),
             (600, Path(self.root / "PathLike.exe")),
+            (700, ("/outside/wine64", self.root / "candidate.exe")),
         )
         matches = find_running_game_processes(self.root, processes=lambda: entries)
         self.assertEqual(
             [(item.pid, Path(item.executable).name) for item in matches],
-            [(100, "Helper.exe"), (321, "Game.exe"), (600, "PathLike.exe")],
+            [
+                (100, "Helper.exe"),
+                (321, "Game.exe"),
+                (600, "PathLike.exe"),
+                (700, "candidate.exe"),
+            ],
         )
+
+    def test_process_candidate_parsers(self):
+        paths = processes_module._extract_cmdline_paths(
+            b"/outside/wine64\x00Z:\\games\\Record\\Game.exe\x00"
+            b"--config=/etc/config.toml\x00VALUE=1\x00"
+        )
+        self.assertEqual(
+            paths,
+            (
+                "/outside/wine64",
+                "/games/Record/Game.exe",
+                "/etc/config.toml",
+            ),
+        )
+        self.assertEqual(
+            processes_module._wine_path_to_host(r"Z:\games\a.exe"),
+            "/games/a.exe",
+        )
+        self.assertIsNone(processes_module._wine_path_to_host("C:\\games"))
+        maps = processes_module._extract_maps_paths(
+            b"7f00-7f01 r-xp 00000000 08:01 123 /games/root/Game.exe\n"
+            b"7f02-7f03 rw-p 00000000 00:00 0 [heap]\n"
+            b"7f04-7f05 r-xp 00000000 08:01 124 /games/root/Old.exe (deleted)\n"
+        )
+        self.assertEqual(
+            maps, ("/games/root/Game.exe", "/games/root/Old.exe")
+        )
+
+    def test_provider_errors_and_unsupported_platform_fail_closed(self):
+        def broken():
+            raise OSError("process enumeration failed")
+
+        with self.assertRaises(ProcessCheckError) as ctx:
+            find_running_game_processes(self.root, processes=broken)
+        self.assertIn("cannot check running processes", str(ctx.exception))
+
+        with mock.patch.object(
+            processes_module.sys, "platform", "darwin"
+        ):
+            with self.assertRaises(ProcessCheckError) as ctx:
+                list(processes_module.iter_running_processes())
+        self.assertIn("running-game check is unavailable", str(ctx.exception))
 
     def test_ensure_raises_with_pid_and_close_instruction(self):
         ensure_game_not_running(self.root, processes=lambda: ())
@@ -329,6 +461,41 @@ class ProcessCheckTests(unittest.TestCase):
             Path(sys.executable).resolve().parent
         )
         self.assertIn(os.getpid(), {item.pid for item in matches})
+
+    @unittest.skipUnless(
+        sys.platform.startswith("linux"), "procfs test requires Linux"
+    )
+    def test_linux_proc_cmdline_and_maps_detection(self):
+        proc = self.base / "proc"
+        wine = self.base / "wine" / "wine64"
+        wine.parent.mkdir(parents=True)
+        wine.write_bytes(b"")
+
+        cmdline_pid = proc / "123"
+        cmdline_pid.mkdir(parents=True)
+        os.symlink(wine, cmdline_pid / "exe")
+        game_exe = self.root / "Record" / "Game.exe"
+        game_exe.parent.mkdir(parents=True, exist_ok=True)
+        game_exe.write_bytes(b"")
+        wine_path = "Z:" + str(game_exe).replace("/", "\\")
+        (cmdline_pid / "cmdline").write_bytes(
+            f"wine64\x00{wine_path}\x00".encode("utf-8")
+        )
+
+        maps_pid = proc / "124"
+        maps_pid.mkdir()
+        os.symlink(wine, maps_pid / "exe")
+        (maps_pid / "cmdline").write_bytes(b"wine64\x00")
+        (maps_pid / "maps").write_text(
+            f"7f00-7f01 r-xp 00000000 08:01 99 {game_exe}\n",
+            encoding="utf-8",
+        )
+
+        matches = find_running_game_processes(
+            self.root,
+            processes=lambda: processes_module._iter_proc_processes(proc),
+        )
+        self.assertEqual({item.pid for item in matches}, {123, 124})
 
 
 class CliInstallUxTests(unittest.TestCase):
@@ -452,7 +619,56 @@ class CliInstallUxTests(unittest.TestCase):
                 ["list", "--game-root", str(self.root)]
             )
         self.assertEqual(code, 0)
-        default.assert_called_once_with()
+        default.assert_called_once_with(self.root)
+
+    def test_cli_default_state_is_scoped_per_game_root(self):
+        root_b = self.base / "game-b"
+        make_record_root(root_b)
+        other_pak = self.base / "dist" / "other-mod.pak"
+        other_pak.write_bytes(self.pak_bytes)
+        env = {
+            "MOONANCHOR_REPAK": "fake-repak.exe",
+            "LOCALAPPDATA": str(self.base / "appdata"),
+            "XDG_STATE_HOME": str(self.base / "xdg"),
+            "HOME": str(self.base / "home"),
+            "USERPROFILE": str(self.base / "home"),
+        }
+        code, stdout, stderr, _ = self.run_cli(
+            [
+                "install-pak",
+                str(self.pak_path),
+                "--game-root",
+                str(self.root),
+                "--apply",
+            ],
+            env=env,
+        )
+        self.assertEqual(code, 0, stderr)
+        code, stdout, stderr, _ = self.run_cli(
+            [
+                "install-pak",
+                str(other_pak),
+                "--game-root",
+                str(root_b),
+                "--apply",
+            ],
+            env=env,
+        )
+        self.assertEqual(code, 0, stderr)
+        code, stdout, stderr, _ = self.run_cli(
+            ["list", "--game-root", str(self.root)], env=env
+        )
+        self.assertEqual(code, 0, stderr)
+        self.assertIn("Installed mods: 1", stdout)
+        self.assertIn("my-mod:", stdout)
+        self.assertNotIn("other-mod:", stdout)
+        code, stdout, stderr, _ = self.run_cli(
+            ["list", "--game-root", str(root_b)], env=env
+        )
+        self.assertEqual(code, 0, stderr)
+        self.assertIn("Installed mods: 1", stdout)
+        self.assertIn("other-mod:", stdout)
+        self.assertNotIn("my-mod:", stdout)
 
     def test_cli_missing_game_root_error_and_missing_repak_error(self):
         # No Steam install and no env override: discovery reports a clear error.

@@ -49,11 +49,14 @@ from moonanchor import LoadedMod, ContentRecord
 - `UninstallPlan`, `UninstallPlannedFile`.
 - `InstallRecord`, `InstallRecordFile`.
 - `InstallError`.
-- `default_state_dir(env=None, *, platform=None, home=None)` - default
-  per-user state directory outside the game root (`STATE_DIR_ENV` is
-  `MOONANCHOR_STATE_DIR`).
+- `default_state_dir(game_root, env=None, *, platform=None, home=None)` -
+  default per-game-root state directory outside the game root, scoped by a
+  stable digest of the normalized root (`STATE_DIR_ENV` is
+  `MOONANCHOR_STATE_DIR` and overrides verbatim).
 - `find_running_game_processes(game_root, *, processes=None)` -
-  `RunningProcess` entries whose executable is below the game root.
+  `RunningProcess` entries whose executable/mappings are below the game root
+  (Windows Toolhelp32, Linux `/proc` including Wine/Proton cmdline/maps;
+  unsupported platforms and enumeration failures fail closed).
 - `ensure_game_not_running(game_root, *, processes=None)` -
   `ProcessCheckError` when a visible game process is running.
 - `RunningProcess`, `ProcessCheckError`.

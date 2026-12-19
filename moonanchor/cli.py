@@ -105,14 +105,13 @@ def _resolve_game_root(args):
     return discover_record_game_root()
 
 
-def _resolve_state_dir(args):
-    if args.state_dir is not None:
-        return args.state_dir
-    return default_state_dir()
-
-
 def _installer(args) -> Installer:
-    return Installer(_resolve_game_root(args), _resolve_state_dir(args))
+    root = _resolve_game_root(args)
+    if args.state_dir is not None:
+        state_dir = args.state_dir
+    else:
+        state_dir = default_state_dir(root)
+    return Installer(root, state_dir)
 
 
 def _resolve_repak(args) -> str:

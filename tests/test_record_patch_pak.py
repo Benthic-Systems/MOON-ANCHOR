@@ -906,7 +906,7 @@ class CliPackageTests(unittest.TestCase):
         stdout = io.StringIO()
         stderr = io.StringIO()
         with (
-            mock.patch.dict(os.environ, {}),
+            mock.patch.dict(os.environ, {"PATH": ""}),
             redirect_stdout(stdout),
             redirect_stderr(stderr),
         ):

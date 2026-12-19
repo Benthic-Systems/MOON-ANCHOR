@@ -160,7 +160,7 @@ with the game closed.
 
 `--game-root` defaults to `MOONANCHOR_RECORD_DIR` or the automatically
 detected Steam installation; `--state-dir` defaults to a per-user directory
-outside the game root (`MOONANCHOR_STATE_DIR` overrides it); `--repak`
+scoped to that game root (`MOONANCHOR_STATE_DIR` overrides it); `--repak`
 defaults to `MOONANCHOR_REPAK` or the `repak` on `PATH`:
 
 | Variable | Purpose |
@@ -180,8 +180,9 @@ python -B -m moonanchor uninstall <mod-id> --apply
 `list` shows installed mods, file sizes, and backup counts/sizes; `status`
 (or `status <mod-id>`) verifies installed files and backup blobs. Applying an
 install or uninstall refuses to proceed while a visible process is running
-from the game root. Pass `--game-root`, `--state-dir`, or `--repak` to
-override the detected defaults.
+from the game root (Windows and Linux; unsupported platforms fail closed).
+Pass `--game-root`, `--state-dir`, or `--repak` to override the detected
+defaults.
 
 A staged build can be packaged into a verified Record patch pak:
 

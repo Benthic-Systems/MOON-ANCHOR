@@ -212,11 +212,12 @@ dry-run/apply, backup, verify-install, and uninstall record workflow. Existing
 destination files are never overwritten, and uninstall removes the pak and any
 directories created by the install. The CLI auto-detects the Record game root
 from `MOONANCHOR_RECORD_DIR` or Steam library metadata, defaults install state
-to a per-user directory outside the game root (`MOONANCHOR_STATE_DIR`
-override), resolves `repak` from `--repak`, `MOONANCHOR_REPAK`, or `PATH`,
-lists and verifies installed mods and backups with `list`/`status`, and
-refuses `--apply` while a visible process runs from the game root. For an
-explicit live check, a user can run `install-pak --apply` against their own
+to a per-user directory scoped to the detected game root and outside it
+(`MOONANCHOR_STATE_DIR` override), resolves `repak` from `--repak`,
+`MOONANCHOR_REPAK`, or `PATH`, lists and verifies installed mods and backups
+with `list`/`status`, and refuses `--apply` while a visible process runs from
+the game root (including Linux Wine/Proton cmdline/maps; unsupported platforms
+and enumeration failures fail closed). For an explicit live check, a user can run `install-pak --apply` against their own
 game install with the game closed, launch the game to confirm the edited value
 appears, then run `uninstall --apply`; automated tests use synthetic packages
 and stand-in roots and never modify an installed game.
@@ -307,11 +308,13 @@ live Record acceptance check.
    actions, `docs/releasing.md`, and release-foundation tests.
 7. **Player-grade install flow** (done for repository scope): added Record
    game-root discovery from `MOONANCHOR_RECORD_DIR` or Steam libraries with
-   explicit `--game-root` override, per-user default state directories outside
-   the game root (`MOONANCHOR_STATE_DIR` override), `repak` discovery from
-   flag/environment/PATH with actionable errors, `list`/`status` commands for
-   installed mods and backups, running-game detection before `--apply`, clearer
-   dry-run output, and synthetic stand-in-root tests.
+   explicit `--game-root` override, per-user default state directories scoped
+   per game root and outside it (`MOONANCHOR_STATE_DIR` override), `repak`
+   discovery from flag/environment/PATH with actionable errors, `list`/`status`
+   commands for installed mods and backups, running-game detection before
+   `--apply` (Windows Toolhelp32; Linux `/proc` including Wine/Proton
+   cmdline/maps; fail-closed on unavailable enumeration), clearer dry-run
+   output, and synthetic stand-in-root tests.
 
 ## Roadmap to public download and install
 
