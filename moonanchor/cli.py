@@ -1,6 +1,5 @@
 """Unified command-line entry point for MOON ANCHOR."""
 import argparse
-import os
 from pathlib import Path
 import sys
 
@@ -8,7 +7,9 @@ from . import __version__
 from .build import build_mod, load_staged_build, preflight_mod, stage_build
 from .importer import main as importer_main
 from .install import Installer
+from .paths import default_state_dir
 from .preview import main as preview_main
+from .processes import ensure_game_not_running
 from .terminal import terminal_text
 from .validate_cli import main as validate_main
 
@@ -45,17 +46,15 @@ def build_parser():
         "install", help="dry-run or apply a staged build to a game root"
     )
     install.add_argument("build", type=Path)
-    install.add_argument("--game-root", type=Path, required=True)
-    install.add_argument("--state-dir", type=Path, required=True)
     install.add_argument("--apply", action="store_true")
+    _add_location_arguments(install)
 
     uninstall = commands.add_parser(
         "uninstall", help="dry-run or restore an installed mod"
     )
     uninstall.add_argument("mod_id")
-    uninstall.add_argument("--game-root", type=Path, required=True)
-    uninstall.add_argument("--state-dir", type=Path, required=True)
     uninstall.add_argument("--apply", action="store_true")
+    _add_location_arguments(uninstall)
 
     install_pak = commands.add_parser(
         "install-pak",
@@ -63,17 +62,26 @@ def build_parser():
     )
     install_pak.add_argument("pak", type=Path)
     install_pak.add_argument("--mod-id", default=None)
-    install_pak.add_argument("--game-root", type=Path, required=True)
-    install_pak.add_argument("--state-dir", type=Path, required=True)
     install_pak.add_argument("--repak", type=Path, default=None)
     install_pak.add_argument("--apply", action="store_true")
+    _add_location_arguments(install_pak)
 
     verify = commands.add_parser(
         "verify-install", help="verify installed files and backup metadata"
     )
     verify.add_argument("mod_id")
-    verify.add_argument("--game-root", type=Path, required=True)
-    verify.add_argument("--state-dir", type=Path, required=True)
+    _add_location_arguments(verify)
+
+    list_command = commands.add_parser(
+        "list", help="list installed mods and backups"
+    )
+    _add_location_arguments(list_command)
+
+    status = commands.add_parser(
+        "status", help="verify installed mods and their backups"
+    )
+    status.add_argument("mod_id", nargs="?")
+    _add_location_arguments(status)
 
     package = commands.add_parser(
         "package", help="package a staged build into a verified Record patch pak"
@@ -82,6 +90,38 @@ def build_parser():
     package.add_argument("--output", type=Path, required=True)
     package.add_argument("--repak", type=Path, default=None)
     return parser
+
+
+def _add_location_arguments(command) -> None:
+    command.add_argument("--game-root", type=Path, default=None)
+    command.add_argument("--state-dir", type=Path, default=None)
+
+
+def _resolve_game_root(args):
+    if args.game_root is not None:
+        return args.game_root
+    from .adapters.record import discover_record_game_root
+
+    return discover_record_game_root()
+
+
+def _resolve_state_dir(args):
+    if args.state_dir is not None:
+        return args.state_dir
+    return default_state_dir()
+
+
+def _installer(args) -> Installer:
+    return Installer(_resolve_game_root(args), _resolve_state_dir(args))
+
+
+def _resolve_repak(args) -> str:
+    from .adapters.record import RepakError, find_repak_executable
+
+    try:
+        return find_repak_executable(args.repak)
+    except RepakError as exc:
+        raise ValueError(str(exc)) from exc
 
 
 def _fail(exc: Exception) -> int:
@@ -141,12 +181,17 @@ def _run_preflight(args) -> int:
 
 def _run_install(args) -> int:
     staged = load_staged_build(args.build)
-    installer = Installer(args.game_root, args.state_dir)
+    installer = _installer(args)
     plan = installer.plan_install(staged)
     if not args.apply:
         print(_render_install_plan(plan))
-        print("Dry run: no files were written. Re-run with --apply to install.")
+        print(f"State directory: {terminal_text(str(installer.state_root))}")
+        print(
+            "Dry run: no files were written. Close the game, then re-run "
+            "with --apply to install."
+        )
         return 0
+    ensure_game_not_running(installer.root)
     record = installer.apply_install(staged)
     print(f"Installed {terminal_text(record.mod_id)}: {len(record.files)} file(s)")
     return 0
@@ -166,53 +211,113 @@ def _run_install_pak(args) -> int:
         verify_patch_pak,
     )
 
-    repak_path = args.repak or os.environ.get("MOONANCHOR_REPAK")
-    if not repak_path:
-        raise ValueError(
-            "repak executable is required via --repak or MOONANCHOR_REPAK"
-        )
+    repak_path = _resolve_repak(args)
     mod_id = args.mod_id if args.mod_id is not None else _default_pak_mod_id(args.pak)
     patch_pak = verify_patch_pak(args.pak, RepakCli(repak_path), mod_id=mod_id)
     payload = patch_pak_install_payload(patch_pak)
-    installer = Installer(args.game_root, args.state_dir)
+    installer = _installer(args)
     plan = installer.plan_install(payload)
     if not args.apply:
         print(_render_install_plan(plan))
-        print("Dry run: no files were written. Re-run with --apply to install.")
+        print(f"State directory: {terminal_text(str(installer.state_root))}")
+        print(
+            "Dry run: no files were written. Close the game, then re-run "
+            "with --apply to install."
+        )
         return 0
+    ensure_game_not_running(installer.root)
     record = installer.apply_install(payload)
     print(f"Installed {terminal_text(record.mod_id)}: {len(record.files)} file(s)")
     return 0
 
 
 def _run_uninstall(args) -> int:
-    installer = Installer(args.game_root, args.state_dir)
+    installer = _installer(args)
     plan = installer.plan_uninstall(args.mod_id)
     if not args.apply:
         print(_render_uninstall_plan(plan))
-        print("Dry run: no files were written. Re-run with --apply to uninstall.")
+        print(f"State directory: {terminal_text(str(installer.state_root))}")
+        print(
+            "Dry run: no files were written. Close the game, then re-run "
+            "with --apply to uninstall."
+        )
         return 0
+    ensure_game_not_running(installer.root)
     record = installer.apply_uninstall(args.mod_id)
     print(f"Uninstalled {terminal_text(record.mod_id)}: {len(record.files)} file(s)")
     return 0
 
 
 def _run_verify_install(args) -> int:
-    installer = Installer(args.game_root, args.state_dir)
+    installer = _installer(args)
     record = installer.verify_install(args.mod_id)
     print(f"Verified install {terminal_text(record.mod_id)}: {len(record.files)} file(s)")
     return 0
+
+
+def _backup_counts(record) -> tuple[int, int]:
+    backups = [item for item in record.files if item.existed_before]
+    backup_size = sum(item.original_size or 0 for item in backups)
+    return len(backups), backup_size
+
+
+def _run_list(args) -> int:
+    installer = _installer(args)
+    records = installer.list_installs()
+    print(f"Game root: {terminal_text(str(installer.root))}")
+    print(f"State directory: {terminal_text(str(installer.state_root))}")
+    print(f"Installed mods: {len(records)}")
+    for record in records:
+        size = sum(item.size for item in record.files)
+        backups, backup_size = _backup_counts(record)
+        print(
+            f"  {terminal_text(record.mod_id)}: {len(record.files)} file(s), "
+            f"{size} bytes; backups: {backups} file(s), {backup_size} bytes"
+        )
+    return 0
+
+
+def _run_status(args) -> int:
+    installer = _installer(args)
+    if args.mod_id is not None:
+        record = installer.verify_install(args.mod_id)
+        backups, backup_size = _backup_counts(record)
+        print(
+            f"Verified install {terminal_text(record.mod_id)}: "
+            f"{len(record.files)} file(s); backups: {backups} file(s), "
+            f"{backup_size} bytes"
+        )
+        return 0
+    records = installer.list_installs()
+    print(f"Game root: {terminal_text(str(installer.root))}")
+    print(f"State directory: {terminal_text(str(installer.state_root))}")
+    if not records:
+        print("Installed mods: 0")
+        return 0
+    failures = 0
+    for record in records:
+        try:
+            installer.verify_install(record.mod_id)
+        except (ValueError, OSError) as exc:
+            failures += 1
+            print(
+                f"  [failed] {terminal_text(record.mod_id)}: "
+                f"{terminal_text(str(exc))}"
+            )
+        else:
+            backups, _ = _backup_counts(record)
+            print(
+                f"  [ok] {terminal_text(record.mod_id)}: "
+                f"{len(record.files)} file(s), {backups} backup(s)"
+            )
+    return 1 if failures else 0
 
 
 def _run_package(args) -> int:
     from .adapters.record import RepakCli, build_patch_pak
 
     staged = load_staged_build(args.build)
-    repak_path = args.repak or os.environ.get("MOONANCHOR_REPAK")
-    if not repak_path:
-        raise ValueError(
-            "repak executable is required via --repak or MOONANCHOR_REPAK"
-        )
+    repak_path = _resolve_repak(args)
     result = build_patch_pak(staged, args.output, RepakCli(repak_path))
     print(
         f"Packaged {terminal_text(result.mod_id)}: "
@@ -243,6 +348,10 @@ def main(argv=None):
             return _run_uninstall(args)
         if args.command == "verify-install":
             return _run_verify_install(args)
+        if args.command == "list":
+            return _run_list(args)
+        if args.command == "status":
+            return _run_status(args)
         if args.command == "package":
             return _run_package(args)
     except (ValueError, OSError, RecursionError) as exc:

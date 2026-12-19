@@ -210,10 +210,16 @@ re-verifies that pak through `repak` and installs it transactionally at
 `Record/Content/Paks/<mod_id>_P.pak` (patch priority) through the same
 dry-run/apply, backup, verify-install, and uninstall record workflow. Existing
 destination files are never overwritten, and uninstall removes the pak and any
-directories created by the install. For an explicit live check, a user can run
-`install-pak --apply` against their own game install, launch the game to confirm
-the edited value appears, then run `uninstall --apply`; automated tests use
-synthetic packages and stand-in roots and never modify an installed game.
+directories created by the install. The CLI auto-detects the Record game root
+from `MOONANCHOR_RECORD_DIR` or Steam library metadata, defaults install state
+to a per-user directory outside the game root (`MOONANCHOR_STATE_DIR`
+override), resolves `repak` from `--repak`, `MOONANCHOR_REPAK`, or `PATH`,
+lists and verifies installed mods and backups with `list`/`status`, and
+refuses `--apply` while a visible process runs from the game root. For an
+explicit live check, a user can run `install-pak --apply` against their own
+game install with the game closed, launch the game to confirm the edited value
+appears, then run `uninstall --apply`; automated tests use synthetic packages
+and stand-in roots and never modify an installed game.
 
 ### 5. Community surface
 
@@ -299,6 +305,13 @@ live Record acceptance check.
    release notes, `SHA256SUMS`, gated GitHub Release publishing
    (`RELEASE_AUTHORIZED` + protected `release` environment), SHA-pinned Node 24
    actions, `docs/releasing.md`, and release-foundation tests.
+7. **Player-grade install flow** (done for repository scope): added Record
+   game-root discovery from `MOONANCHOR_RECORD_DIR` or Steam libraries with
+   explicit `--game-root` override, per-user default state directories outside
+   the game root (`MOONANCHOR_STATE_DIR` override), `repak` discovery from
+   flag/environment/PATH with actionable errors, `list`/`status` commands for
+   installed mods and backups, running-game detection before `--apply`, clearer
+   dry-run output, and synthetic stand-in-root tests.
 
 ## Roadmap to public download and install
 
@@ -310,12 +323,14 @@ live Record acceptance check.
    artifacts. Until then, `docs/releasing.md` is repository-ready only,
    publishing stays disabled by default (`RELEASE_AUTHORIZED` unset), and
    releases must not be published.
-2. **End-user runtime:** default to installing the stdlib-only Python package
-   (wheel via `pip`/`pipx`, Python 3.12+); a standalone Windows executable is
-   optional later and would only wrap this same Python package in CI.
-3. **`repak` strategy:** decide whether players install `repak` themselves,
-   rely on PATH/config discovery, or whether a narrower verification path is
-   added later. Core remains stdlib-only and `repak` stays optional.
+2. **End-user runtime:** default chosen as installing the stdlib-only Python
+   package (wheel via `pip`/`pipx`, Python 3.12+); a standalone Windows
+   executable remains optional later and would only wrap this same Python
+   package in CI.
+3. **`repak` strategy:** flag/environment/PATH discovery is implemented with
+   actionable errors. Decide later whether players install `repak` themselves
+   or whether a narrower verification path is added. Core remains stdlib-only
+   and `repak` stays optional.
 4. **Mod delivery format:** distribute prebuilt verified patch paks inside a
    portable mod bundle with metadata, source manifest/provenance, checksums,
    and compatibility info; keep declarative manifests as the authoring source.
@@ -328,26 +343,20 @@ live Record acceptance check.
    available: package and install the prepared single-cell patch, confirm the
    edited value appears in-game, then uninstall and verify restoration.
    Automated tests use synthetic fixtures and never modify an installed game.
-2. **Player-grade install flow (Milestone 7):** reduce `install-pak` /
-   `uninstall` friction with game-root auto-detection and explicit override,
-   default state directory outside the game root, `repak` discovery with
-   actionable errors, `list`/`status` commands for installed mods and backups,
-   running-game detection before `--apply`, and clear dry-run/confirmation
-   output. Automated tests use stand-in roots.
-3. **Portable mod bundles and author publishing (Milestone 8):** define a
+2. **Portable mod bundles and author publishing (Milestone 8):** define a
    portable bundle containing built pak(s), metadata/defaults, source
    provenance, checksums, and supported-version info; add an author-side bundle
    command and a player-side `install <bundle>` flow reusing the verified
    installer; validate archive paths, sizes, duplicates, and hashes; document
    multi-mod behavior and optionally publish a static mod index.
-4. **Hardening and 1.0/beta (Milestone 9):** add parser/bundle/codec robustness
+3. **Hardening and 1.0/beta (Milestone 9):** add parser/bundle/codec robustness
    and fuzz tests, review installer/state/lock security, run CI on Windows and
    Linux, publish a support matrix and compatibility notes, confirm plugin API
    stability under `API_VERSION = 1`, and cut a release candidate before 1.0.
-5. **Documentation and public API reconciliation:** keep the mod-author,
+4. **Documentation and public API reconciliation:** keep the mod-author,
    adapter-author, security, and release guides aligned with released behavior;
    the earlier documentation audit (PR #35) is complete.
-6. **Optional content track (independent of the release path):** evaluate
+5. **Optional content track (independent of the release path):** evaluate
    array element lifecycle operations, additional map/array inner types, and
    broader higher-risk operations (opaque/raw asset replacement, MCPK/script
    editing). The latter need explicit format, safety, and compatibility

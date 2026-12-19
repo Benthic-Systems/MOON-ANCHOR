@@ -49,8 +49,18 @@ from .patch_pak import (
     patch_pak_install_payload,
     verify_patch_pak,
 )
-from .profile import ProfileError, RecordProfile
-from .repak import PakInfo, RepakCli, RepakError
+from .profile import (
+    ProfileError,
+    RecordProfile,
+    discover_record_game_root,
+    find_record_game_roots,
+)
+from .repak import (
+    PakInfo,
+    RepakCli,
+    RepakError,
+    find_repak_executable,
+)
 from .source import CatalogAssetSource
 
 __all__ = [
@@ -113,6 +123,9 @@ __all__ = [
     "RepakCli",
     "RepakError",
     "build_patch_pak",
+    "discover_record_game_root",
+    "find_record_game_roots",
+    "find_repak_executable",
     "patch_pak_install_path",
     "patch_pak_install_payload",
     "verify_patch_pak",

@@ -10,7 +10,7 @@ from moonanchor import LoadedMod, ContentRecord
 
 ## Version
 
-- `moonanchor.__version__` - package version string (currently `0.12.0`).
+- `moonanchor.__version__` - package version string (currently `0.13.0`).
 - `moonanchor.API_VERSION` - adapter contract version (currently `1`).
 
 ## Core data model
@@ -41,12 +41,22 @@ from moonanchor import LoadedMod, ContentRecord
 
 ## Installation
 
-- `Installer(game_root, state_dir)` - plan/apply/verify/uninstall.
+- `Installer(game_root, state_dir)` - plan/apply/verify/list/uninstall.
+- `Installer.list_installs()` - validated install records for the game root,
+  sorted by mod id.
 - `InstallPayload`, `InstallPayloadFile`.
 - `InstallPlan`, `InstallPlannedFile`.
 - `UninstallPlan`, `UninstallPlannedFile`.
 - `InstallRecord`, `InstallRecordFile`.
 - `InstallError`.
+- `default_state_dir(env=None, *, platform=None, home=None)` - default
+  per-user state directory outside the game root (`STATE_DIR_ENV` is
+  `MOONANCHOR_STATE_DIR`).
+- `find_running_game_processes(game_root, *, processes=None)` -
+  `RunningProcess` entries whose executable is below the game root.
+- `ensure_game_not_running(game_root, *, processes=None)` -
+  `ProcessCheckError` when a visible game process is running.
+- `RunningProcess`, `ProcessCheckError`.
 
 ## Assets and adapters
 
@@ -59,6 +69,11 @@ from moonanchor import LoadedMod, ContentRecord
 - `ConformanceError`, `MemoryAssetSource`, `check_codec_roundtrip`.
 - `ContractError`.
 
+Record adapter helpers (`moonanchor.adapters.record`) include
+`discover_record_game_root(...)` / `find_record_game_roots(...)` for Steam and
+`MOONANCHOR_RECORD_DIR` discovery, and `find_repak_executable(...)` for
+explicit, `MOONANCHOR_REPAK`, or `PATH` `repak` lookup.
+
 ## CLI
 
 Run via the installed `moonanchor` console script or `python -m moonanchor
@@ -69,11 +84,18 @@ Run via the installed `moonanchor` console script or `python -m moonanchor
 - `preview <manifest>`
 - `preflight <manifest>`
 - `build <manifest> --stage <dir>`
-- `install <build> --game-root <dir> --state-dir <dir> [--apply]`
-- `uninstall <mod-id> --game-root <dir> --state-dir <dir> [--apply]`
-- `verify-install <mod-id> --game-root <dir> --state-dir <dir>`
-- `install-pak <pak> --mod-id <id> --game-root <dir> --state-dir <dir> [--repak <exe>] [--apply]`
+- `install <build> [--game-root <dir>] [--state-dir <dir>] [--apply]`
+- `uninstall <mod-id> [--game-root <dir>] [--state-dir <dir>] [--apply]`
+- `verify-install <mod-id> [--game-root <dir>] [--state-dir <dir>]`
+- `list [--game-root <dir>] [--state-dir <dir>]`
+- `status [<mod-id>] [--game-root <dir>] [--state-dir <dir>]`
+- `install-pak <pak> [--mod-id <id>] [--game-root <dir>] [--state-dir <dir>] [--repak <exe>] [--apply]`
 - `package <build> --output <pak> [--repak <exe>]`
+
+`--game-root`, `--state-dir`, and `--repak` fall back to automatic
+detection, per-user defaults, and `PATH` discovery respectively. Applying
+install/uninstall changes refuses when a visible process runs from the game
+root.
 
 See `FRAMEWORK.md` for architecture and adapter details. See `docs/` for
 mod-author, adapter-author, and security documentation.

@@ -1477,6 +1477,10 @@ class Installer:
         """Verify installed files and backup blobs match the install record."""
         return self._read_operation(lambda: self._verify_install_locked(mod_id))
 
+    def list_installs(self) -> tuple[InstallRecord, ...]:
+        """Return validated install records for this game root, sorted by id."""
+        return self._read_operation(self._all_records)
+
     def _verify_install_locked(self, mod_id: str) -> InstallRecord:
         record = self._load_record(mod_id)
         for item in record.files:
