@@ -6,17 +6,25 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' file:; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <title>Card Ledger · AP Planner</title>
 <style>
-:root{color-scheme:dark;--bg:#0b1022;--panel:#141d36;--surface:#10182e;--line:#354668;--ink:#f0f4ff;--muted:#abbcda;--cyan:#78e6ef;--violet:#a898ff;--gold:#f3c77a;--error:#ffacb9}
+:root{color-scheme:dark;--bg:#0b1022;--panel:#141d36;--surface:#10182e;--line:#354668;--ink:#f0f4ff;--muted:#b9c9e4;--cyan:#78e6ef;--violet:#a898ff;--gold:#f3c77a;--success:#8ef0c0;--error:#ffacb9}
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 75% 0%,#243463 0,transparent 44%),linear-gradient(180deg,#10182e,var(--bg) 660px);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:100vh}
-main{max-width:1160px;margin:auto;padding:clamp(18px,4vw,48px)}h1,h2,p{margin:0}.stamp,.number,.tag{font:700 .75rem/1.4 ui-monospace,monospace;letter-spacing:.1em;text-transform:uppercase}
-header{margin-bottom:20px;position:relative}.hero{padding:16px 0 18px;border-bottom:1px solid var(--line)}.stamp{color:var(--cyan)}h1{font:750 clamp(2.6rem,7vw,5.4rem)/1.02 system-ui,sans-serif;letter-spacing:-.065em;margin:8px 0 12px}.sub,.hint{color:var(--muted)}.hint{font-size:.88rem;margin-top:6px}
-.layout{display:grid;grid-template-columns:minmax(260px,.85fr) minmax(0,1.3fr);gap:20px;align-items:start}.panel{position:relative;border:1px solid var(--line);background:linear-gradient(145deg,#192440,var(--panel) 40%);padding:clamp(16px,2.5vw,26px);border-radius:2px 16px 2px 2px;min-width:0;box-shadow:0 8px 25px #05091a44}.panel:before{content:"";position:absolute;top:-1px;left:0;width:60px;height:2px;background:var(--cyan)}.section-head{display:flex;align-items:center;gap:12px;margin-bottom:18px}h2{font-size:clamp(1.25rem,2.5vw,1.65rem);font-weight:650;letter-spacing:-.035em}.number{display:grid;place-items:center;border:1px solid #52708b;background:#203753;color:var(--cyan);width:34px;height:34px;flex:none;letter-spacing:0;clip-path:polygon(0 0,100% 0,100% 75%,75% 100%,0 100%)}
-.field{margin-top:17px}label{display:block;font-weight:650;margin-bottom:5px;color:var(--ink)}input,textarea,button{font:inherit}input,textarea{width:100%;border:1px solid #506385;border-radius:4px;padding:10px;background:#0d162a;color:var(--ink)}textarea{min-height:155px;resize:vertical;font-family:ui-monospace,monospace;font-size:.9rem}button{border:1px solid var(--cyan);background:var(--cyan);color:#0d2031;border-radius:4px;padding:10px 14px;font-weight:750;cursor:pointer}button.secondary{background:transparent;color:var(--cyan);border-color:#537786}button:hover:not(:disabled){filter:brightness(1.13)}button:disabled{opacity:.5;cursor:default}:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
-.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}.note{border-left:3px solid var(--gold);padding:10px 14px;background:#252536;margin:0 0 22px;font-size:.92rem;color:#e8e3dc;overflow-wrap:anywhere}.note strong{color:var(--gold)}.metrics{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 16px}.tag{background:#263452;color:var(--cyan);border:1px solid #3e5776;border-radius:3px;padding:5px 8px;letter-spacing:.03em}.results{display:grid;gap:10px;margin-top:16px}.entry{border:1px solid var(--line);border-left:3px solid var(--violet);padding:12px 14px;background:var(--surface);border-radius:3px}.entry strong{display:block;overflow-wrap:anywhere}.meter{height:5px;background:#283653;border-radius:5px;overflow:hidden;margin:9px 0 4px}.fill{height:100%;background:linear-gradient(90deg,var(--violet),var(--cyan))}.empty{padding:16px;border:1px dashed var(--line);color:var(--muted)}#status{min-height:1.5em;margin-top:12px;font-size:.9rem;color:var(--gold)}footer{border-top:1px solid var(--line);margin-top:25px;padding-top:12px;color:var(--muted);font-size:.85rem}
+main{max-width:1160px;margin:auto;padding:clamp(18px,4vw,48px)}h1,h2,p{margin:0}.stamp,.tag{font:700 .75rem/1.4 ui-monospace,monospace;letter-spacing:.1em;text-transform:uppercase}
+header{margin-bottom:20px;position:relative}.hero{padding:16px 0 18px;border-bottom:1px solid var(--line)}.stamp{color:var(--cyan)}h1{font:750 clamp(2.6rem,7vw,5.4rem)/1.02 system-ui,sans-serif;letter-spacing:-.045em;margin:8px 0 12px}.sub,.hint{color:var(--muted)}.sub{font-size:1.05rem}.hint{font-size:.875rem;margin-top:6px}.hint.error{color:var(--error)}
+.layout{display:grid;grid-template-columns:minmax(260px,.85fr) minmax(0,1.3fr);gap:20px;align-items:start}.panel{position:relative;border:1px solid var(--line);background:linear-gradient(145deg,#192440,var(--panel) 40%);padding:clamp(16px,2.5vw,26px);border-radius:2px 16px 2px 2px;min-width:0;box-shadow:0 8px 25px #05091a44}.panel:before{content:"";position:absolute;top:-1px;left:0;width:60px;height:2px;background:var(--cyan)}.section-head{display:flex;align-items:center;gap:12px;margin-bottom:18px}h2{font-size:clamp(1.25rem,2.5vw,1.65rem);font-weight:650;letter-spacing:-.035em}
+.field{margin-top:17px}label{display:block;font-weight:650;margin-bottom:5px;color:var(--ink)}input,textarea,button,select{font:inherit}input,textarea,select{width:100%;border:1px solid #506385;border-radius:4px;padding:10px;background:#0d162a;color:var(--ink)}textarea{min-height:155px;resize:vertical;font-family:ui-monospace,monospace;font-size:.9rem}button{border:1px solid var(--cyan);background:var(--cyan);color:#0d2031;border-radius:4px;padding:10px 14px;font-weight:750;cursor:pointer}button.secondary{background:transparent;color:var(--cyan);border-color:#537786}button:hover:not(:disabled){filter:brightness(1.13)}button:disabled{opacity:.5;cursor:default}:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+.assumptions{border-left:3px solid var(--gold);padding:10px 14px;background:#252536;margin:0 0 22px;font-size:.92rem;color:#e8e3dc;overflow-wrap:anywhere}.assumptions strong{color:var(--gold)}.assumptions summary{cursor:pointer;margin-top:8px;color:var(--cyan);font-weight:650}.assumptions ul{margin:8px 0 0;padding-left:20px;display:grid;gap:6px}
+.metrics{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 16px}.tag{background:#263452;color:var(--cyan);border:1px solid #3e5776;border-radius:3px;padding:5px 8px;letter-spacing:.03em}
+.results{display:grid;gap:10px;margin-top:16px}.entry{border:1px solid var(--line);border-left:3px solid var(--violet);padding:12px 14px;background:var(--surface);border-radius:3px}.entry.full{border-color:#4d7a8a;border-left-color:var(--cyan);box-shadow:inset 0 0 0 1px #2c4a5a}.entry-head{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}.full-tag{font:700 .7rem/1.4 ui-monospace,monospace;letter-spacing:.08em;text-transform:uppercase;color:#0d2031;background:var(--cyan);border-radius:3px;padding:2px 6px}
+.set-cards{display:flex;flex-wrap:wrap;gap:4px;min-width:0}.pill{display:inline-block;max-width:100%;border:1px solid #3e5776;background:#1a2742;color:var(--ink);border-radius:999px;padding:2px 9px;font-size:.85rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.meter{display:flex;gap:1px;height:7px;background:#283653;border-radius:5px;overflow:hidden;margin:9px 0 4px}.segment{background:linear-gradient(90deg,var(--violet),var(--cyan));min-width:2px}.segment.zero{min-width:3px;background:var(--gold)}
+.empty{padding:16px;border:1px dashed var(--line);color:var(--muted)}#status{min-height:1.5em;margin-top:12px;font-size:.95rem;color:var(--muted)}#status.ok{color:var(--success)}#status.error{color:var(--error)}footer{border-top:1px solid var(--line);margin-top:25px;padding-top:12px;color:var(--muted);font-size:.875rem}
+.library-panel{margin-top:20px}.library-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-top:14px}.library-controls .field{margin-top:0}.library{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;margin:14px 0}.card-item{display:flex;flex-direction:column;gap:8px;border:1px solid var(--line);border-left:3px solid var(--cyan);padding:12px;background:var(--surface);border-radius:3px;min-width:0;min-height:130px}.card-name{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.35;min-height:2.7em;overflow-wrap:anywhere}.card-meta-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}.card-cost{color:var(--gold);font:700 .85rem/1.4 ui-monospace,monospace}.card-meta{color:var(--muted);font-size:.85rem}.card-add{margin-top:auto;align-self:flex-end;min-width:96px;min-height:40px;padding:6px 12px;font-size:.85rem;display:inline-flex;align-items:center;justify-content:center}.card-add.added{background:var(--success);border-color:var(--success);color:#0d2031}#starter-deck{margin-top:14px}[hidden]{display:none!important}
+@media(min-width:741px){.layout>.panel:first-child{position:sticky;top:16px;max-height:calc(100vh - 32px);overflow:auto}}
 @media(max-width:740px){.layout{grid-template-columns:1fr}.actions button{flex:1}}
 @media(max-width:430px){h1{font-size:2.35rem}}
-select{font:inherit;width:100%;border:1px solid #506385;border-radius:4px;padding:10px;background:#0d162a;color:var(--ink)}
-.library-panel{margin-top:20px}.library-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-top:14px}.library-controls .field{margin-top:0}.library{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;margin:14px 0}.card-item{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 10px;border:1px solid var(--line);border-left:3px solid var(--cyan);padding:12px;background:var(--surface);border-radius:3px;min-width:0}.card-item strong{flex:1 1 100%;overflow-wrap:anywhere}.card-cost{color:var(--gold);font:700 .85rem/1.4 ui-monospace,monospace}.card-meta{color:var(--muted);font-size:.82rem}.card-add{margin-left:auto;padding:6px 10px;font-size:.85rem}#starter-deck{margin-top:14px}.hint.error{color:var(--error)}[hidden]{display:none!important}
+@media(pointer:coarse){.card-add{min-height:44px;min-width:104px}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
 @media(prefers-contrast:more){:root{--line:#8998b5;--muted:#d9e4fa}}
 </style>
 </head>
@@ -24,26 +32,36 @@ select{font:inherit;width:100%;border:1px solid #506385;border-radius:4px;paddin
 <header>
 <div class="hero"><div><div class="stamp">AP planner</div><h1>Card Ledger</h1><p class="sub">Plan command card combinations within your AP budget.</p></div>
 </div></header>
-<p class="note"><strong>Planning assumptions.</strong> Sets are nonempty subsets of your entered card slots within the AP budget per turn and optional card-count cap. The cap is a user-set what-if. Subset search covers entered slots only; card costs and limits come from the demo battle tables (<span id="rules-facts"></span>). With multiple turns, AP refreshes each turn without carryover, and a set is listed only if its cards fit into that many turns; one valid schedule is shown. Stage-specific AP rules, combo effects, and cost-changing status effects are not modeled. Sets also respect the bundled per-command and per-category limits; names outside the library are exempt from the category limit.</p>
+<section class="assumptions" aria-label="Planning assumptions">
+<p><strong>Planning assumptions.</strong> Nonempty subsets of your card slots within the AP budget per turn, the optional card cap, and the bundled command/category limits.</p>
+<details><summary>How this works</summary>
+<ul>
+<li><strong>Modeled:</strong> subsets of entered slots only, within the AP budget per turn (AP refreshes each turn, no carryover), the optional card-count cap, and the bundled per-command and per-category limits (<span id="rules-facts"></span>). With multiple turns, a set is listed only if its cards fit, and one valid schedule is shown.</li>
+<li><strong>Not modeled:</strong> stage-specific AP rules, combo effects, and cost-changing status effects. Card costs and limits come from the demo battle tables.</li>
+<li><strong>Card cap:</strong> the "what-if maximum cards per set" is your own hypothetical, not a game rule.</li>
+<li><strong>Rule limits:</strong> names outside the library are exempt from the category limit; the command limit still applies.</li>
+</ul>
+</details>
+</section>
 <div class="layout">
-<section class="panel" aria-labelledby="input-title"><div class="section-head"><span class="number">01</span><h2 id="input-title">Set parameters</h2></div>
+<section class="panel" aria-labelledby="input-title"><div class="section-head"><h2 id="input-title">Set parameters</h2></div>
 <div class="field"><label for="budget">AP per turn</label><input id="budget" type="number" min="0" max="100000" step="1" value="5"><p class="hint">Whole number from 0 to 100,000.</p></div>
 <div class="field"><label for="turns">Turns</label><input id="turns" type="number" min="1" max="12" step="1" value="1"><p class="hint">1–<span id="turn-max">12</span>. AP refreshes each turn; unspent AP does not carry over.</p></div>
 <div class="field"><label for="max-cards">What-if maximum cards per set</label><input id="max-cards" type="number" min="1" max="12" step="1" aria-describedby="cap-help"><p id="cap-help" class="hint">Optional, 1–<span id="cap-max">12</span>. Leave blank for no cap.</p></div>
 <div class="field"><label for="cards">Card slots</label><textarea id="cards" spellcheck="false" aria-describedby="card-help">Slash | 1
 Flower Storm | 1
 Hard Strike | 2
-Rosa Shield | 1</textarea><p class="hint" id="card-help"><span id="slot-count" aria-live="polite">4 / 12 slots</span> · One name | cost per line, up to <span id="slot-max">12</span> slots. Repeated names and zero costs are allowed. Starter decks hold <span id="starter-max">13</span> cards, so the hand planner is capped below a full deck list.</p></div>
+Rosa Shield | 1</textarea><p class="hint" id="card-help"><span id="slot-count" aria-live="polite">4 / 12 slots</span> · One name | cost per line, up to <span id="slot-max">12</span> slots. Repeated names and zero costs are allowed. Starter decks hold <span id="starter-max">13</span> cards, so the hand planner is capped below a full deck list.</p><p id="cards-error" class="hint error" role="status" aria-live="polite" hidden></p></div>
 <div class="actions"><button id="calculate" type="button">Calculate sets</button><button id="example" class="secondary" type="button">Reset example</button></div>
 <p id="status" role="status" aria-live="polite"></p></section>
-<section class="panel" aria-labelledby="results-title"><div class="section-head"><span class="number">02</span><h2 id="results-title">Combination ledger</h2></div>
+<section class="panel" aria-labelledby="results-title"><div class="section-head"><h2 id="results-title">Combination ledger</h2></div>
 <div class="field"><label for="sort-order">Sort combinations</label><select id="sort-order"><option value="low">Lowest AP first</option><option value="high">Highest AP first</option><option value="few">Fewest cards first</option></select></div>
-<p id="summary" class="sub"></p><div id="metrics" class="metrics"></div>
+<p id="summary" class="sub" aria-live="polite"></p><div id="metrics" class="metrics"></div>
 <div class="actions"><button id="copy" class="secondary" type="button" disabled>Copy results</button></div>
 <div id="results" class="results" aria-live="polite"></div>
 <div class="actions"><button id="more" class="secondary" type="button" hidden>Show more</button></div></section>
 </div>
-<section class="panel library-panel" aria-labelledby="library-title"><div class="section-head"><span class="number">03</span><h2 id="library-title">Demo card library</h2></div>
+<section class="panel library-panel" aria-labelledby="library-title"><div class="section-head"><h2 id="library-title">Demo card library</h2></div>
 <p class="hint">Reference costs, categories, keywords, starter decks and rule limits come from the local demo battle tables bundled in <code>card-data.js</code>. Starter decks hold <span id="library-starter-size">13</span> cards; this hand planner accepts up to <span id="library-slot-max">12</span> slots.</p>
 <div class="library-controls">
 <div class="field"><label for="servant-select">Servant</label><select id="servant-select"></select></div>
@@ -65,7 +83,7 @@ Rosa Shield | 1</textarea><p class="hint" id="card-help"><span id="slot-count" a
 (()=>{
 'use strict';
 const $=s=>document.querySelector(s);
-const budgetEl=$('#budget'),turnsEl=$('#turns'),capEl=$('#max-cards'),cardsEl=$('#cards'),statusEl=$('#status'),summaryEl=$('#summary'),resultsEl=$('#results'),metricsEl=$('#metrics'),copyEl=$('#copy');
+const budgetEl=$('#budget'),turnsEl=$('#turns'),capEl=$('#max-cards'),cardsEl=$('#cards'),cardsErrorEl=$('#cards-error'),statusEl=$('#status'),summaryEl=$('#summary'),resultsEl=$('#results'),metricsEl=$('#metrics'),copyEl=$('#copy');
 const demo=cardsEl.value;
 let report='',viewSets=[],viewBudget=0,viewTurns=0,visible=0,copyBox=null;
 const sortEl=$('#sort-order'),moreEl=$('#more');
@@ -85,7 +103,24 @@ const names=x=>x.slots.map(c=>c.name+' [slot '+c.slot+']').join(' + ');
 const scheduleText=schedule=>schedule.map((turn,i)=>'Turn '+(i+1)+': '+turn.slots.map(c=>c.name+' [slot '+c.slot+']').join(' + ')+' ('+turn.cost+' AP)').join(' · ');
 const limitLabel=x=>Number.isFinite(x)?String(x):'none';
 function nonemptyLines(){return cardsEl.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean).length}
-function updateSlotCount(){slotCountEl.textContent=nonemptyLines()+' / '+MAX_SLOTS+' slots'}
+function updateSlotCount(){slotCountEl.textContent=nonemptyLines()+' / '+MAX_SLOTS+' slots';validateSlots()}
+function validateSlots(){
+ const lines=cardsEl.value.split(/\r?\n/),problems=[];
+ let filled=0;
+ lines.forEach((raw,index)=>{
+  const line=raw.trim();
+  if(!line)return;
+  filled++;
+  const match=line.match(/^([^|]+?)\s*\|\s*(\d+)\s*$/);
+  if(!match||!match[1].trim()){problems.push('Line '+(index+1)+': use name | nonnegative whole-number cost.');return}
+  if(!Number.isSafeInteger(Number(match[2])))problems.push('Line '+(index+1)+': cost is too large.');
+ });
+ if(filled>MAX_SLOTS)problems.push('Too many slots: '+filled+' entered, '+MAX_SLOTS+' allowed.');
+ cardsErrorEl.textContent=problems.length?problems.slice(0,3).join(' ')+(problems.length>3?' …':''):'';
+ cardsErrorEl.hidden=!problems.length;
+ if(problems.length)cardsEl.setAttribute('aria-invalid','true');else cardsEl.removeAttribute('aria-invalid');
+}
+function setStatus(text,kind){statusEl.textContent=text;statusEl.className=kind||''}
 function renderStaticLimits(){
  capEl.max=String(MAX_SLOTS);capMaxEl.textContent=MAX_SLOTS;slotMaxEl.textContent=MAX_SLOTS;
  turnsEl.max=String(MAX_SLOTS);turnMaxEl.textContent=MAX_SLOTS;
@@ -169,28 +204,37 @@ function renderLibrary(){
  });
  libraryEl.replaceChildren();
  for(const card of visible){
-  const item=document.createElement('article'),name=document.createElement('strong'),cost=document.createElement('span'),categoryLabel=document.createElement('span'),keywordLabel=document.createElement('span'),add=document.createElement('button');
+  const item=document.createElement('article'),name=document.createElement('strong'),metaRow=document.createElement('div'),cost=document.createElement('span'),categoryLabel=document.createElement('span'),keywordLabel=document.createElement('span'),add=document.createElement('button');
   const ap=card.costByLevel[level];
-  item.className='card-item';name.textContent=card.name;
+  item.className='card-item';name.className='card-name';name.textContent=card.name;
+  metaRow.className='card-meta-row';
   cost.className='card-cost';cost.textContent=ap+' AP';
   categoryLabel.className='card-meta';categoryLabel.textContent=card.category;
   keywordLabel.className='card-meta';keywordLabel.textContent=card.keyword==='None'?'No keyword':card.keyword;
   add.type='button';add.className='card-add';add.textContent='Add';add.setAttribute('aria-label','Add '+card.name+' to card slots');
-  add.addEventListener('click',()=>addCard(card.name,ap));
-  item.append(name,cost,categoryLabel,keywordLabel,add);libraryEl.append(item);
+  add.addEventListener('click',()=>{if(addCard(card.name,ap))flashAdded(add)});
+  metaRow.append(cost,categoryLabel,keywordLabel);
+  item.append(name,metaRow,add);libraryEl.append(item);
  }
  librarySummaryEl.textContent=visible.length===available.length
   ?available.length+' available at level '+level+' ('+servant.cards.length+' total)'
   :'Showing '+visible.length+' of '+available.length+' available at level '+level+' ('+servant.cards.length+' total)';
 }
 function renderLibraryPanel(){renderLibrary();renderStarterDeck()}
+function flashAdded(button){
+ if(button._addedTimer)clearTimeout(button._addedTimer);
+ button.classList.add('added');
+ button.textContent='Added ✓';
+ button._addedTimer=setTimeout(()=>{button.classList.remove('added');button.textContent='Add';button._addedTimer=null},1200);
+}
 function addCard(name,cost){
  const currentCount=nonemptyLines();
- if(currentCount>=MAX_SLOTS){setLibraryStatus('Hand is full ('+currentCount+' nonempty slots; limit '+MAX_SLOTS+'). Remove a slot before adding another card.',true);return}
+ if(currentCount>=MAX_SLOTS){setLibraryStatus('Hand is full ('+currentCount+' nonempty slots; limit '+MAX_SLOTS+'). Remove a slot before adding another card.',true);return false}
  const line=name+' | '+cost,current=cardsEl.value.replace(/\s+$/,'');
  cardsEl.value=current?current+'\n'+line:line;
  updateSlotCount();invalidate();
  setLibraryStatus('Added '+name+' ('+cost+' AP) to card slots.',false);
+ return true;
 }
 function integer(raw,min,max,label){
  if(!/^\d+$/.test(raw)||!Number.isSafeInteger(Number(raw))||Number(raw)<min||Number(raw)>max)throw Error(label+' must be a whole number from '+min+' to '+max+'.');
@@ -273,16 +317,33 @@ function calculate(){
   }
   viewSets=sets;viewBudget=totalBudget;viewTurns=turns;renderNext();
   report='Card Ledger — AP-only combinations\nBudget: '+budget+' AP'+(turns>1?' per turn × '+turns+' turns':'')+'\nWhat-if cap: '+(cap===null?'none':cap)+'\n'+sets.length+' matching sets\n\n'+sets.map(s=>names(s)+' — '+s.cost+' AP used, '+s.left+' remaining'+(turns>1?'\n  '+scheduleText(s.schedule):'')).join('\n')+'\n\nEntered costs and subset rules only. Demo HandMax is '+MAX_SLOTS+'; SameCommandMax is '+limitLabel(SAME_COMMAND_MAX)+'; DeckEditCommandMaxPerCategory is '+limitLabel(CATEGORY_MAX)+'; turn budgets assume AP refreshes each turn without carryover; stage-specific AP and combo effects are not modeled.';
-  copyEl.disabled=false;statusEl.textContent='Ledger updated.';
- }catch(e){summaryEl.textContent='Check the input before calculating.';statusEl.textContent=e.message}
+  copyEl.disabled=false;setStatus('Ledger updated.','ok');
+ }catch(e){summaryEl.textContent='Check the input before calculating.';setStatus(e.message,'error')}
 }
 function renderNext(){
   for(const set of viewSets.slice(visible,visible+100)){
-   const entry=document.createElement('article'),title=document.createElement('strong'),meter=document.createElement('div'),fill=document.createElement('div'),detail=document.createElement('p');
-   entry.className='entry';title.textContent=names(set);meter.className='meter';meter.setAttribute('aria-hidden','true');fill.className='fill';
-   fill.style.width=(viewBudget?100*set.cost/viewBudget:0)+'%';meter.append(fill);
+   const entry=document.createElement('article'),head=document.createElement('div'),cards=document.createElement('div'),meter=document.createElement('div'),detail=document.createElement('p');
+   entry.className='entry';head.className='entry-head';cards.className='set-cards';
+   const nameCounts=Object.create(null);
+   for(const card of set.slots){const key=nameKey(card.name);nameCounts[key]=(nameCounts[key]||0)+1}
+   for(const card of set.slots){
+    const pill=document.createElement('span');
+    pill.className='pill';
+    pill.textContent=card.name+' · '+card.cost+' AP'+(nameCounts[nameKey(card.name)]>1?' [slot '+card.slot+']':'');
+    cards.append(pill);
+   }
+   head.append(cards);
+   if(set.left===0){entry.classList.add('full');const tag=document.createElement('span');tag.className='full-tag';tag.textContent='Full budget';head.append(tag)}
+   meter.className='meter';meter.setAttribute('aria-hidden','true');
+   for(const card of set.slots){
+    const segment=document.createElement('span');
+    segment.className='segment'+(card.cost===0?' zero':'');
+    segment.style.width=(viewBudget?100*card.cost/viewBudget:0)+'%';
+    segment.title=card.name+' · '+card.cost+' AP';
+    meter.append(segment);
+   }
    detail.className='hint';detail.textContent=set.cost+' AP used · '+set.left+' AP remaining';
-   entry.append(title,meter,detail);
+   entry.append(head,meter,detail);
    if(viewTurns>1){const plan=document.createElement('p');plan.className='hint';plan.textContent=scheduleText(set.schedule);entry.append(plan)}
    resultsEl.append(entry);
   }
@@ -290,7 +351,7 @@ function renderNext(){
 }
 moreEl.addEventListener('click',renderNext);
 sortEl.addEventListener('change',()=>{if(report)calculate()});
-function invalidate(){clear();clearLibraryStatus();summaryEl.textContent='Parameters changed. Calculate to refresh the ledger.';statusEl.textContent=''}
+function invalidate(){clear();clearLibraryStatus();summaryEl.textContent='Parameters changed. Calculate to refresh the ledger.';setStatus('')}
 function filterLibrary(){renderLibrary();clearLibraryStatus()}
 for(const el of [budgetEl,turnsEl,capEl])el.addEventListener('input',invalidate);
 cardsEl.addEventListener('input',()=>{updateSlotCount();invalidate()});
@@ -305,10 +366,10 @@ $('#calculate').addEventListener('click',calculate);
 $('#example').addEventListener('click',()=>{budgetEl.value='5';turnsEl.value='1';capEl.value='';sortEl.value='low';cardsEl.value=demo;updateSlotCount();clearLibraryStatus();calculate()});
 copyEl.addEventListener('click',async()=>{
  if(!report)return;
- try{if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(report);if(copyBox){copyBox.remove();copyBox=null}statusEl.textContent='Results copied.';return}}catch(e){}
+ try{if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(report);if(copyBox){copyBox.remove();copyBox=null}setStatus('Results copied.','ok');return}}catch(e){}
  if(copyBox)copyBox.remove();
  copyBox=document.createElement('textarea');copyBox.value=report;copyBox.readOnly=true;copyBox.setAttribute('aria-label','Results to copy');resultsEl.before(copyBox);copyBox.focus();copyBox.select();
- statusEl.textContent='Results selected. Use your device Copy command.';
+ setStatus('Results selected. Use your device Copy command.');
 });
 collectFilterOptions();renderFilters();renderStaticLimits();renderRules();renderLibraryPanel();updateSlotCount();
 calculate();
