@@ -634,6 +634,9 @@ test('build-site.cjs emits a landing page and the planner under AP-PLANNER',()=>
 		assert.match(landing,/href="AP-PLANNER\/"/);
 		assert.match(landing,/id="planner-link"/);
 		assert.match(landing,/location\.hash/,'landing page must forward the URL fragment to the planner');
+		assert.match(landing,/AP-PLANNER\/fonts\/chakra-petch-600-latin\.woff2/,'landing page must use bundled planner fonts');
+		assert.doesNotMatch(landing,/<script\b[^>]*\bsrc\s*=/i,'landing page must not load external scripts');
+		assert.doesNotMatch(landing,/<link\b[^>]*\bhref\s*=\s*["'](?:https?:)?\/\//i,'landing page must not load external styles or assets');
 		const builtHtml=fs.readFileSync(path.join(plannerDir,'index.html'),'utf8');
 		const builtData=fs.readFileSync(path.join(plannerDir,expectedDataName),'utf8');
 		assert.equal(builtData,dataScript);
@@ -714,13 +717,13 @@ test('build-site.cjs refuses to overwrite the planner source on Windows',()=>{
 		const toolsDir=path.join(tempDir,'tools');
 		const sourceCopy=path.join(toolsDir,'ap-planner');
 		fs.mkdirSync(sourceCopy,{recursive:true});
-		for(const name of ['build-site.cjs','card-ledger-v2.html','card-data.js']){
+		for(const name of ['build-site.cjs','card-ledger-v2.html','card-data.js','landing.html']){
 			fs.copyFileSync(path.join(__dirname,name),path.join(sourceCopy,name));
 		}
 		const result=childProcess.spawnSync(process.execPath,[path.join(sourceCopy,'build-site.cjs'),toolsDir],{encoding:'utf8'});
 		assert.notEqual(result.status,0,'build must refuse to replace its own source directory');
 		assert.match(String(result.stderr||result.stdout),/planner source directory/i);
-		assert.deepEqual(fs.readdirSync(sourceCopy).sort(),['build-site.cjs','card-data.js','card-ledger-v2.html'],'source must be intact and unmodified');
+		assert.deepEqual(fs.readdirSync(sourceCopy).sort(),['build-site.cjs','card-data.js','card-ledger-v2.html','landing.html'],'source must be intact and unmodified');
 	}finally{
 		fs.rmSync(tempDir,{recursive:true,force:true});
 	}

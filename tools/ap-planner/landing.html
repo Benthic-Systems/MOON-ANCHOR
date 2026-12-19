@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#07070a">
+<meta name="description" content="MOON ANCHOR — community tools for Fate/EXTRA Record. Explore the offline AP Planner and local-first modding framework.">
+<title>MOON ANCHOR — Fate/EXTRA Record Tools</title>
+<style>
+@font-face{font-family:'Chakra Petch';font-style:normal;font-weight:600;font-display:swap;src:url('AP-PLANNER/fonts/chakra-petch-600-latin.woff2') format('woff2')}
+@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:400;font-display:swap;src:url('AP-PLANNER/fonts/ibm-plex-sans-400-latin.woff2') format('woff2')}
+@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:500;font-display:swap;src:url('AP-PLANNER/fonts/ibm-plex-sans-500-latin.woff2') format('woff2')}
+@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:600;font-display:swap;src:url('AP-PLANNER/fonts/ibm-plex-sans-600-latin.woff2') format('woff2')}
+@font-face{font-family:'IBM Plex Mono';font-style:normal;font-weight:500;font-display:swap;src:url('AP-PLANNER/fonts/ibm-plex-mono-500-latin.woff2') format('woff2')}
+:root{color-scheme:dark;--bg:#07070a;--surface:#101016;--border:#2a2a35;--text:#efeae0;--muted:#a3a0a6;--accent:#ff4d5e;--value:#e8c27a;--radius:4px;--heading:'Chakra Petch',system-ui,sans-serif;--body:'IBM Plex Sans',system-ui,sans-serif;--mono:'IBM Plex Mono',ui-monospace,monospace}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 var(--body)}
+a{color:inherit;text-decoration:none}
+a:focus-visible{outline:2px solid var(--accent);outline-offset:5px}
+.wrap{width:min(1160px,calc(100% - 48px));margin-inline:auto}
+.site-header{border-bottom:1px solid var(--border)}
+.nav{display:flex;align-items:center;justify-content:flex-end;gap:24px;min-height:76px}
+.nav-links{display:flex;gap:clamp(12px,3vw,32px);align-items:center;font-size:.9rem;color:var(--muted)}
+.nav-links a:hover,.inline-link:hover{color:var(--accent)}
+.nav-links .nav-action{color:var(--text);border:1px solid var(--border);padding:8px 12px;border-radius:3px}
+.nav-links .nav-action:hover{border-color:var(--accent)}
+.hero{padding:clamp(78px,11vw,146px) 0 90px;position:relative}
+.hero::after{content:'';position:absolute;bottom:0;left:0;width:100%;height:1px;background:var(--border)}
+.hero-layout{display:grid;grid-template-columns:1fr;align-items:center}
+.stamp,.eyebrow,.small-label{font:500 .75rem/1.5 var(--mono);letter-spacing:.13em;text-transform:uppercase}
+.stamp,.eyebrow{color:var(--accent)}
+.hero h1{font:600 clamp(2.6rem,5.4vw,4.8rem)/.99 var(--heading);letter-spacing:-.055em;margin:18px 0 24px;white-space:nowrap}
+.hero h1 span{color:var(--accent)}
+.lead{max-width:590px;color:var(--muted);font-size:clamp(1.08rem,2vw,1.3rem);line-height:1.6;margin:0}
+section.content-section{padding:76px 0}
+.section-header{display:flex;align-items:end;justify-content:space-between;gap:25px;margin-bottom:28px}
+.section-header h2{margin:8px 0 0;font:600 clamp(1.8rem,3.5vw,2.55rem)/1.16 var(--heading)}
+.section-header p{margin:0;max-width:430px;color:var(--muted)}
+.tool-grid{display:grid;grid-template-columns:1.25fr 1fr;gap:18px}
+.panel{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:clamp(23px,3vw,34px);min-width:0}
+.featured{border-top:2px solid var(--accent)}
+.card-top{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.small-label{color:var(--muted)}
+.card-index{color:var(--value);font:500 .8rem var(--mono)}
+.panel h3{font:600 1.65rem/1.2 var(--heading);margin:20px 0 12px}
+.panel p{color:var(--muted);margin:0;max-width:500px}
+.panel .inline-link{display:inline-flex;gap:9px;margin-top:28px;font:600 .95rem var(--heading);color:var(--accent)}
+.preview{margin-top:27px;border:1px solid var(--border);background:var(--bg);padding:16px}
+.preview-top{display:flex;justify-content:space-between;gap:10px;font:500 .7rem var(--mono);color:var(--muted);text-transform:uppercase;letter-spacing:.08em}
+.preview-bars{display:flex;gap:5px;margin:16px 0 13px}
+.preview-bars span{height:8px;flex:1;background:#7d869a;border-radius:2px}
+.preview-bars span:nth-child(2),.preview-bars span:nth-child(5){background:#aab1c0}
+.preview-bars span:last-child{background:var(--accent)}
+.preview-text{display:flex;justify-content:space-between;gap:8px;font:500 .75rem var(--mono);color:var(--value)}
+.feature-list{display:grid;gap:9px;margin-top:25px}
+.feature-list div{border-left:2px solid var(--border);padding:4px 12px;color:var(--muted);font-size:.93rem}
+.feature-list strong{color:var(--text);font-weight:500}
+.note-section{border-top:1px solid var(--border)}
+.note-grid{display:grid;grid-template-columns:1fr 1fr;gap:50px}
+.note-grid h2{margin:9px 0 0;font:600 clamp(1.7rem,3vw,2.3rem)/1.2 var(--heading)}
+.note-grid p{color:var(--muted);margin:0 0 18px}
+.note-grid .caveat{font-size:.88rem;color:var(--value)}
+.footer{padding:28px 0 42px;border-top:1px solid var(--border);display:flex;gap:16px;justify-content:space-between;flex-wrap:wrap;font-size:.83rem;color:var(--muted)}
+.footer a:hover{color:var(--accent)}
+@media(max-width:780px){.hero-layout{grid-template-columns:1fr;gap:10px}.tool-grid,.note-grid{grid-template-columns:1fr}.section-header{display:block}.section-header p{margin-top:12px}}
+@media(max-width:550px){.wrap{width:min(100% - 32px,1160px)}.nav{min-height:68px}.mark{font-size:.95rem}.nav-links{gap:13px}.nav-links .about-link{display:none}.nav-links .nav-action{padding:7px 9px}.hero{padding:70px 0 56px}.hero h1{font-size:clamp(1.7rem,8vw,3rem)}section.content-section{padding:55px 0}.panel{padding:22px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+@media(prefers-contrast:more){:root{--border:#777580;--muted:#d8d4d0}}
+</style>
+</head>
+<body>
+<header class="site-header"><nav class="wrap nav" aria-label="Main navigation">
+<div class="nav-links"><a class="about-link" href="#about">About</a><a href="#tools">Tools</a><a class="nav-action" href="https://github.com/Benthic-Systems/MOON-ANCHOR">GitHub ↗</a></div>
+</nav></header>
+<main>
+<section class="hero"><div class="wrap hero-layout"><div>
+<div class="stamp">FATE/EXTRA RECORD / COMMUNITY TOOLS</div>
+<h1>MOON ANCHOR</h1>
+<p class="lead">Tools for the world of Fate/EXTRA Record. Plan command card combinations in your browser and explore a local-first modding framework.</p>
+</div></div></section>
+<section class="content-section" id="tools"><div class="wrap">
+<div class="section-header"><div><div class="eyebrow">01 / EXPLORE</div><h2>Tools &amp; framework</h2></div><p>Built for experimentation, planning, and careful exploration of Fate/EXTRA Record.</p></div>
+<div class="tool-grid">
+<article class="panel featured"><div class="card-top"><span class="small-label">Browser tool / available now</span><span class="card-index">01</span></div><h3>AP Planner</h3><p>Find command card combinations that fit your AP budget. Choose a Servant, examine cards, and compare possible sets without installing anything.</p>
+<div class="preview" role="img" aria-label="Illustrative AP Planner combination meter"><div class="preview-top"><span>Combination ledger</span><span>AP 5 / 5</span></div><div class="preview-bars"><span></span><span></span><span></span><span></span><span></span></div><div class="preview-text"><span>COMMAND CARDS</span><span>FULL AP</span></div></div>
+<a id="planner-link" class="inline-link" href="AP-PLANNER/">Launch AP Planner <span aria-hidden="true">↗</span></a></article>
+<article class="panel"><div class="card-top"><span class="small-label">Modding framework / v1.0.0</span><span class="card-index">02</span></div><h3>MOON ANCHOR Framework</h3><p>A local-first, declarative framework for validating, building, and managing content modifications using transparent, reviewable files.</p>
+<div class="feature-list"><div><strong>Validate</strong> mod manifests before applying changes</div><div><strong>Preview</strong> intended edits and generated output</div><div><strong>Restore</strong> with backup-aware install workflows</div></div>
+<a class="inline-link" href="https://github.com/Benthic-Systems/MOON-ANCHOR#readme">Read documentation <span aria-hidden="true">↗</span></a></article>
+</div></div></section>
+<section class="content-section note-section" id="about"><div class="wrap note-grid">
+<div><div class="eyebrow">02 / ABOUT THE PROJECT</div><h2>About MOON ANCHOR</h2></div>
+<div><p>MOON ANCHOR is an independent community project centered on Fate/EXTRA Record. The AP Planner is an offline browser tool using bundled demo card data; the framework provides local-first, declarative content workflows.</p><p class="caveat">Framework status: stable (v1.0.0). A user-local live title-flow acceptance check passed; game builds and formats outside the documented Record demo layout remain unverified. The project is not affiliated with or endorsed by the game's creators or publishers.</p>
+<a class="inline-link" href="https://github.com/Benthic-Systems/MOON-ANCHOR">View source and project status ↗</a></div>
+</div></section>
+</main>
+<footer class="footer wrap"><span>MOON ANCHOR / Independent community project</span><span><a href="https://github.com/Benthic-Systems/MOON-ANCHOR">Source code</a> · <a href="https://github.com/Benthic-Systems/MOON-ANCHOR/blob/main/LICENSE">MIT License</a></span></footer>
+<script>
+(() => {
+  const link = document.getElementById('planner-link');
+  if (link && location.hash) link.setAttribute('href', link.getAttribute('href') + location.hash);
+})();
+</script>
+</body></html>
