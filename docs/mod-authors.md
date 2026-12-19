@@ -24,8 +24,9 @@ Format `1.1.0` adds an `operations` array to the `1.0.0` manifest fields:
 ```
 
 `content` still lists 1 to 100 ordered JSON files with `title` and
-`description` fields. Operation identifiers and targets must be safe portable
-paths, and operation parameters must be plain finite JSON.
+`description` fields. Operation identifiers must be valid lowercase identifiers,
+targets must be safe portable asset paths, and operation parameters must be
+plain finite JSON.
 
 ## Built-in operations
 

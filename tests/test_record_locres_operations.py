@@ -256,8 +256,60 @@ class LocResReplaceStringHandlerTests(unittest.TestCase):
         for broken in (
             replace(self.locres, strings=[]),
             replace(self.locres, namespaces=[]),
+            replace(
+                self.locres,
+                strings=(object(),) + self.locres.strings[1:],
+            ),
+            replace(
+                self.locres,
+                strings=(replace(self.locres.strings[0], text=5),)
+                + self.locres.strings[1:],
+            ),
+            replace(
+                self.locres,
+                strings=(replace(self.locres.strings[0], ref_count=True),)
+                + self.locres.strings[1:],
+            ),
+            replace(self.locres, namespaces=(object(),) + self.locres.namespaces[1:]),
+            replace(
+                self.locres,
+                namespaces=(
+                    replace(self.locres.namespaces[0], name=5),
+                ) + self.locres.namespaces[1:],
+            ),
+            replace(
+                self.locres,
+                namespaces=(
+                    replace(self.locres.namespaces[0], entries=(object(),)),
+                ) + self.locres.namespaces[1:],
+            ),
+            replace(
+                self.locres,
+                namespaces=(
+                    replace(
+                        self.locres.namespaces[0],
+                        entries=(
+                            replace(self.locres.namespaces[0].entries[0], key=5),
+                        ),
+                    ),
+                ) + self.locres.namespaces[1:],
+            ),
+            replace(
+                self.locres,
+                namespaces=(
+                    replace(
+                        self.locres.namespaces[0],
+                        entries=(
+                            replace(
+                                self.locres.namespaces[0].entries[0],
+                                string_index=True,
+                            ),
+                        ),
+                    ),
+                ) + self.locres.namespaces[1:],
+            ),
         ):
-            with self.subTest(broken=type(broken).__name__):
+            with self.subTest(broken=repr(broken)[:80]):
                 with self.assertRaises(LocResOperationError):
                     self.handler.apply(broken, good)
 

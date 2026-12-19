@@ -168,8 +168,12 @@ class BuildConflictDiagnosticsTests(unittest.TestCase):
         self.assertIn("conflict_key must be callable", str(ctx.exception))
 
     def test_builtin_handlers_implement_optional_conflict_protocol(self):
-        from moonanchor.adapters.record import LocResReplaceStringHandler
+        from moonanchor.adapters.record import (
+            LocResReplaceStringHandler,
+            OperationConflictHandler as RecordOperationConflictHandler,
+        )
 
+        self.assertIs(RecordOperationConflictHandler, OperationConflictHandler)
         for handler in (DataTableSetCellHandler(), LocResReplaceStringHandler()):
             with self.subTest(handler=type(handler).__name__):
                 self.assertIsInstance(handler, OperationHandler)

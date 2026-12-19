@@ -7,7 +7,13 @@ import struct
 
 from ...contracts import API_VERSION, ModOperation
 from .datatable import DataTable, DataTableError, DataTableProperty
-from .locres import LocResError, LocResFile, LocResString
+from .locres import (
+    LocResEntry,
+    LocResError,
+    LocResFile,
+    LocResNamespace,
+    LocResString,
+)
 
 
 class DataTableOperationError(DataTableError):
@@ -272,18 +278,72 @@ class LocResReplaceStringHandler:
         namespace, key, _ = self._params(operation)
         return f"namespace {namespace!r} key {key!r}"
 
-    def apply(self, value: object, operation: ModOperation) -> LocResFile:
-        namespace, key, new_text = self._params(operation)
+    @staticmethod
+    def _validate_model(value: object) -> LocResFile:
         if not isinstance(value, LocResFile):
             raise LocResOperationError(
                 "locres.replace_string requires a decoded LocResFile value"
             )
-        if not isinstance(value.strings, tuple) or not isinstance(
-            value.namespaces, tuple
-        ):
+        if not isinstance(value.strings, tuple):
             raise LocResOperationError(
                 "locres.replace_string requires a valid decoded LocResFile"
             )
+        for item in value.strings:
+            if not isinstance(item, LocResString):
+                raise LocResOperationError(
+                    "locres.replace_string requires a valid decoded LocResFile"
+                )
+            if not isinstance(item.text, str):
+                raise LocResOperationError(
+                    "locres.replace_string requires a valid decoded LocResFile"
+                )
+            if (
+                isinstance(item.ref_count, bool)
+                or not isinstance(item.ref_count, int)
+                or not -(2**31) <= item.ref_count < 2**31
+            ):
+                raise LocResOperationError(
+                    "locres.replace_string requires a valid decoded LocResFile"
+                )
+        if not isinstance(value.namespaces, tuple):
+            raise LocResOperationError(
+                "locres.replace_string requires a valid decoded LocResFile"
+            )
+        for namespace_item in value.namespaces:
+            if not isinstance(namespace_item, LocResNamespace):
+                raise LocResOperationError(
+                    "locres.replace_string requires a valid decoded LocResFile"
+                )
+            if not isinstance(namespace_item.name, str):
+                raise LocResOperationError(
+                    "locres.replace_string requires a valid decoded LocResFile"
+                )
+            if not isinstance(namespace_item.entries, tuple):
+                raise LocResOperationError(
+                    "locres.replace_string requires a valid decoded LocResFile"
+                )
+            for entry in namespace_item.entries:
+                if not isinstance(entry, LocResEntry):
+                    raise LocResOperationError(
+                        "locres.replace_string requires a valid decoded LocResFile"
+                    )
+                if not isinstance(entry.key, str):
+                    raise LocResOperationError(
+                        "locres.replace_string requires a valid decoded LocResFile"
+                    )
+                if (
+                    isinstance(entry.string_index, bool)
+                    or not isinstance(entry.string_index, int)
+                    or entry.string_index < 0
+                ):
+                    raise LocResOperationError(
+                        "locres.replace_string requires a valid decoded LocResFile"
+                    )
+        return value
+
+    def apply(self, value: object, operation: ModOperation) -> LocResFile:
+        namespace, key, new_text = self._params(operation)
+        value = self._validate_model(value)
         namespace_found = False
         matches = []
         for item in value.namespaces:
