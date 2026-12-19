@@ -4,11 +4,13 @@ import hashlib
 import io
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -415,10 +417,42 @@ class PatchPakInstallTests(unittest.TestCase):
         )
         self.assertEqual(RECORD_PATCH_PAK_SUFFIX, "_P.pak")
         self.assertEqual(RECORD_PAK_INSTALL_DIR, "Record/Content/Paks")
-        for bad in ("../evil", "My-Mod", "with/slash", ""):
+        for bad in (
+            "../evil",
+            "My-Mod",
+            "with/slash",
+            "",
+            "con",
+            "prn",
+            "aux",
+            "nul",
+            "com1",
+            "com9",
+            "lpt1",
+            "lpt9",
+        ):
             with self.subTest(mod_id=bad):
                 with self.assertRaises(PatchPakError):
                     patch_pak_install_path(bad)
+
+    def test_reserved_windows_mod_ids_are_rejected_by_verify_and_path(self):
+        for mod_id in (
+            "con",
+            "prn",
+            "aux",
+            "nul",
+            "com1",
+            "com9",
+            "lpt1",
+            "lpt9",
+        ):
+            with self.subTest(mod_id=mod_id):
+                with self.assertRaises(PatchPakError):
+                    verify_patch_pak(
+                        self.pak_path, self.make_repak(), mod_id=mod_id
+                    )
+                with self.assertRaises(PatchPakError):
+                    patch_pak_install_path(mod_id)
 
     def test_installer_places_verifies_and_uninstalls_patch_pak(self):
         before = self.snapshot_root()
@@ -1175,6 +1209,193 @@ class InstallPayloadCoreTests(unittest.TestCase):
                 pass
         parent_installer.apply_install(self.payload)
         self.assertEqual(destination.read_bytes(), b"payload")
+
+    def test_verify_and_plan_uninstall_wait_for_state_lock(self):
+        from moonanchor import install as install_module
+
+        self.installer.apply_install(self.payload)
+        script = (
+            "import pathlib, sys, time\n"
+            f"sys.path.insert(0, {str(ROOT)!r})\n"
+            "from moonanchor import Installer\n"
+            "root = pathlib.Path(sys.argv[1])\n"
+            "state = pathlib.Path(sys.argv[2])\n"
+            "with Installer(root, state)._state_lock():\n"
+            "    print('locked', flush=True)\n"
+            "    time.sleep(1.0)\n"
+        )
+        process = subprocess.Popen(
+            [
+                sys.executable,
+                "-B",
+                "-c",
+                script,
+                str(self.root),
+                str(self.state),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            self.assertEqual(process.stdout.readline().strip(), "locked")
+            with mock.patch.object(install_module, "_STATE_LOCK_TIMEOUT", 0.2):
+                for label, action in (
+                    (
+                        "verify",
+                        lambda: self.installer.verify_install("payload-mod"),
+                    ),
+                    (
+                        "plan-uninstall",
+                        lambda: self.installer.plan_uninstall("payload-mod"),
+                    ),
+                ):
+                    with self.subTest(action=label):
+                        with self.assertRaises(InstallError) as ctx:
+                            action()
+                        self.assertIn(
+                            "timed out waiting for state lock",
+                            str(ctx.exception),
+                        )
+            stdout, stderr = process.communicate(timeout=15)
+            self.assertEqual(process.returncode, 0, stderr)
+            self.assertEqual(stdout, "")
+        finally:
+            if process.poll() is None:
+                process.kill()
+            try:
+                process.communicate(timeout=15)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        self.assertEqual(
+            self.installer.verify_install("payload-mod").mod_id,
+            "payload-mod",
+        )
+
+    def test_plan_install_rejects_prefix_and_case_collisions(self):
+        self.installer.apply_install(self.payload)
+
+        def file_entry(path, data):
+            return InstallPayloadFile(
+                path=path,
+                data=data,
+                sha256=sha256(data),
+                size=len(data),
+            )
+
+        for label, payload in (
+            (
+                "casefold descendant of file",
+                InstallPayload(
+                    "prefix-mod-a",
+                    (
+                        file_entry("Record/Content/New/Existing", b"a"),
+                        file_entry("Record/Content/New/existing/child.bin", b"b"),
+                    ),
+                    allow_replace=False,
+                ),
+            ),
+            (
+                "descendant of installed file",
+                InstallPayload(
+                    "prefix-mod-b",
+                    (file_entry("Record/Content/New/data.bin/child.bin", b"c"),),
+                    allow_replace=False,
+                ),
+            ),
+            (
+                "ancestor of installed file",
+                InstallPayload(
+                    "prefix-mod-c",
+                    (file_entry("Record/Content/New", b"d"),),
+                    allow_replace=False,
+                ),
+            ),
+        ):
+            with self.subTest(case=label):
+                with self.assertRaises(InstallError) as ctx:
+                    self.installer.plan_install(payload)
+                self.assertTrue(
+                    "collides" in str(ctx.exception)
+                    or "is beneath" in str(ctx.exception),
+                    str(ctx.exception),
+                )
+
+    def test_plan_install_rejects_reserved_mod_id(self):
+        for mod_id in ("con", "nul", "com1", "lpt9"):
+            with self.subTest(mod_id=mod_id):
+                with self.assertRaises(InstallError):
+                    self.installer.plan_install(
+                        InstallPayload(mod_id, (self.file,))
+                    )
+
+    def test_read_only_operations_work_with_read_only_lock(self):
+        self.installer.apply_install(self.payload)
+        lock_path = self.state / ".lock"
+        original_mode = stat.S_IMODE(lock_path.stat().st_mode)
+        lock_path.chmod(stat.S_IREAD)
+        try:
+            self.assertEqual(
+                self.installer.verify_install("payload-mod").mod_id,
+                "payload-mod",
+            )
+            self.assertEqual(
+                self.installer.plan_uninstall("payload-mod").mod_id,
+                "payload-mod",
+            )
+            other_data = b"other"
+            other = InstallPayload(
+                "other-mod",
+                (
+                    InstallPayloadFile(
+                        path="Record/Content/New/other.bin",
+                        data=other_data,
+                        sha256=sha256(other_data),
+                        size=len(other_data),
+                    ),
+                ),
+                allow_replace=False,
+            )
+            self.assertEqual(
+                self.installer.plan_install(other).mod_id, "other-mod"
+            )
+        finally:
+            lock_path.chmod(original_mode)
+
+    def test_plan_retries_if_state_lock_appears_during_unlocked_read(self):
+        calls = []
+        real_plan = self.installer._plan_install_unlocked
+
+        def racing_plan(staged):
+            calls.append(1)
+            result = real_plan(staged)
+            if len(calls) == 1:
+                self.state.mkdir()
+                (self.state / ".lock").write_bytes(b"")
+            return result
+
+        with mock.patch.object(
+            self.installer, "_plan_install_unlocked", side_effect=racing_plan
+        ):
+            plan = self.installer.plan_install(self.payload)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(plan.mod_id, "payload-mod")
+
+    def test_state_lock_rejects_non_regular_opened_file(self):
+        from moonanchor import install as install_module
+
+        with mock.patch.object(
+            install_module.os,
+            "fstat",
+            return_value=SimpleNamespace(
+                st_mode=stat.S_IFDIR | 0o700,
+                st_dev=0,
+                st_ino=0,
+            ),
+        ):
+            with self.assertRaises(InstallError) as ctx:
+                self.installer.apply_install(self.payload)
+        self.assertIn("not a regular file", str(ctx.exception))
 
     def test_mkdirs_handles_concurrently_created_directory(self):
         from moonanchor import install as install_module

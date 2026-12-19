@@ -19,6 +19,7 @@ from typing import Any, Protocol, runtime_checkable
 API_VERSION = 1
 
 _IDENTIFIER_RE = re.compile(r"[a-z][a-z0-9_.-]{0,63}")
+_MOD_ID_RE = re.compile(r"[a-z][a-z0-9-]{0,63}\Z")
 _RESERVED_WINDOWS_NAMES = frozenset(
     {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
 )
@@ -33,6 +34,17 @@ def validate_identifier(value: object, kind: str) -> str:
     """Validate a lowercase adapter/operation identifier."""
     if not isinstance(value, str) or not _IDENTIFIER_RE.fullmatch(value):
         raise ContractError(f"invalid {kind} identifier: {value!r}")
+    return value
+
+
+def validate_mod_id(value: object) -> str:
+    """Validate a lowercase portable mod identifier."""
+    if not isinstance(value, str) or not _MOD_ID_RE.fullmatch(value):
+        raise ContractError(f"invalid mod id: {value!r}")
+    if value.upper() in _RESERVED_WINDOWS_NAMES:
+        raise ContractError(
+            f"invalid mod id: {value!r} uses a reserved Windows name"
+        )
     return value
 
 

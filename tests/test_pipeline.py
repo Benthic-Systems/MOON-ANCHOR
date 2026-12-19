@@ -143,6 +143,17 @@ class ManifestOperationsTests(unittest.TestCase):
                 with self.assertRaises((ValueError, TypeError)):
                     validate(manifest)
 
+    def test_manifest_rejects_reserved_mod_ids(self):
+        for mod_id in ("con", "prn", "aux", "nul", "com1", "com9", "lpt1", "lpt9"):
+            with self.subTest(mod_id=mod_id):
+                manifest = write_mod(
+                    self.base / f"reserved-{mod_id}",
+                    [cell_operation()],
+                    mod_id=mod_id,
+                )
+                with self.assertRaises((ValueError, TypeError)):
+                    validate(manifest)
+
     def test_duplicate_keys_inside_operations_are_rejected(self):
         mod_dir = self.base / "dup"
         write_mod(mod_dir, [cell_operation()])

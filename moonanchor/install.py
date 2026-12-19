@@ -10,7 +10,7 @@ executed.
 """
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 import errno
@@ -23,18 +23,22 @@ import stat
 import tempfile
 import threading
 import time
-from typing import Any
+from typing import Any, TypeVar
 
 from .build import StagedBuild, StagedFile
 from .contracts import (
     ContractError,
     strip_extended_path_prefix,
     validate_asset_path,
+    validate_mod_id,
 )
 
 
 class InstallError(ValueError):
     """Raised when an install or uninstall cannot proceed safely."""
+
+
+_T = TypeVar("_T")
 
 
 _RECORD_VERSION = 1
@@ -44,7 +48,6 @@ _STATE_LOCK_FILE = ".lock"
 _STATE_LOCK_TIMEOUT = 60.0
 _MAX_RECORD_BYTES = 4 * 1024 * 1024
 _MAX_RECORD_FILES = 100_000
-_MOD_ID_RE = re.compile(r"[a-z][a-z0-9-]{0,63}\Z")
 _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
 _STATE_THREAD_LOCKS: dict[str, threading.Lock] = {}
 _STATE_THREAD_LOCKS_GUARD = threading.Lock()
@@ -91,9 +94,10 @@ def _is_within(candidate: Path, root: Path) -> bool:
 
 
 def _validate_mod_id(value: object) -> str:
-    if not isinstance(value, str) or not _MOD_ID_RE.fullmatch(value):
-        raise InstallError(f"invalid mod id: {value!r}")
-    return value
+    try:
+        return validate_mod_id(value)
+    except ContractError as exc:
+        raise InstallError(str(exc)) from exc
 
 
 def _path_key(relative: str) -> str:
@@ -314,15 +318,26 @@ class Installer:
             raise InstallError("state directory is not a real directory")
 
     @contextmanager
-    def _state_lock(self) -> Iterator[None]:
+    def _state_lock(self, *, read_only: bool = False) -> Iterator[None]:
         """Serialize mutating state operations across threads and processes."""
-        self._ensure_state_root()
+        if read_only:
+            _check_path_links(self.state_root, "state directory")
+            if not self.state_root.is_dir():
+                raise InstallError(
+                    f"state directory is not a real directory: {self.state_root}"
+                )
+        else:
+            self._ensure_state_root()
         lock_path = _safe_below(self.state_root, _STATE_LOCK_FILE, "state lock")
         key = os.path.normcase(str(self.state_root))
-        flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+        if read_only:
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        else:
+            flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
         with _state_thread_lock(key):
+            open_mode = 0 if read_only else 0o600
             try:
-                descriptor = os.open(lock_path, flags, 0o600)
+                descriptor = os.open(lock_path, flags, open_mode)
             except OSError as exc:
                 raise InstallError(f"cannot open state lock {lock_path}: {exc}") from exc
             locked = False
@@ -359,9 +374,10 @@ class Installer:
                             os.lseek(descriptor, 0, os.SEEK_SET)
                             msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
                         else:
-                            fcntl.flock(
-                                descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB
+                            mode = (
+                                fcntl.LOCK_SH if read_only else fcntl.LOCK_EX
                             )
+                            fcntl.flock(descriptor, mode | fcntl.LOCK_NB)
                         locked = True
                         break
                     except OSError as exc:
@@ -661,27 +677,39 @@ class Installer:
             )
         return destination
 
-    @contextmanager
-    def _read_state_lock(self) -> Iterator[None]:
-        """Coordinate read-only planning with an already-created state lock."""
+    def _state_lock_exists(self) -> bool:
         if not self.state_root.exists():
-            yield
-            return
+            return False
         lock_path = self.state_root / _STATE_LOCK_FILE
-        if not (
-            lock_path.exists()
-            or lock_path.is_symlink()
-            or lock_path.is_junction()
-        ):
-            yield
-            return
-        with self._state_lock():
-            yield
+        try:
+            return bool(
+                lock_path.exists()
+                or lock_path.is_symlink()
+                or lock_path.is_junction()
+            )
+        except OSError as exc:
+            raise InstallError(f"cannot inspect state lock: {exc}") from exc
+
+    def _read_operation(self, operation: Callable[[], _T]) -> _T:
+        """Run a read-only check, retrying under the lock if one appears."""
+        while True:
+            if self._state_lock_exists():
+                with self._state_lock(read_only=True):
+                    return operation()
+            try:
+                result = operation()
+            except BaseException:
+                if not self._state_lock_exists():
+                    raise
+                continue
+            if not self._state_lock_exists():
+                return result
 
     def plan_install(self, staged: StagedBuild | InstallPayload) -> InstallPlan:
         """Validate preconditions and describe an install without writing."""
-        with self._read_state_lock():
-            return self._plan_install_unlocked(staged)
+        return self._read_operation(
+            lambda: self._plan_install_unlocked(staged)
+        )
 
     def _plan_install_unlocked(
         self, staged: StagedBuild | InstallPayload
@@ -696,10 +724,34 @@ class Installer:
                 raise InstallError(f"mod is already installed: {mod_id!r}")
             for item in record.files:
                 owned[_path_key(item.path)] = (item.path, record.mod_id)
-        planned: list[InstallPlannedFile] = []
-        seen_paths: set[str] = set()
+        owned_prefixes: dict[str, tuple[str, str]] = {}
+        for owner_key, (installed_path, owner) in owned.items():
+            parts = owner_key.split("/")
+            for index in range(1, len(parts)):
+                owned_prefixes.setdefault(
+                    "/".join(parts[:index]), (installed_path, owner)
+                )
+        new_keys: dict[str, str] = {}
+        new_prefixes: dict[str, str] = {}
         for item in files:
             self._check_install_file(item)
+            key = _path_key(item.path)
+            if key in new_keys:
+                raise InstallError(f"duplicate staged output path: {item.path!r}")
+            new_keys[key] = item.path
+            parts = key.split("/")
+            for index in range(1, len(parts)):
+                new_prefixes.setdefault(
+                    "/".join(parts[:index]), item.path
+                )
+        for key, path in new_keys.items():
+            if key in new_prefixes:
+                raise InstallError(
+                    f"install path {path!r} collides with a directory path "
+                    f"used by {new_prefixes[key]!r}"
+                )
+        planned: list[InstallPlannedFile] = []
+        seen_paths: set[str] = set()
         for item in sorted(files, key=lambda value: value.path):
             key = _path_key(item.path)
             if key in seen_paths:
@@ -711,6 +763,21 @@ class Installer:
                     f"path {item.path!r} is already managed by installed mod "
                     f"{owner!r} (as {installed_path!r})"
                 )
+            if key in owned_prefixes:
+                installed_path, owner = owned_prefixes[key]
+                raise InstallError(
+                    f"path {item.path!r} collides with installed file "
+                    f"{installed_path!r} managed by mod {owner!r}"
+                )
+            parts = key.split("/")
+            for index in range(1, len(parts)):
+                prefix = "/".join(parts[:index])
+                if prefix in owned:
+                    installed_path, owner = owned[prefix]
+                    raise InstallError(
+                        f"path {item.path!r} is beneath installed file "
+                        f"{installed_path!r} managed by mod {owner!r}"
+                    )
             destination = self._ensure_destination_absent_or_file(item.path)
             if destination.exists():
                 if not allow_replace:
@@ -919,8 +986,7 @@ class Installer:
     def verify_install(self, mod_id: str) -> InstallRecord:
         """Verify installed files and backup blobs match the install record."""
         mod_id = _validate_mod_id(mod_id)
-        with self._read_state_lock():
-            return self._verify_install_locked(mod_id)
+        return self._read_operation(lambda: self._verify_install_locked(mod_id))
 
     def _verify_install_locked(self, mod_id: str) -> InstallRecord:
         record = self._load_record(mod_id)
@@ -943,8 +1009,9 @@ class Installer:
     def plan_uninstall(self, mod_id: str) -> UninstallPlan:
         """Validate and describe restoring an installed mod without writing."""
         mod_id = _validate_mod_id(mod_id)
-        with self._read_state_lock():
-            return self._plan_uninstall_unlocked(mod_id)
+        return self._read_operation(
+            lambda: self._plan_uninstall_unlocked(mod_id)
+        )
 
     def _plan_uninstall_unlocked(self, mod_id: str) -> UninstallPlan:
         record = self._load_record(mod_id)

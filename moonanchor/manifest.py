@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import stat
 
-from .contracts import ContractError, ModOperation
+from .contracts import ContractError, ModOperation, validate_mod_id
 
 
 SUPPORTED_FORMAT_VERSIONS = ("1.0.0", "1.1.0")
@@ -90,8 +90,10 @@ def read_validated_manifest(manifest):
         raise ValueError("unsupported format version")
     if set(data) != expected:
         raise ValueError("unexpected or missing manifest fields")
-    if not isinstance(data["id"], str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,63}", data["id"]):
-        raise ValueError("invalid mod id")
+    try:
+        validate_mod_id(data["id"])
+    except ContractError as exc:
+        raise ValueError("invalid mod id") from exc
     entries = data["content"]
     if not isinstance(entries, list) or not 1 <= len(entries) <= 100:
         raise ValueError("content must contain 1 to 100 paths")

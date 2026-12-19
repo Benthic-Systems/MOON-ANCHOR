@@ -26,6 +26,7 @@ from ...contracts import (
     ContractError,
     strip_extended_path_prefix,
     validate_asset_path,
+    validate_mod_id,
 )
 from ...install import InstallPayload, InstallPayloadFile
 from .repak import PakInfo, RepakCli, RepakError
@@ -40,7 +41,6 @@ RECORD_PAK_MOUNT_POINT = "../../../"
 RECORD_PAK_INSTALL_DIR = "Record/Content/Paks"
 RECORD_PATCH_PAK_SUFFIX = "_P.pak"
 
-_MOD_ID_RE = re.compile(r"[a-z][a-z0-9-]{0,63}\Z")
 _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
 _PAKS_PREFIX = "record/content/paks/"
 
@@ -175,8 +175,12 @@ def _validate_staged_files(staged: StagedBuild) -> tuple[tuple[StagedFile, bytes
             "legacy or unsupported staged build does not record changed "
             "targets; re-run build and restage before packaging"
         )
-    if not isinstance(staged.mod_id, str) or not _MOD_ID_RE.fullmatch(staged.mod_id):
-        raise PatchPakError(f"invalid staged build mod id: {staged.mod_id!r}")
+    try:
+        validate_mod_id(staged.mod_id)
+    except ContractError as exc:
+        raise PatchPakError(
+            f"invalid staged build mod id: {staged.mod_id!r}"
+        ) from exc
     if not isinstance(staged.files, tuple) or not staged.files:
         raise PatchPakError("staged build has no files")
     target_changed: dict[str, bool] = {}
@@ -267,8 +271,10 @@ def patch_pak_install_path(mod_id: object) -> str:
     The ``_P.pak`` suffix makes UE4.27 give the pak patch priority over the
     base game pak, so its changed assets override the originals at startup.
     """
-    if not isinstance(mod_id, str) or not _MOD_ID_RE.fullmatch(mod_id):
-        raise PatchPakError(f"invalid staged build mod id: {mod_id!r}")
+    try:
+        validate_mod_id(mod_id)
+    except ContractError as exc:
+        raise PatchPakError(f"invalid staged build mod id: {mod_id!r}") from exc
     relative = f"{RECORD_PAK_INSTALL_DIR}/{mod_id}{RECORD_PATCH_PAK_SUFFIX}"
     try:
         validate_asset_path(relative)
