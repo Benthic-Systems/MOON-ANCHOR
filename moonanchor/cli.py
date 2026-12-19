@@ -1,17 +1,21 @@
 """Unified command-line entry point for MOON ANCHOR."""
 import argparse
 from pathlib import Path
+import sys
 
 from . import __version__
+from .build import build_mod, load_staged_build, stage_build
 from .importer import main as importer_main
+from .install import Installer
 from .preview import main as preview_main
+from .terminal import terminal_text
 from .validate_cli import main as validate_main
 
 
 def build_parser():
     parser = argparse.ArgumentParser(
         prog="moonanchor",
-        description="Inspect and validate MOON ANCHOR mod packages",
+        description="Inspect, validate, build, and install MOON ANCHOR mod packages",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -23,7 +27,108 @@ def build_parser():
     ):
         command = commands.add_parser(name, help=help_text)
         command.add_argument("manifest", type=Path)
+
+    build = commands.add_parser(
+        "build", help="build and stage a Record mod from its manifest"
+    )
+    build.add_argument("manifest", type=Path)
+    build.add_argument("--stage", type=Path, required=True)
+
+    install = commands.add_parser(
+        "install", help="dry-run or apply a staged build to a game root"
+    )
+    install.add_argument("build", type=Path)
+    install.add_argument("--game-root", type=Path, required=True)
+    install.add_argument("--state-dir", type=Path, required=True)
+    install.add_argument("--apply", action="store_true")
+
+    uninstall = commands.add_parser(
+        "uninstall", help="dry-run or restore an installed mod"
+    )
+    uninstall.add_argument("mod_id")
+    uninstall.add_argument("--game-root", type=Path, required=True)
+    uninstall.add_argument("--state-dir", type=Path, required=True)
+    uninstall.add_argument("--apply", action="store_true")
+
+    verify = commands.add_parser(
+        "verify-install", help="verify installed files and backup metadata"
+    )
+    verify.add_argument("mod_id")
+    verify.add_argument("--game-root", type=Path, required=True)
+    verify.add_argument("--state-dir", type=Path, required=True)
     return parser
+
+
+def _fail(exc: Exception) -> int:
+    print(f"Invalid: {terminal_text(str(exc))}", file=sys.stderr)
+    return 1
+
+
+def _render_install_plan(plan) -> str:
+    lines = [
+        f"Install plan: {terminal_text(plan.mod_id)}",
+        f"Game root: {terminal_text(str(plan.root))}",
+    ]
+    for item in plan.files:
+        lines.append(
+            f"  {item.action}: {terminal_text(item.path)} "
+            f"sha256={item.new_sha256} size={item.size}"
+        )
+    return "\n".join(lines)
+
+
+def _render_uninstall_plan(plan) -> str:
+    lines = [
+        f"Uninstall plan: {terminal_text(plan.mod_id)}",
+        f"Game root: {terminal_text(str(plan.root))}",
+    ]
+    for item in plan.files:
+        lines.append(f"  {item.action}: {terminal_text(item.path)}")
+    return "\n".join(lines)
+
+
+def _run_build(args) -> int:
+    from .adapters.record import RecordProfile, record_registry
+
+    profile = RecordProfile.from_environment()
+    source = profile.asset_source()
+    registry = record_registry()
+    result = build_mod(args.manifest, source, registry)
+    stage_build(result, args.stage)
+    print(result.report(), end="")
+    return 0
+
+
+def _run_install(args) -> int:
+    staged = load_staged_build(args.build)
+    installer = Installer(args.game_root, args.state_dir)
+    plan = installer.plan_install(staged)
+    if not args.apply:
+        print(_render_install_plan(plan))
+        print("Dry run: no files were written. Re-run with --apply to install.")
+        return 0
+    record = installer.apply_install(staged)
+    print(f"Installed {terminal_text(record.mod_id)}: {len(record.files)} file(s)")
+    return 0
+
+
+def _run_uninstall(args) -> int:
+    installer = Installer(args.game_root, args.state_dir)
+    plan = installer.plan_uninstall(args.mod_id)
+    if not args.apply:
+        print(_render_uninstall_plan(plan))
+        print("Dry run: no files were written. Re-run with --apply to uninstall.")
+        return 0
+    record = installer.apply_uninstall(args.mod_id)
+    print(f"Uninstalled {terminal_text(record.mod_id)}: {len(record.files)} file(s)")
+    return 0
+
+
+def _run_verify_install(args) -> int:
+    installer = Installer(args.game_root, args.state_dir)
+    record = installer.verify_install(args.mod_id)
+    print(f"Verified install {terminal_text(record.mod_id)}: {len(record.files)} file(s)")
+    return 0
 
 
 def main(argv=None):
@@ -34,4 +139,15 @@ def main(argv=None):
         return importer_main([str(args.manifest)])
     if args.command == "preview":
         return preview_main([str(args.manifest)])
+    try:
+        if args.command == "build":
+            return _run_build(args)
+        if args.command == "install":
+            return _run_install(args)
+        if args.command == "uninstall":
+            return _run_uninstall(args)
+        if args.command == "verify-install":
+            return _run_verify_install(args)
+    except (ValueError, OSError, RecursionError) as exc:
+        return _fail(exc)
     raise AssertionError(f"unhandled command: {args.command}")

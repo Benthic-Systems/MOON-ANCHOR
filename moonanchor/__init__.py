@@ -4,6 +4,17 @@ The core package depends only on the Python standard library and never
 executes mod content. Game-specific asset backends live behind separate
 modules so the manifest and validation rules remain stable.
 """
+from .build import (
+    BuildError,
+    BuildFile,
+    BuildOutput,
+    BuildResult,
+    StagedBuild,
+    StagedFile,
+    build_mod,
+    load_staged_build,
+    stage_build,
+)
 from .cache import AssetCache, CacheError
 from .conformance import ConformanceError, MemoryAssetSource, check_codec_roundtrip
 from .contracts import (
@@ -18,12 +29,22 @@ from .contracts import (
     OperationHandler,
 )
 from .importer import load_mod
+from .install import (
+    InstallError,
+    InstallPlan,
+    InstallPlannedFile,
+    InstallRecord,
+    InstallRecordFile,
+    Installer,
+    UninstallPlan,
+    UninstallPlannedFile,
+)
 from .manifest import read_validated_manifest, validate
 from .model import ContentRecord, LoadedMod
 from .preview import render_preview
 from .registry import AdapterRegistry
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 __all__ = [
     "API_VERSION",
@@ -32,20 +53,37 @@ __all__ = [
     "AssetCache",
     "AssetInfo",
     "AssetSource",
+    "BuildError",
+    "BuildFile",
+    "BuildOutput",
+    "BuildResult",
     "CacheError",
     "Codec",
     "ConformanceError",
     "ContentRecord",
     "ContractError",
     "GameProfile",
+    "InstallError",
+    "InstallPlan",
+    "InstallPlannedFile",
+    "InstallRecord",
+    "InstallRecordFile",
+    "Installer",
     "LoadedMod",
     "MemoryAssetSource",
     "ModOperation",
     "OperationHandler",
+    "StagedBuild",
+    "StagedFile",
+    "UninstallPlan",
+    "UninstallPlannedFile",
     "__version__",
+    "build_mod",
     "check_codec_roundtrip",
     "load_mod",
+    "load_staged_build",
     "read_validated_manifest",
     "render_preview",
+    "stage_build",
     "validate",
 ]

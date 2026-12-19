@@ -11,7 +11,8 @@ property tag.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections.abc import Mapping
+from dataclasses import dataclass, field, fields, is_dataclass
 import hashlib
 import struct
 
@@ -365,6 +366,38 @@ def _check_float(value: object, name: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise DataTableError(f"{name} must be a number")
     return float(value)
+
+
+def _wire_state_equal(left: object, right: object) -> bool:
+    """Compare decoded state bit-exactly for float payloads.
+
+    Python equality treats ``0.0 == -0.0`` and never equates NaNs, which would
+    either drop signed-zero edits in the cached-wire fast path or treat an
+    unchanged NaN as an edit. Compare floats by their IEEE-754 bits recursively.
+    """
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, float):
+        return struct.pack("<d", left) == struct.pack("<d", right)
+    if is_dataclass(left):
+        return all(
+            _wire_state_equal(getattr(left, item.name), getattr(right, item.name))
+            for item in fields(left)
+            if item.compare
+        )
+    if isinstance(left, Mapping):
+        if len(left) != len(right):
+            return False
+        return all(
+            key in right and _wire_state_equal(value, right[key])
+            for key, value in left.items()
+        )
+    if isinstance(left, (tuple, list)):
+        return len(left) == len(right) and all(
+            _wire_state_equal(first, second)
+            for first, second in zip(left, right)
+        )
+    return left == right
 
 
 def _property_state(prop: DataTableProperty) -> tuple[object, ...]:
@@ -1305,7 +1338,7 @@ def _encode_property(pkg: _Package, prop: DataTableProperty) -> bytes:
                 "editing DataTable property metadata is not supported; only values may change"
             )
         if wire.source_digest == pkg.digest:
-            if state == wire.snapshot:
+            if _wire_state_equal(state, wire.snapshot):
                 _validate_nested_provenance(pkg, prop)
                 return wire.raw
             body = _encode_body(pkg, prop, wire)

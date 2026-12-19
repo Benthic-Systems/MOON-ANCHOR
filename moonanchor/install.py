@@ -1,0 +1,797 @@
+"""Dry-run-first transactional installer for staged MOON ANCHOR builds.
+
+The installer writes only explicitly patched files below the chosen game root
+and keeps install records, original backups, and metadata in a separate state
+directory outside that root. Installs are verified before replacement, can be
+rolled back on failure, and uninstall refuses to overwrite files changed since
+installation. No mod content is executed.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+from typing import Any
+
+from .build import StagedBuild, StagedFile
+from .contracts import ContractError, validate_asset_path
+
+
+class InstallError(ValueError):
+    """Raised when an install or uninstall cannot proceed safely."""
+
+
+_RECORD_VERSION = 1
+_RECORD_DIR = "installs"
+_BLOB_DIR = "blobs"
+_MAX_RECORD_BYTES = 4 * 1024 * 1024
+_MAX_RECORD_FILES = 100_000
+_MOD_ID_RE = re.compile(r"[a-z][a-z0-9-]{0,63}\Z")
+_SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
+
+
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _sha256_file(path: Path) -> tuple[str, int]:
+    digest = hashlib.sha256()
+    size = 0
+    with path.open("rb") as handle:
+        while True:
+            chunk = handle.read(1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+            size += len(chunk)
+    return digest.hexdigest(), size
+
+
+def _is_within(candidate: Path, root: Path) -> bool:
+    try:
+        candidate.relative_to(root)
+    except ValueError:
+        return False
+    return True
+
+
+def _validate_mod_id(value: object) -> str:
+    if not isinstance(value, str) or not _MOD_ID_RE.fullmatch(value):
+        raise InstallError(f"invalid mod id: {value!r}")
+    return value
+
+
+def _path_key(relative: str) -> str:
+    """Case-folded path identity so Windows-style collisions are rejected everywhere."""
+    return relative.casefold()
+
+
+def _check_path_links(path: Path, label: str) -> None:
+    try:
+        if path.is_symlink() or path.is_junction():
+            raise InstallError(f"{label} must not be a link: {path}")
+    except OSError as exc:
+        raise InstallError(f"cannot inspect {label} {path}: {exc}") from exc
+
+
+def _safe_below(root: Path, relative: str, label: str) -> Path:
+    try:
+        validate_asset_path(relative)
+    except ContractError as exc:
+        raise InstallError(f"unsafe {label} path {relative!r}: {exc}") from exc
+    current = root
+    for part in relative.split("/"):
+        current = current / part
+        _check_path_links(current, label)
+    try:
+        resolved = current.resolve(strict=False)
+    except OSError as exc:
+        raise InstallError(f"cannot resolve {label} path {current}: {exc}") from exc
+    if not _is_within(resolved, root):
+        raise InstallError(f"{label} path escapes its root: {relative!r}")
+    return current
+
+
+def _atomic_write(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(prefix=".moonanchor-", dir=path.parent)
+    temporary_path = Path(temporary)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary_path, path)
+    except BaseException:
+        try:
+            temporary_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise InstallError(f"duplicate key in install record: {key!r}")
+        result[key] = value
+    return result
+
+
+@dataclass(frozen=True)
+class InstallPlannedFile:
+    path: str
+    action: str
+    current_sha256: str | None
+    new_sha256: str
+    size: int
+
+
+@dataclass(frozen=True)
+class InstallPlan:
+    mod_id: str
+    root: Path
+    files: tuple[InstallPlannedFile, ...]
+
+
+@dataclass(frozen=True)
+class UninstallPlannedFile:
+    path: str
+    action: str
+    installed_sha256: str
+    original_sha256: str | None
+
+
+@dataclass(frozen=True)
+class UninstallPlan:
+    mod_id: str
+    root: Path
+    files: tuple[UninstallPlannedFile, ...]
+
+
+@dataclass(frozen=True)
+class InstallRecordFile:
+    path: str
+    sha256: str
+    size: int
+    existed_before: bool
+    original_sha256: str | None
+    original_size: int | None
+
+
+@dataclass(frozen=True)
+class InstallRecord:
+    root: str
+    mod_id: str
+    files: tuple[InstallRecordFile, ...]
+    created_dirs: tuple[str, ...]
+
+
+class Installer:
+    """Plan, apply, verify, and undo installs below a game root."""
+
+    def __init__(
+        self,
+        root: str | os.PathLike[str],
+        state_dir: str | os.PathLike[str],
+    ) -> None:
+        if not isinstance(root, (str, os.PathLike)) or not str(root):
+            raise InstallError("game root must be a non-empty path")
+        if not isinstance(state_dir, (str, os.PathLike)) or not str(state_dir):
+            raise InstallError("state directory must be a non-empty path")
+        raw_root = Path(root)
+        if raw_root.is_symlink() or not raw_root.is_dir():
+            raise InstallError(f"game root must be an existing directory: {raw_root}")
+        self.root = raw_root.resolve()
+        self._root_key = str(self.root)
+        raw_state = Path(state_dir)
+        _check_path_links(raw_state, "state directory")
+        if raw_state.exists() and not raw_state.is_dir():
+            raise InstallError(f"state path is not a directory: {raw_state}")
+        self.state_root = raw_state.resolve(strict=False)
+        if _is_within(self.state_root, self.root) or _is_within(
+            self.root, self.state_root
+        ):
+            raise InstallError("state directory and game root must not overlap")
+
+    def __repr__(self) -> str:
+        return f"Installer(root={str(self.root)!r}, state_dir={str(self.state_root)!r})"
+
+    def _record_path(self, mod_id: str) -> Path:
+        mod_id = _validate_mod_id(mod_id)
+        return _safe_below(
+            self.state_root / _RECORD_DIR,
+            f"{mod_id}.json",
+            "install record",
+        )
+
+    def _blob_path(self, digest: str) -> Path:
+        if not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest):
+            raise InstallError(f"invalid backup digest: {digest!r}")
+        return _safe_below(self.state_root / _BLOB_DIR, digest, "backup blob")
+
+    def _ensure_state_root(self) -> None:
+        _check_path_links(self.state_root, "state directory")
+        try:
+            self.state_root.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise InstallError(f"cannot create state directory: {exc}") from exc
+        if self.state_root.is_symlink() or not self.state_root.is_dir():
+            raise InstallError("state directory is not a real directory")
+
+    def _store_blob(self, data: bytes) -> str:
+        digest = _sha256(data)
+        path = self._blob_path(digest)
+        if path.exists():
+            if path.is_symlink() or not path.is_file():
+                raise InstallError("backup blob path is not a regular file")
+            try:
+                if _sha256_file(path)[0] != digest:
+                    raise InstallError(
+                        f"backup blob failed integrity check: {digest}"
+                    )
+            except OSError as exc:
+                raise InstallError(f"cannot inspect backup blob: {exc}") from exc
+            return digest
+        _atomic_write(path, data)
+        return digest
+
+    def _load_blob(self, digest: str, size: int) -> bytes:
+        path = self._blob_path(digest)
+        if path.is_symlink() or not path.is_file():
+            raise InstallError(f"missing backup blob: {digest}")
+        try:
+            data = path.read_bytes()
+        except OSError as exc:
+            raise InstallError(f"cannot read backup blob {digest}: {exc}") from exc
+        if len(data) != size or _sha256(data) != digest:
+            raise InstallError(f"backup blob failed integrity check: {digest}")
+        return data
+
+    def _load_record(self, mod_id: str) -> InstallRecord:
+        path = self._record_path(mod_id)
+        if path.is_symlink() or not path.is_file():
+            raise InstallError(f"mod is not installed: {mod_id!r}")
+        try:
+            raw = path.read_bytes()
+        except OSError as exc:
+            raise InstallError(f"cannot read install record for {mod_id!r}: {exc}") from exc
+        if len(raw) > _MAX_RECORD_BYTES:
+            raise InstallError(f"install record for {mod_id!r} is too large")
+        try:
+            document = json.loads(
+                raw.decode("utf-8"), object_pairs_hook=_reject_duplicate_keys
+            )
+        except InstallError:
+            raise
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise InstallError(f"invalid install record JSON: {exc}") from exc
+        if not isinstance(document, dict) or set(document) != {
+            "version",
+            "root",
+            "mod_id",
+            "files",
+            "created_dirs",
+        }:
+            raise InstallError("install record has unexpected fields")
+        if (
+            not _is_int(document["version"])
+            or document["version"] != _RECORD_VERSION
+            or document["mod_id"] != mod_id
+        ):
+            raise InstallError("install record version or mod id is invalid")
+        root_value = document["root"]
+        if not isinstance(root_value, str) or not root_value:
+            raise InstallError("install record game root is invalid")
+        if os.path.normcase(root_value) != os.path.normcase(self._root_key):
+            raise InstallError(
+                f"install record for {mod_id!r} belongs to another game root"
+            )
+        raw_files = document["files"]
+        if not isinstance(raw_files, list) or not 1 <= len(raw_files) <= _MAX_RECORD_FILES:
+            raise InstallError("install record file list is invalid")
+        files: list[InstallRecordFile] = []
+        seen: set[str] = set()
+        for index, item in enumerate(raw_files, start=1):
+            if not isinstance(item, dict) or set(item) != {
+                "path",
+                "sha256",
+                "size",
+                "existed_before",
+                "original_sha256",
+                "original_size",
+            }:
+                raise InstallError(f"install record file {index} is malformed")
+            try:
+                relative = validate_asset_path(item["path"])
+            except ContractError as exc:
+                raise InstallError(f"install record file {index}: {exc}") from exc
+            key = _path_key(relative)
+            if key in seen:
+                raise InstallError(f"duplicate path in install record: {relative!r}")
+            seen.add(key)
+            digest = item["sha256"]
+            size = item["size"]
+            existed = item["existed_before"]
+            original_digest = item["original_sha256"]
+            original_size = item["original_size"]
+            if (
+                not isinstance(digest, str)
+                or not _SHA256_RE.fullmatch(digest)
+                or not _is_int(size)
+                or size < 0
+                or not isinstance(existed, bool)
+            ):
+                raise InstallError(f"install record file {index} is invalid")
+            if existed:
+                if (
+                    not isinstance(original_digest, str)
+                    or not _SHA256_RE.fullmatch(original_digest)
+                    or not _is_int(original_size)
+                    or original_size < 0
+                ):
+                    raise InstallError(
+                        f"install record file {index} has invalid backup metadata"
+                    )
+            elif original_digest is not None or original_size is not None:
+                raise InstallError(
+                    f"install record file {index} has unexpected backup metadata"
+                )
+            files.append(
+                InstallRecordFile(
+                    path=relative,
+                    sha256=digest,
+                    size=size,
+                    existed_before=existed,
+                    original_sha256=original_digest,
+                    original_size=original_size,
+                )
+            )
+        raw_dirs = document["created_dirs"]
+        if not isinstance(raw_dirs, list):
+            raise InstallError("install record created_dirs is invalid")
+        created_dirs: list[str] = []
+        seen_dirs: set[str] = set()
+        for value in raw_dirs:
+            try:
+                relative_dir = validate_asset_path(value)
+            except ContractError as exc:
+                raise InstallError(f"install record created_dirs: {exc}") from exc
+            key = _path_key(relative_dir)
+            if key in seen_dirs:
+                raise InstallError(
+                    f"duplicate directory in install record: {relative_dir!r}"
+                )
+            seen_dirs.add(key)
+            created_dirs.append(relative_dir)
+        return InstallRecord(
+            root=root_value,
+            mod_id=mod_id,
+            files=tuple(files),
+            created_dirs=tuple(created_dirs),
+        )
+
+    def _write_record(self, record: InstallRecord) -> None:
+        if os.path.normcase(record.root) != os.path.normcase(self._root_key):
+            raise InstallError("refusing to write a record for another game root")
+        path = self._record_path(record.mod_id)
+        document = {
+            "version": _RECORD_VERSION,
+            "root": record.root,
+            "mod_id": record.mod_id,
+            "files": [
+                {
+                    "path": item.path,
+                    "sha256": item.sha256,
+                    "size": item.size,
+                    "existed_before": item.existed_before,
+                    "original_sha256": item.original_sha256,
+                    "original_size": item.original_size,
+                }
+                for item in record.files
+            ],
+            "created_dirs": list(record.created_dirs),
+        }
+        encoded = (
+            json.dumps(document, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+        ).encode("utf-8")
+        _atomic_write(path, encoded)
+
+    def _all_records(self) -> tuple[InstallRecord, ...]:
+        directory = self.state_root / _RECORD_DIR
+        if not directory.exists():
+            return ()
+        _check_path_links(directory, "install records directory")
+        if not directory.is_dir():
+            raise InstallError("install records path is not a directory")
+        records: list[InstallRecord] = []
+        try:
+            entries = sorted(directory.iterdir(), key=lambda item: item.name)
+        except OSError as exc:
+            raise InstallError(f"cannot list install records: {exc}") from exc
+        for entry in entries:
+            _check_path_links(entry, "install record")
+            if not entry.is_file() or not entry.name.endswith(".json"):
+                continue
+            mod_id = entry.name[: -len(".json")]
+            record = self._load_record(mod_id)
+            records.append(record)
+        return tuple(records)
+
+    def _check_staged_file(self, item: StagedFile) -> None:
+        if not isinstance(item, StagedFile):
+            raise InstallError("staged build contains an invalid file record")
+        try:
+            validate_asset_path(item.path)
+        except ContractError as exc:
+            raise InstallError(f"staged file path is unsafe: {exc}") from exc
+        if (
+            not isinstance(item.sha256, str)
+            or not _SHA256_RE.fullmatch(item.sha256)
+            or not _is_int(item.size)
+            or item.size < 0
+            or len(item.data) != item.size
+            or _sha256(item.data) != item.sha256
+        ):
+            raise InstallError(f"staged file failed integrity check: {item.path!r}")
+
+    def _ensure_destination_absent_or_file(self, relative: str) -> Path:
+        destination = _safe_below(self.root, relative, "destination")
+        if destination.exists() and not destination.is_file():
+            raise InstallError(
+                f"destination is not a regular file: {relative!r}"
+            )
+        return destination
+
+    def plan_install(self, staged: StagedBuild) -> InstallPlan:
+        """Validate preconditions and describe an install without writing."""
+        if not isinstance(staged, StagedBuild):
+            raise InstallError("staged must be a StagedBuild")
+        _validate_mod_id(staged.mod_id)
+        if self._record_path(staged.mod_id).exists():
+            raise InstallError(f"mod is already installed: {staged.mod_id!r}")
+        if not isinstance(staged.files, tuple) or not staged.files:
+            raise InstallError("staged build has no files")
+        existing = self._all_records()
+        owned: dict[str, tuple[str, str]] = {}
+        for record in existing:
+            if record.mod_id == staged.mod_id:
+                raise InstallError(f"mod is already installed: {staged.mod_id!r}")
+            for item in record.files:
+                owned[_path_key(item.path)] = (item.path, record.mod_id)
+        planned: list[InstallPlannedFile] = []
+        seen_paths: set[str] = set()
+        for item in sorted(staged.files, key=lambda value: value.path):
+            self._check_staged_file(item)
+            key = _path_key(item.path)
+            if key in seen_paths:
+                raise InstallError(f"duplicate staged output path: {item.path!r}")
+            seen_paths.add(key)
+            if key in owned:
+                installed_path, owner = owned[key]
+                raise InstallError(
+                    f"path {item.path!r} is already managed by installed mod "
+                    f"{owner!r} (as {installed_path!r})"
+                )
+            destination = self._ensure_destination_absent_or_file(item.path)
+            if destination.exists():
+                try:
+                    current_sha, current_size = _sha256_file(destination)
+                except OSError as exc:
+                    raise InstallError(
+                        f"cannot read existing destination {item.path!r}: {exc}"
+                    ) from exc
+                if current_size != destination.stat().st_size:
+                    raise InstallError(
+                        f"destination changed while reading: {item.path!r}"
+                    )
+                planned.append(
+                    InstallPlannedFile(
+                        path=item.path,
+                        action="replace",
+                        current_sha256=current_sha,
+                        new_sha256=item.sha256,
+                        size=item.size,
+                    )
+                )
+            else:
+                planned.append(
+                    InstallPlannedFile(
+                        path=item.path,
+                        action="create",
+                        current_sha256=None,
+                        new_sha256=item.sha256,
+                        size=item.size,
+                    )
+                )
+        return InstallPlan(
+            mod_id=staged.mod_id,
+            root=self.root,
+            files=tuple(planned),
+        )
+
+    def _mkdirs_below(self, parent: Path, created: list[str]) -> None:
+        relative_parts = parent.relative_to(self.root).parts
+        current = self.root
+        for part in relative_parts:
+            current = current / part
+            _check_path_links(current, "destination directory")
+            if current.exists():
+                if not current.is_dir():
+                    raise InstallError(
+                        f"destination parent is not a directory: {current}"
+                    )
+                continue
+            try:
+                current.mkdir()
+            except OSError as exc:
+                raise InstallError(f"cannot create directory {current}: {exc}") from exc
+            created.append(str(current.relative_to(self.root)).replace(os.sep, "/"))
+
+    def _rollback_applied(
+        self, applied: list[tuple[InstallPlannedFile, bytes | None]]
+    ) -> None:
+        for planned, original in reversed(applied):
+            destination = _safe_below(self.root, planned.path, "destination")
+            try:
+                if original is None:
+                    destination.unlink(missing_ok=True)
+                else:
+                    _atomic_write(destination, original)
+            except (OSError, InstallError):
+                pass
+
+    def _remove_created_dirs(self, created_dirs: tuple[str, ...]) -> None:
+        for relative in sorted(
+            created_dirs, key=lambda value: len(value.split("/")), reverse=True
+        ):
+            try:
+                directory = _safe_below(self.root, relative, "created directory")
+                if directory.is_dir():
+                    directory.rmdir()
+            except (OSError, InstallError):
+                pass
+
+    def apply_install(self, staged: StagedBuild) -> InstallRecord:
+        """Apply a planned install transactionally and write an install record."""
+        plan = self.plan_install(staged)
+        staged_by_path = {item.path: item for item in staged.files}
+        self._ensure_state_root()
+        originals: dict[str, bytes] = {}
+        for planned in plan.files:
+            if planned.action == "replace":
+                destination = _safe_below(self.root, planned.path, "destination")
+                try:
+                    data = destination.read_bytes()
+                except OSError as exc:
+                    raise InstallError(
+                        f"cannot back up existing destination {planned.path!r}: {exc}"
+                    ) from exc
+                if _sha256(data) != planned.current_sha256:
+                    raise InstallError(
+                        f"destination changed before install: {planned.path!r}"
+                    )
+                if self._store_blob(data) != planned.current_sha256:
+                    raise InstallError("backup digest mismatch")
+                originals[planned.path] = data
+
+        applied: list[tuple[InstallPlannedFile, bytes | None]] = []
+        created_dirs: list[str] = []
+        try:
+            for planned in plan.files:
+                item = staged_by_path[planned.path]
+                self._check_staged_file(item)
+                destination = _safe_below(self.root, planned.path, "destination")
+                if planned.action == "replace":
+                    if not destination.is_file():
+                        raise InstallError(
+                            f"destination disappeared before install: {planned.path!r}"
+                        )
+                    current_digest, _ = _sha256_file(destination)
+                    if current_digest != planned.current_sha256:
+                        raise InstallError(
+                            f"destination changed during install: {planned.path!r}"
+                        )
+                elif destination.exists() or destination.is_symlink():
+                    raise InstallError(
+                        f"destination appeared during install: {planned.path!r}"
+                    )
+                self._mkdirs_below(destination.parent, created_dirs)
+                _atomic_write(destination, item.data)
+                applied.append((planned, originals.get(planned.path)))
+            record = InstallRecord(
+                root=self._root_key,
+                mod_id=staged.mod_id,
+                files=tuple(
+                    InstallRecordFile(
+                        path=planned.path,
+                        sha256=planned.new_sha256,
+                        size=planned.size,
+                        existed_before=planned.action == "replace",
+                        original_sha256=planned.current_sha256,
+                        original_size=(
+                            len(originals[planned.path])
+                            if planned.path in originals
+                            else None
+                        ),
+                    )
+                    for planned in plan.files
+                ),
+                created_dirs=tuple(created_dirs),
+            )
+            self._write_record(record)
+        except BaseException as exc:
+            self._rollback_applied(applied)
+            self._remove_created_dirs(tuple(created_dirs))
+            if isinstance(exc, InstallError):
+                raise
+            if isinstance(exc, OSError):
+                raise InstallError(f"install failed: {exc}") from exc
+            raise
+        return record
+
+    def verify_install(self, mod_id: str) -> InstallRecord:
+        """Verify installed files and backup blobs match the install record."""
+        mod_id = _validate_mod_id(mod_id)
+        record = self._load_record(mod_id)
+        for item in record.files:
+            destination = _safe_below(self.root, item.path, "installed file")
+            if destination.is_symlink() or not destination.is_file():
+                raise InstallError(f"installed file is missing or linked: {item.path!r}")
+            try:
+                digest, size = _sha256_file(destination)
+            except OSError as exc:
+                raise InstallError(f"cannot read installed file {item.path!r}: {exc}") from exc
+            if size != item.size or digest != item.sha256:
+                raise InstallError(f"installed file hash mismatch: {item.path!r}")
+            if item.existed_before:
+                if item.original_sha256 is None or item.original_size is None:
+                    raise InstallError("install record is missing backup metadata")
+                self._load_blob(item.original_sha256, item.original_size)
+        return record
+
+    def plan_uninstall(self, mod_id: str) -> UninstallPlan:
+        """Validate and describe restoring an installed mod without writing."""
+        mod_id = _validate_mod_id(mod_id)
+        record = self._load_record(mod_id)
+        planned: list[UninstallPlannedFile] = []
+        for item in record.files:
+            destination = self._safe_installed_file(item)
+            if destination is None:
+                raise InstallError(
+                    f"installed file is missing or not regular: {item.path!r}"
+                )
+            try:
+                digest, size = _sha256_file(destination)
+            except OSError as exc:
+                raise InstallError(
+                    f"cannot read installed file {item.path!r}: {exc}"
+                ) from exc
+            if digest != item.sha256 or size != item.size:
+                raise InstallError(
+                    f"installed file was modified since install: {item.path!r}"
+                )
+            if item.existed_before:
+                if item.original_sha256 is None or item.original_size is None:
+                    raise InstallError("install record is missing backup metadata")
+                self._load_blob(item.original_sha256, item.original_size)
+                planned.append(
+                    UninstallPlannedFile(
+                        path=item.path,
+                        action="restore",
+                        installed_sha256=item.sha256,
+                        original_sha256=item.original_sha256,
+                    )
+                )
+            else:
+                planned.append(
+                    UninstallPlannedFile(
+                        path=item.path,
+                        action="remove",
+                        installed_sha256=item.sha256,
+                        original_sha256=None,
+                    )
+                )
+        return UninstallPlan(
+            mod_id=mod_id,
+            root=self.root,
+            files=tuple(planned),
+        )
+
+    def _safe_installed_file(self, item: InstallRecordFile) -> Path | None:
+        destination = _safe_below(self.root, item.path, "installed file")
+        if destination.is_symlink() or not destination.is_file():
+            return None
+        return destination
+
+    def apply_uninstall(self, mod_id: str) -> InstallRecord:
+        """Restore original files and remove the install record."""
+        mod_id = _validate_mod_id(mod_id)
+        plan = self.plan_uninstall(mod_id)
+        record = self._load_record(mod_id)
+        record_by_path = {item.path: item for item in record.files}
+        before: dict[str, bytes] = {}
+        for planned in plan.files:
+            destination = _safe_below(self.root, planned.path, "installed file")
+            try:
+                before[planned.path] = destination.read_bytes()
+            except OSError as exc:
+                raise InstallError(
+                    f"cannot read installed file {planned.path!r}: {exc}"
+                ) from exc
+        restored: list[UninstallPlannedFile] = []
+        try:
+            for planned in plan.files:
+                record_item = record_by_path[planned.path]
+                if planned.action == "restore":
+                    if record_item.original_sha256 is None or record_item.original_size is None:
+                        raise InstallError("install record is missing backup metadata")
+                    data = self._load_blob(
+                        record_item.original_sha256, record_item.original_size
+                    )
+                    destination = _safe_below(self.root, planned.path, "destination")
+                    self._mkdirs_below(destination.parent, [])
+                    _atomic_write(destination, data)
+                else:
+                    destination = _safe_below(self.root, planned.path, "installed file")
+                    destination.unlink()
+                restored.append(planned)
+            self._record_path(mod_id).unlink()
+        except BaseException as exc:
+            for planned in reversed(restored):
+                destination = _safe_below(self.root, planned.path, "destination")
+                try:
+                    _atomic_write(destination, before[planned.path])
+                except (OSError, InstallError):
+                    pass
+            if isinstance(exc, InstallError):
+                raise
+            if isinstance(exc, OSError):
+                raise InstallError(f"uninstall failed: {exc}") from exc
+            raise
+        self._remove_created_dirs(record.created_dirs)
+        self._prune_orphan_blobs(record)
+        return record
+
+    def _prune_orphan_blobs(self, removed: InstallRecord) -> None:
+        referenced = {
+            item.original_sha256
+            for item in removed.files
+            if item.original_sha256 is not None
+        }
+        if not referenced:
+            return
+        try:
+            for record in self._all_records():
+                referenced.difference_update(
+                    item.original_sha256
+                    for item in record.files
+                    if item.original_sha256 is not None
+                )
+            for digest in referenced:
+                path = self._blob_path(digest)
+                if path.exists() and not path.is_symlink() and path.is_file():
+                    path.unlink()
+        except (OSError, InstallError):
+            pass
+
+
+__all__ = [
+    "InstallError",
+    "InstallPlan",
+    "InstallPlannedFile",
+    "InstallRecord",
+    "InstallRecordFile",
+    "Installer",
+    "UninstallPlan",
+    "UninstallPlannedFile",
+]

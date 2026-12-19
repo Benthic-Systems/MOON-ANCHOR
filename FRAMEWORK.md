@@ -35,8 +35,10 @@ Owns the public data model and format rules:
 - compatibility entry points `validate.py`, `importer.py`, and `preview.py`.
 
 The current manifest format is `1.0.0` (ordered title/description content).
-Future format versions must be explicit and backward compatible or migrate
-through a documented versioned loader.
+Format `1.1.0` is explicit and backward compatible: it adds a required
+`operations` array of declarative `ModOperation` entries. Validation checks
+operation identifiers, safe target paths, strict JSON params, and schema
+limits without executing mod content.
 
 ### 2. Game profiles and asset adapters
 
@@ -71,34 +73,52 @@ The initial Record adapter package lives in `moonanchor/adapters/record/`:
   `.uexp` bundles, preserving wire details for byte-exact no-op round trips and
   reserializing edited values with updated export sizes/offsets; opaque map
   bodies are preserved until their element schemas are modelled;
+- `DataTableSetCellHandler` (`datatable.set_cell`) applies typed scalar cell
+  edits (`Int`, `Float`, `Bool`, `Str`, `Name`, `Enum`, and `Byte` properties)
+  immutably while preserving wire metadata for untouched fields;
 - `RepakCli` wraps the optional external `repak` binary without using a shell
   and redacts keys from errors.
-
-DataTable operation handlers (typed cell edits in manifests) remain to be
-added on top of these foundations.
 
 ### 3. Mod operations and build pipeline
 
 Mod authors describe typed operations against stable targets, for example a
-DataTable cell update or a localized string replacement. The pipeline is:
+DataTable cell update or a localized string replacement. The core build module
+(`moonanchor/build.py`) implements the pipeline:
 
-1. validate the manifest and operation schema;
-2. resolve targets and check conflicts/dependencies;
-3. load pristine vanilla assets from the private cache/catalog;
-4. apply operations to an isolated copy;
-5. verify structural and no-op invariants;
-6. stage deterministic outputs and a human-readable build report.
+1. validate the manifest and operation schema (`1.1.0`);
+2. resolve targets, handlers (`handler.codec_id`), and duplicate/conflict
+   checks;
+3. load pristine vanilla assets from the configured read-only asset source/cache;
+4. apply operations to an isolated decoded model;
+5. verify no-op codec round trips and structural decode equality after encode;
+6. stage deterministic output files, `build.json`, and a human-readable
+   `build-report.txt`.
+
+Staged builds are loaded and re-verified by SHA-256 before installation, so
+tampered artifacts or metadata are rejected.
 
 ### 4. Packaging and installation
 
-A build produces installable artifacts appropriate to the profile (for example
-a patch pak or a patched script archive). The installer is a separate step:
+A build produces staged installable files appropriate to the profile. The
+installer (`moonanchor/install.py`) is a separate step:
 
-- dry-run by default in the CLI before any confirmation;
-- writes an install record listing every changed file and its hash;
-- backs up originals before replacement;
-- supports clean uninstall and verification;
+- dry-run by default in the CLI; `--apply` is required to write files;
+- keeps install records bound to the canonical game root, and original backup
+  blobs in a state directory outside the game root;
+- rejects linked/junction or escaping destination and staging paths, and
+  case-insensitive overlapping installed mod paths;
+- backs up originals and replaces files transactionally with rollback on
+  failure;
+- writes an install record listing every changed file, its hash, and backup
+  metadata;
+- supports verified dry-run/apply uninstall that restores originals byte for
+  byte and removes files/directories created by the install;
+- refuses to overwrite installed files modified since installation;
 - never bundles base game assets inside a distributed mod package.
+
+Record-specific patch-pak packaging and live game load/override verification
+remain explicit opt-in adapter work; synthetic packages prove the pipeline and
+restore behavior in tests.
 
 ### 5. Community surface
 
@@ -121,10 +141,13 @@ a patch pak or a patched script archive). The installer is a separate step:
 2. **Record profile adapters** (done): private catalog reader, gitignored
    asset cache, and locres/script-archive/DataTable codecs with no-op
    round-trip verification are in place.
-3. **First vertical slice:** one declarative data patch built and installed
-   through the pipeline, proving the game's load/override path; uninstall and
-   restore verified. The slice is an acceptance test for the architecture, not
-   the architecture itself.
+3. **First vertical slice** (synthetic acceptance done; live Record override
+   remains an explicit opt-in check): one declarative DataTable cell patch is
+   built and staged through the pipeline, installed with dry-run/backup/verify,
+   then uninstalled byte-exactly with restore verified. Record-specific
+   patch-pak packaging and actual game load/override verification are still
+   pending. The slice is an acceptance test for the architecture, not the
+   architecture itself.
 4. **Community beta:** additional operations, conflict diagnostics, docs, and
    plugin API stability.
 
