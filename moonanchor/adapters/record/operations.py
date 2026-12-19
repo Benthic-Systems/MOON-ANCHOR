@@ -651,9 +651,9 @@ def _map_value_equal(
     return type(left) is type(right) and left == right
 
 
-def _decode_map_pairs(
+def _decode_map_entries(
     prop: DataTableProperty, *, op_name: str
-) -> list[tuple[object, object]]:
+) -> list[tuple[object, object, bytes, bytes]]:
     key_type = prop.key_type
     value_type = prop.value_type
     if (
@@ -682,28 +682,32 @@ def _decode_map_pairs(
                 f"{op_name} requires a well-formed MapProperty body (invalid "
                 "entry count)"
             )
-        pairs: list[tuple[object, object]] = []
+        entries: list[tuple[object, object, bytes, bytes]] = []
         keys: list[object] = []
         for index in range(count):
+            key_start = reader.pos
             key = _read_map_scalar(
                 reader,
                 key_type,
                 f"map entry {index} key",
                 op_name=op_name,
             )
+            key_raw = body[key_start : reader.pos]
+            value_start = reader.pos
             value = _read_map_scalar(
                 reader,
                 value_type,
                 f"map entry {index} value",
                 op_name=op_name,
             )
+            value_raw = body[value_start : reader.pos]
             if any(_map_key_equal(key, other) for other in keys):
                 raise DataTableOperationError(
                     f"{op_name} cannot edit a MapProperty body with duplicate "
                     "keys"
                 )
             keys.append(key)
-            pairs.append((key, value))
+            entries.append((key, value, key_raw, value_raw))
         if reader.pos != len(body):
             raise DataTableOperationError(
                 f"{op_name} requires a well-formed MapProperty body "
@@ -715,34 +719,26 @@ def _decode_map_pairs(
         raise DataTableOperationError(
             f"{op_name} requires a well-formed MapProperty body: {exc}"
         ) from exc
-    return pairs
+    return entries
 
 
-def _encode_map_pairs(
-    pairs: list[tuple[object, object]],
-    key_type: str,
-    value_type: str,
-    *,
-    op_name: str,
+def _encode_map_entries(
+    entries: list[tuple[bytes, bytes]], *, op_name: str
 ) -> bytes:
-    chunks = [struct.pack("<i", len(pairs))]
-    for index, (key, value) in enumerate(pairs):
-        chunks.append(
-            _write_map_scalar(
-                key,
-                key_type,
-                f"map entry {index} key",
-                op_name=op_name,
-            )
+    if len(entries) > _MAX_MAP_ENTRIES:
+        raise DataTableOperationError(
+            f"{op_name} MapProperty has too many entries"
         )
-        chunks.append(
-            _write_map_scalar(
-                value,
-                value_type,
-                f"map entry {index} value",
-                op_name=op_name,
+    chunks = [struct.pack("<i", len(entries))]
+    for key_raw, value_raw in entries:
+        if not isinstance(key_raw, bytes) or not isinstance(
+            value_raw, bytes
+        ):
+            raise DataTableOperationError(
+                f"{op_name} map entry wire data must be bytes"
             )
-        )
+        chunks.append(key_raw)
+        chunks.append(value_raw)
     return b"".join(chunks)
 
 
@@ -1751,7 +1747,7 @@ class DataTableSetMapEntryHandler:
                 "datatable.set_map_entry requires a MapProperty cell, got "
                 f"{prop.type}"
             )
-        pairs = _decode_map_pairs(
+        entries = _decode_map_entries(
             prop, op_name=DataTableSetMapEntryHandler.op
         )
         key_type = str(prop.key_type)
@@ -1769,7 +1765,7 @@ class DataTableSetMapEntryHandler:
             op_name=DataTableSetMapEntryHandler.op,
         )
         found = None
-        for index, (existing_key, existing_value) in enumerate(pairs):
+        for index, (existing_key, existing_value, _, _) in enumerate(entries):
             if _map_key_equal(new_key, existing_key):
                 if _map_value_equal(
                     existing_value, new_value, value_type
@@ -1777,15 +1773,32 @@ class DataTableSetMapEntryHandler:
                     return value
                 found = index
                 break
-        if found is None:
-            pairs.append((new_key, new_value))
-        else:
-            old_key = pairs[found][0]
-            pairs[found] = (old_key, new_value)
-        body = _encode_map_pairs(
-            pairs,
-            key_type,
+        new_value_raw = _write_map_scalar(
+            new_value,
             value_type,
+            "map value",
+            op_name=DataTableSetMapEntryHandler.op,
+        )
+        if found is None:
+            new_key_raw = _write_map_scalar(
+                new_key,
+                key_type,
+                "map key",
+                op_name=DataTableSetMapEntryHandler.op,
+            )
+            entries.append(
+                (new_key, new_value, new_key_raw, new_value_raw)
+            )
+        else:
+            old_key, _, old_key_raw, _ = entries[found]
+            entries[found] = (
+                old_key,
+                new_value,
+                old_key_raw,
+                new_value_raw,
+            )
+        body = _encode_map_entries(
+            [(item[2], item[3]) for item in entries],
             op_name=DataTableSetMapEntryHandler.op,
         )
         updated_prop = replace(prop, value=DataTableOpaque(body))
@@ -1809,10 +1822,10 @@ class DataTableSetMapEntryHandler:
             array_index,
             op_name=DataTableSetMapEntryHandler.op,
         )
-        old_pairs = _decode_map_pairs(
+        old_entries = _decode_map_entries(
             old_prop, op_name=DataTableSetMapEntryHandler.op
         )
-        new_pairs = _decode_map_pairs(
+        new_entries = _decode_map_entries(
             new_prop, op_name=DataTableSetMapEntryHandler.op
         )
         key_type = str(old_prop.key_type)
@@ -1825,7 +1838,7 @@ class DataTableSetMapEntryHandler:
         old_value = next(
             (
                 value
-                for existing_key, value in old_pairs
+                for existing_key, value, _, _ in old_entries
                 if _map_key_equal(coerced_key, existing_key)
             ),
             None,
@@ -1833,7 +1846,7 @@ class DataTableSetMapEntryHandler:
         new_value = next(
             (
                 value
-                for existing_key, value in new_pairs
+                for existing_key, value, _, _ in new_entries
                 if _map_key_equal(coerced_key, existing_key)
             ),
             None,
@@ -1919,7 +1932,7 @@ class DataTableRemoveMapEntryHandler:
                 "datatable.remove_map_entry requires a MapProperty cell, "
                 f"got {prop.type}"
             )
-        pairs = _decode_map_pairs(
+        entries = _decode_map_entries(
             prop, op_name=DataTableRemoveMapEntryHandler.op
         )
         key_type = str(prop.key_type)
@@ -1931,7 +1944,7 @@ class DataTableRemoveMapEntryHandler:
         )
         matches = [
             index
-            for index, (existing_key, _) in enumerate(pairs)
+            for index, (existing_key, _, _, _) in enumerate(entries)
             if _map_key_equal(target_key, existing_key)
         ]
         if not matches:
@@ -1944,11 +1957,9 @@ class DataTableRemoveMapEntryHandler:
                 "datatable.remove_map_entry target map has duplicate keys "
                 f"for {key!r}; refusing an ambiguous removal"
             )
-        del pairs[matches[0]]
-        body = _encode_map_pairs(
-            pairs,
-            key_type,
-            str(prop.value_type),
+        del entries[matches[0]]
+        body = _encode_map_entries(
+            [(item[2], item[3]) for item in entries],
             op_name=DataTableRemoveMapEntryHandler.op,
         )
         updated_prop = replace(prop, value=DataTableOpaque(body))
@@ -1972,10 +1983,10 @@ class DataTableRemoveMapEntryHandler:
             array_index,
             op_name=DataTableRemoveMapEntryHandler.op,
         )
-        old_pairs = _decode_map_pairs(
+        old_entries = _decode_map_entries(
             old_prop, op_name=DataTableRemoveMapEntryHandler.op
         )
-        new_pairs = _decode_map_pairs(
+        new_entries = _decode_map_entries(
             new_prop, op_name=DataTableRemoveMapEntryHandler.op
         )
         key_type = str(old_prop.key_type)
@@ -1988,7 +1999,7 @@ class DataTableRemoveMapEntryHandler:
         old_value = next(
             (
                 value
-                for existing_key, value in old_pairs
+                for existing_key, value, _, _ in old_entries
                 if _map_key_equal(coerced_key, existing_key)
             ),
             None,
@@ -1996,7 +2007,7 @@ class DataTableRemoveMapEntryHandler:
         new_value = next(
             (
                 value
-                for existing_key, value in new_pairs
+                for existing_key, value, _, _ in new_entries
                 if _map_key_equal(coerced_key, existing_key)
             ),
             None,

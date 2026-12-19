@@ -991,6 +991,54 @@ class DataTableMapHandlerTests(unittest.TestCase):
                 [(1.0, "ONE")],
             )
 
+    def test_untouched_map_entry_wire_bytes_stay_exact(self):
+        def wide_fstring(value):
+            raw = value.encode("utf-16-le") + b"\x00\x00"
+            return struct.pack("<i", -(len(raw) // 2)) + raw
+
+        entry_a = wide_fstring("A") + fstring("one")
+        entry_b = fstring("B") + wide_fstring("old")
+        body = struct.pack("<i", 2) + entry_a + entry_b
+        bundle = custom_bundle(
+            [
+                raw_map_prop(
+                    "Rate", "StrProperty", "StrProperty", body
+                )
+            ]
+        )
+        table = self.codec.decode(bundle)
+        updated = self.set_handler.apply(
+            table,
+            operation(
+                {
+                    "row": "Alpha",
+                    "property": "Rate",
+                    "key": "B",
+                    "value": "new",
+                },
+                op=MAP_SET_OP,
+            ),
+        )
+        decoded = self.codec.decode(self.codec.encode(updated, bundle))
+        self.assertEqual(
+            decoded.row("Alpha").get("Rate").value.data,
+            struct.pack("<i", 2) + entry_a + fstring("B") + fstring("new"),
+        )
+        removed = self.remove_handler.apply(
+            table,
+            operation(
+                {"row": "Alpha", "property": "Rate", "key": "A"},
+                op=MAP_REMOVE_OP,
+            ),
+        )
+        decoded_removed = self.codec.decode(
+            self.codec.encode(removed, bundle)
+        )
+        self.assertEqual(
+            decoded_removed.row("Alpha").get("Rate").value.data,
+            struct.pack("<i", 1) + entry_b,
+        )
+
     def test_noop_set_returns_original_model_and_bytes(self):
         op = operation(
             {
