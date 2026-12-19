@@ -55,7 +55,7 @@ class ValidationEdgeTests(unittest.TestCase):
     def test_size_limit_when_file_grows_after_stat(self):
         self.item.write_bytes(b" " * 65537)
         info = SimpleNamespace(st_mode=stat.S_IFREG, st_size=0)
-        with patch("validate.os.fstat", return_value=info):
+        with patch("moonanchor.manifest.os.fstat", return_value=info):
             self.assert_rejected(self.manifest)
 
     @unittest.skipUnless(hasattr(os, "mkfifo"), "Named pipes unavailable")
