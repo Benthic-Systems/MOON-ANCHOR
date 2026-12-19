@@ -17,7 +17,7 @@ import re
 import stat
 from urllib.parse import urlsplit
 
-from ...contracts import validate_mod_id
+from ...contracts import is_platform_root_system_link, validate_mod_id
 from ...manifest import SUPPORTED_FORMAT_VERSIONS
 from .bundle import (
     BUNDLE_FORMAT_VERSION,
@@ -137,6 +137,8 @@ def _assert_no_link_components(path: Path, label: str) -> None:
             continue
         current = current / part
         if _is_link(current):
+            if is_platform_root_system_link(current):
+                continue
             raise ModCatalogError(f"{label} must not traverse or be a link: {path}")
 
 

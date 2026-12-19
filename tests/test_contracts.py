@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 from types import MappingProxyType
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -460,6 +461,27 @@ class ContractTests(unittest.TestCase):
             source.read_asset("Data/Missing")
         with self.assertRaises(ContractError):
             MemoryAssetSource({})
+
+
+class PlatformPathLinkTests(unittest.TestCase):
+    def test_macos_root_system_links_only(self):
+        from moonanchor import contracts
+
+        with mock.patch.object(contracts.sys, "platform", "darwin"):
+            for value in ("/var", "/tmp", "/etc"):
+                with self.subTest(value=value):
+                    self.assertTrue(
+                        contracts.is_platform_root_system_link(Path(value))
+                    )
+            for value in ("/private/var", "/var/folders", "/var/tmp"):
+                with self.subTest(value=value):
+                    self.assertFalse(
+                        contracts.is_platform_root_system_link(Path(value))
+                    )
+        with mock.patch.object(contracts.sys, "platform", "linux"):
+            self.assertFalse(
+                contracts.is_platform_root_system_link(Path("/var"))
+            )
 
 
 if __name__ == "__main__":
