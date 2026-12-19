@@ -61,7 +61,7 @@ Rosa Shield | 1</textarea><p class="hint" id="card-help"><span id="slot-count" a
 <div class="panel-actions"><div class="actions"><button id="calculate" type="button">Calculate sets</button><button id="example" class="secondary" type="button">Reset example</button></div>
 <p id="status" role="status" aria-live="polite"></p></div></section>
 <section class="panel" aria-labelledby="results-title"><div class="section-head"><h2 id="results-title">Combination ledger</h2></div>
-<div class="field"><label for="sort-order">Sort combinations</label><select id="sort-order"><option value="low">Lowest AP first</option><option value="high">Highest AP first</option><option value="few">Fewest cards first</option></select></div>
+<div class="field"><label for="sort-order">Sort combinations</label><select id="sort-order"><option value="low">Lowest AP first</option><option value="high">Highest AP first</option><option value="few">Fewest cards first</option><option value="efficient">Best cards per AP first</option></select></div>
 <p id="summary" class="sub" aria-live="polite"></p><div id="metrics" class="metrics"></div>
 <p id="starter-note" class="hint" hidden></p>
 <div class="actions"><button id="copy" class="secondary" type="button" disabled>Copy results</button></div>
@@ -228,7 +228,7 @@ function applyState(state){
  if(typeof state.budget==='string'&&validCount(state.budget,0,100000))budgetEl.value=state.budget;
  if(typeof state.turns==='string'&&validCount(state.turns,1,MAX_TURNS))turnsEl.value=state.turns;
  if(typeof state.cap==='string'&&(state.cap===''||validCount(state.cap,1,MAX_SLOTS)))capEl.value=state.cap;
- if(typeof state.sort==='string'&&['low','high','few'].indexOf(state.sort)>=0)sortEl.value=state.sort;
+ if(typeof state.sort==='string'&&['low','high','few','efficient'].indexOf(state.sort)>=0)sortEl.value=state.sort;
  updateSlotCount();
  if(servantChanged){renderLibraryPanel();clearLibraryStatus()}
  return true;
@@ -494,7 +494,13 @@ function calculate(){
    sets.push({slots,cost,left:totalBudget-cost,mask,schedule,starterLegal:hasStarter&&isStarterDraw(slots,starterCounts)});
   }
   const byCost=(a,b)=>a.cost-b.cost||a.slots.length-b.slots.length||a.mask-b.mask;
-  sets.sort((a,b)=>sortEl.value==='high'?b.cost-a.cost||byCost(a,b):sortEl.value==='few'?a.slots.length-b.slots.length||byCost(a,b):byCost(a,b));
+  const efficiency=x=>x.cost===0?Infinity:x.slots.length/x.cost;
+  const byEfficiency=(a,b)=>{
+   const ea=efficiency(a),eb=efficiency(b);
+   if(ea===eb)return byCost(a,b);
+   return eb-ea;
+  };
+  sets.sort((a,b)=>sortEl.value==='high'?b.cost-a.cost||byCost(a,b):sortEl.value==='few'?a.slots.length-b.slots.length||byCost(a,b):sortEl.value==='efficient'?byEfficiency(a,b):byCost(a,b));
   summaryEl.textContent=sets.length+' matching '+(sets.length===1?'set':'sets');
   const starterDraws=sets.filter(set=>set.starterLegal).length,tags=[budget+' AP per turn',cap===null?'No card cap':'What-if cap '+cap];
   if(turns>1)tags.push(turns+' turns');

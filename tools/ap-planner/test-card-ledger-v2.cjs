@@ -963,6 +963,15 @@ test('sort order changes without losing sets',()=>{
 	els.example.dispatch('click');
 	assert.equal(els.summary.textContent,'15 matching sets');
 });
+test('efficiency sort ranks cards per AP',()=>{
+	els['sort-order'].value='efficient';
+	calculate('5','A | 2\nB | 2\nC | 0');
+	assert.match(allText(els.results.children[0]),/^C/);
+	assert.match(allText(els.results.children[1]),/A[\s\S]*C/);
+	assert.match(allText(els.results.children[2]),/B[\s\S]*C/);
+	assert.match(allText(els.results.children[3]),/A[\s\S]*B[\s\S]*C/);
+	els.example.dispatch('click');
+});
 test('results render card pills and a segment per card',()=>{
 	calculate('5','A | 1\nB | 2');
 	const entry=els.results.children[2],meter=entry.children[1];
@@ -1081,13 +1090,13 @@ test('calculate writes shareable state to the URL hash',()=>{
 });
 test('page restores state from the URL hash',()=>{
 	const share=createSandbox();
-	share.win.location.hash='#budget=2&turns=2&cap=&sort=high&cards='+encodeURIComponent('A | 1\nB | 1');
+	share.win.location.hash='#budget=2&turns=2&cap=&sort=efficient&cards='+encodeURIComponent('A | 1\nB | 1');
 	vm.runInContext(dataScript,share.sandbox,{filename:'card-data.js'});
 	for(const code of inlineScripts)vm.runInContext(code,share.sandbox,{filename:'card-ledger-v2.html (hash state)'});
 	assert.equal(share.els.budget.value,'2');
 	assert.equal(share.els.turns.value,'2');
 	assert.equal(share.els['max-cards'].value,'');
-	assert.equal(share.els['sort-order'].value,'high');
+	assert.equal(share.els['sort-order'].value,'efficient');
 	assert.equal(share.els.cards.value,'A | 1\nB | 1');
 	assert.equal(share.els.summary.textContent,'3 matching sets');
 });
