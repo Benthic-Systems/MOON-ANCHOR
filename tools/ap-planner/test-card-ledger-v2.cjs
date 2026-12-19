@@ -636,92 +636,83 @@ test('build rewrite accepts ./card-data.js like the validator does',()=>{
 	assert.equal(buildSite.rewriteDataReference(source,'card-data.0123456789.js'),'<script src="./card-data.0123456789.js"></script>');
 	assert.equal(buildSite.rewriteDataReference('<script src="card-data.js"></script>','card-data.0123456789.js'),'<script src="card-data.0123456789.js"></script>');
 });
-test('build-site.cjs removes only the previously referenced hashed data file',()=>{
-	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-stale-'));
-	try{
-		const stale='card-data.0000000000.js';
-		const unrelated='card-data.aaaaaaaaaa.js';
-		const plannerDir=path.join(tempDir,'AP-PLANNER');
-		fs.mkdirSync(plannerDir);
-		fs.writeFileSync(path.join(plannerDir,stale),'stale');
-		fs.writeFileSync(path.join(plannerDir,unrelated),'unrelated');
-		fs.writeFileSync(path.join(plannerDir,'index.html'),'<script src="'+stale+'"></script>');
-		fs.writeFileSync(path.join(tempDir,'notes.txt'),'keep');
-		assert.deepEqual(buildSite.previousDataFiles(plannerDir),[stale]);
-		const result=childProcess.spawnSync(process.execPath,[path.join(__dirname,'build-site.cjs'),tempDir],{encoding:'utf8'});
-		assert.equal(result.status,0,'build-site.cjs failed: '+(result.stderr||result.stdout));
-		assert.equal(fs.existsSync(path.join(plannerDir,stale)),false,'previously referenced data file should be removed');
-		assert.equal(fs.existsSync(path.join(plannerDir,unrelated)),true,'unrelated file with the same naming pattern must be kept');
-		assert.equal(fs.readFileSync(path.join(tempDir,'notes.txt'),'utf8'),'keep');
-		assert.match(result.stdout,/removed 1 stale data file/);
-	}finally{
-		fs.rmSync(tempDir,{recursive:true,force:true});
-	}
-});
-test('normal builds remove only manifest-listed private icons',()=>{
-	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-private-'));
+test('build-site.cjs replaces the planner output on every build',()=>{
+	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-replace-'));
 	try{
 		const plannerDir=path.join(tempDir,'AP-PLANNER');
 		const imagesDir=path.join(plannerDir,'images');
 		fs.mkdirSync(imagesDir,{recursive:true});
-		fs.writeFileSync(path.join(plannerDir,'card-icons.js'),'private mapping');
-		fs.writeFileSync(path.join(imagesDir,'T_Com_001_Icon.png'),'private image');
-		fs.writeFileSync(path.join(imagesDir,'unrelated.png'),'keep me');
-		fs.writeFileSync(path.join(plannerDir,'.card-icons-manifest.json'),JSON.stringify(['card-icons.js','images/T_Com_001_Icon.png']));
+		fs.writeFileSync(path.join(plannerDir,'card-data.0000000000.js'),'stale');
+		fs.writeFileSync(path.join(plannerDir,'card-icons.js'),'legacy private mapping');
+		fs.writeFileSync(path.join(imagesDir,'T_Com_001_Icon.png'),'legacy private image');
+		fs.writeFileSync(path.join(plannerDir,'notes.txt'),'old output');
+		fs.writeFileSync(path.join(tempDir,'notes.txt'),'keep');
 		const result=childProcess.spawnSync(process.execPath,[path.join(__dirname,'build-site.cjs'),tempDir],{encoding:'utf8'});
 		assert.equal(result.status,0,'build-site.cjs failed: '+(result.stderr||result.stdout));
-		assert.equal(fs.existsSync(path.join(plannerDir,'card-icons.js')),false,'manifest-listed mapping must be removed');
-		assert.equal(fs.existsSync(path.join(imagesDir,'T_Com_001_Icon.png')),false,'manifest-listed image must be removed');
-		assert.equal(fs.existsSync(path.join(imagesDir,'unrelated.png')),true,'unrelated images must be kept');
-		assert.equal(fs.existsSync(path.join(plannerDir,'.card-icons-manifest.json')),false,'manifest must be removed');
+		const entries=fs.readdirSync(plannerDir).sort();
+		assert.ok(entries.includes('index.html'));
+		assert.ok(entries.some(name=>/^card-data\.[0-9a-f]{10}\.js$/.test(name)));
+		assert.equal(entries.includes('card-icons.js'),false,'legacy private mapping must not survive');
+		assert.equal(entries.includes('images'),false,'legacy private images must not survive');
+		assert.equal(entries.includes('notes.txt'),false,'old planner output is fully replaced');
+		assert.equal(fs.readFileSync(path.join(tempDir,'notes.txt'),'utf8'),'keep','files outside AP-PLANNER are kept');
+		assert.deepEqual(fs.readdirSync(tempDir).sort(),['AP-PLANNER','index.html','notes.txt']);
 	}finally{
 		fs.rmSync(tempDir,{recursive:true,force:true});
 	}
 });
-test('normal builds leave unmanifested images alone',()=>{
-	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-private-'));
+test('--with-icons builds and normal builds remove the icons',()=>{
+	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-icons-'));
+	const iconsScript=path.join(__dirname,'card-icons.js');
+	const imagesDir=path.join(__dirname,'images');
+	const createdScript=!fs.existsSync(iconsScript);
+	const createdImages=!fs.existsSync(imagesDir);
 	try{
-		const imagesDir=path.join(tempDir,'AP-PLANNER','images');
-		fs.mkdirSync(imagesDir,{recursive:true});
-		fs.writeFileSync(path.join(imagesDir,'unrelated.png'),'keep me');
-		const result=childProcess.spawnSync(process.execPath,[path.join(__dirname,'build-site.cjs'),tempDir],{encoding:'utf8'});
-		assert.equal(result.status,0,'build-site.cjs failed: '+(result.stderr||result.stdout));
-		assert.equal(fs.existsSync(path.join(imagesDir,'unrelated.png')),true,'unrelated images must be kept without a manifest');
+		if(createdScript) fs.writeFileSync(iconsScript,'window.AP_PLANNER_ICONS = {};\n');
+		if(createdImages){
+			fs.mkdirSync(imagesDir);
+			fs.writeFileSync(path.join(imagesDir,'T_Com_000_Icon.png'),'synthetic');
+		}
+		const iconBuild=childProcess.spawnSync(process.execPath,[path.join(__dirname,'build-site.cjs'),'--with-icons',tempDir],{encoding:'utf8'});
+		assert.equal(iconBuild.status,0,'--with-icons build failed: '+(iconBuild.stderr||iconBuild.stdout));
+		assert.equal(fs.existsSync(path.join(tempDir,'AP-PLANNER','card-icons.js')),true);
+		assert.equal(fs.existsSync(path.join(tempDir,'AP-PLANNER','images')),true);
+		const normalBuild=childProcess.spawnSync(process.execPath,[path.join(__dirname,'build-site.cjs'),tempDir],{encoding:'utf8'});
+		assert.equal(normalBuild.status,0,'normal build failed: '+(normalBuild.stderr||normalBuild.stdout));
+		assert.equal(fs.existsSync(path.join(tempDir,'AP-PLANNER','card-icons.js')),false,'icons must not survive a normal build');
+		assert.equal(fs.existsSync(path.join(tempDir,'AP-PLANNER','images')),false,'images must not survive a normal build');
 	}finally{
+		if(createdScript) fs.rmSync(iconsScript,{force:true});
+		if(createdImages) fs.rmSync(imagesDir,{recursive:true,force:true});
 		fs.rmSync(tempDir,{recursive:true,force:true});
 	}
 });
-test('generated icon cleanup removes stale manifest files',()=>{
-	const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-manifest-'));
+test('replaceDirectory swaps output and cleans the backup',()=>{
+	const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-swap-'));
 	try{
-		fs.mkdirSync(path.join(dir,'images'));
-		fs.writeFileSync(path.join(dir,'images','old.png'),'old');
-		fs.writeFileSync(path.join(dir,'images','unrelated.png'),'keep');
-		fs.writeFileSync(path.join(dir,'card-icons.js'),'old mapping');
-		fs.writeFileSync(path.join(dir,'.card-icons-manifest.json'),JSON.stringify(['images/old.png','card-icons.js']));
-		const removed=buildSite.removeGeneratedIcons(dir);
-		assert.deepEqual(removed.sort(),['card-icons.js','images/old.png']);
-		assert.equal(fs.existsSync(path.join(dir,'images','old.png')),false);
-		assert.equal(fs.existsSync(path.join(dir,'images','unrelated.png')),true);
-		assert.equal(fs.existsSync(path.join(dir,'card-icons.js')),false);
-		assert.equal(fs.existsSync(path.join(dir,'.card-icons-manifest.json')),false);
+		const target=path.join(dir,'target');
+		fs.mkdirSync(target);
+		fs.writeFileSync(path.join(target,'old.txt'),'old');
+		const staged=path.join(dir,'staged');
+		fs.mkdirSync(staged);
+		fs.writeFileSync(path.join(staged,'new.txt'),'new');
+		buildSite.replaceDirectory(target,staged);
+		assert.deepEqual(fs.readdirSync(target),['new.txt']);
+		assert.deepEqual(fs.readdirSync(dir),['target']);
 	}finally{
 		fs.rmSync(dir,{recursive:true,force:true});
 	}
 });
-test('normal builds fail loudly on a corrupted icon manifest',()=>{
-	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-corrupt-'));
+test('replaceDirectory restores the previous output when the swap fails',()=>{
+	const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-swap-'));
 	try{
-		const plannerDir=path.join(tempDir,'AP-PLANNER');
-		fs.mkdirSync(path.join(plannerDir,'images'),{recursive:true});
-		fs.writeFileSync(path.join(plannerDir,'images','T_Com_001_Icon.png'),'private image');
-		fs.writeFileSync(path.join(plannerDir,'card-icons.js'),'private mapping');
-		fs.writeFileSync(path.join(plannerDir,'.card-icons-manifest.json'),'not json');
-		const result=childProcess.spawnSync(process.execPath,[path.join(__dirname,'build-site.cjs'),tempDir],{encoding:'utf8'});
-		assert.notEqual(result.status,0,'corrupted manifest must not be silently ignored');
-		assert.match(String(result.stderr||result.stdout),/corrupted/i);
+		const target=path.join(dir,'target');
+		fs.mkdirSync(target);
+		fs.writeFileSync(path.join(target,'old.txt'),'old');
+		assert.throws(()=>buildSite.replaceDirectory(target,path.join(dir,'missing')));
+		assert.deepEqual(fs.readdirSync(target),['old.txt']);
 	}finally{
-		fs.rmSync(tempDir,{recursive:true,force:true});
+		fs.rmSync(dir,{recursive:true,force:true});
 	}
 });
 test('GitHub Pages workflow builds, tests, and deploys dist',()=>{

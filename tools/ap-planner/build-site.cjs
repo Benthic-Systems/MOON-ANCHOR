@@ -15,7 +15,6 @@ const DATA_SOURCE = path.join(SOURCE_DIR, 'card-data.js');
 const HTML_NAME = 'index.html';
 const DATA_BASENAME = 'card-data.js';
 const PLANNER_DIR = 'AP-PLANNER';
-const ICON_MANIFEST = '.card-icons-manifest.json';
 const FONTS_SOURCE = path.join(SOURCE_DIR, 'fonts');
 const LANDING_HTML = `<!doctype html>
 <html lang="en">
@@ -91,74 +90,32 @@ function rewriteDataReference(html, dataName) {
   return out;
 }
 
-function previousDataFiles(outDir) {
-  const htmlPath = path.join(outDir, HTML_NAME);
-  let html;
+// The planner output directory is fully generated, so each build replaces it
+// wholesale from a staging directory. Nothing from an earlier build (private
+// icons, stale data files, old fonts) can survive, and nothing is deleted
+// piecemeal based on guesses about what the builder once wrote.
+function replaceDirectory(targetDir, stagedDir) {
+  const parent = path.dirname(targetDir);
+  let backup = null;
+  if (fs.existsSync(targetDir)) {
+    backup = path.join(parent, `.${path.basename(targetDir)}-old-${process.pid}-${Date.now()}`);
+    fs.renameSync(targetDir, backup);
+  }
   try {
-    html = fs.readFileSync(htmlPath, 'utf8');
-  } catch {
-    return [];
-  }
-  const scriptSrcPattern = /<script\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>/gi;
-  const names = [];
-  let match;
-  while ((match = scriptSrcPattern.exec(html)) !== null) {
-    const src = match[1] !== undefined ? match[1] : match[2];
-    const name = src.replace(/^\.\//, '');
-    if (/^card-data\.[0-9a-f]{10}\.js$/.test(name)) {
-      names.push(name);
+    fs.renameSync(stagedDir, targetDir);
+  } catch (error) {
+    if (backup) {
+      try {
+        fs.renameSync(backup, targetDir);
+      } catch {
+        // Keep the original error; the backup path is still on disk.
+      }
     }
+    throw error;
   }
-  return names;
-}
-
-function removeStaleDataFiles(outDir, dataName, previousNames) {
-  const stale = [...new Set(previousNames)].filter((name) =>
-    name !== dataName && fs.existsSync(path.join(outDir, name))
-  );
-  for (const name of stale) {
-    fs.rmSync(path.join(outDir, name));
+  if (backup) {
+    fs.rmSync(backup, { recursive: true, force: true });
   }
-  return stale;
-}
-
-function removeGeneratedIcons(plannerDir) {
-  const manifestPath = path.join(plannerDir, ICON_MANIFEST);
-  if (!fs.existsSync(manifestPath)) return [];
-  let generated;
-  try {
-    const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-    if (!Array.isArray(parsed)) throw new Error('not an array');
-    generated = parsed;
-  } catch {
-    fail(`private icon manifest is corrupted: ${manifestPath}\nRemove ${path.join(plannerDir, 'images')} and ${path.join(plannerDir, 'card-icons.js')} manually, then rebuild.`);
-  }
-  const plannerRoot = path.resolve(plannerDir) + path.sep;
-  const removed = [];
-  for (const rel of generated) {
-    if (typeof rel !== 'string') continue;
-    const full = path.resolve(plannerDir, rel);
-    if (!full.startsWith(plannerRoot)) continue;
-    if (fs.existsSync(full)) removed.push(rel);
-    fs.rmSync(full, { force: true });
-  }
-  fs.rmSync(manifestPath, { force: true });
-  const imagesOut = path.join(plannerDir, 'images');
-  if (fs.existsSync(imagesOut) && fs.readdirSync(imagesOut).length === 0) fs.rmdirSync(imagesOut);
-  return removed;
-}
-
-function sourceIconFiles() {
-  const files = ['card-icons.js'];
-  const walk = (dir, prefix) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const rel = `${prefix}/${entry.name}`;
-      if (entry.isDirectory()) walk(path.join(dir, entry.name), rel);
-      else files.push(rel);
-    }
-  };
-  walk(imagesDir, 'images');
-  return files;
 }
 
 function main() {
@@ -230,49 +187,41 @@ function main() {
   if (path.resolve(plannerDir) === resolvedSource) {
     fail(`refusing to write planner output into the planner source directory: ${plannerDir}`);
   }
-  fs.mkdirSync(plannerDir, { recursive: true });
+  if (fs.existsSync(plannerDir) && fs.lstatSync(plannerDir).isSymbolicLink()) {
+    fail(`refusing to replace a symlinked planner output directory: ${plannerDir}`);
+  }
   if (!fs.existsSync(FONTS_SOURCE) || !fs.statSync(FONTS_SOURCE).isDirectory()) {
     fail(`missing fonts directory: ${FONTS_SOURCE}`);
   }
-  fs.cpSync(FONTS_SOURCE, path.join(plannerDir, 'fonts'), { recursive: true });
+
+  const landingOut = path.join(outDir, HTML_NAME);
+  const stagingDir = fs.mkdtempSync(path.join(outDir, '.ap-planner-staging-'));
+  try {
+    fs.cpSync(FONTS_SOURCE, path.join(stagingDir, 'fonts'), { recursive: true });
+    fs.writeFileSync(path.join(stagingDir, HTML_NAME), finalHtml);
+    fs.writeFileSync(path.join(stagingDir, dataName), data);
+    if (withIcons) {
+      fs.copyFileSync(iconsScript, path.join(stagingDir, 'card-icons.js'));
+      fs.cpSync(imagesDir, path.join(stagingDir, 'images'), { recursive: true });
+    }
+
+    // Verify the staged output, not just the source.
+    const stagedHtml = fs.readFileSync(path.join(stagingDir, HTML_NAME), 'utf8');
+    if (!referencesRelativeData(stagedHtml, dataName)) {
+      fail(`staged ${HTML_NAME} does not reference ${dataName} relatively`);
+    }
+    assertFile(path.join(stagingDir, dataName), 'staged data file');
+
+    replaceDirectory(plannerDir, stagingDir);
+  } finally {
+    fs.rmSync(stagingDir, { recursive: true, force: true });
+  }
+  fs.writeFileSync(landingOut, LANDING_HTML);
 
   const htmlOut = path.join(plannerDir, HTML_NAME);
   const dataOut = path.join(plannerDir, dataName);
-  const landingOut = path.join(outDir, HTML_NAME);
-  const previousData = previousDataFiles(plannerDir);
-
-  fs.writeFileSync(htmlOut, finalHtml);
-  fs.writeFileSync(dataOut, data);
-  fs.writeFileSync(landingOut, LANDING_HTML);
-  if (withIcons) {
-    removeGeneratedIcons(plannerDir);
-    // Record what will be generated before copying, so a failed copy can never
-    // leave private files that a later normal build can't attribute.
-    const manifestPath = path.join(plannerDir, ICON_MANIFEST);
-    const tempManifest = manifestPath + '.tmp';
-    fs.writeFileSync(tempManifest, JSON.stringify(sourceIconFiles(), null, 2) + '\n');
-    fs.renameSync(tempManifest, manifestPath);
-    fs.copyFileSync(iconsScript, path.join(plannerDir, 'card-icons.js'));
-    fs.cpSync(imagesDir, path.join(plannerDir, 'images'), { recursive: true });
-  } else {
-    // Never leave private game assets behind from an earlier --with-icons build.
-    removeGeneratedIcons(plannerDir);
-  }
-
-  // Verify the copied output, not just the source.
-  const copiedHtml = fs.readFileSync(htmlOut, 'utf8');
-  if (!referencesRelativeData(copiedHtml, dataName)) {
-    fail(`copied ${HTML_NAME} does not reference ${dataName} relatively: ${htmlOut}`);
-  }
-  assertFile(dataOut, 'copied data file');
-
-  const removed = removeStaleDataFiles(plannerDir, dataName, previousData);
-
   const htmlSize = fs.statSync(htmlOut).size;
   const dataSize = fs.statSync(dataOut).size;
-  if (removed.length) {
-    console.log(`build-site: removed ${removed.length} stale data file(s)`);
-  }
   console.log(`build-site: wrote ${landingOut}`);
   console.log(`build-site: wrote ${htmlOut} (${htmlSize} bytes)`);
   console.log(`build-site: wrote ${dataOut} (${dataSize} bytes)`);
@@ -283,4 +232,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { referencesRelativeData, rewriteDataReference, previousDataFiles, removeStaleDataFiles, removeGeneratedIcons };
+module.exports = { referencesRelativeData, rewriteDataReference, replaceDirectory };
