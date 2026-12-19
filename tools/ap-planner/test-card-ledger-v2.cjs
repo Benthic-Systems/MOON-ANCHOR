@@ -438,20 +438,31 @@ test('filter options are generated from injected data',()=>{
 	assert.ok(values('keyword-filter').includes('Void'));
 	assert.ok(values('level-select').includes('9'));
 });
-test('library cards show mapped icons when available',()=>{
+test('library cards show a bundled category icon by default',()=>{
 	const custom=createSandbox();
-	custom.win.AP_PLANNER_ICONS={
-		'saber-nero':{'Slash':'images/T_Ner_012_Icon.png'},
-		common:{'Attack Boost':'images/T_Com_001_Icon.png'}
-	};
 	vm.runInContext(dataScript,custom.sandbox,{filename:'card-data.js'});
 	for(const code of inlineScripts)vm.runInContext(code,custom.sandbox,{filename:'card-ledger-v2.html (icons)'});
 	const items=custom.els.library.children;
 	const byName=name=>items.find(item=>descendants(item).some(node=>node.textContent===name));
 	const iconOf=item=>descendants(item).find(node=>String(node.tagName).toUpperCase()==='IMG');
-	assert.equal(iconOf(byName('Slash')).src,'images/T_Ner_012_Icon.png');
-	assert.equal(iconOf(byName('Attack Boost')).src,'images/T_Com_001_Icon.png');
-	assert.equal(iconOf(byName('Back Attack')),undefined,'unmapped cards render no icon');
+	const saber=DATA.servants[0];
+	for(const card of availableAt(saber.cards,1)){
+		const icon=iconOf(byName(card.name));
+		assert.ok(icon,'missing icon for '+card.name);
+		assert.equal(icon.src,'icons/'+card.category.toLowerCase()+'.svg',card.name+' ('+card.category+')');
+		assert.equal(icon.className,'card-icon');
+	}
+});
+test('unknown card categories fall back to the default icon',()=>{
+	const custom=createSandbox();
+	const customData=JSON.parse(JSON.stringify(DATA));
+	const firstAvailable=customData.servants[0].cards.find(card=>typeof card.costByLevel['1']==='number');
+	firstAvailable.category='Cosmic';
+	custom.win.AP_PLANNER_DATA=customData;
+	for(const code of inlineScripts)vm.runInContext(code,custom.sandbox,{filename:'card-ledger-v2.html (custom category)'});
+	const item=custom.els.library.children.find(child=>descendants(child).some(node=>node.textContent===firstAvailable.name));
+	const icon=descendants(item).find(node=>String(node.tagName).toUpperCase()==='IMG');
+	assert.equal(icon.src,'icons/default.svg');
 });
 test('library initially renders Saber level 1 cards with Add buttons',()=>{
 	const saber=DATA.servants[0];
@@ -607,7 +618,10 @@ test('build-site.cjs emits a landing page and the planner under AP-PLANNER',()=>
 		assert.notEqual(expectedDataName,'card-data.js','data file name must be content-hashed');
 		assert.deepEqual(fs.readdirSync(tempDir).sort(),['AP-PLANNER','index.html']);
 		const plannerDir=path.join(tempDir,'AP-PLANNER');
-		assert.deepEqual(fs.readdirSync(plannerDir).sort(),[expectedDataName,'fonts','index.html']);
+		assert.deepEqual(fs.readdirSync(plannerDir).sort(),[expectedDataName,'fonts','icons','index.html']);
+		const iconFiles=fs.readdirSync(path.join(plannerDir,'icons')).sort();
+		assert.deepEqual(iconFiles,fs.readdirSync(path.join(__dirname,'icons')).sort());
+		assert.ok(iconFiles.includes('default.svg'),'expected the default card icon');
 		const fontFiles=fs.readdirSync(path.join(plannerDir,'fonts')).sort();
 		assert.deepEqual(fontFiles,fs.readdirSync(path.join(__dirname,'fonts')).sort());
 		assert.ok(fontFiles.filter(name=>name.endsWith('.woff2')).length>=5,'expected the bundled woff2 fonts');
@@ -674,141 +688,16 @@ test('build-site.cjs keeps unrelated planner files',()=>{
 		fs.rmSync(tempDir,{recursive:true,force:true});
 	}
 });
-test('build-site.cjs keeps files named like source images without an icon build',()=>{
-	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-source-named-'));
-	try{
-		const imagesDir=path.join(tempDir,'AP-PLANNER','images');
-		fs.mkdirSync(imagesDir,{recursive:true});
-		fs.writeFileSync(path.join(imagesDir,'T_Com_001_Icon.png'),'not produced by the builder');
-		const result=childProcess.spawnSync(process.execPath,[path.join(__dirname,'build-site.cjs'),tempDir],{encoding:'utf8'});
-		assert.equal(result.status,0,'build-site.cjs failed: '+(result.stderr||result.stdout));
-		assert.equal(fs.readFileSync(path.join(imagesDir,'T_Com_001_Icon.png'),'utf8'),'not produced by the builder');
-	}finally{
-		fs.rmSync(tempDir,{recursive:true,force:true});
-	}
-});
-test('legacy icon builds fail safely without deleting files',()=>{
-	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-legacy-'));
-	try{
-		const plannerDir=path.join(tempDir,'AP-PLANNER');
-		const imagesDir=path.join(plannerDir,'images');
-		fs.mkdirSync(imagesDir,{recursive:true});
-		fs.writeFileSync(path.join(imagesDir,'T_Ner_012_Icon.webp'),'private webp');
-		fs.writeFileSync(path.join(imagesDir,'Private Art.webp'),'private image with a space');
-		fs.writeFileSync(path.join(imagesDir,'holiday-photo.png'),'unrelated photo');
-		fs.writeFileSync(path.join(plannerDir,'card-icons.js'),'window.AP_PLANNER_ICONS = {"saber-nero":{"Arts":"images/Private%20Art.webp"}};\n');
-		const result=childProcess.spawnSync(process.execPath,[path.join(__dirname,'build-site.cjs'),tempDir],{encoding:'utf8'});
-		assert.notEqual(result.status,0,'a legacy icon build must stop the build rather than guess');
-		assert.match(String(result.stderr||result.stdout),/older build without a manifest/i);
-		assert.equal(fs.existsSync(path.join(plannerDir,'card-icons.js')),true,'legacy mapping must be left for the user to clean');
-		assert.deepEqual(fs.readdirSync(imagesDir).sort(),['Private Art.webp','T_Ner_012_Icon.webp','holiday-photo.png'],'no file may be deleted');
-	}finally{
-		fs.rmSync(tempDir,{recursive:true,force:true});
-	}
-});
-test('--with-icons refuses to overwrite unrelated files',()=>{
-	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-conflict-'));
-	const iconsScript=path.join(__dirname,'card-icons.js');
-	const imagesDir=path.join(__dirname,'images');
-	const createdScript=!fs.existsSync(iconsScript);
-	const createdImages=!fs.existsSync(imagesDir);
-	try{
-		if(createdScript) fs.writeFileSync(iconsScript,'window.AP_PLANNER_ICONS = {};\n');
-		if(createdImages){
-			fs.mkdirSync(imagesDir);
-			fs.writeFileSync(path.join(imagesDir,'T_Com_000_Icon.png'),'synthetic');
-		}
-		const plannerDir=path.join(tempDir,'AP-PLANNER');
-		fs.mkdirSync(plannerDir,{recursive:true});
-		fs.writeFileSync(path.join(plannerDir,'card-icons.js'),'user file, not a generated mapping');
-		const result=childProcess.spawnSync(process.execPath,[path.join(__dirname,'build-site.cjs'),'--with-icons',tempDir],{encoding:'utf8'});
-		assert.notEqual(result.status,0,'icon build must not overwrite a user file');
-		assert.match(String(result.stderr||result.stdout),/refusing to overwrite/i);
-		assert.equal(fs.readFileSync(path.join(plannerDir,'card-icons.js'),'utf8'),'user file, not a generated mapping');
-		assert.equal(fs.existsSync(path.join(plannerDir,'.card-icons-manifest.json')),false,'no manifest may be left after refusing');
-	}finally{
-		if(createdScript) fs.rmSync(iconsScript,{force:true});
-		if(createdImages) fs.rmSync(imagesDir,{recursive:true,force:true});
-		fs.rmSync(tempDir,{recursive:true,force:true});
-	}
-});
-test('manifest cleanup treats entries literally',()=>{
-	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-literal-'));
-	try{
-		const plannerDir=path.join(tempDir,'AP-PLANNER');
-		const imagesDir=path.join(plannerDir,'images');
-		fs.mkdirSync(imagesDir,{recursive:true});
-		fs.writeFileSync(path.join(imagesDir,'100%20off.png'),'generated literal name');
-		fs.writeFileSync(path.join(imagesDir,'100 off.png'),'unrelated space name');
-		fs.writeFileSync(path.join(plannerDir,'.card-icons-manifest.json'),JSON.stringify(['images/100%20off.png']));
-		const result=childProcess.spawnSync(process.execPath,[path.join(__dirname,'build-site.cjs'),tempDir],{encoding:'utf8'});
-		assert.equal(result.status,0,'build-site.cjs failed: '+(result.stderr||result.stdout));
-		assert.equal(fs.existsSync(path.join(imagesDir,'100%20off.png')),false,'manifest entry must be removed literally');
-		assert.equal(fs.existsSync(path.join(imagesDir,'100 off.png')),true,'decoded name must not be removed');
-	}finally{
-		fs.rmSync(tempDir,{recursive:true,force:true});
-	}
-});
-test('normal builds remove manifest-listed private icons only',()=>{
-	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-private-'));
-	try{
-		const plannerDir=path.join(tempDir,'AP-PLANNER');
-		const imagesDir=path.join(plannerDir,'images');
-		fs.mkdirSync(imagesDir,{recursive:true});
-		fs.writeFileSync(path.join(plannerDir,'card-icons.js'),'private mapping');
-		fs.writeFileSync(path.join(imagesDir,'T_Com_001_Icon.png'),'private image');
-		fs.writeFileSync(path.join(imagesDir,'unrelated.png'),'keep me');
-		fs.writeFileSync(path.join(plannerDir,'.card-icons-manifest.json'),JSON.stringify(['card-icons.js','images/T_Com_001_Icon.png']));
-		const result=childProcess.spawnSync(process.execPath,[path.join(__dirname,'build-site.cjs'),tempDir],{encoding:'utf8'});
-		assert.equal(result.status,0,'build-site.cjs failed: '+(result.stderr||result.stdout));
-		assert.equal(fs.existsSync(path.join(plannerDir,'card-icons.js')),false,'manifest-listed mapping must be removed');
-		assert.equal(fs.existsSync(path.join(imagesDir,'T_Com_001_Icon.png')),false,'manifest-listed image must be removed');
-		assert.equal(fs.existsSync(path.join(imagesDir,'unrelated.png')),true,'unrelated images must be kept');
-		assert.equal(fs.existsSync(path.join(plannerDir,'.card-icons-manifest.json')),false,'manifest must be removed');
-	}finally{
-		fs.rmSync(tempDir,{recursive:true,force:true});
-	}
-});
-test('normal builds fail loudly on a corrupted icon manifest',()=>{
-	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-corrupt-'));
-	try{
-		const plannerDir=path.join(tempDir,'AP-PLANNER');
-		fs.mkdirSync(path.join(plannerDir,'images'),{recursive:true});
-		fs.writeFileSync(path.join(plannerDir,'images','T_Com_001_Icon.png'),'private image');
-		fs.writeFileSync(path.join(plannerDir,'card-icons.js'),'private mapping');
-		fs.writeFileSync(path.join(plannerDir,'.card-icons-manifest.json'),'not json');
-		const result=childProcess.spawnSync(process.execPath,[path.join(__dirname,'build-site.cjs'),tempDir],{encoding:'utf8'});
-		assert.notEqual(result.status,0,'corrupted manifest must not be silently ignored');
-		assert.match(String(result.stderr||result.stdout),/corrupted/i);
-	}finally{
-		fs.rmSync(tempDir,{recursive:true,force:true});
-	}
-});
-test('--with-icons builds and normal builds remove the icons',()=>{
-	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-icons-'));
-	const iconsScript=path.join(__dirname,'card-icons.js');
-	const imagesDir=path.join(__dirname,'images');
-	const createdScript=!fs.existsSync(iconsScript);
-	const createdImages=!fs.existsSync(imagesDir);
-	try{
-		if(createdScript) fs.writeFileSync(iconsScript,'window.AP_PLANNER_ICONS = {};\n');
-		if(createdImages){
-			fs.mkdirSync(imagesDir);
-			fs.writeFileSync(path.join(imagesDir,'T_Com_000_Icon.png'),'synthetic');
-		}
-		const iconBuild=childProcess.spawnSync(process.execPath,[path.join(__dirname,'build-site.cjs'),'--with-icons',tempDir],{encoding:'utf8'});
-		assert.equal(iconBuild.status,0,'--with-icons build failed: '+(iconBuild.stderr||iconBuild.stdout));
-		assert.equal(fs.existsSync(path.join(tempDir,'AP-PLANNER','card-icons.js')),true);
-		assert.equal(fs.existsSync(path.join(tempDir,'AP-PLANNER','images')),true);
-		assert.equal(fs.existsSync(path.join(tempDir,'AP-PLANNER','.card-icons-manifest.json')),true);
-		const normalBuild=childProcess.spawnSync(process.execPath,[path.join(__dirname,'build-site.cjs'),tempDir],{encoding:'utf8'});
-		assert.equal(normalBuild.status,0,'normal build failed: '+(normalBuild.stderr||normalBuild.stdout));
-		assert.equal(fs.existsSync(path.join(tempDir,'AP-PLANNER','card-icons.js')),false,'icons must not survive a normal build');
-		assert.equal(fs.existsSync(path.join(tempDir,'AP-PLANNER','images')),false,'images must not survive a normal build');
-	}finally{
-		if(createdScript) fs.rmSync(iconsScript,{force:true});
-		if(createdImages) fs.rmSync(imagesDir,{recursive:true,force:true});
-		fs.rmSync(tempDir,{recursive:true,force:true});
+test('bundled category icons are original SVGs',()=>{
+	const iconsDir=path.join(__dirname,'icons');
+	const expected=['attack.svg','default.svg','defense.svg','disturb.svg','skill.svg','special.svg'];
+	assert.deepEqual(fs.readdirSync(iconsDir).sort(),expected);
+	for(const name of expected){
+		const svg=fs.readFileSync(path.join(iconsDir,name),'utf8');
+		assert.match(svg,/^<svg\b/,'icon must be an SVG: '+name);
+		assert.match(svg,/xmlns="http:\/\/www\.w3\.org\/2000\/svg"/,'icon must be standalone SVG: '+name);
+		assert.match(svg,/viewBox="0 0 64 64"/,'icon must have a viewBox: '+name);
+		assert.doesNotMatch(svg,/<image\b|href=/,name+' must be original vector art, not embedded artwork');
 	}
 });
 test('path guards treat Windows paths case-insensitively',()=>{
@@ -1938,7 +1827,9 @@ test('library rendering, search, and filters treat HTML-like text as data',()=>{
 		assert.ok(btn);
 		const label=String((btn.getAttribute&&btn.getAttribute('aria-label'))||btn['aria-label']||'');
 		assert.ok(label.includes(malicious));
-		assert.equal(descendants(item).some(d=>String(d.tagName).toUpperCase()==='IMG'),false);
+		const icons=descendants(item).filter(d=>String(d.tagName).toUpperCase()==='IMG');
+		assert.equal(icons.length,1,'only the bundled category icon is rendered');
+		assert.equal(icons[0].src,'icons/attack.svg');
 		els['card-search'].value='<script>alert(1)</script>';
 		els['card-search'].dispatch('input');
 		assert.equal(countAddButtons(els.library),0);
@@ -1952,7 +1843,8 @@ test('library rendering, search, and filters treat HTML-like text as data',()=>{
 		els['keyword-filter'].value='<b>None</b>';
 		els['keyword-filter'].dispatch('change');
 		assert.equal(els['library-summary'].textContent,'43 available at level 1 (47 total)');
-		assert.equal(descendants(els.library).some(d=>['IMG','SVG','SCRIPT'].includes(String(d.tagName).toUpperCase())),false);
+		assert.equal(descendants(els.library).some(d=>['SVG','SCRIPT'].includes(String(d.tagName).toUpperCase())),false);
+		for(const icon of descendants(els.library).filter(d=>String(d.tagName).toUpperCase()==='IMG')) assert.match(icon.src,/^icons\/[a-z]+\.svg$/);
 	}finally{
 		saber.cards=original;
 		changeServant('saber-nero');

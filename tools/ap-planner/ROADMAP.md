@@ -26,6 +26,8 @@ scope; entries are grouped by theme and roughly ordered by value.
   drag a card from the library into the card slots.
 - **Ranking** - a "Best cards per AP first" sort orders sets by cards per AP,
   with zero-cost sets first.
+- **Bundled card icons** - original category SVGs under `icons/` are committed
+  and shown in the library by default, so no local game assets are required.
 
 ## UX polish
 
