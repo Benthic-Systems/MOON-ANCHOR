@@ -2,6 +2,14 @@
 
 All notable changes to MOON ANCHOR are documented here.
 
+## [Unreleased]
+
+### Changed
+- Recorded the completed user-local live Record acceptance check for the
+  title-flow `DT_TitleLogoData` override in
+  `docs/acceptance-record.md`; an earlier `DT_BattleDefine.DrawNumber` probe
+  was uninstalled cleanly and was not visible in the scripted prologue hand.
+
 ## [0.20.0] - 2026-12-19
 
 ### Added
