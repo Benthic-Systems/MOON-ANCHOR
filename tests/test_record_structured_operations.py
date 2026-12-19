@@ -651,6 +651,50 @@ class DataTableSetStructHandlerTests(unittest.TestCase):
                 op=STRUCT_OP,
             ),
             operation(
+                {"row": "Alpha", "property": "Vector", "value": {}},
+                op=STRUCT_OP,
+            ),
+            operation(
+                {
+                    "row": "Alpha",
+                    "property": "Vector",
+                    "value": {"x": [], "y": {}, "z": None},
+                },
+                op=STRUCT_OP,
+            ),
+            operation(
+                {
+                    "row": "Alpha",
+                    "property": "Vector",
+                    "value": {"x": True, "y": 2, "z": 3},
+                },
+                op=STRUCT_OP,
+            ),
+            operation(
+                {
+                    "row": "Alpha",
+                    "property": "Vector",
+                    "value": {"x": 1e39, "y": 2, "z": 3},
+                },
+                op=STRUCT_OP,
+            ),
+            operation(
+                {
+                    "row": "Alpha",
+                    "property": "TintColor",
+                    "value": {"argb": "bad"},
+                },
+                op=STRUCT_OP,
+            ),
+            operation(
+                {
+                    "row": "Alpha",
+                    "property": "Vector",
+                    "value": {"x": 1, "y": 2, "z": 3, "bogus": 4},
+                },
+                op=STRUCT_OP,
+            ),
+            operation(
                 {
                     "row": "Alpha",
                     "property": "Vector",
@@ -674,7 +718,7 @@ class DataTableSetStructHandlerTests(unittest.TestCase):
                 {
                     "row": "Alpha",
                     "property": "Tag",
-                    "value": {"TagName": "ItemB"},
+                    "value": {"x": 1},
                 },
                 "datatable.set_struct_field",
             ),
@@ -969,6 +1013,15 @@ class DataTableSetStructFieldHandlerTests(unittest.TestCase):
                     "property": "Tag",
                     "path": ["TagName"],
                     "value": ["ItemB"],
+                },
+                op=FIELD_OP,
+            ),
+            operation(
+                {
+                    "row": "Alpha",
+                    "property": "Tag",
+                    "path": ["TagName"],
+                    "value": {},
                 },
                 op=FIELD_OP,
             ),

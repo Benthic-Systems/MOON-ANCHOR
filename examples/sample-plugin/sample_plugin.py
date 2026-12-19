@@ -35,12 +35,21 @@ SAMPLE_CODEC_ID = "sample.pair"
 SAMPLE_OPERATION = "sample.set_title"
 
 
+def _encode_meta(meta: dict[str, object]) -> bytes:
+    try:
+        return json.dumps(
+            meta, separators=(",", ":"), sort_keys=True, allow_nan=False
+        ).encode("utf-8")
+    except (TypeError, ValueError) as exc:
+        raise ContractError(
+            f"sample.meta must contain finite JSON data: {exc}"
+        ) from exc
+
+
 def _canonical_bundle(meta: dict[str, object], body: str) -> AssetBundle:
     return AssetBundle(
         {
-            "sample.meta": json.dumps(
-                meta, separators=(",", ":"), sort_keys=True
-            ).encode("utf-8"),
+            "sample.meta": _encode_meta(meta),
             "sample.body": body.encode("utf-8"),
         }
     )
@@ -66,13 +75,18 @@ class SampleCodec:
             raise ContractError(
                 "sample.pair bundle must contain sample.meta and sample.body"
             )
+        raw_meta = bundle.read("sample.meta")
         try:
-            meta = json.loads(bundle.read("sample.meta").decode("utf-8"))
+            meta = json.loads(raw_meta.decode("utf-8"))
             body = bundle.read("sample.body").decode("utf-8")
         except (UnicodeDecodeError, ValueError) as exc:
             raise ContractError(f"invalid sample.pair bundle: {exc}") from exc
         if not isinstance(meta, dict):
             raise ContractError("sample.meta must contain a JSON object")
+        if raw_meta != _encode_meta(meta):
+            raise ContractError(
+                "sample.meta must use canonical compact sorted-key JSON"
+            )
         return {"meta": meta, "body": body}
 
     def encode(

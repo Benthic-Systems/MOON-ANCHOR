@@ -316,6 +316,43 @@ _NATIVE_STRUCT_SPECS = {
     "LinearColor": (DataTableLinearColor, ("r", "g", "b", "a")),
     "Color": (DataTableColor, ("argb",)),
 }
+_NATIVE_STRUCT_FIELDS = frozenset(
+    name for _, names in _NATIVE_STRUCT_SPECS.values() for name in names
+)
+
+
+def _validate_native_struct_value(value: object, *, op_name: str) -> None:
+    if not isinstance(value, Mapping):
+        raise DataTableOperationError(
+            f"{op_name} value must be an object describing a native struct"
+        )
+    if not value:
+        raise DataTableOperationError(
+            f"{op_name} value must be a non-empty object describing a native "
+            "struct"
+        )
+    if any(not isinstance(key, str) or not key for key in value):
+        raise DataTableOperationError(
+            f"{op_name} value field names must be non-empty strings"
+        )
+    unknown = sorted(key for key in value if key not in _NATIVE_STRUCT_FIELDS)
+    if unknown:
+        raise DataTableOperationError(
+            f"{op_name} value has unknown native struct field(s): "
+            + ", ".join(unknown)
+        )
+    for key, item in value.items():
+        if key == "argb":
+            if (
+                isinstance(item, bool)
+                or not isinstance(item, int)
+                or not 0 <= item <= 0xFFFFFFFF
+            ):
+                raise DataTableOperationError(
+                    f"{op_name} Color.argb must be an unsigned 32-bit integer"
+                )
+        else:
+            _finite_float32(item, f"{op_name} {key}")
 
 
 def _coerce_native_struct(
@@ -623,11 +660,9 @@ class DataTableSetStructHandler:
             operation.params.get("array_index", 0)
         )
         value = operation.params["value"]
-        if not isinstance(value, Mapping):
-            raise DataTableOperationError(
-                "datatable.set_struct value must be an object describing a "
-                "native struct"
-            )
+        _validate_native_struct_value(
+            value, op_name=DataTableSetStructHandler.op
+        )
         return row, prop, array_index, value
 
     def validate(self, operation: ModOperation) -> None:
@@ -857,6 +892,10 @@ class DataTableSetStructFieldHandler:
         if isinstance(value, str) and "\x00" in value:
             raise DataTableOperationError(
                 "value must not contain NUL characters"
+            )
+        if isinstance(value, Mapping) and not value:
+            raise DataTableOperationError(
+                "datatable.set_struct_field value object must not be empty"
             )
         if not isinstance(
             value, (bool, int, float, str, Mapping)

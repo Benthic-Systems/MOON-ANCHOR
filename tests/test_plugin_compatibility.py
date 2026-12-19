@@ -104,12 +104,32 @@ class SamplePluginContractTests(unittest.TestCase):
 
     def test_example_codec_rejects_bad_bundles(self):
         codec = self.example.SampleCodec()
+        bundle = self.example.sample_bundle()
         with self.assertRaises(ContractError):
             codec.decode(AssetBundle({"only.txt": b"x"}))
         with self.assertRaises(ContractError):
             codec.decode(AssetBundle({"sample.meta": b"[]", "sample.body": b""}))
+        for meta in (
+            b'{"title": "Noncanonical", "count": 2}',
+            b'{"count":2,"title":NaN}',
+            b'{"count":2,"title":"x"} trailing',
+        ):
+            with self.subTest(meta=meta):
+                with self.assertRaises(ContractError):
+                    codec.decode(
+                        AssetBundle(
+                            {"sample.meta": meta, "sample.body": b"payload"}
+                        )
+                    )
+        for value in (
+            {"meta": {"bad": float("nan")}, "body": "payload"},
+            {"meta": {"bad": object()}, "body": "payload"},
+        ):
+            with self.subTest(value=value):
+                with self.assertRaises(ContractError):
+                    codec.encode(value, bundle)
         with self.assertRaises(ContractError):
-            codec.encode({"meta": {}, "body": 5}, self.example.sample_bundle())
+            codec.encode({"meta": {}, "body": 5}, bundle)
 
     def test_example_registry_registers_all_adapter_kinds(self):
         registry = self.example.build_registry()
@@ -386,10 +406,22 @@ class OptionalCapabilityMatrixTests(unittest.TestCase):
             registry.register_codec(self.example.SampleCodec())
         with self.assertRaises(ContractError):
             registry.register_operation(self.example.SampleSetTitleHandler())
+        for version in (0, -1, True, "1"):
+            with self.subTest(registry_version=version):
+                with self.assertRaises(ContractError):
+                    AdapterRegistry(version)
         bad_profile = self.example.SampleProfile()
         bad_profile.profile_id = "Bad Id"
         with self.assertRaises(ContractError):
             AdapterRegistry().register_profile(bad_profile)
+        bad_codec = self.example.SampleCodec()
+        bad_codec.codec_id = "Bad Id"
+        with self.assertRaises(ContractError):
+            AdapterRegistry().register_codec(bad_codec)
+        bad_handler = self.example.SampleSetTitleHandler()
+        bad_handler.op = "Bad Op"
+        with self.assertRaises(ContractError):
+            AdapterRegistry().register_operation(bad_handler)
 
 
 if __name__ == "__main__":
