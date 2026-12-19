@@ -24,13 +24,13 @@ scope; entries are grouped by theme and roughly ordered by value.
   from the selected servant's starter deck are flagged in the ledger.
 - **Slot editing** - remove a slot from a result card, edit its cost inline, or
   drag a card from the library into the card slots.
+- **Ranking** - a "Best cards per AP first" sort orders sets by cards per AP,
+  with zero-cost sets first.
 
 ## UX polish
 
 - **Inline validation** - show per-field errors instead of only the shared
   status line.
-- **Ranking** - highlight efficient sets (cards per AP) beyond the current sort
-  orders.
 
 ## Robustness
 
