@@ -16,7 +16,7 @@ const HTML_NAME = 'index.html';
 const DATA_BASENAME = 'card-data.js';
 const PLANNER_DIR = 'AP-PLANNER';
 const ICON_MANIFEST = '.card-icons-manifest.json';
-const ICON_REFERENCE = /images\/[^"'\s]+\.(?:png|webp|jpe?g|gif|avif|svg)/gi;
+const ICON_REFERENCE = /images\/[^"'\r\n]+?\.(?:png|webp|jpe?g|gif|avif|svg)/gi;
 const FONTS_SOURCE = path.join(SOURCE_DIR, 'fonts');
 const LANDING_HTML = `<!doctype html>
 <html lang="en">
@@ -179,10 +179,10 @@ function removeEmptyDirs(dir) {
 }
 
 // The manifest records exactly which files an icon build generated. Older
-// builds had no manifest, so fall back to evidence: image references in the
-// generated script and files copied from the source images directory. Anything
-// else is treated as unrelated and kept.
-function generatedIconFiles(plannerDir, sourceImagesDir) {
+// builds had no manifest, so fall back to the only reliable evidence: image
+// references in the generated script. Anything else is treated as unrelated
+// and kept; a file is never deleted just because of its name.
+function generatedIconFiles(plannerDir) {
   const generated = new Set();
   const manifestPath = path.join(plannerDir, ICON_MANIFEST);
   if (fs.existsSync(manifestPath)) {
@@ -199,7 +199,6 @@ function generatedIconFiles(plannerDir, sourceImagesDir) {
   }
 
   const iconsPath = path.join(plannerDir, 'card-icons.js');
-  const imagesOut = path.join(plannerDir, 'images');
   let iconsText = '';
   try {
     iconsText = fs.readFileSync(iconsPath, 'utf8');
@@ -212,17 +211,11 @@ function generatedIconFiles(plannerDir, sourceImagesDir) {
       generated.add(match[0]);
     }
   }
-  for (const rel of listFiles(imagesOut, 'images')) {
-    const relativeToImages = rel.slice('images/'.length);
-    if (sourceImagesDir && fs.existsSync(path.join(sourceImagesDir, relativeToImages))) {
-      generated.add(rel);
-    }
-  }
   return generated;
 }
 
-function removeGeneratedIcons(plannerDir, sourceImagesDir) {
-  const generated = generatedIconFiles(plannerDir, sourceImagesDir);
+function removeGeneratedIcons(plannerDir) {
+  const generated = generatedIconFiles(plannerDir);
   const plannerRoot = path.resolve(plannerDir) + path.sep;
   const removed = [];
   for (const rel of generated) {
@@ -323,7 +316,7 @@ function main() {
   fs.writeFileSync(dataOut, data);
   fs.writeFileSync(landingOut, LANDING_HTML);
   if (withIcons) {
-    removeGeneratedIcons(plannerDir, imagesDir);
+    removeGeneratedIcons(plannerDir);
     // Record what will be generated before copying, so a failed copy can never
     // leave private files that a later normal build can't attribute.
     const manifestPath = path.join(plannerDir, ICON_MANIFEST);
@@ -335,7 +328,7 @@ function main() {
     fs.cpSync(imagesDir, path.join(plannerDir, 'images'), { recursive: true });
   } else {
     // Never leave private game assets behind from an earlier --with-icons build.
-    removeGeneratedIcons(plannerDir, imagesDir);
+    removeGeneratedIcons(plannerDir);
   }
 
   // Verify the copied output, not just the source.

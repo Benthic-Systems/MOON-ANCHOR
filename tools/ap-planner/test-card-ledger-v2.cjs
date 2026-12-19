@@ -674,6 +674,19 @@ test('build-site.cjs keeps unrelated planner files',()=>{
 		fs.rmSync(tempDir,{recursive:true,force:true});
 	}
 });
+test('build-site.cjs keeps files named like source images without an icon build',()=>{
+	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-source-named-'));
+	try{
+		const imagesDir=path.join(tempDir,'AP-PLANNER','images');
+		fs.mkdirSync(imagesDir,{recursive:true});
+		fs.writeFileSync(path.join(imagesDir,'T_Com_001_Icon.png'),'not produced by the builder');
+		const result=childProcess.spawnSync(process.execPath,[path.join(__dirname,'build-site.cjs'),tempDir],{encoding:'utf8'});
+		assert.equal(result.status,0,'build-site.cjs failed: '+(result.stderr||result.stdout));
+		assert.equal(fs.readFileSync(path.join(imagesDir,'T_Com_001_Icon.png'),'utf8'),'not produced by the builder');
+	}finally{
+		fs.rmSync(tempDir,{recursive:true,force:true});
+	}
+});
 test('build-site.cjs removes legacy private icons without a manifest',()=>{
 	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-legacy-'));
 	try{
@@ -682,14 +695,16 @@ test('build-site.cjs removes legacy private icons without a manifest',()=>{
 		fs.mkdirSync(imagesDir,{recursive:true});
 		fs.writeFileSync(path.join(imagesDir,'T_Ner_012_Icon.webp'),'referenced private webp');
 		fs.writeFileSync(path.join(imagesDir,'T_Ner_013_Icon.png'),'referenced private png');
+		fs.writeFileSync(path.join(imagesDir,'Private Art.webp'),'referenced private webp with a space');
 		fs.writeFileSync(path.join(imagesDir,'T_Com_999_Icon.png'),'unreferenced icon-named file');
 		fs.writeFileSync(path.join(imagesDir,'holiday-photo.png'),'unrelated');
-		fs.writeFileSync(path.join(plannerDir,'card-icons.js'),'window.AP_PLANNER_ICONS = {"saber-nero":{"Slash":"images/T_Ner_012_Icon.webp","Thrust":"images/T_Ner_013_Icon.png"}};\n');
+		fs.writeFileSync(path.join(plannerDir,'card-icons.js'),'window.AP_PLANNER_ICONS = {"saber-nero":{"Slash":"images/T_Ner_012_Icon.webp","Thrust":"images/T_Ner_013_Icon.png","Arts":"images/Private Art.webp"}};\n');
 		const result=childProcess.spawnSync(process.execPath,[path.join(__dirname,'build-site.cjs'),tempDir],{encoding:'utf8'});
 		assert.equal(result.status,0,'build-site.cjs failed: '+(result.stderr||result.stdout));
 		assert.equal(fs.existsSync(path.join(plannerDir,'card-icons.js')),false,'legacy mapping must be removed');
 		assert.equal(fs.existsSync(path.join(imagesDir,'T_Ner_012_Icon.webp')),false,'referenced webp must be removed');
 		assert.equal(fs.existsSync(path.join(imagesDir,'T_Ner_013_Icon.png')),false,'referenced png must be removed');
+		assert.equal(fs.existsSync(path.join(imagesDir,'Private Art.webp')),false,'referenced path with a space must be removed');
 		assert.equal(fs.existsSync(path.join(imagesDir,'T_Com_999_Icon.png')),true,'icon naming alone must not mark a file as generated');
 		assert.equal(fs.existsSync(path.join(imagesDir,'holiday-photo.png')),true,'unrelated images must be kept');
 	}finally{
