@@ -4,6 +4,8 @@ All notable changes to MOON ANCHOR are documented here.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-19
+
 ### Added
 - Catalog format version 2 with optional validated display metadata (`name`,
   `description`, `author`, `version`, `https://` `homepage`, unique
@@ -16,6 +18,12 @@ All notable changes to MOON ANCHOR are documented here.
 - Offline guidance for remote `https://` catalog entries (URL, expected
   size/SHA-256, and pinned `install <file> --sha256 <digest>` command) and a
   GitHub Pages-compatible hosting guide in `docs/catalog-hosting.md`.
+
+### Changed
+- Version bumped to `1.1.0`; README, API, scope, framework, compatibility,
+  and landing page version references aligned with the stable `1.1.0`
+  release. `1.1.0` is a compatible minor release within the `v1.0.0`
+  distribution scope and authorization record.
 
 ### Fixed
 - Restored the malformed README catalog build command example.
