@@ -100,11 +100,14 @@ python -B -m moonanchor package stage\my-mod --output dist\my-mod.pak --repak <p
 
 Packaging includes only changed staged targets under `Record/`, rejects
 `Record/Content/Paks/` replacements, packs as UE4.27 V11 with a `../../../`
-mount point and no encryption key, verifies the pak's exact path/SHA-256 set
-with `repak hash-list`, and atomically replaces the output only after
-verification. Staged build metadata records which targets changed; existing
-version 1 stages still load. The installer does not yet place patch paks into
-the game or verify live game override behavior.
+mount point and no encryption key, verifies the pak's reported version, mount
+point, entry count, and exact path/SHA-256 set through `repak info` and
+`repak hash-list`, and moves the output into place only after verification. The
+output must be a new `.pak` path; existing files and non-`.pak` paths are
+rejected. Staged build metadata records which targets changed; version 1 stages
+still load but are rejected for packaging until rebuilt and restaged because
+their changed state is unknown. The installer does not yet place patch paks
+into the game or verify live game override behavior.
 
 ## Repository layout
 

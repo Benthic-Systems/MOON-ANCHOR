@@ -1,10 +1,12 @@
 """Record patch-pak packaging for verified staged builds.
 
 Only changed staged output targets are packaged, so a patch pak never includes
-unchanged base-game assets. The external ``repak`` backend packs a temporary
-directory into a UE4.27 V11 pak with a ``../../../`` mount point, then the
-result is verified against the exact staged path/SHA-256 set before being moved
-into place. No encryption key or game installation is required.
+unchanged base-game assets. Legacy staged builds without recorded changed state
+are rejected. The external ``repak`` backend packs a temporary directory into a
+UE4.27 V11 pak with a ``../../../`` mount point, then the result's reported
+mount point, version, file count, and exact staged path/SHA-256 set are
+verified before being moved into place. No encryption key or game installation
+is required.
 """
 from __future__ import annotations
 
@@ -15,9 +17,9 @@ from pathlib import Path
 import re
 import tempfile
 
-from ...build import StagedBuild, StagedFile
+from ...build import STAGED_BUILD_VERSION, StagedBuild, StagedFile
 from ...contracts import ContractError, validate_asset_path
-from .repak import RepakCli, RepakError
+from .repak import PakInfo, RepakCli, RepakError
 
 
 class PatchPakError(ValueError):
@@ -106,6 +108,15 @@ def _sha256_file(path: Path) -> tuple[str, int]:
 def _validate_staged_files(staged: StagedBuild) -> tuple[tuple[StagedFile, bytes], ...]:
     if not isinstance(staged, StagedBuild):
         raise PatchPakError("staged build must be a StagedBuild")
+    if (
+        not isinstance(staged.stage_version, int)
+        or isinstance(staged.stage_version, bool)
+        or staged.stage_version != STAGED_BUILD_VERSION
+    ):
+        raise PatchPakError(
+            "legacy or unsupported staged build does not record changed "
+            "targets; re-run build and restage before packaging"
+        )
     if not isinstance(staged.mod_id, str) or not _MOD_ID_RE.fullmatch(staged.mod_id):
         raise PatchPakError(f"invalid staged build mod id: {staged.mod_id!r}")
     if not isinstance(staged.files, tuple) or not staged.files:
@@ -180,18 +191,15 @@ def _validate_output_path(staged: StagedBuild, output_pak: object) -> Path:
     ):
         raise PatchPakError("patch pak output path must be a non-empty path")
     output = Path(output_pak)
+    if output.suffix.casefold() != ".pak":
+        raise PatchPakError("patch pak output must use a .pak extension")
     _assert_no_link_components(output, "patch pak output")
     stage_root = Path(os.fspath(staged.root)).resolve(strict=False)
     resolved_output = output.resolve(strict=False)
     if _is_within(resolved_output, stage_root):
         raise PatchPakError("patch pak output must not be inside the staged build")
-    if output.exists() or output.is_symlink():
-        if _is_link(output, "patch pak output"):
-            raise PatchPakError(f"patch pak output must not be a link: {output}")
-        if not output.is_file():
-            raise PatchPakError(
-                f"patch pak output is not a regular file path: {output}"
-            )
+    if output.exists():
+        raise PatchPakError(f"patch pak output already exists: {output}")
     return output
 
 
@@ -256,6 +264,29 @@ def build_patch_pak(
             if _is_link(temporary_pak, "packed patch pak") or not temporary_pak.is_file():
                 raise PatchPakError("repak backend did not produce a patch pak file")
             try:
+                info = repak.pak_info(temporary_pak)
+            except (ContractError, RepakError) as exc:
+                raise PatchPakError(
+                    f"cannot inspect Record patch pak with repak: {exc}"
+                ) from exc
+            if not isinstance(info, PakInfo):
+                raise PatchPakError("repak backend returned invalid pak metadata")
+            if info.mount_point != mount_point:
+                raise PatchPakError(
+                    "patch pak verification failed: "
+                    f"mount point {info.mount_point!r} does not match {mount_point!r}"
+                )
+            if info.version != version:
+                raise PatchPakError(
+                    "patch pak verification failed: "
+                    f"version {info.version!r} does not match {version!r}"
+                )
+            if info.file_count is not None and info.file_count != len(selected):
+                raise PatchPakError(
+                    "patch pak verification failed: "
+                    f"file count {info.file_count} does not match {len(selected)}"
+                )
+            try:
                 actual = repak.hash_list(temporary_pak)
             except (ContractError, RepakError) as exc:
                 raise PatchPakError(
@@ -284,6 +315,8 @@ def build_patch_pak(
                     f"cannot hash packed patch pak: {exc}"
                 ) from exc
             _assert_no_link_components(output, "patch pak output")
+            if output.exists():
+                raise PatchPakError(f"patch pak output already exists: {output}")
             try:
                 os.replace(temporary_pak, output)
             except OSError as exc:

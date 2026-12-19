@@ -25,6 +25,7 @@ from moonanchor import (
 )
 from moonanchor import cli as cli_module
 from moonanchor.adapters.record import (
+    PakInfo,
     PatchPakError,
     RECORD_PAK_MOUNT_POINT,
     RECORD_PAK_VERSION,
@@ -48,17 +49,22 @@ class FakeRepakCli(RepakCli):
         self,
         *,
         listing=None,
+        info=None,
         pack_error=None,
         hash_error=None,
+        info_error=None,
         write_bytes=b"fake pak bytes",
     ):
         super().__init__("fake-repak")
         self.listing = listing
+        self.info = info
         self.pack_error = pack_error
         self.hash_error = hash_error
+        self.info_error = info_error
         self.write_bytes = write_bytes
         self.pack_calls = []
         self.hash_calls = []
+        self.info_calls = []
         self.input_files = None
 
     def pack_directory(
@@ -87,6 +93,19 @@ class FakeRepakCli(RepakCli):
         output = Path(output_pak)
         output.write_bytes(self.write_bytes)
         return output
+
+    def pak_info(self, pak_path):
+        self.info_calls.append(Path(pak_path))
+        if self.info_error is not None:
+            raise self.info_error
+        if self.info is not None:
+            return self.info
+        assert self.input_files is not None
+        return PakInfo(
+            mount_point="../../../",
+            version="V11",
+            file_count=len(self.input_files),
+        )
 
     def hash_list(self, pak_path):
         self.hash_calls.append(Path(pak_path))
@@ -212,23 +231,55 @@ class PatchPakBuilderTests(unittest.TestCase):
                 }
             ],
         )
+        self.assertEqual(len(fake.info_calls), 1)
         self.assertEqual(len(fake.hash_calls), 1)
         self.assertEqual(
             sorted(path.name for path in output.parent.iterdir()),
             ["pipeline-test.pak"],
         )
 
-    def test_overwrites_existing_regular_output_only_after_verification(self):
+    def test_rejects_existing_and_non_pak_outputs(self):
         staged = self.make_staged()
         expected = {
             item.path: item.sha256 for item in staged.changed_files
         }
-        output = self.base / "existing.pak"
-        output.write_bytes(b"old pak")
-        fake = FakeRepakCli(listing=expected, write_bytes=b"new pak")
-        result = build_patch_pak(staged, output, fake)
-        self.assertEqual(output.read_bytes(), b"new pak")
-        self.assertEqual(result.size, len(b"new pak"))
+        fake = FakeRepakCli(listing=expected)
+        existing_pak = self.base / "existing.pak"
+        existing_pak.write_bytes(b"old pak")
+        with self.assertRaises(PatchPakError) as ctx:
+            build_patch_pak(staged, existing_pak, fake)
+        self.assertIn("already exists", str(ctx.exception))
+        self.assertEqual(existing_pak.read_bytes(), b"old pak")
+
+        existing_non_pak = self.base / "notes.txt"
+        existing_non_pak.write_text("keep me", encoding="utf-8")
+        with self.assertRaises(PatchPakError) as ctx:
+            build_patch_pak(staged, existing_non_pak, fake)
+        self.assertIn(".pak extension", str(ctx.exception))
+        self.assertEqual(existing_non_pak.read_text(encoding="utf-8"), "keep me")
+
+        with self.assertRaises(PatchPakError) as ctx:
+            build_patch_pak(staged, self.base / "new.bin", fake)
+        self.assertIn(".pak extension", str(ctx.exception))
+        self.assertEqual(fake.pack_calls, [])
+
+    def test_legacy_stage_is_rejected_before_packing(self):
+        staged = self.make_staged("legacy", mod_id="legacy-mod", value=5)
+        metadata_path = staged.root / "build.json"
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        metadata["version"] = 1
+        for record in metadata["files"]:
+            record.pop("changed")
+        metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+        legacy = load_staged_build(staged.root)
+        self.assertEqual(legacy.stage_version, 1)
+        self.assertTrue(all(item.changed for item in legacy.files))
+        fake = FakeRepakCli()
+        with self.assertRaises(PatchPakError) as ctx:
+            build_patch_pak(legacy, self.base / "legacy.pak", fake)
+        self.assertIn("legacy or unsupported staged build", str(ctx.exception))
+        self.assertEqual(fake.pack_calls, [])
+        self.assertFalse((self.base / "legacy.pak").exists())
 
     def test_unchanged_targets_are_excluded_from_patch_pak(self):
         staged = self.manual_staged([
@@ -336,14 +387,14 @@ class PatchPakBuilderTests(unittest.TestCase):
             build_patch_pak(staged, b"out.pak", fake)
         with self.assertRaises(PatchPakError):
             build_patch_pak(staged, staged.root / "out.pak", fake)
-        occupied = self.base / "occupied"
+        occupied = self.base / "occupied.pak"
         occupied.mkdir()
         with self.assertRaises(PatchPakError):
             build_patch_pak(staged, occupied, fake)
         self.assertEqual(fake.pack_calls, [])
 
         link_path = self.base / "link"
-        tricky_output = Path(str(link_path) + "/../stage")
+        tricky_output = Path(str(link_path) + "/../stage.pak")
         original_is_symlink = Path.is_symlink
 
         def fake_symlink(path):
@@ -353,21 +404,64 @@ class PatchPakBuilderTests(unittest.TestCase):
             with self.assertRaises(PatchPakError) as ctx:
                 build_patch_pak(staged, tricky_output, fake)
         self.assertIn("link", str(ctx.exception))
-        self.assertFalse((self.base / "stage").exists())
+        self.assertFalse((self.base / "stage.pak").exists())
         self.assertEqual(fake.pack_calls, [])
 
-    def test_repak_and_verification_failures_preserve_existing_output(self):
+    def test_repak_and_verification_failures_leave_no_output(self):
         staged = self.make_staged()
         expected = {
             item.path: item.sha256 for item in staged.changed_files
         }
-        output = self.base / "existing.pak"
-        output.write_bytes(b"old verified pak")
+        file_count = len(expected)
+        output = self.base / "fresh.pak"
         cases = [
             (
                 "pack error",
                 FakeRepakCli(pack_error=RepakError("pack failed")),
                 "cannot pack",
+            ),
+            (
+                "info error",
+                FakeRepakCli(
+                    listing=expected, info_error=RepakError("info failed")
+                ),
+                "cannot inspect",
+            ),
+            (
+                "wrong mount point",
+                FakeRepakCli(
+                    listing=expected,
+                    info=PakInfo(
+                        mount_point="../../../Other/",
+                        version="V11",
+                        file_count=file_count,
+                    ),
+                ),
+                "mount point",
+            ),
+            (
+                "wrong version",
+                FakeRepakCli(
+                    listing=expected,
+                    info=PakInfo(
+                        mount_point="../../../",
+                        version="V8B",
+                        file_count=file_count,
+                    ),
+                ),
+                "version",
+            ),
+            (
+                "wrong file count",
+                FakeRepakCli(
+                    listing=expected,
+                    info=PakInfo(
+                        mount_point="../../../",
+                        version="V11",
+                        file_count=file_count - 1,
+                    ),
+                ),
+                "file count",
             ),
             (
                 "hash error",
@@ -395,10 +489,10 @@ class PatchPakBuilderTests(unittest.TestCase):
                 with self.assertRaises(PatchPakError) as ctx:
                     build_patch_pak(staged, output, fake)
                 self.assertIn(needle, str(ctx.exception))
-                self.assertEqual(output.read_bytes(), b"old verified pak")
+                self.assertFalse(output.exists())
                 leftovers = [
                     path.name
-                    for path in output.parent.iterdir()
+                    for path in self.base.iterdir()
                     if path.name.startswith(".moonanchor-pak-")
                 ]
                 self.assertEqual(leftovers, [])
@@ -478,6 +572,13 @@ class CliPackageTests(unittest.TestCase):
                     env_patch,
                     mock.patch.object(
                         RepakCli, "pack_directory", new=fake_pack
+                    ),
+                    mock.patch.object(
+                        RepakCli,
+                        "pak_info",
+                        return_value=PakInfo(
+                            "../../../", "V11", len(expected)
+                        ),
                     ),
                     mock.patch.object(
                         RepakCli, "hash_list", return_value=dict(expected)

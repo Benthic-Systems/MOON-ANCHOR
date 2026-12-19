@@ -388,6 +388,55 @@ class RepakCliTests(unittest.TestCase):
                     with self.assertRaises(RepakError):
                         RepakCli("repak.exe").hash_list("game.pak")
 
+    def test_pak_info_parses_and_rejects_malformed_output(self):
+        info_text = (
+            "mount point: ../../../\n"
+            "version: V11\n"
+            "version major: Fnv64BugFix\n"
+            "encrypted index: false\n"
+            "encrytion guid: Some(00000000000000000000000000000000)\n"
+            "compression: None\n"
+            "path hash seed: Some(00000000)\n"
+            "2 file entries\n"
+        )
+        completed = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout=info_text.encode(), stderr=b""
+        )
+        with mock.patch("subprocess.run", return_value=completed) as run:
+            cli = RepakCli("repak.exe", aes_key="secret")
+            info = cli.pak_info("game.pak")
+            self.assertEqual(info.mount_point, "../../../")
+            self.assertEqual(info.version, "V11")
+            self.assertEqual(info.file_count, 2)
+            self.assertEqual(
+                run.call_args.args[0],
+                [
+                    "repak.exe",
+                    "--aes-key",
+                    "secret",
+                    "info",
+                    "game.pak",
+                ],
+            )
+        malformed_outputs = (
+            "version: V11\n1 file entries\n",
+            "mount point: ../../../\n1 file entries\n",
+            "mount point: ../../../\nversion: V11\nversion: V11\n",
+            "mount point: ../../../\nversion: V11\ngarbage\n",
+            "mount point: ../../../\nversion: V11\nmany file entries\n",
+            "mount point: ../../../\nversion: V11\n2 file entries\n2 file entries\n",
+            b"\xff\xfe",
+        )
+        for output in malformed_outputs:
+            with self.subTest(output=output):
+                body = output if isinstance(output, bytes) else output.encode()
+                completed = subprocess.CompletedProcess(
+                    args=[], returncode=0, stdout=body, stderr=b""
+                )
+                with mock.patch("subprocess.run", return_value=completed):
+                    with self.assertRaises(RepakError):
+                        RepakCli("repak.exe").pak_info("game.pak")
+
 
 if __name__ == "__main__":
     unittest.main()

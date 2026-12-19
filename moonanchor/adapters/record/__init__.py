@@ -28,7 +28,7 @@ from .patch_pak import (
     build_patch_pak,
 )
 from .profile import ProfileError, RecordProfile
-from .repak import RepakCli, RepakError
+from .repak import PakInfo, RepakCli, RepakError
 from .source import CatalogAssetSource
 
 __all__ = [
@@ -63,6 +63,7 @@ __all__ = [
     "McpkDirectory",
     "McpkError",
     "McpkFile",
+    "PakInfo",
     "PatchPak",
     "PatchPakError",
     "PatchPakFile",

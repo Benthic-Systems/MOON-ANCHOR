@@ -38,8 +38,8 @@ class BuildError(ValueError):
     """Raised when a mod cannot be validated, built, or staged safely."""
 
 
-_BUILD_FORMAT_VERSION = 2
-_BUILD_FORMAT_VERSION_LEGACY = 1
+STAGED_BUILD_VERSION = 2
+STAGED_BUILD_VERSION_LEGACY = 1
 _MAX_BUILD_JSON = 4 * 1024 * 1024
 _MAX_STAGED_FILES = 10_000
 _MOD_ID_RE = re.compile(r"[a-z][a-z0-9-]{0,63}\Z")
@@ -162,6 +162,7 @@ class StagedBuild:
     mod_id: str
     format_version: str
     files: tuple[StagedFile, ...]
+    stage_version: int = STAGED_BUILD_VERSION
 
     @property
     def changed_files(self) -> tuple[StagedFile, ...]:
@@ -450,7 +451,7 @@ def stage_build(result: BuildResult, stage_dir: str | os.PathLike[str]) -> Path:
             raise BuildError(f"staged path already exists: {item.path!r}")
         _atomic_write(destination, item.data)
     document = {
-        "version": _BUILD_FORMAT_VERSION,
+        "version": STAGED_BUILD_VERSION,
         "mod_id": result.mod_id,
         "format_version": result.format_version,
         "files": [
@@ -517,8 +518,8 @@ def load_staged_build(stage_dir: str | os.PathLike[str]) -> StagedBuild:
         raise BuildError("staged build metadata has unexpected fields")
     version = document["version"]
     if not _is_int(version) or version not in (
-        _BUILD_FORMAT_VERSION_LEGACY,
-        _BUILD_FORMAT_VERSION,
+        STAGED_BUILD_VERSION_LEGACY,
+        STAGED_BUILD_VERSION,
     ):
         raise BuildError("unsupported staged build version")
     mod_id = document["mod_id"]
@@ -533,12 +534,12 @@ def load_staged_build(stage_dir: str | os.PathLike[str]) -> StagedBuild:
     files: list[StagedFile] = []
     paths: list[str] = []
     expected_fields = {"path", "target", "sha256", "size"}
-    if version == _BUILD_FORMAT_VERSION:
+    if version == STAGED_BUILD_VERSION:
         expected_fields.add("changed")
     for index, record in enumerate(raw_files, start=1):
         if not isinstance(record, dict) or set(record) != expected_fields:
             raise BuildError(f"staged build file record {index} is malformed")
-        if version == _BUILD_FORMAT_VERSION:
+        if version == STAGED_BUILD_VERSION:
             changed = record["changed"]
             if not isinstance(changed, bool):
                 raise BuildError(
@@ -586,6 +587,7 @@ def load_staged_build(stage_dir: str | os.PathLike[str]) -> StagedBuild:
         mod_id=mod_id,
         format_version=format_version,
         files=tuple(files),
+        stage_version=version,
     )
 
 
@@ -594,6 +596,7 @@ __all__ = [
     "BuildFile",
     "BuildOutput",
     "BuildResult",
+    "STAGED_BUILD_VERSION",
     "StagedBuild",
     "StagedFile",
     "build_mod",

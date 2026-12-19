@@ -417,6 +417,7 @@ class StagingTests(unittest.TestCase):
         staged = load_staged_build(first)
         self.assertEqual(staged.mod_id, "pipeline-test")
         self.assertEqual(staged.format_version, "1.1.0")
+        self.assertEqual(staged.stage_version, 2)
         self.assertEqual(
             [item.path for item in staged.files],
             [TARGET, UEXP_TARGET],
@@ -452,6 +453,7 @@ class StagingTests(unittest.TestCase):
             json.dumps(metadata), encoding="utf-8"
         )
         legacy = load_staged_build(stage)
+        self.assertEqual(legacy.stage_version, 1)
         self.assertTrue(all(item.changed for item in legacy.files))
 
     def test_load_rejects_tampered_artifacts_and_metadata(self):

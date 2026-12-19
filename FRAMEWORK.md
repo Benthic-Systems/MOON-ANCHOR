@@ -80,9 +80,11 @@ The initial Record adapter package lives in `moonanchor/adapters/record/`:
   and redacts keys from errors; it can list, read, verify (`hash-list`), and
   pack directories with single-worker ordering;
 - `build_patch_pak` packages changed staged targets under `Record/` into a
-  verified UE4.27 V11 patch `.pak` with a `../../../` mount point, rejecting
-  pak-folder replacements and unchanged base assets; the output is written
-  atomically only after `repak hash-list` matches every staged path/SHA-256.
+  new `.pak` output (existing files and non-`.pak` paths are rejected) using a
+  UE4.27 V11 pak with a `../../../` mount point, rejecting pak-folder
+  replacements, unchanged base assets, and legacy stages without changed
+  metadata; it checks `repak info` mount point/version/entry count and exact
+  staged path/SHA-256 hashes before moving the output into place.
 
 ### 3. Mod operations and build pipeline
 
@@ -102,7 +104,8 @@ DataTable cell update or a localized string replacement. The core build module
 Staged builds are loaded and re-verified by SHA-256 before installation, so
 tampered artifacts or metadata are rejected. Staged build format version 2
 records each target's changed state; version 1 stages remain readable and
-treat all files as changed.
+treat all files as changed, but packaging rejects them because the actual
+changed state is unknown.
 
 ### 4. Packaging and installation
 

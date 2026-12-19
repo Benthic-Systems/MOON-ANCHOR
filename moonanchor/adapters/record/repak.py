@@ -6,6 +6,7 @@ redacted from error messages. It is never written to disk by this module.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 import os
 import re
 import subprocess
@@ -19,7 +20,15 @@ class RepakError(RuntimeError):
     """Raised when the external repak backend fails."""
 
 
+@dataclass(frozen=True)
+class PakInfo:
+    mount_point: str
+    version: str
+    file_count: int | None = None
+
+
 _SHA256_RE = re.compile(r"[0-9a-fA-F]{64}\Z")
+_FILE_COUNT_RE = re.compile(r"(\d+) file (?:entry|entries)\Z")
 _PAK_VERSIONS = frozenset(
     {
         "V0",
@@ -162,6 +171,38 @@ class RepakCli:
             digests[validated] = digest.lower()
         return digests
 
+    def pak_info(self, pak_path: str | os.PathLike[str]) -> PakInfo:
+        """Parse the mount point, version, and entry count from ``repak info``."""
+        result = self._run(["info", _path_argument(pak_path, "pak path")])
+        try:
+            text = result.stdout.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise RepakError(f"repak info is not valid UTF-8: {exc}") from exc
+        fields: dict[str, str] = {}
+        file_count: int | None = None
+        for number, line in enumerate(text.splitlines(), start=1):
+            key, separator, value = line.partition(":")
+            if separator:
+                normalized = key.strip().casefold()
+                if not normalized or normalized in fields:
+                    raise RepakError(f"malformed repak info line {number}")
+                fields[normalized] = value.strip()
+                continue
+            match = _FILE_COUNT_RE.fullmatch(line.strip())
+            if match is not None and file_count is None:
+                file_count = int(match.group(1))
+                continue
+            raise RepakError(f"malformed repak info line {number}")
+        mount_point = fields.get("mount point")
+        version = fields.get("version")
+        if not mount_point or not version:
+            raise RepakError("repak info is missing mount point or version")
+        return PakInfo(
+            mount_point=mount_point,
+            version=version,
+            file_count=file_count,
+        )
+
     def pack_directory(
         self,
         input_dir: str | os.PathLike[str],
@@ -204,4 +245,4 @@ class RepakCli:
         return Path(output_text)
 
 
-__all__ = ["RepakCli", "RepakError"]
+__all__ = ["PakInfo", "RepakCli", "RepakError"]
