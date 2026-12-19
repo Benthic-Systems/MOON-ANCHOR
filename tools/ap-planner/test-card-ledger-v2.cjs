@@ -808,11 +808,28 @@ test('multiple turns pack cards that one budget cannot',()=>{
 	assert.match(els.metrics.children[2].textContent,/2 turns/);
 	const withPlan=els.results.children.find(entry=>{
 		const text=allText(entry);
-		return /Turn 1:/.test(text)&&/Turn 2:/.test(text);
+		return /Turn 1\b/.test(text)&&/Turn 2\b/.test(text);
 	});
 	assert.ok(withPlan,'expected at least one entry with a two-turn schedule');
 	const planText=allText(withPlan.children[withPlan.children.length-1]);
 	assert.match(planText,/\[slot \d+\]/, 'schedule should identify slots, got: '+planText);
+	els.turns.value='1';
+});
+test('multi-turn schedules are grouped by turn',()=>{
+	els.turns.value='2';
+	calculate('5','A | 4\nB | 4');
+	const entry=els.results.children[els.results.children.length-1];
+	const schedule=entry.children[entry.children.length-1];
+	assert.equal(schedule.className,'schedule');
+	assert.equal(schedule.children.length,2);
+	assert.match(allText(schedule.children[0]),/^Turn 1/);
+	assert.match(allText(schedule.children[1]),/^Turn 2/);
+	els.turns.value='1';
+});
+test('planning 100 turns stays fast',()=>{
+	els.turns.value='100';
+	calculate('5',DEFAULT_CARDS);
+	assert.equal(els.summary.textContent,'15 matching sets');
 	els.turns.value='1';
 });
 test('invalid turns rejected',()=>{

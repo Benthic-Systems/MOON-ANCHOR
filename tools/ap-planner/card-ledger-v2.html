@@ -9,7 +9,7 @@
 :root{color-scheme:dark;--bg:#0b1022;--panel:#141d36;--surface:#10182e;--line:#354668;--ink:#f0f4ff;--muted:#b9c9e4;--cyan:#78e6ef;--violet:#a898ff;--gold:#f3c77a;--success:#8ef0c0;--error:#ffacb9}
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 75% 0%,#243463 0,transparent 44%),linear-gradient(180deg,#10182e,var(--bg) 660px);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:100vh}
 main{max-width:1160px;margin:auto;padding:clamp(18px,4vw,48px)}h1,h2,p{margin:0}.stamp,.tag{font:700 .75rem/1.4 ui-monospace,monospace;letter-spacing:.1em;text-transform:uppercase}
-header{margin-bottom:20px;position:relative}.hero{padding:16px 0 18px;border-bottom:1px solid var(--line)}.stamp{color:var(--cyan)}h1{font:750 clamp(2.6rem,7vw,5.4rem)/1.02 system-ui,sans-serif;letter-spacing:-.02em;margin:8px 0 12px}.sub,.hint{color:var(--muted)}.sub{font-size:1.05rem}.hint{font-size:.875rem;margin-top:6px}.hint.error{color:var(--error)}
+header{margin-bottom:20px;position:relative}.hero{padding:16px 0 18px;border-bottom:1px solid var(--line)}.stamp{color:var(--cyan)}h1{font:750 clamp(2.6rem,7vw,5.4rem)/1.02 system-ui,sans-serif;letter-spacing:-.01em;margin:8px 0 12px}.sub,.hint{color:var(--muted)}.sub{font-size:1.05rem}.hint{font-size:.875rem;margin-top:6px}.hint.error{color:var(--error)}
 .layout{display:grid;grid-template-columns:minmax(260px,.85fr) minmax(0,1.3fr);gap:20px;align-items:start}.panel{position:relative;border:1px solid var(--line);background:linear-gradient(145deg,#192440,var(--panel) 40%);padding:clamp(16px,2.5vw,26px);border-radius:2px 16px 2px 2px;min-width:0;box-shadow:0 8px 25px #05091a44}.panel:before{content:"";position:absolute;top:-1px;left:0;width:60px;height:2px;background:var(--cyan)}.section-head{display:flex;align-items:center;gap:12px;margin-bottom:18px}h2{font-size:clamp(1.25rem,2.5vw,1.65rem);font-weight:650;letter-spacing:-.035em}
 .field{margin-top:17px}label{display:block;font-weight:650;margin-bottom:5px;color:var(--ink)}input,textarea,button,select{font:inherit}input,textarea,select{width:100%;border:1px solid #506385;border-radius:4px;padding:10px;background:#0d162a;color:var(--ink)}.stepper-row{display:flex;gap:8px;align-items:stretch}.stepper-row input{flex:1 1 auto;min-width:0;text-align:center}.stepper{min-width:40px;min-height:40px;padding:0;font-size:1.2rem;line-height:1;display:inline-flex;align-items:center;justify-content:center;background:#1a2742;color:var(--cyan);border-color:#537786}.stepper:hover:not(:disabled){background:var(--cyan);color:#0d2031}textarea{min-height:155px;resize:vertical;font-family:ui-monospace,monospace;font-size:.9rem}button{border:1px solid var(--cyan);background:var(--cyan);color:#0d2031;border-radius:4px;padding:10px 14px;font-weight:750;cursor:pointer}button.secondary{background:transparent;color:var(--cyan);border-color:#537786}button:hover:not(:disabled){filter:brightness(1.13)}button:disabled{opacity:.5;cursor:default}:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
 .actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}.panel-actions{position:sticky;bottom:-1px;z-index:1;background:var(--panel);border-top:1px solid var(--line);margin-top:18px;padding:10px 0 2px}.panel-actions .actions{margin-top:0}
@@ -17,9 +17,9 @@ header{margin-bottom:20px;position:relative}.hero{padding:16px 0 18px;border-bot
 .metrics{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 16px}.tag{background:#263452;color:var(--cyan);border:1px solid #3e5776;border-radius:3px;padding:5px 8px;letter-spacing:.03em}
 .results{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin-top:16px}.entry{border:1px solid var(--line);border-left:3px solid var(--violet);padding:12px 14px;background:var(--surface);border-radius:3px;min-width:0}.entry.full{border-color:#4d7a8a;border-left-color:var(--cyan);box-shadow:inset 0 0 0 1px #2c4a5a}.entry-head{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}.entry-tags{margin-left:auto;display:flex;flex-wrap:wrap;gap:4px;align-items:center}.full-tag{font:700 .75rem/1.4 ui-monospace,monospace;letter-spacing:.08em;text-transform:uppercase;color:#0d2031;background:var(--cyan);border-radius:3px;padding:2px 6px}.starter-tag{font:700 .75rem/1.4 ui-monospace,monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--cyan);border:1px solid #3e5776;border-radius:3px;padding:2px 6px}
 .set-cards{display:flex;flex-wrap:wrap;gap:4px;min-width:0}.pill{display:inline-flex;align-items:center;gap:3px;max-width:100%;min-width:0;border:1px solid #3e5776;background:#1a2742;color:var(--ink);border-radius:999px;padding:2px 4px 2px 9px;font-size:.85rem;overflow:hidden}.pill-name{min-width:0;overflow-wrap:anywhere}.pill-cost{border:0;background:transparent;color:var(--gold);font:700 .8rem/1.2 ui-monospace,monospace;padding:2px 4px;cursor:pointer;border-radius:3px}.pill-cost:hover{text-decoration:underline}.pill-remove{border:0;background:transparent;color:var(--muted);font:700 1rem/1 ui-monospace,monospace;min-width:24px;min-height:24px;padding:0;cursor:pointer;border-radius:3px}.pill-remove:hover{color:var(--error)}.pill-cost-input{width:5.5em;min-height:24px;padding:1px 4px;font-size:.8rem;background:#0d162a;border:1px solid #506385;border-radius:3px;color:var(--ink)}
-.meter{display:flex;gap:2px;height:8px;background:#283653;border-radius:5px;overflow:hidden;margin:9px 0 4px}.segment{background:linear-gradient(90deg,var(--violet),var(--cyan));min-width:2px}.segment.zero{min-width:3px;background:var(--gold)}
+.meter{display:flex;gap:2px;height:8px;background:#283653;border-radius:5px;overflow:hidden;margin:9px 0 4px}.segment{background:linear-gradient(90deg,var(--violet),var(--cyan));min-width:2px}.segment.zero{min-width:3px;background:var(--gold)}.schedule{margin-top:6px;display:grid;gap:2px;border-left:2px solid #3e5776;padding-left:8px}.schedule-turn{margin:0;font-size:.85rem;color:var(--muted)}.schedule-turn strong{color:var(--cyan);font-family:ui-monospace,monospace;font-size:.78rem;text-transform:uppercase;letter-spacing:.05em;margin-right:6px}
 .empty{padding:16px;border:1px dashed var(--line);color:var(--muted)}#status{min-height:1.5em;margin-top:12px;font-size:.95rem;color:var(--muted)}#status.ok{color:var(--success)}#status.error{color:var(--error)}footer{border-top:1px solid var(--line);margin-top:25px;padding-top:12px;color:var(--muted);font-size:.875rem}
-.library-panel{margin-top:20px}.library-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-top:14px}.library-controls .field{margin-top:0}.library{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;margin:14px 0}.card-item{display:flex;flex-direction:column;gap:5px;border:1px solid var(--line);border-left:3px solid var(--cyan);padding:12px;background:var(--surface);border-radius:3px;min-width:0;min-height:130px}.card-name{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.35;min-height:2.7em;overflow-wrap:anywhere}.card-meta-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}.card-cost{color:var(--gold);font:700 .85rem/1.4 ui-monospace,monospace}.card-meta{color:var(--muted);font-size:.85rem}.card-add{margin-top:auto;align-self:flex-end;min-width:96px;min-height:40px;padding:6px 12px;font-size:.85rem;display:inline-flex;align-items:center;justify-content:center;background:transparent;color:var(--cyan);border-color:#537786}.card-add:hover:not(:disabled),.card-add:focus-visible{background:var(--cyan);color:#0d2031;border-color:var(--cyan)}.card-add.added{background:var(--success);border-color:var(--success);color:#0d2031}#starter-deck{margin-top:14px}[hidden]{display:none!important}
+.library-panel{margin-top:20px}.library-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-top:14px}.library-controls .field{margin-top:0}.library{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;margin:14px 0}.card-item{display:flex;flex-direction:column;gap:5px;border:1px solid var(--line);border-left:3px solid var(--cyan);padding:12px;background:var(--surface);border-radius:3px;min-width:0;min-height:130px}.card-name{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.35;min-height:2.7em;overflow-wrap:anywhere}.card-foot{display:flex;align-items:center;gap:8px;margin-top:auto}.card-meta-row{display:flex;flex:1 1 auto;flex-wrap:wrap;align-items:center;gap:4px 10px}.card-cost{color:var(--gold);font:700 .85rem/1.4 ui-monospace,monospace}.card-meta{color:var(--muted);font-size:.85rem}.card-add{margin-top:0;align-self:center;min-width:96px;min-height:40px;padding:6px 12px;font-size:.85rem;display:inline-flex;align-items:center;justify-content:center;background:transparent;color:var(--cyan);border-color:#537786}.card-add:hover:not(:disabled),.card-add:focus-visible{background:var(--cyan);color:#0d2031;border-color:var(--cyan)}.card-add.added{background:var(--success);border-color:var(--success);color:#0d2031}#starter-deck{margin-top:14px}[hidden]{display:none!important}
 @media(min-width:741px){.layout>.panel:first-child{position:sticky;top:16px;max-height:calc(100vh - 32px);overflow:auto}}
 @media(max-width:740px){.layout{grid-template-columns:1fr}.actions button{flex:1}}
 @media(max-width:430px){h1{font-size:2.35rem}}
@@ -32,7 +32,7 @@ header{margin-bottom:20px;position:relative}.hero{padding:16px 0 18px;border-bot
 </head>
 <body><main>
 <header>
-<div class="hero"><div><div class="stamp">MOON ANCHOR</div><h1>AP Planner</h1><p class="sub">Plan command card combinations within your AP budget.</p></div>
+<div class="hero"><div><div class="stamp">MOON ANCHOR</div><h1>AP Planner</h1><p class="sub">Plan command card combinations using your AP per turn.</p></div>
 </div></header>
 <section class="assumptions" aria-label="Planning assumptions">
 <p><strong>Planning assumptions.</strong> Nonempty subsets of your card slots within the AP budget per turn, the optional card cap, and the bundled command/category limits.</p>
@@ -110,7 +110,7 @@ const starterNoteEl=$('#starter-note');
 const presetNameEl=$('#preset-name'),presetSelectEl=$('#preset-select'),presetStatusEl=$('#preset-status');
 const CATEGORIES=['all'],KEYWORDS=['all'],LEVELS=[],RULE_KEYS=['HandMax','DrawNumber','DeckMax','SameCommandMax','DeckEditCommandMaxPerCategory'];
 const names=x=>x.slots.map(c=>c.name+' [slot '+c.slot+']').join(' + ');
-const scheduleText=schedule=>schedule.map((turn,i)=>'Turn '+(i+1)+': '+turn.slots.map(c=>c.name+' [slot '+c.slot+']').join(' + ')+' ('+turn.cost+' AP)').join(' · ');
+const scheduleLines=schedule=>schedule.map((turn,i)=>'Turn '+(i+1)+' ('+turn.cost+' AP): '+turn.slots.map(c=>c.name+' [slot '+c.slot+']').join(' + ')).join('\n  ');
 const limitLabel=x=>Number.isFinite(x)?String(x):'none';
 function nonemptyLines(){return cardsEl.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean).length}
 function updateSlotCount(){slotCountEl.textContent=nonemptyLines()+' / '+MAX_SLOTS+' slots';validateSlots()}
@@ -310,7 +310,7 @@ function renderLibrary(){
  });
  libraryEl.replaceChildren();
  for(const card of visible){
-  const item=document.createElement('article'),name=document.createElement('strong'),metaRow=document.createElement('div'),cost=document.createElement('span'),categoryLabel=document.createElement('span'),keywordLabel=document.createElement('span'),add=document.createElement('button');
+  const item=document.createElement('article'),name=document.createElement('strong'),metaRow=document.createElement('div'),cost=document.createElement('span'),categoryLabel=document.createElement('span'),keywordLabel=document.createElement('span'),foot=document.createElement('div'),add=document.createElement('button');
   const ap=card.costByLevel[level];
   item.className='card-item';name.className='card-name';name.textContent=card.name;
   metaRow.className='card-meta-row';
@@ -328,7 +328,8 @@ function renderLibrary(){
    transfer.setData('text/plain',card.name+' | '+ap);
    transfer.effectAllowed='copy';
   });
-  item.append(name,metaRow,add);libraryEl.append(item);
+  foot.className='card-foot';foot.append(metaRow,add);
+  item.append(name,foot);libraryEl.append(item);
  }
  librarySummaryEl.textContent=visible.length===available.length
   ?available.length+' available at level '+level+' ('+servant.cards.length+' total)'
@@ -508,7 +509,7 @@ function calculate(){
    const empty=document.createElement('p');empty.className='empty';empty.textContent='No nonempty set fits these parameters.';resultsEl.append(empty);
   }
   viewSets=sets;viewBudget=totalBudget;viewTurns=turns;renderNext();
-  report='AP Planner — AP-only combinations\nBudget: '+budget+' AP'+(turns>1?' per turn × '+turns+' turns':'')+'\nWhat-if cap: '+(cap===null?'none':cap)+'\n'+sets.length+' matching sets\n\n'+sets.map(s=>names(s)+' — '+s.cost+' AP used, '+s.left+' remaining'+(turns>1?'\n  '+scheduleText(s.schedule):'')).join('\n')+'\n\nEntered costs and subset rules only. Demo HandMax is '+MAX_SLOTS+'; SameCommandMax is '+limitLabel(SAME_COMMAND_MAX)+'; DeckEditCommandMaxPerCategory is '+limitLabel(CATEGORY_MAX)+'; turn budgets assume AP refreshes each turn without carryover; stage-specific AP and combo effects are not modeled.';
+  report='AP Planner — AP-only combinations\nBudget: '+budget+' AP'+(turns>1?' per turn × '+turns+' turns':'')+'\nWhat-if cap: '+(cap===null?'none':cap)+'\n'+sets.length+' matching sets\n\n'+sets.map(s=>names(s)+' — '+s.cost+' AP used, '+s.left+' remaining'+(turns>1?'\n  '+scheduleLines(s.schedule):'')).join('\n')+'\n\nEntered costs and subset rules only. Demo HandMax is '+MAX_SLOTS+'; SameCommandMax is '+limitLabel(SAME_COMMAND_MAX)+'; DeckEditCommandMaxPerCategory is '+limitLabel(CATEGORY_MAX)+'; turn budgets assume AP refreshes each turn without carryover; stage-specific AP and combo effects are not modeled.';
   copyEl.disabled=false;setStatus('Ledger updated.','ok');writeHashState();
  }catch(e){summaryEl.textContent='Check the input before calculating.';setStatus(e.message,'error')}
 }
@@ -524,7 +525,7 @@ function renderNext(){
     pillName.textContent=card.name+(nameCounts[nameKey(card.name)]>1?' [slot '+card.slot+']':'');
     costButton.type='button';costButton.className='pill-cost';costButton.textContent=card.cost+' AP';costButton.setAttribute('aria-label','Edit cost for '+card.name+' (slot '+card.slot+')');
     costButton.addEventListener('click',()=>editPillCost(pill,costButton,card));
-    removeButton.type='button';removeButton.className='pill-remove';removeButton.textContent='×';removeButton.setAttribute('aria-label','Remove '+card.name+' from card slots');
+    removeButton.type='button';removeButton.className='pill-remove';removeButton.textContent='×';removeButton.title='Remove this card from the card slots';removeButton.setAttribute('aria-label','Remove '+card.name+' from card slots');
     removeButton.addEventListener('click',()=>removeSlot(card.slot));
     pill.append(pillName,costButton,removeButton);
     cards.append(pill);
@@ -544,7 +545,16 @@ function renderNext(){
    }
    detail.className='hint';detail.textContent=set.cost+' AP used · '+set.left+' AP remaining';
    entry.append(head,meter,detail);
-   if(viewTurns>1){const plan=document.createElement('p');plan.className='hint';plan.textContent=scheduleText(set.schedule);entry.append(plan)}
+   if(viewTurns>1){
+    const plan=document.createElement('div');plan.className='schedule';
+    set.schedule.forEach((turn,index)=>{
+     const row=document.createElement('p');row.className='schedule-turn';
+     const label=document.createElement('strong');label.textContent='Turn '+(index+1);
+     row.append(label,' · '+turn.cost+' AP: '+turn.slots.map(c=>c.name+' [slot '+c.slot+']').join(' + '));
+     plan.append(row);
+    });
+    entry.append(plan);
+   }
    resultsEl.append(entry);
   }
  visible=Math.min(visible+100,viewSets.length);moreEl.hidden=visible>=viewSets.length;moreEl.textContent='Show more ('+(viewSets.length-visible)+' remaining)';
