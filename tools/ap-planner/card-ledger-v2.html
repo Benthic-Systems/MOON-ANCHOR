@@ -16,7 +16,7 @@ header{margin-bottom:20px;position:relative}.hero{padding:16px 0 18px;border-bot
 .assumptions{border-left:3px solid var(--gold);padding:10px 14px;background:#252536;margin:0 0 22px;font-size:.92rem;color:#e8e3dc;overflow-wrap:anywhere}.assumptions strong{color:var(--gold)}.assumptions summary{cursor:pointer;margin-top:8px;color:var(--cyan);font-weight:650}.assumptions ul{margin:8px 0 0;padding-left:20px;display:grid;gap:6px}
 .metrics{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 16px}.tag{background:#263452;color:var(--cyan);border:1px solid #3e5776;border-radius:3px;padding:5px 8px;letter-spacing:.03em}
 .results{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin-top:16px}.entry{border:1px solid var(--line);border-left:3px solid var(--violet);padding:12px 14px;background:var(--surface);border-radius:3px;min-width:0}.entry.full{border-color:#4d7a8a;border-left-color:var(--cyan);box-shadow:inset 0 0 0 1px #2c4a5a}.entry-head{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}.full-tag{font:700 .7rem/1.4 ui-monospace,monospace;letter-spacing:.08em;text-transform:uppercase;color:#0d2031;background:var(--cyan);border-radius:3px;padding:2px 6px}.starter-tag{font:700 .7rem/1.4 ui-monospace,monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--cyan);border:1px solid #3e5776;border-radius:3px;padding:2px 6px}
-.set-cards{display:flex;flex-wrap:wrap;gap:4px;min-width:0}.pill{display:inline-block;max-width:100%;min-width:0;border:1px solid #3e5776;background:#1a2742;color:var(--ink);border-radius:999px;padding:2px 9px;font-size:.85rem;overflow-wrap:anywhere;overflow:hidden}
+.set-cards{display:flex;flex-wrap:wrap;gap:4px;min-width:0}.pill{display:inline-flex;align-items:center;gap:3px;max-width:100%;min-width:0;border:1px solid #3e5776;background:#1a2742;color:var(--ink);border-radius:999px;padding:2px 4px 2px 9px;font-size:.85rem;overflow:hidden}.pill-name{min-width:0;overflow-wrap:anywhere}.pill-cost{border:0;background:transparent;color:var(--gold);font:700 .8rem/1.2 ui-monospace,monospace;padding:2px 4px;cursor:pointer;border-radius:3px}.pill-cost:hover{text-decoration:underline}.pill-remove{border:0;background:transparent;color:var(--muted);font:700 1rem/1 ui-monospace,monospace;min-width:24px;min-height:24px;padding:0;cursor:pointer;border-radius:3px}.pill-remove:hover{color:var(--error)}.pill-cost-input{width:5.5em;min-height:24px;padding:1px 4px;font-size:.8rem;background:#0d162a;border:1px solid #506385;border-radius:3px;color:var(--ink)}
 .meter{display:flex;gap:2px;height:8px;background:#283653;border-radius:5px;overflow:hidden;margin:9px 0 4px}.segment{background:linear-gradient(90deg,var(--violet),var(--cyan));min-width:2px}.segment.zero{min-width:3px;background:var(--gold)}
 .empty{padding:16px;border:1px dashed var(--line);color:var(--muted)}#status{min-height:1.5em;margin-top:12px;font-size:.95rem;color:var(--muted)}#status.ok{color:var(--success)}#status.error{color:var(--error)}footer{border-top:1px solid var(--line);margin-top:25px;padding-top:12px;color:var(--muted);font-size:.875rem}
 .library-panel{margin-top:20px}.library-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-top:14px}.library-controls .field{margin-top:0}.library{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;margin:14px 0}.card-item{display:flex;flex-direction:column;gap:5px;border:1px solid var(--line);border-left:3px solid var(--cyan);padding:12px;background:var(--surface);border-radius:3px;min-width:0;min-height:130px}.card-name{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.35;min-height:2.7em;overflow-wrap:anywhere}.card-meta-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}.card-cost{color:var(--gold);font:700 .85rem/1.4 ui-monospace,monospace}.card-meta{color:var(--muted);font-size:.85rem}.card-add{margin-top:auto;align-self:flex-end;min-width:96px;min-height:40px;padding:6px 12px;font-size:.85rem;display:inline-flex;align-items:center;justify-content:center;background:transparent;color:var(--cyan);border-color:#537786}.card-add:hover:not(:disabled),.card-add:focus-visible{background:var(--cyan);color:#0d2031;border-color:var(--cyan)}.card-add.added{background:var(--success);border-color:var(--success);color:#0d2031}#starter-deck{margin-top:14px}[hidden]{display:none!important}
@@ -324,6 +324,13 @@ function renderLibrary(){
   add.addEventListener('click',()=>{if(addCard(card.name,ap))flashAdded(add)});
   metaRow.append(cost,categoryLabel);
   if(card.keyword!=='None')metaRow.append(keywordLabel);
+  item.setAttribute('draggable','true');
+  item.addEventListener('dragstart',event=>{
+   const transfer=event&&event.dataTransfer;
+   if(!transfer)return;
+   transfer.setData('text/plain',card.name+' | '+ap);
+   transfer.effectAllowed='copy';
+  });
   item.append(name,metaRow,add);libraryEl.append(item);
  }
  librarySummaryEl.textContent=visible.length===available.length
@@ -345,6 +352,61 @@ function addCard(name,cost){
  updateSlotCount();invalidate();
  setLibraryStatus('Added '+name+' ('+cost+' AP) to card slots.',false);
  return true;
+}
+function locateSlotLine(slotNumber){
+ const lines=cardsEl.value.split(/\r?\n/);
+ let seen=0;
+ for(let i=0;i<lines.length;i++){
+  if(!lines[i].trim())continue;
+  seen++;
+  if(seen===slotNumber)return {lines,index:i};
+ }
+ return null;
+}
+function refreshAfterSlotEdit(){
+ updateSlotCount();
+ if(report)calculate();else invalidate();
+}
+function removeSlot(slotNumber){
+ const found=locateSlotLine(slotNumber);
+ if(!found)return false;
+ found.lines.splice(found.index,1);
+ cardsEl.value=found.lines.join('\n').replace(/\n+$/,'');
+ refreshAfterSlotEdit();
+ return true;
+}
+function setSlotCost(slotNumber,cost){
+ const found=locateSlotLine(slotNumber);
+ if(!found)return false;
+ const match=found.lines[found.index].match(/^([^|]+?)\s*\|\s*\d+\s*$/);
+ if(!match)return false;
+ found.lines[found.index]=match[1].trim()+' | '+cost;
+ cardsEl.value=found.lines.join('\n');
+ refreshAfterSlotEdit();
+ return true;
+}
+function editPillCost(pill,costButton,card){
+ if(pill.querySelector('.pill-cost-input'))return;
+ const input=document.createElement('input');
+ input.type='number';input.min='0';input.step='1';input.className='pill-cost-input';input.value=String(card.cost);
+ input.setAttribute('aria-label','Cost for '+card.name+' (slot '+card.slot+'), press Enter to apply');
+ let done=false;
+ const finish=commit=>{
+  if(done)return;
+  if(!commit){done=true;costButton.hidden=false;input.remove();return}
+  const raw=input.value.trim();
+  if(!/^\d+$/.test(raw)||!Number.isSafeInteger(Number(raw))){setStatus('Cost must be a nonnegative whole number.','error');return}
+  done=true;
+  setSlotCost(card.slot,Number(raw));
+ };
+ input.addEventListener('keydown',event=>{
+  if(event.key==='Enter'){event.preventDefault();finish(true)}
+  else if(event.key==='Escape'){event.preventDefault();finish(false)}
+ });
+ input.addEventListener('blur',()=>finish(false));
+ costButton.hidden=true;
+ pill.append(input);
+ input.focus();input.select();
 }
 function integer(raw,min,max,label){
  if(!/^\d+$/.test(raw)||!Number.isSafeInteger(Number(raw))||Number(raw)<min||Number(raw)>max)throw Error(label+' must be a whole number from '+min+' to '+max+'.');
@@ -452,9 +514,14 @@ function renderNext(){
    const nameCounts=Object.create(null);
    for(const card of set.slots){const key=nameKey(card.name);nameCounts[key]=(nameCounts[key]||0)+1}
    for(const card of set.slots){
-    const pill=document.createElement('span');
-    pill.className='pill';
-    pill.textContent=card.name+' · '+card.cost+' AP'+(nameCounts[nameKey(card.name)]>1?' [slot '+card.slot+']':'');
+    const pill=document.createElement('span'),pillName=document.createElement('span'),costButton=document.createElement('button'),removeButton=document.createElement('button');
+    pill.className='pill';pillName.className='pill-name';
+    pillName.textContent=card.name+(nameCounts[nameKey(card.name)]>1?' [slot '+card.slot+']':'');
+    costButton.type='button';costButton.className='pill-cost';costButton.textContent=card.cost+' AP';costButton.setAttribute('aria-label','Edit cost for '+card.name+' (slot '+card.slot+')');
+    costButton.addEventListener('click',()=>editPillCost(pill,costButton,card));
+    removeButton.type='button';removeButton.className='pill-remove';removeButton.textContent='×';removeButton.setAttribute('aria-label','Remove '+card.name+' from card slots');
+    removeButton.addEventListener('click',()=>removeSlot(card.slot));
+    pill.append(pillName,costButton,removeButton);
     cards.append(pill);
    }
    head.append(cards);
@@ -481,6 +548,22 @@ function invalidate(){clear();clearLibraryStatus();summaryEl.textContent='Parame
 function filterLibrary(){renderLibrary();clearLibraryStatus()}
 for(const el of [budgetEl,turnsEl,capEl])el.addEventListener('input',()=>{syncRangeLabels();invalidate()});
 cardsEl.addEventListener('input',()=>{updateSlotCount();invalidate()});
+cardsEl.addEventListener('dragover',event=>{
+ if(!event||!event.dataTransfer)return;
+ event.preventDefault();
+ event.dataTransfer.dropEffect='copy';
+});
+cardsEl.addEventListener('drop',event=>{
+ const transfer=event&&event.dataTransfer;
+ if(!transfer)return;
+ event.preventDefault();
+ const text=String(transfer.getData('text/plain')||'').trim();
+ if(/[\r\n]/.test(text)||!/^([^|\r\n]+?)\s*\|\s*\d+$/.test(text)){setLibraryStatus('Dropped text must be a single card line.',true);return}
+ if(nonemptyLines()>=MAX_SLOTS){setLibraryStatus('Hand is full ('+nonemptyLines()+' nonempty slots; limit '+MAX_SLOTS+'). Remove a slot before adding another card.',true);return}
+ const current=cardsEl.value.replace(/\s+$/,'');
+ cardsEl.value=current?current+'\n'+text:text;
+ refreshAfterSlotEdit();
+});
 servantEl.addEventListener('change',()=>{categoryEl.value='all';keywordEl.value='all';searchEl.value='';renderLibraryPanel();clearLibraryStatus();if(report)calculate()});
 levelEl.addEventListener('change',filterLibrary);
 categoryEl.addEventListener('change',filterLibrary);

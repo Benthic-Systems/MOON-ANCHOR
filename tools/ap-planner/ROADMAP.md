@@ -22,11 +22,11 @@ scope; entries are grouped by theme and roughly ordered by value.
   plans can be saved, loaded and deleted in `localStorage`.
 - **Starter deck awareness in results** - combinations that are legal draws
   from the selected servant's starter deck are flagged in the ledger.
+- **Slot editing** - remove a slot from a result card, edit its cost inline, or
+  drag a card from the library into the card slots.
 
 ## UX polish
 
-- **Slot editing** - remove a slot from a result card, edit costs per slot, drag
-  cards from the library.
 - **Inline validation** - show per-field errors instead of only the shared
   status line.
 - **Ranking** - highlight efficient sets (cards per AP) beyond the current sort

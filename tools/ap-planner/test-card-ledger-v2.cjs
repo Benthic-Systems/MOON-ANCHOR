@@ -951,10 +951,10 @@ test('subset counts agree with independent recursive enumeration',()=>{
 test('sort order changes without losing sets',()=>{
 	els['sort-order'].value='high';
 	calculate('3','A | 1\nB | 2');
-	assert.match(allText(els.results.children[0]),/A · 1 AP[\s\S]*B · 2 AP/);
+	assert.match(allText(els.results.children[0]),/A 1 AP[\s\S]*B 2 AP/);
 	els['sort-order'].value='few';
 	els['sort-order'].dispatch('change');
-	assert.match(allText(els.results.children[0]),/A · 1 AP/);
+	assert.match(allText(els.results.children[0]),/A 1 AP/);
 	els.example.dispatch('click');
 	assert.equal(els.summary.textContent,'15 matching sets');
 });
@@ -965,7 +965,7 @@ test('results render card pills and a segment per card',()=>{
 	assert.equal(meter.children[0].style.width,'20%');
 	assert.equal(meter.children[1].style.width,'40%');
 	assert.equal(meter.children[0].title,'A · 1 AP');
-	assert.match(allText(entry.children[0]),/A · 1 AP[\s\S]*B · 2 AP/);
+	assert.match(allText(entry.children[0]),/A 1 AP[\s\S]*B 2 AP/);
 });
 test('zero-cost cards get a visible meter marker',()=>{
 	calculate('5','Free | 0\nCost | 2');
@@ -1016,7 +1016,7 @@ test('static design: disclosure, live summary, and responsive a11y rules',()=>{
 	assert.match(html,/-webkit-line-clamp:2/);
 	assert.match(tagById('cards'),/aria-describedby=["'][^"']*\bcards-error\b/);
 	assert.match(html,/\.results\{[^}]*grid-template-columns:minmax\(0,1fr\)/);
-	assert.match(html,/\.pill\{[^}]*overflow-wrap:anywhere/);
+	assert.match(html,/\.pill-name\{[^}]*overflow-wrap:anywhere/);
 	assert.match(html,/\.panel-actions\{[^}]*position:sticky/);
 	assert.match(html,/<details class="field saved-plans"><summary>Saved plans<\/summary>/);
 	assert.doesNotMatch(html,/<details[^>]*\bopen\b/,'details should be closed by default');
@@ -1185,9 +1185,59 @@ test('blocked localStorage does not break initialization',()=>{
 	blocked.els['preset-save'].dispatch('click');
 	assert.match(blocked.els['preset-status'].textContent,/Could not save/);
 });
+test('removing a result slot edits the card slots',()=>{
+	prepareDefault();
+	const remove=descendants(els.results.children[0]).find(node=>/^Remove /.test(String((node.getAttribute&&node.getAttribute('aria-label'))||'')));
+	assert.ok(remove,'expected a remove control');
+	remove.dispatch('click');
+	assert.equal(els.cards.value.split(/\r?\n/).length,3);
+	assert.equal(els['slot-count'].textContent,'3 / 12 slots');
+	assert.equal(els.summary.textContent,'7 matching sets');
+});
+test('editing a result slot cost updates the card slots',()=>{
+	prepareDefault();
+	const entry=els.results.children[0];
+	const edit=descendants(entry).find(node=>/^Edit cost /.test(String((node.getAttribute&&node.getAttribute('aria-label'))||'')));
+	assert.ok(edit,'expected a cost edit control');
+	edit.dispatch('click');
+	const input=descendants(entry).find(node=>String(node.tagName).toUpperCase()==='INPUT');
+	assert.ok(input,'expected an inline cost input');
+	assert.match(String(input.getAttribute('aria-label')),/press Enter to apply/);
+	input.value='0';
+	input.dispatch('blur');
+	assert.match(els.cards.value,/^Slash \| 1$/m,'blur should not commit the edit');
+	edit.dispatch('click');
+	const retry=descendants(entry).find(node=>String(node.tagName).toUpperCase()==='INPUT');
+	retry.value='0';
+	retry.dispatch('keydown',{key:'Enter',preventDefault(){}});
+	assert.match(els.cards.value,/^Slash \| 0$/m);
+});
+test('dropping multiline text is rejected',()=>{
+	prepareDefault();
+	const before=els.cards.value;
+	const store={'text/plain':'Slash | 1\nHard Strike | 2'};
+	const transfer={getData:type=>store[type]||'',dropEffect:''};
+	els.cards.dispatch('drop',{dataTransfer:transfer,preventDefault(){}});
+	assert.equal(els.cards.value,before);
+	assert.match(els['library-status'].textContent,/single card line/);
+});
+test('dragging a library card adds a slot',()=>{
+	prepareDefault();
+	const card=findCard('Slash');
+	assert.equal(card.getAttribute('draggable'),'true');
+	const store={};
+	const transfer={setData:(type,value)=>{store[type]=value},getData:type=>store[type]||'',effectAllowed:'',dropEffect:''};
+	card.dispatch('dragstart',{dataTransfer:transfer});
+	assert.equal(store['text/plain'],'Slash | 1');
+	const preventDefault=()=>{};
+	els.cards.dispatch('dragover',{dataTransfer:transfer,preventDefault});
+	els.cards.dispatch('drop',{dataTransfer:transfer,preventDefault});
+	assert.equal(els.cards.value.split(/\r?\n/).slice(-1)[0],'Slash | 1');
+	assert.equal(els['slot-count'].textContent,'5 / 12 slots');
+});
 test('card names render as text',()=>{
 	calculate('1','<img src=x onerror=alert(1)> | 1');
-	assert.equal(allText(els.results.children[0].children[0].children[0]),'<img src=x onerror=alert(1)> · 1 AP');
+	assert.equal(allText(els.results.children[0].children[0].children[0]),'<img src=x onerror=alert(1)> 1 AP ×');
 });
 test('slot count tracks input edits and reset',()=>{
 	els.cards.value='A | 1\n\n  \nB | 2';
@@ -1563,7 +1613,7 @@ test('budget 0 with a zero-cost card yields one matching set',()=>{
 	calculate('0','Free | 0');
 	assert.equal(els.summary.textContent,'1 matching set');
 	assert.equal(els.results.children.length,1);
-	assert.equal(allText(els.results.children[0].children[0].children[0]),'Free · 0 AP');
+	assert.equal(allText(els.results.children[0].children[0].children[0]),'Free 0 AP ×');
 });
 test('cost above MAX_SAFE_INTEGER is rejected',()=>{
 	calculate('5','A | 9007199254740992');
