@@ -4,7 +4,7 @@ MOON ANCHOR is a content modding project intended for Fate/EXTRA Record. Its sel
 
 ## Project status
 
-The standalone importer validates and reads content into memory. It can also print the imported data as JSON. The terminal preview displays the original sample content locally. An Unreal sample project is planned and has not been built or tested. The scaffold does not load mods into a game or execute mod code. Fate/EXTRA Record compatibility remains unverified. Integration would require a supported route or written permission and safe, authorized validation.
+MOON ANCHOR is now a local-first framework core (`moonanchor`, v0.2.0): a stdlib-only manifest validator/importer/preview, versioned adapter contracts (`API_VERSION`), an in-process `AdapterRegistry`, and codec round-trip conformance checks with synthetic fixtures. The AP planner is a static, offline browser tool with bundled demo card data, rule-limit enforcement, data-driven filters, and a CSP-protected build. An Unreal sample project, asset codecs, and install/uninstall pipeline remain future work. The scaffold does not load mods into a game or execute mod code. Fate/EXTRA Record compatibility remains unverified; integration requires a supported route or written permission and safe, authorized validation.
 
 ## Getting started
 
