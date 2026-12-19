@@ -226,7 +226,7 @@ function applyState(state){
  }
  if(typeof state.cards==='string'&&validCardLines(state.cards))cardsEl.value=state.cards;
  if(typeof state.budget==='string'&&validCount(state.budget,0,100000))budgetEl.value=state.budget;
- if(typeof state.turns==='string'&&validCount(state.turns,1,MAX_SLOTS))turnsEl.value=state.turns;
+ if(typeof state.turns==='string'&&validCount(state.turns,1,MAX_TURNS))turnsEl.value=state.turns;
  if(typeof state.cap==='string'&&(state.cap===''||validCount(state.cap,1,MAX_SLOTS)))capEl.value=state.cap;
  if(typeof state.sort==='string'&&['low','high','few'].indexOf(state.sort)>=0)sortEl.value=state.sort;
  updateSlotCount();

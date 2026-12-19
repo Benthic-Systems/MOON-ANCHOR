@@ -1131,6 +1131,14 @@ test('URL hash ignores malformed card lines',()=>{
 	assert.equal(share.els.cards.value,DEFAULT_CARDS);
 	assert.equal(share.els.summary.textContent,'15 matching sets');
 });
+test('URL hash restores turns above the hand limit',()=>{
+	const share=createSandbox();
+	share.win.location.hash='#turns=50';
+	vm.runInContext(dataScript,share.sandbox,{filename:'card-data.js'});
+	for(const code of inlineScripts)vm.runInContext(code,share.sandbox,{filename:'card-ledger-v2.html (many turns)'});
+	assert.equal(share.els.turns.value,'50');
+	assert.equal(share.els.summary.textContent,'15 matching sets');
+});
 test('saved plans persist, load, and delete',()=>{
 	win.localStorage.clear();
 	prepareDefault();
