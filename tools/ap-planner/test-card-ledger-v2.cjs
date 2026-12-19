@@ -687,26 +687,20 @@ test('build-site.cjs keeps files named like source images without an icon build'
 		fs.rmSync(tempDir,{recursive:true,force:true});
 	}
 });
-test('build-site.cjs removes legacy private icons without a manifest',()=>{
+test('legacy icon builds remove the whole images directory',()=>{
 	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-legacy-'));
 	try{
 		const plannerDir=path.join(tempDir,'AP-PLANNER');
 		const imagesDir=path.join(plannerDir,'images');
 		fs.mkdirSync(imagesDir,{recursive:true});
 		fs.writeFileSync(path.join(imagesDir,'T_Ner_012_Icon.webp'),'referenced private webp');
-		fs.writeFileSync(path.join(imagesDir,'T_Ner_013_Icon.png'),'referenced private png');
-		fs.writeFileSync(path.join(imagesDir,'Private Art.webp'),'referenced private webp with a space');
-		fs.writeFileSync(path.join(imagesDir,'T_Com_999_Icon.png'),'unreferenced icon-named file');
-		fs.writeFileSync(path.join(imagesDir,'holiday-photo.png'),'unrelated');
-		fs.writeFileSync(path.join(plannerDir,'card-icons.js'),'window.AP_PLANNER_ICONS = {"saber-nero":{"Slash":"images/T_Ner_012_Icon.webp","Thrust":"images/T_Ner_013_Icon.png","Arts":"images/Private Art.webp"}};\n');
+		fs.writeFileSync(path.join(imagesDir,'Private Art.webp'),'referenced via an encoded name');
+		fs.writeFileSync(path.join(imagesDir,'not-in-mapping.png'),'private image missing from the mapping');
+		fs.writeFileSync(path.join(plannerDir,'card-icons.js'),'window.AP_PLANNER_ICONS = {"saber-nero":{"Slash":"images/T_Ner_012_Icon.webp","Arts":"images/Private%20Art.webp"}};\n');
 		const result=childProcess.spawnSync(process.execPath,[path.join(__dirname,'build-site.cjs'),tempDir],{encoding:'utf8'});
 		assert.equal(result.status,0,'build-site.cjs failed: '+(result.stderr||result.stdout));
 		assert.equal(fs.existsSync(path.join(plannerDir,'card-icons.js')),false,'legacy mapping must be removed');
-		assert.equal(fs.existsSync(path.join(imagesDir,'T_Ner_012_Icon.webp')),false,'referenced webp must be removed');
-		assert.equal(fs.existsSync(path.join(imagesDir,'T_Ner_013_Icon.png')),false,'referenced png must be removed');
-		assert.equal(fs.existsSync(path.join(imagesDir,'Private Art.webp')),false,'referenced path with a space must be removed');
-		assert.equal(fs.existsSync(path.join(imagesDir,'T_Com_999_Icon.png')),true,'icon naming alone must not mark a file as generated');
-		assert.equal(fs.existsSync(path.join(imagesDir,'holiday-photo.png')),true,'unrelated images must be kept');
+		assert.equal(fs.existsSync(imagesDir),false,'the images directory belonging to a legacy icon build must be removed');
 	}finally{
 		fs.rmSync(tempDir,{recursive:true,force:true});
 	}

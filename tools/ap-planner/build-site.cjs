@@ -16,7 +16,6 @@ const HTML_NAME = 'index.html';
 const DATA_BASENAME = 'card-data.js';
 const PLANNER_DIR = 'AP-PLANNER';
 const ICON_MANIFEST = '.card-icons-manifest.json';
-const ICON_REFERENCE = /images\/[^"'\r\n]+?\.(?:png|webp|jpe?g|gif|avif|svg)/gi;
 const FONTS_SOURCE = path.join(SOURCE_DIR, 'fonts');
 const LANDING_HTML = `<!doctype html>
 <html lang="en">
@@ -179,18 +178,29 @@ function removeEmptyDirs(dir) {
 }
 
 // The manifest records exactly which files an icon build generated. Older
-// builds had no manifest, so fall back to the only reliable evidence: image
-// references in the generated script. Anything else is treated as unrelated
-// and kept; a file is never deleted just because of its name.
+// builds had no manifest, but a generated card-icons.js proves that an icon
+// build owned the whole images directory: its mapping can be incomplete or
+// contain URL-encoded names, so the directory is removed together with it.
+// Without either marker, files are treated as unrelated and kept.
 function generatedIconFiles(plannerDir) {
   const generated = new Set();
+  const add = (rel) => {
+    generated.add(rel);
+    if (rel.includes('%')) {
+      try {
+        generated.add(decodeURIComponent(rel));
+      } catch {
+        // Leave the literal entry only.
+      }
+    }
+  };
   const manifestPath = path.join(plannerDir, ICON_MANIFEST);
   if (fs.existsSync(manifestPath)) {
     try {
       const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
       if (!Array.isArray(parsed)) throw new Error('not an array');
       for (const rel of parsed) {
-        if (typeof rel === 'string') generated.add(rel);
+        if (typeof rel === 'string') add(rel);
       }
       return generated;
     } catch {
@@ -207,8 +217,8 @@ function generatedIconFiles(plannerDir) {
   }
   if (iconsText.includes('AP_PLANNER_ICONS')) {
     generated.add('card-icons.js');
-    for (const match of iconsText.matchAll(ICON_REFERENCE)) {
-      generated.add(match[0]);
+    for (const rel of listFiles(path.join(plannerDir, 'images'), 'images')) {
+      generated.add(rel);
     }
   }
   return generated;
