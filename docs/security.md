@@ -40,8 +40,16 @@ install. Automated tests use synthetic fixtures and stand-in directories only.
 operations require `--apply`, serialize through a state-directory lock, create
 records without overwriting, snapshot immutable inputs, verify hashes, roll
 back on failure, and keep backup blobs in a state directory outside the game
-root. Patch paks are installed only as a new
-`Record/Content/Paks/<mod-id>_P.pak` and never replace existing files.
+root. State defaults to a per-user directory scoped to the detected game root
+and outside it (`MOONANCHOR_STATE_DIR` overrides it), `--game-root`
+auto-detects the Record root from `MOONANCHOR_RECORD_DIR` or Steam library
+metadata, and `repak` is resolved from `--repak`, `MOONANCHOR_REPAK`, or
+`PATH`. Applying changes refuses while a visible process runs from the game
+root (Windows Toolhelp32; Linux `/proc` including Wine/Proton cmdline/maps;
+unsupported platforms and enumeration failures fail closed). Patch paks are
+installed only as a new `Record/Content/Paks/<mod-id>_P.pak` and never replace
+existing files. `list` is read-only and summarizes validated install records;
+`status` additionally verifies installed files and backup blobs.
 
 Live checks against a real game install are explicit user-local opt-in steps:
 show the exact change, obtain approval, close the game before applying, verify

@@ -49,10 +49,17 @@ from .install import (
 )
 from .manifest import read_validated_manifest, validate
 from .model import ContentRecord, LoadedMod
+from .paths import STATE_DIR_ENV, default_state_dir
 from .preview import render_preview
+from .processes import (
+    ProcessCheckError,
+    RunningProcess,
+    ensure_game_not_running,
+    find_running_game_processes,
+)
 from .registry import AdapterRegistry
 
-__version__ = "0.12.0"
+__version__ = "0.13.0"
 
 __all__ = [
     "API_VERSION",
@@ -88,6 +95,9 @@ __all__ = [
     "OperationHandler",
     "PreflightResult",
     "PreflightTarget",
+    "ProcessCheckError",
+    "RunningProcess",
+    "STATE_DIR_ENV",
     "StagedBuild",
     "StagedFile",
     "UninstallPlan",
@@ -95,6 +105,9 @@ __all__ = [
     "__version__",
     "build_mod",
     "check_codec_roundtrip",
+    "default_state_dir",
+    "ensure_game_not_running",
+    "find_running_game_processes",
     "load_mod",
     "load_staged_build",
     "preflight_mod",

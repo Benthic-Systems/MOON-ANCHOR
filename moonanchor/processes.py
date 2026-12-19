@@ -1,0 +1,365 @@
+"""Detect running processes whose executable or mappings use a game root."""
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass
+import os
+from pathlib import Path
+import re
+import sys
+
+from .contracts import strip_extended_path_prefix
+
+
+class ProcessCheckError(ValueError):
+    """Raised when the game appears to be running during an apply step."""
+
+
+@dataclass(frozen=True)
+class RunningProcess:
+    """One running process matched below the game root."""
+
+    pid: int
+    executable: str
+
+
+_WINE_PATH_RE = re.compile(r"[Zz]:[\\/](.*)\Z")
+
+
+def _normalize_path(path: str | os.PathLike[str]) -> str:
+    try:
+        resolved = Path(path).resolve(strict=False)
+    except (OSError, RuntimeError, ValueError):
+        resolved = Path(path)
+    return os.path.normcase(str(strip_extended_path_prefix(resolved)))
+
+
+def _is_within(candidate: str, root: str) -> bool:
+    try:
+        return os.path.commonpath([candidate, root]) == root
+    except ValueError:
+        return False
+
+
+def _wine_path_to_host(value: str) -> str | None:
+    match = _WINE_PATH_RE.fullmatch(value)
+    if match is None:
+        return None
+    return "/" + match.group(1).replace("\\", "/")
+
+
+def _extract_cmdline_paths(data: bytes) -> tuple[str, ...]:
+    paths: list[str] = []
+    seen: set[str] = set()
+
+    def add(value: str) -> None:
+        value = value.strip().strip("\"'")
+        if not value:
+            return
+        if value.startswith("/"):
+            path = value
+        else:
+            translated = _wine_path_to_host(value)
+            if translated is None:
+                return
+            path = translated
+        if path not in seen:
+            seen.add(path)
+            paths.append(path)
+
+    for raw in data.split(b"\x00"):
+        if not raw:
+            continue
+        text = raw.decode("utf-8", errors="replace")
+        add(text)
+        if "=" in text:
+            add(text.split("=", 1)[1])
+    return tuple(paths)
+
+
+def _extract_maps_paths(data: bytes) -> tuple[str, ...]:
+    paths: list[str] = []
+    seen: set[str] = set()
+    for line in data.decode("utf-8", errors="replace").splitlines():
+        parts = line.split(maxsplit=5)
+        if len(parts) != 6:
+            continue
+        path = parts[5].strip()
+        if not path.startswith("/"):
+            continue
+        if path.endswith(" (deleted)"):
+            path = path[: -len(" (deleted)")]
+        if path not in seen and len(paths) < 4096:
+            seen.add(path)
+            paths.append(path)
+    return tuple(paths)
+
+
+def _is_wine_or_proton_process(
+    exe_target: str | None, cmdline: bytes | None
+) -> bool:
+    names: list[str] = []
+    if exe_target:
+        names.append(exe_target)
+    if cmdline:
+        argv0 = cmdline.split(b"\x00", 1)[0]
+        names.append(argv0.decode("utf-8", errors="replace"))
+    for name in names:
+        basename = re.split(r"[\\/]", name.strip().strip("\"'"))[-1]
+        basename = basename.casefold()
+        if basename.startswith("wine") or basename.startswith("proton"):
+            return True
+    return False
+
+
+def _iter_windows_processes() -> Iterator[tuple[int, tuple[str, ...]]]:
+    if sys.platform != "win32":
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    th32cs_snapprocess = 0x00000002
+    process_query_limited_information = 0x1000
+
+    class PROCESSENTRY32W(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD),
+            ("cntUsage", wintypes.DWORD),
+            ("th32ProcessID", wintypes.DWORD),
+            ("th32DefaultHeapID", ctypes.c_size_t),
+            ("th32ModuleID", wintypes.DWORD),
+            ("cntThreads", wintypes.DWORD),
+            ("th32ParentProcessID", wintypes.DWORD),
+            ("pcPriClassBase", ctypes.c_long),
+            ("dwFlags", wintypes.DWORD),
+            ("szExeFile", wintypes.WCHAR * 260),
+        ]
+
+    kernel32.CreateToolhelp32Snapshot.argtypes = [
+        wintypes.DWORD,
+        wintypes.DWORD,
+    ]
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel32.Process32FirstW.argtypes = [
+        wintypes.HANDLE,
+        ctypes.POINTER(PROCESSENTRY32W),
+    ]
+    kernel32.Process32FirstW.restype = wintypes.BOOL
+    kernel32.Process32NextW.argtypes = [
+        wintypes.HANDLE,
+        ctypes.POINTER(PROCESSENTRY32W),
+    ]
+    kernel32.Process32NextW.restype = wintypes.BOOL
+    kernel32.OpenProcess.argtypes = [
+        wintypes.DWORD,
+        wintypes.BOOL,
+        wintypes.DWORD,
+    ]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.QueryFullProcessImageNameW.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.LPWSTR,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+
+    snapshot = kernel32.CreateToolhelp32Snapshot(th32cs_snapprocess, 0)
+    if not snapshot or snapshot == ctypes.c_void_p(-1).value:
+        raise ProcessCheckError(
+            "cannot enumerate running processes on Windows; "
+            "close the game before applying changes"
+        )
+    try:
+        entry = PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+        if not kernel32.Process32FirstW(snapshot, ctypes.byref(entry)):
+            raise ProcessCheckError(
+                "cannot enumerate running processes on Windows; "
+                "close the game before applying changes"
+            )
+        while True:
+            pid = int(entry.th32ProcessID)
+            if pid:
+                handle = kernel32.OpenProcess(
+                    process_query_limited_information, 0, pid
+                )
+                if handle:
+                    try:
+                        size = wintypes.DWORD(32768)
+                        buffer = ctypes.create_unicode_buffer(size.value)
+                        if kernel32.QueryFullProcessImageNameW(
+                            handle,
+                            0,
+                            buffer,
+                            ctypes.byref(size),
+                        ):
+                            yield pid, (buffer.value,)
+                    finally:
+                        kernel32.CloseHandle(handle)
+            if not kernel32.Process32NextW(snapshot, ctypes.byref(entry)):
+                break
+    finally:
+        kernel32.CloseHandle(snapshot)
+
+
+def _read_proc_file(path: Path, max_bytes: int) -> bytes | None:
+    try:
+        with path.open("rb") as handle:
+            return handle.read(max_bytes)
+    except OSError:
+        return None
+
+
+def _iter_proc_processes(
+    proc_root: Path = Path("/proc"),
+) -> Iterator[tuple[int, tuple[str, ...]]]:
+    try:
+        entries = list(proc_root.iterdir())
+    except OSError as exc:
+        raise ProcessCheckError(
+            f"cannot inspect {proc_root} for running processes: {exc}"
+        ) from exc
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        if pid == os.getpid():
+            continue
+        candidates: list[str] = []
+        seen: set[str] = set()
+
+        def add(value: str) -> None:
+            if value and value not in seen:
+                seen.add(value)
+                candidates.append(value)
+
+        exe_target: str | None = None
+        try:
+            exe_target = os.readlink(entry / "exe")
+        except OSError:
+            pass
+        if exe_target is not None:
+            suffix = " (deleted)"
+            if exe_target.endswith(suffix):
+                exe_target = exe_target[: -len(suffix)]
+            add(exe_target)
+        cmdline = _read_proc_file(entry / "cmdline", 64 * 1024)
+        if _is_wine_or_proton_process(exe_target, cmdline):
+            if cmdline:
+                for candidate in _extract_cmdline_paths(cmdline):
+                    add(candidate)
+            maps = _read_proc_file(entry / "maps", 8 * 1024 * 1024)
+            if maps:
+                for candidate in _extract_maps_paths(maps):
+                    add(candidate)
+        if candidates:
+            yield pid, tuple(candidates)
+
+
+def iter_running_processes(
+    proc_root: Path | None = None,
+) -> Iterator[tuple[int, tuple[str, ...]]]:
+    """Yield ``(pid, candidate_paths)`` entries visible to this process."""
+    if sys.platform == "win32":
+        yield from _iter_windows_processes()
+    elif sys.platform.startswith("linux"):
+        yield from _iter_proc_processes(
+            Path("/proc") if proc_root is None else proc_root
+        )
+    else:
+        raise ProcessCheckError(
+            "running-game check is unavailable on platform "
+            f"{sys.platform!r}; close the game before applying changes"
+        )
+
+
+def _iter_candidates(value: object) -> tuple[object, ...]:
+    if isinstance(value, (str, os.PathLike)):
+        return (value,)
+    if isinstance(value, (tuple, list)):
+        return tuple(value)
+    return ()
+
+
+def find_running_game_processes(
+    game_root: str | os.PathLike[str],
+    *,
+    processes: Callable[[], Iterable[tuple[int, object]]] | None = None,
+) -> tuple[RunningProcess, ...]:
+    """Return visible processes whose executable/mappings use ``game_root``."""
+    root_key = _normalize_path(game_root)
+    provider = iter_running_processes if processes is None else processes
+    matches: list[RunningProcess] = []
+    seen_pids: set[int] = set()
+    try:
+        entries = provider()
+        for entry in entries:
+            if not isinstance(entry, tuple) or len(entry) != 2:
+                continue
+            pid, executable = entry
+            if (
+                isinstance(pid, bool)
+                or not isinstance(pid, int)
+                or pid <= 0
+                or pid in seen_pids
+            ):
+                continue
+            for candidate in _iter_candidates(executable):
+                if not isinstance(candidate, (str, os.PathLike)):
+                    continue
+                text = os.fspath(candidate)
+                if (
+                    not isinstance(text, str)
+                    or not text
+                    or "\x00" in text
+                ):
+                    continue
+                if not _is_within(_normalize_path(text), root_key):
+                    continue
+                seen_pids.add(pid)
+                matches.append(RunningProcess(pid=pid, executable=text))
+                break
+    except ProcessCheckError:
+        raise
+    except OSError as exc:
+        raise ProcessCheckError(
+            f"cannot check running processes: {exc}; "
+            "close the game before applying changes"
+        ) from exc
+    matches.sort(key=lambda item: (item.pid, os.path.normcase(item.executable)))
+    return tuple(matches)
+
+
+def ensure_game_not_running(
+    game_root: str | os.PathLike[str],
+    *,
+    processes: Callable[[], Iterable[tuple[int, object]]] | None = None,
+) -> None:
+    """Raise ``ProcessCheckError`` when a match runs below ``game_root``."""
+    matches = find_running_game_processes(game_root, processes=processes)
+    if not matches:
+        return
+    first = matches[0]
+    extra = (
+        f" and {len(matches) - 1} more process(es)"
+        if len(matches) > 1
+        else ""
+    )
+    raise ProcessCheckError(
+        "game appears to be running "
+        f"(pid {first.pid}: {first.executable}{extra}); "
+        "close the game before applying changes"
+    )
+
+
+__all__ = [
+    "ProcessCheckError",
+    "RunningProcess",
+    "ensure_game_not_running",
+    "find_running_game_processes",
+    "iter_running_processes",
+]

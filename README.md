@@ -18,7 +18,7 @@ builds, and installs them safely, and never executes mod content.
 
 ## Status
 
-Alpha (`v0.12.0`). In-game load/override confirmation remains an explicit
+Alpha (`v0.13.0`). In-game load/override confirmation remains an explicit
 user-local opt-in check; an Unreal sample project is still future work.
 Fate/EXTRA Record compatibility is unverified; integration needs a supported
 route or written permission plus safe, authorized validation.
@@ -38,7 +38,7 @@ and install it into a virtual environment:
 
 ```powershell
 python -m venv moonanchor-env
-.\moonanchor-env\Scripts\python -m pip install .\moonanchor-0.12.0-py3-none-any.whl
+.\moonanchor-env\Scripts\python -m pip install .\moonanchor-0.13.0-py3-none-any.whl
 .\moonanchor-env\Scripts\moonanchor --version
 ```
 
@@ -155,19 +155,39 @@ python -B -m moonanchor build path\to\manifest.json --stage stage\my-mod
 Installation and uninstallation are dry-run by default and keep backups and
 install records in a state directory outside the game root. Mutating operations
 serialize on a lock file in that state directory; read-only planning and
-verification use shared locks. Pass `--apply` only after reviewing the plan:
+verification use shared locks. Pass `--apply` only after reviewing the plan,
+with the game closed.
+
+`--game-root` defaults to `MOONANCHOR_RECORD_DIR` or the automatically
+detected Steam installation; `--state-dir` defaults to a per-user directory
+scoped to that game root (`MOONANCHOR_STATE_DIR` overrides it); `--repak`
+defaults to `MOONANCHOR_REPAK` or the `repak` on `PATH`:
+
+| Variable | Purpose |
+| --- | --- |
+| `MOONANCHOR_STATE_DIR` | Override the default per-user install-state directory |
+| `MOONANCHOR_RECORD_DIR` | Explicit Record game root (also used by builds) |
 
 ```powershell
-python -B -m moonanchor install stage\my-mod --game-root <game-dir> --state-dir .cache\installs
-python -B -m moonanchor install stage\my-mod --game-root <game-dir> --state-dir .cache\installs --apply
-python -B -m moonanchor verify-install <mod-id> --game-root <game-dir> --state-dir .cache\installs
-python -B -m moonanchor uninstall <mod-id> --game-root <game-dir> --state-dir .cache\installs --apply
+python -B -m moonanchor install stage\my-mod
+python -B -m moonanchor install stage\my-mod --apply
+python -B -m moonanchor list
+python -B -m moonanchor status
+python -B -m moonanchor verify-install <mod-id>
+python -B -m moonanchor uninstall <mod-id> --apply
 ```
+
+`list` shows installed mods, file sizes, and backup counts/sizes; `status`
+(or `status <mod-id>`) verifies installed files and backup blobs. Applying an
+install or uninstall refuses to proceed while a visible process is running
+from the game root (Windows and Linux; unsupported platforms fail closed).
+Pass `--game-root`, `--state-dir`, or `--repak` to override the detected
+defaults.
 
 A staged build can be packaged into a verified Record patch pak:
 
 ```powershell
-python -B -m moonanchor package stage\my-mod --output dist\my-mod.pak --repak <path-to-repak>
+python -B -m moonanchor package stage\my-mod --output dist\my-mod.pak
 ```
 
 Packaging includes only changed staged targets under `Record/`, rejects
@@ -179,17 +199,16 @@ A packaged patch pak can also be installed, verified, and uninstalled through
 the same transactional installer:
 
 ```powershell
-python -B -m moonanchor install-pak dist\my-mod.pak --mod-id my-mod --game-root <game-dir> --state-dir .cache\installs --repak <path-to-repak>
-python -B -m moonanchor install-pak dist\my-mod.pak --mod-id my-mod --game-root <game-dir> --state-dir .cache\installs --repak <path-to-repak> --apply
-python -B -m moonanchor verify-install my-mod --game-root <game-dir> --state-dir .cache\installs
-python -B -m moonanchor uninstall my-mod --game-root <game-dir> --state-dir .cache\installs --apply
+python -B -m moonanchor install-pak dist\my-mod.pak --mod-id my-mod
+python -B -m moonanchor install-pak dist\my-mod.pak --mod-id my-mod --apply
+python -B -m moonanchor verify-install my-mod
+python -B -m moonanchor uninstall my-mod --apply
 ```
 
 `--mod-id` defaults to the `.pak` file stem, stripping a conventional trailing
-`_P`. Uninstall removes the patch pak
-byte-exactly. For a live override check, run `install-pak --apply` against a
-user-controlled game install, launch the game, confirm the edited value, then
-run `uninstall --apply`.
+`_P`. Uninstall removes the patch pak byte-exactly. For a live override check,
+run `install-pak --apply` against a user-controlled game install with the game
+closed, launch the game, confirm the edited value, then run `uninstall --apply`.
 
 ## AP planner
 

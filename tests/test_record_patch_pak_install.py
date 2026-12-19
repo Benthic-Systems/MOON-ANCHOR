@@ -2924,7 +2924,7 @@ class CliInstallPakTests(unittest.TestCase):
             "--state-dir",
             str(self.state),
         ]
-        with mock.patch.dict(os.environ, {}):
+        with mock.patch.dict(os.environ, {"PATH": ""}):
             os.environ.pop("MOONANCHOR_REPAK", None)
             code, stdout, stderr = self.run_cli(
                 ["install-pak", str(self.pak_path), *common]

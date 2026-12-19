@@ -10,6 +10,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
+import sys
 
 from ...cache import AssetCache
 from ...contracts import (
@@ -36,6 +38,179 @@ _ENV_CATALOG = "MOONANCHOR_RECORD_CATALOG"
 _EXE_RELATIVE = Path("Record/Binaries/Win64/Record-Win64-Shipping.exe")
 _PAK_RELATIVE = Path("Record/Content/Paks/Record-WindowsNoEditor.pak")
 _SCRIPT_RELATIVE = Path("Record/Content/Script.uep")
+_LAYOUT_FILES = (_EXE_RELATIVE, _PAK_RELATIVE, _SCRIPT_RELATIVE)
+_VDF_MAX_BYTES = 1024 * 1024
+_VDF_PATH_RE = re.compile(r'^\s*"path"\s+"((?:[^"\\]|\\.)*)"\s*$')
+
+
+def _has_record_layout(root: Path) -> bool:
+    try:
+        return root.is_dir() and all(
+            (root / item).is_file() for item in _LAYOUT_FILES
+        )
+    except OSError:
+        return False
+
+
+def _vdf_unescape(value: str) -> str:
+    return re.sub(r'\\(["\\])', r"\1", value)
+
+
+def _steam_library_roots(steam_root: Path) -> tuple[Path, ...]:
+    roots: list[Path] = []
+    seen: set[str] = set()
+
+    def add(candidate: Path) -> None:
+        try:
+            resolved = candidate.resolve(strict=False)
+        except (OSError, RuntimeError, ValueError):
+            resolved = candidate
+        key = os.path.normcase(str(resolved))
+        if key not in seen:
+            seen.add(key)
+            roots.append(resolved)
+
+    add(steam_root)
+    library_file = steam_root / "steamapps" / "libraryfolders.vdf"
+    raw = b""
+    try:
+        if library_file.is_file():
+            with library_file.open("rb") as handle:
+                raw = handle.read(_VDF_MAX_BYTES + 1)
+    except OSError:
+        raw = b""
+    if len(raw) > _VDF_MAX_BYTES:
+        raw = b""
+    text = raw.decode("utf-8", errors="replace").lstrip("\ufeff")
+    for line in text.splitlines():
+        match = _VDF_PATH_RE.match(line)
+        if match is None:
+            continue
+        candidate = Path(_vdf_unescape(match.group(1)))
+        if candidate.is_absolute() and "\x00" not in str(candidate):
+            add(candidate)
+    return tuple(roots)
+
+
+def _default_steam_roots(
+    env: Mapping[str, str], platform: str, home: Path
+) -> tuple[Path, ...]:
+    roots: list[Path] = []
+    if platform.startswith("win"):
+        if sys.platform == "win32":
+            try:
+                import winreg
+
+                with winreg.OpenKey(
+                    winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam"
+                ) as key:
+                    value, _kind = winreg.QueryValueEx(key, "SteamPath")
+                    if isinstance(value, str) and value:
+                        roots.append(Path(value))
+            except OSError:
+                pass
+        for variable in ("PROGRAMFILES(X86)", "PROGRAMFILES"):
+            value = env.get(variable)
+            if value:
+                roots.append(Path(value) / "Steam")
+    elif platform == "darwin":
+        roots.append(home / "Library" / "Application Support" / "Steam")
+    else:
+        roots.extend(
+            (
+                home / ".steam" / "steam",
+                home / ".local" / "share" / "Steam",
+                home / ".var" / "app" / "com.valvesoftware.Steam"
+                / ".local" / "share" / "Steam",
+            )
+        )
+    return tuple(roots)
+
+
+def find_record_game_roots(
+    *,
+    env: Mapping[str, str] | None = None,
+    steam_roots: tuple[Path, ...] | None = None,
+    platform: str | None = None,
+    home: Path | None = None,
+) -> tuple[Path, ...]:
+    """Return Record game roots from the env override or Steam libraries."""
+    values = os.environ if env is None else env
+    override = values.get(_ENV_ROOT)
+    if override:
+        if not isinstance(override, str) or not override.strip() or "\x00" in override:
+            raise ProfileError(f"{_ENV_ROOT} must be a non-empty path")
+        root = Path(override)
+        if not root.is_dir():
+            raise ProfileError(
+                f"{_ENV_ROOT} is not an existing directory: {root}"
+            )
+        if not _has_record_layout(root):
+            raise ProfileError(
+                f"{_ENV_ROOT} does not contain the Record game layout: {root}"
+            )
+        return (root.resolve(),)
+    plat = sys.platform if platform is None else platform
+    home_path = Path.home() if home is None else Path(home)
+    roots = (
+        _default_steam_roots(values, plat, home_path)
+        if steam_roots is None
+        else tuple(Path(item) for item in steam_roots)
+    )
+    found: dict[str, Path] = {}
+    for steam_root in roots:
+        if not steam_root.is_dir():
+            continue
+        for library in _steam_library_roots(steam_root):
+            common = library / "steamapps" / "common"
+            try:
+                children = common.iterdir()
+            except OSError:
+                continue
+            try:
+                candidates = sorted(
+                    children, key=lambda item: item.name.casefold()
+                )
+            except OSError:
+                continue
+            for candidate in candidates:
+                if not _has_record_layout(candidate):
+                    continue
+                resolved = candidate.resolve()
+                found.setdefault(
+                    os.path.normcase(str(resolved)), resolved
+                )
+    return tuple(sorted(found.values(), key=lambda item: os.path.normcase(str(item))))
+
+
+def discover_record_game_root(
+    *,
+    env: Mapping[str, str] | None = None,
+    steam_roots: tuple[Path, ...] | None = None,
+    platform: str | None = None,
+    home: Path | None = None,
+) -> Path:
+    """Locate the single Record game root or raise a clear ProfileError."""
+    roots = find_record_game_roots(
+        env=env,
+        steam_roots=steam_roots,
+        platform=platform,
+        home=home,
+    )
+    if len(roots) == 1:
+        return roots[0]
+    if not roots:
+        raise ProfileError(
+            "could not find a Record installation automatically; "
+            "pass --game-root or set MOONANCHOR_RECORD_DIR"
+        )
+    shown = "; ".join(str(item) for item in roots[:5])
+    if len(roots) > 5:
+        shown += f"; and {len(roots) - 5} more"
+    raise ProfileError(
+        "multiple Record installations found; pass --game-root or set "
+        f"MOONANCHOR_RECORD_DIR: {shown}"
+    )
 
 
 def _is_within(candidate: Path, root: Path) -> bool:
@@ -223,4 +398,9 @@ class RecordProfile:
         )
 
 
-__all__ = ["ProfileError", "RecordProfile"]
+__all__ = [
+    "ProfileError",
+    "RecordProfile",
+    "discover_record_game_root",
+    "find_record_game_roots",
+]

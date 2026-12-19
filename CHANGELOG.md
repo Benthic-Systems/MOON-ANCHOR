@@ -2,6 +2,42 @@
 
 All notable changes to MOON ANCHOR are documented here.
 
+## [0.13.0] - 2026-12-19
+
+### Added
+- `list` and `status` CLI commands plus `Installer.list_installs()` to show
+  installed mods, backup counts/sizes, and verify installed files and backup
+  blobs read-only.
+- Record game-root discovery from `MOONANCHOR_RECORD_DIR` or Steam library
+  metadata (`discover_record_game_root` / `find_record_game_roots`), with
+  explicit `--game-root` override and clear errors for missing or ambiguous
+  installations.
+- Per-game-root default install-state directory outside the game root via
+  `default_state_dir(game_root, ...)` (`MOONANCHOR_STATE_DIR` overrides it
+  verbatim) when `--state-dir` is omitted; Windows, macOS, and Linux defaults
+  are scoped by a digest of the normalized root so separate installs never
+  collide.
+- `repak` discovery from `--repak`, `MOONANCHOR_REPAK`, or `PATH`
+  (`find_repak_executable`) with actionable errors for `install-pak` and
+  `package`.
+- Running-game detection (`find_running_game_processes`,
+  `ensure_game_not_running`, `ProcessCheckError`, `RunningProcess`) using
+  Windows Toolhelp32 or Linux `/proc` (including Wine/Proton cmdline/maps
+  references); unsupported platforms and process-enumeration failures fail
+  closed with a clear error. Applying installs and uninstalls refuses while a
+  visible process runs from the game root. Dry runs remain available and now
+  include the state directory and close-game guidance.
+- `tests/test_install_ux.py` covering default state paths, install listing,
+  Steam/env discovery, `repak` discovery, process matching, and CLI
+  auto-location/list/status/guard flows.
+
+### Changed
+- CLI `--game-root` and `--state-dir` are optional for `install`, `uninstall`,
+  `verify-install`, `install-pak`, `list`, and `status`; explicit flags still
+  override auto-detection/defaults.
+- Version bumped to `0.13.0`; README, API, SCOPE, FRAMEWORK, and security docs
+  updated for the player-grade install flow.
+
 ## [0.12.0] - 2026-12-19
 
 ### Added

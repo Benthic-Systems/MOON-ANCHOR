@@ -6,9 +6,11 @@ redacted from error messages. It is never written to disk by this module.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -55,6 +57,51 @@ def _path_argument(value: str | os.PathLike[str], label: str) -> str:
     if not isinstance(text, str) or not text or "\x00" in text:
         raise ContractError(f"repak {label} must be a non-empty path")
     return text
+
+
+_ENV_REPAK = "MOONANCHOR_REPAK"
+
+
+def find_repak_executable(
+    explicit: str | os.PathLike[str] | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+) -> str:
+    """Resolve an explicit, environment, or PATH ``repak`` executable."""
+    values = os.environ if env is None else env
+    candidate: object = (
+        explicit
+        if explicit is not None
+        else values.get(_ENV_REPAK)
+    )
+    if candidate is not None:
+        if not isinstance(candidate, (str, os.PathLike)):
+            raise RepakError(
+                "repak executable is required: invalid --repak or "
+                f"{_ENV_REPAK} value"
+            )
+        text = os.fspath(candidate)
+        if (
+            not isinstance(text, str)
+            or not text
+            or not text.strip()
+            or "\x00" in text
+        ):
+            raise RepakError(
+                "repak executable is required: invalid --repak or "
+                f"{_ENV_REPAK} value"
+            )
+        return text
+    search_path = values.get("PATH")
+    if search_path is None:
+        search_path = os.defpath
+    found = shutil.which("repak", path=search_path)
+    if found:
+        return found
+    raise RepakError(
+        "repak executable is required: pass --repak <path>, set "
+        f"{_ENV_REPAK}, or install repak on PATH"
+    )
 
 
 class RepakCli:
@@ -245,4 +292,9 @@ class RepakCli:
         return Path(output_text)
 
 
-__all__ = ["PakInfo", "RepakCli", "RepakError"]
+__all__ = [
+    "PakInfo",
+    "RepakCli",
+    "RepakError",
+    "find_repak_executable",
+]
