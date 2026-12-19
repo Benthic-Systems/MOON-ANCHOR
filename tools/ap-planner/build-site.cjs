@@ -164,7 +164,8 @@ function removeStaleDataFiles(outDir, dataName, previousNames) {
 
 function main() {
   const args = process.argv.slice(2);
-  const withIcons = args.includes('--with-icons');
+  // --with-icons is retained for backward compatibility and ignored: card icons
+  // are always bundled now.
   const positional = args.filter((a) => a !== '--with-icons');
   if (positional.length > 1) {
     fail('usage: node tools/ap-planner/build-site.cjs [--with-icons] [outDir]');

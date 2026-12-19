@@ -125,5 +125,6 @@ def read_validated_manifest(manifest):
 
 
 def validate(manifest):
+    """Validate a manifest and its content files; return (format_version, content_count)."""
     data = read_validated_manifest(manifest)
     return data["format_version"], len(data["content"])

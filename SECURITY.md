@@ -10,7 +10,8 @@ affected versions.
 
 - The core validator/importer/preview must never execute mod content.
 - Reverse-engineering tooling under `tools/re/` is read-only with respect to
-  game files.
+  game files. Raw reverse-engineering data under `data/reverse-engineering/`
+  is gitignored and is not committed.
 - Encryption keys, extracted game assets, and decompiled scripts must never be
   committed. See `FRAMEWORK.md`.
 

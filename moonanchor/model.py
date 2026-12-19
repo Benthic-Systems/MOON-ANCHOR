@@ -6,6 +6,7 @@ from .contracts import ModOperation
 
 @dataclass(frozen=True)
 class ContentRecord:
+    """One validated content entry from a mod."""
     source: str
     title: str
     description: str
@@ -13,6 +14,7 @@ class ContentRecord:
 
 @dataclass(frozen=True)
 class LoadedMod:
+    """A validated mod loaded into memory."""
     format_version: str
     id: str
     content: tuple[ContentRecord, ...]

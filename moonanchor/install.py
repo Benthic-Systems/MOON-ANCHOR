@@ -377,6 +377,7 @@ def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class InstallPlannedFile:
+    """One file entry in an install plan."""
     path: str
     action: str
     current_sha256: str | None
@@ -386,6 +387,7 @@ class InstallPlannedFile:
 
 @dataclass(frozen=True)
 class InstallPlan:
+    """Dry-run or apply plan for installing a staged build."""
     mod_id: str
     root: Path
     files: tuple[InstallPlannedFile, ...]
@@ -393,6 +395,7 @@ class InstallPlan:
 
 @dataclass(frozen=True)
 class UninstallPlannedFile:
+    """One file entry in an uninstall plan."""
     path: str
     action: str
     installed_sha256: str
@@ -420,6 +423,7 @@ class InstallPayload:
 
 @dataclass(frozen=True)
 class UninstallPlan:
+    """Dry-run or apply plan for uninstalling a mod."""
     mod_id: str
     root: Path
     files: tuple[UninstallPlannedFile, ...]
@@ -427,6 +431,7 @@ class UninstallPlan:
 
 @dataclass(frozen=True)
 class InstallRecordFile:
+    """One file recorded in an install record."""
     path: str
     sha256: str
     size: int
@@ -437,6 +442,7 @@ class InstallRecordFile:
 
 @dataclass(frozen=True)
 class InstallRecord:
+    """Persisted record of an applied install."""
     root: str
     mod_id: str
     files: tuple[InstallRecordFile, ...]
