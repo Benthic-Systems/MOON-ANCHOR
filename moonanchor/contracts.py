@@ -11,6 +11,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 import hashlib
 import json
+from pathlib import Path
 import re
 from types import MappingProxyType
 from typing import Any, Protocol, runtime_checkable
@@ -18,6 +19,7 @@ from typing import Any, Protocol, runtime_checkable
 API_VERSION = 1
 
 _IDENTIFIER_RE = re.compile(r"[a-z][a-z0-9_.-]{0,63}")
+_MOD_ID_RE = re.compile(r"[a-z][a-z0-9-]{0,63}\Z")
 _RESERVED_WINDOWS_NAMES = frozenset(
     {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
 )
@@ -35,7 +37,18 @@ def validate_identifier(value: object, kind: str) -> str:
     return value
 
 
-def validate_asset_path(path: object) -> str:
+def validate_mod_id(value: object) -> str:
+    """Validate a lowercase portable mod identifier."""
+    if not isinstance(value, str) or not _MOD_ID_RE.fullmatch(value):
+        raise ContractError(f"invalid mod id: {value!r}")
+    if value.upper() in _RESERVED_WINDOWS_NAMES:
+        raise ContractError(
+            f"invalid mod id: {value!r} uses a reserved Windows name"
+        )
+    return value
+
+
+def validate_asset_path(path: object, *, allow_reserved: bool = False) -> str:
     """Validate a relative, portable virtual asset path.
 
     Paths use forward slashes, have no empty/``.``/``..`` segments, and avoid
@@ -54,8 +67,28 @@ def validate_asset_path(path: object) -> str:
             raise ContractError(f"asset path contains an unsafe segment: {path!r}")
         if part.endswith((" ", ".")):
             raise ContractError(f"asset path segment has a trailing space or dot: {path!r}")
-        if part.split(".", 1)[0].upper() in _RESERVED_WINDOWS_NAMES:
+        if (
+            not allow_reserved
+            and part.split(".", 1)[0].upper() in _RESERVED_WINDOWS_NAMES
+        ):
             raise ContractError(f"asset path uses a reserved Windows name: {path!r}")
+    return path
+
+
+def strip_extended_path_prefix(path: Path) -> Path:
+    """Normalize Windows drive and UNC extended-length paths for checks."""
+    text = str(path)
+    if text[:8].upper() == "\\\\?\\UNC\\":
+        return Path("\\\\" + text[8:])
+    if (
+        text[:4] == "\\\\?\\"
+        and len(text) >= 7
+        and text[4].isascii()
+        and text[4].isalpha()
+        and text[5] == ":"
+        and text[6] in ("\\", "/")
+    ):
+        return Path(text[4:])
     return path
 
 

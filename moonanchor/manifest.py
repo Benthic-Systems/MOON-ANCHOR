@@ -5,7 +5,12 @@ from pathlib import Path
 import re
 import stat
 
-from .contracts import ContractError, ModOperation
+from .contracts import (
+    ContractError,
+    ModOperation,
+    strip_extended_path_prefix,
+    validate_mod_id,
+)
 
 
 SUPPORTED_FORMAT_VERSIONS = ("1.0.0", "1.1.0")
@@ -54,7 +59,9 @@ def content_path(root, name):
         path = path / part
         if path.is_symlink() or path.is_junction():
             raise ValueError("linked content paths are forbidden")
-    if not path.resolve().is_relative_to(root):
+    if not strip_extended_path_prefix(path.resolve()).is_relative_to(
+        strip_extended_path_prefix(root.resolve())
+    ):
         raise ValueError("content escapes manifest directory")
     return path
 
@@ -90,8 +97,10 @@ def read_validated_manifest(manifest):
         raise ValueError("unsupported format version")
     if set(data) != expected:
         raise ValueError("unexpected or missing manifest fields")
-    if not isinstance(data["id"], str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,63}", data["id"]):
-        raise ValueError("invalid mod id")
+    try:
+        validate_mod_id(data["id"])
+    except ContractError as exc:
+        raise ValueError("invalid mod id") from exc
     entries = data["content"]
     if not isinstance(entries, list) or not 1 <= len(entries) <= 100:
         raise ValueError("content must contain 1 to 100 paths")

@@ -2,36 +2,129 @@
 
 The installer writes only explicitly patched files below the chosen game root
 and keeps install records, original backups, and metadata in a separate state
-directory outside that root. Installs are verified before replacement, can be
-rolled back on failure, and uninstall refuses to overwrite files changed since
-installation. No mod content is executed.
+directory outside that root. It accepts both staged builds and prebuilt
+``InstallPayload`` files (for example verified Record patch paks). Installs are
+verified before replacement, can be rolled back on failure, and uninstall
+refuses to overwrite files changed since installation. No mod content is
+executed.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+import errno
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import stat
 import tempfile
-from typing import Any
+import threading
+import time
+from typing import Any, TypeVar
 
 from .build import StagedBuild, StagedFile
-from .contracts import ContractError, validate_asset_path
+from .contracts import (
+    ContractError,
+    strip_extended_path_prefix,
+    validate_asset_path,
+    validate_mod_id,
+)
 
 
 class InstallError(ValueError):
     """Raised when an install or uninstall cannot proceed safely."""
 
 
+_T = TypeVar("_T")
+
+
 _RECORD_VERSION = 1
 _RECORD_DIR = "installs"
 _BLOB_DIR = "blobs"
+_STATE_LOCK_FILE = ".lock"
+_STATE_LOCK_TIMEOUT = 60.0
 _MAX_RECORD_BYTES = 4 * 1024 * 1024
 _MAX_RECORD_FILES = 100_000
-_MOD_ID_RE = re.compile(r"[a-z][a-z0-9-]{0,63}\Z")
+_LEGACY_MOD_ID_RE = re.compile(r"[a-z][a-z0-9-]{0,63}\Z")
 _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
+_STATE_THREAD_LOCKS: dict[str, threading.Lock] = {}
+_STATE_THREAD_LOCKS_GUARD = threading.Lock()
+
+
+def _state_thread_lock(key: str) -> threading.Lock:
+    with _STATE_THREAD_LOCKS_GUARD:
+        lock = _STATE_THREAD_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _STATE_THREAD_LOCKS[key] = lock
+        return lock
+
+
+if os.name == "nt":
+    import ctypes
+    from ctypes import wintypes
+
+    class _Overlapped(ctypes.Structure):
+        _fields_ = [
+            ("Internal", ctypes.c_size_t),
+            ("InternalHigh", ctypes.c_size_t),
+            ("Offset", wintypes.DWORD),
+            ("OffsetHigh", wintypes.DWORD),
+            ("hEvent", wintypes.HANDLE),
+        ]
+
+    _LOCKFILE_FAIL_IMMEDIATELY = 0x00000001
+    _LOCKFILE_EXCLUSIVE_LOCK = 0x00000002
+    _ERROR_LOCK_VIOLATION = 33
+    _KERNEL32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _LOCK_FILE_EX = _KERNEL32.LockFileEx
+    _LOCK_FILE_EX.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.POINTER(_Overlapped),
+    ]
+    _LOCK_FILE_EX.restype = wintypes.BOOL
+    _UNLOCK_FILE_EX = _KERNEL32.UnlockFileEx
+    _UNLOCK_FILE_EX.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.POINTER(_Overlapped),
+    ]
+    _UNLOCK_FILE_EX.restype = wintypes.BOOL
+
+    def _windows_try_lock(descriptor: int, *, read_only: bool) -> bool:
+        import msvcrt
+
+        overlapped = _Overlapped()
+        flags = _LOCKFILE_FAIL_IMMEDIATELY
+        if not read_only:
+            flags |= _LOCKFILE_EXCLUSIVE_LOCK
+        handle = msvcrt.get_osfhandle(descriptor)
+        if _LOCK_FILE_EX(handle, flags, 0, 1, 0, ctypes.byref(overlapped)):
+            return True
+        error = ctypes.get_last_error()
+        if error == _ERROR_LOCK_VIOLATION:
+            return False
+        raise OSError(error, ctypes.FormatError(error))
+
+    def _windows_unlock(descriptor: int) -> None:
+        import msvcrt
+
+        handle = msvcrt.get_osfhandle(descriptor)
+        overlapped = _Overlapped()
+        if not _UNLOCK_FILE_EX(
+            handle, 0, 1, 0, ctypes.byref(overlapped)
+        ):
+            error = ctypes.get_last_error()
+            raise OSError(error, ctypes.FormatError(error))
 
 
 def _is_int(value: object) -> bool:
@@ -57,16 +150,19 @@ def _sha256_file(path: Path) -> tuple[str, int]:
 
 def _is_within(candidate: Path, root: Path) -> bool:
     try:
-        candidate.relative_to(root)
+        strip_extended_path_prefix(candidate).relative_to(
+            strip_extended_path_prefix(root)
+        )
     except ValueError:
         return False
     return True
 
 
 def _validate_mod_id(value: object) -> str:
-    if not isinstance(value, str) or not _MOD_ID_RE.fullmatch(value):
-        raise InstallError(f"invalid mod id: {value!r}")
-    return value
+    try:
+        return validate_mod_id(value)
+    except ContractError as exc:
+        raise InstallError(str(exc)) from exc
 
 
 def _path_key(relative: str) -> str:
@@ -82,20 +178,28 @@ def _check_path_links(path: Path, label: str) -> None:
         raise InstallError(f"cannot inspect {label} {path}: {exc}") from exc
 
 
-def _safe_below(root: Path, relative: str, label: str) -> Path:
+def _safe_below(
+    root: Path,
+    relative: str,
+    label: str,
+    *,
+    allow_reserved: bool = False,
+) -> Path:
     try:
-        validate_asset_path(relative)
+        validate_asset_path(relative, allow_reserved=allow_reserved)
     except ContractError as exc:
         raise InstallError(f"unsafe {label} path {relative!r}: {exc}") from exc
+    _check_path_links(root, label)
     current = root
     for part in relative.split("/"):
         current = current / part
         _check_path_links(current, label)
     try:
-        resolved = current.resolve(strict=False)
-    except OSError as exc:
+        resolved = strip_extended_path_prefix(current.resolve(strict=False))
+        resolved_root = strip_extended_path_prefix(root.resolve(strict=False))
+    except (OSError, RuntimeError) as exc:
         raise InstallError(f"cannot resolve {label} path {current}: {exc}") from exc
-    if not _is_within(resolved, root):
+    if not _is_within(resolved, resolved_root):
         raise InstallError(f"{label} path escapes its root: {relative!r}")
     return current
 
@@ -116,6 +220,150 @@ def _atomic_write(path: Path, data: bytes) -> None:
         except OSError:
             pass
         raise
+
+
+def _read_regular_file(
+    path: Path,
+    *,
+    missing_message: str,
+    read_label: str,
+    max_bytes: int | None = None,
+    too_large_message: str | None = None,
+) -> bytes:
+    try:
+        before = os.stat(path, follow_symlinks=False)
+    except FileNotFoundError as exc:
+        raise InstallError(missing_message) from exc
+    except OSError as exc:
+        raise InstallError(f"cannot inspect {read_label}: {exc}") from exc
+    if not stat.S_ISREG(before.st_mode):
+        raise InstallError(missing_message)
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    try:
+        descriptor = os.open(path, flags)
+    except FileNotFoundError as exc:
+        raise InstallError(missing_message) from exc
+    except OSError as exc:
+        raise InstallError(f"cannot read {read_label}: {exc}") from exc
+    try:
+        try:
+            opened = os.fstat(descriptor)
+            after = os.stat(path, follow_symlinks=False)
+        except OSError as exc:
+            raise InstallError(f"cannot inspect {read_label}: {exc}") from exc
+        if not stat.S_ISREG(opened.st_mode) or not stat.S_ISREG(after.st_mode):
+            raise InstallError(missing_message)
+        identity = (opened.st_dev, opened.st_ino)
+        if identity != (after.st_dev, after.st_ino) or identity != (
+            before.st_dev,
+            before.st_ino,
+        ):
+            raise InstallError(f"{read_label} changed while opening")
+        if max_bytes is not None and opened.st_size > max_bytes:
+            raise InstallError(
+                too_large_message or f"{read_label} is too large"
+            )
+        chunks: list[bytes] = []
+        remaining = None if max_bytes is None else max_bytes + 1
+        while True:
+            if remaining is None:
+                chunk_size = 1024 * 1024
+            else:
+                if remaining <= 0:
+                    break
+                chunk_size = min(1024 * 1024, remaining)
+            try:
+                chunk = os.read(descriptor, chunk_size)
+            except OSError as exc:
+                raise InstallError(f"cannot read {read_label}: {exc}") from exc
+            if not chunk:
+                break
+            chunks.append(chunk)
+            if remaining is not None:
+                remaining -= len(chunk)
+        data = b"".join(chunks)
+        if max_bytes is not None and len(data) > max_bytes:
+            raise InstallError(
+                too_large_message or f"{read_label} is too large"
+            )
+        return data
+    finally:
+        try:
+            os.close(descriptor)
+        except OSError:
+            pass
+
+
+def _write_exclusive_new(path: Path, data: bytes) -> None:
+    """Publish complete bytes with exclusive creation, not crash atomicity."""
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def _atomic_write_new(
+    path: Path,
+    data: bytes,
+    *,
+    conflict_message: str | None = None,
+) -> None:
+    """Atomically create ``path`` without replacing a concurrently created file.
+
+    Windows uses an atomic no-overwrite rename. POSIX uses hard-link
+    publication to a complete temporary file, falling back to an exclusive
+    create/write on filesystems that do not support hard links. The fallback
+    prevents overwriting existing paths but publishes an initially empty file
+    before writing complete contents, so it is not crash-atomic.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(prefix=".moonanchor-", dir=path.parent)
+    temporary_path = Path(temporary)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if os.name == "nt":
+            # Windows os.rename fails with FileExistsError instead of replacing.
+            os.rename(temporary_path, path)
+        else:
+            try:
+                os.link(temporary_path, path)
+            except FileExistsError:
+                raise
+            except OSError as exc:
+                if exc.errno not in (
+                    errno.EPERM,
+                    errno.EOPNOTSUPP,
+                    getattr(errno, "ENOTSUP", errno.EOPNOTSUPP),
+                    errno.ENOSYS,
+                ):
+                    raise
+                _write_exclusive_new(path, data)
+    except FileExistsError as exc:
+        message = conflict_message or f"destination appeared during install: {path}"
+        raise InstallError(message) from exc
+    except OSError as exc:
+        raise InstallError(f"cannot create destination {path}: {exc}") from exc
+    finally:
+        try:
+            temporary_path.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -149,6 +397,25 @@ class UninstallPlannedFile:
     action: str
     installed_sha256: str
     original_sha256: str | None
+
+
+@dataclass(frozen=True)
+class InstallPayloadFile:
+    """One prebuilt file to install at a game-relative destination path."""
+
+    path: str
+    data: bytes = field(repr=False)
+    sha256: str
+    size: int
+
+
+@dataclass(frozen=True)
+class InstallPayload:
+    """Prebuilt installable files, such as a verified adapter package."""
+
+    mod_id: str
+    files: tuple[InstallPayloadFile, ...]
+    allow_replace: bool = True
 
 
 @dataclass(frozen=True)
@@ -191,13 +458,23 @@ class Installer:
         raw_root = Path(root)
         if raw_root.is_symlink() or not raw_root.is_dir():
             raise InstallError(f"game root must be an existing directory: {raw_root}")
-        self.root = raw_root.resolve()
+        try:
+            resolved_root = raw_root.resolve()
+        except (OSError, RuntimeError) as exc:
+            raise InstallError(f"cannot resolve game root {raw_root}: {exc}") from exc
+        self.root = strip_extended_path_prefix(resolved_root)
         self._root_key = str(self.root)
         raw_state = Path(state_dir)
         _check_path_links(raw_state, "state directory")
         if raw_state.exists() and not raw_state.is_dir():
             raise InstallError(f"state path is not a directory: {raw_state}")
-        self.state_root = raw_state.resolve(strict=False)
+        try:
+            resolved_state = raw_state.resolve(strict=False)
+        except (OSError, RuntimeError) as exc:
+            raise InstallError(
+                f"cannot resolve state directory {raw_state}: {exc}"
+            ) from exc
+        self.state_root = strip_extended_path_prefix(resolved_state)
         if _is_within(self.state_root, self.root) or _is_within(
             self.root, self.state_root
         ):
@@ -206,12 +483,19 @@ class Installer:
     def __repr__(self) -> str:
         return f"Installer(root={str(self.root)!r}, state_dir={str(self.state_root)!r})"
 
-    def _record_path(self, mod_id: str) -> Path:
-        mod_id = _validate_mod_id(mod_id)
+    def _record_path(
+        self, mod_id: str, *, allow_legacy_reserved: bool = False
+    ) -> Path:
+        if allow_legacy_reserved:
+            if not isinstance(mod_id, str) or not _LEGACY_MOD_ID_RE.fullmatch(mod_id):
+                raise InstallError(f"invalid mod id: {mod_id!r}")
+        else:
+            mod_id = _validate_mod_id(mod_id)
         return _safe_below(
             self.state_root / _RECORD_DIR,
             f"{mod_id}.json",
             "install record",
+            allow_reserved=allow_legacy_reserved,
         )
 
     def _blob_path(self, digest: str) -> Path:
@@ -228,45 +512,198 @@ class Installer:
         if self.state_root.is_symlink() or not self.state_root.is_dir():
             raise InstallError("state directory is not a real directory")
 
+    @contextmanager
+    def _state_lock(self, *, read_only: bool = False) -> Iterator[None]:
+        """Serialize mutating state operations across threads and processes."""
+        if read_only:
+            _check_path_links(self.state_root, "state directory")
+            if not self.state_root.is_dir():
+                raise InstallError(
+                    f"state directory is not a real directory: {self.state_root}"
+                )
+        else:
+            self._ensure_state_root()
+        lock_path = _safe_below(self.state_root, _STATE_LOCK_FILE, "state lock")
+        key = os.path.normcase(str(self.state_root))
+        try:
+            existing = os.stat(lock_path, follow_symlinks=False)
+        except FileNotFoundError:
+            existing = None
+        except OSError as exc:
+            raise InstallError(
+                f"cannot inspect state lock {lock_path}: {exc}"
+            ) from exc
+        if existing is not None and not stat.S_ISREG(existing.st_mode):
+            raise InstallError(
+                f"state lock is not a regular file: {lock_path}"
+            )
+        nonblock = getattr(os, "O_NONBLOCK", 0)
+        if read_only:
+            flags = (
+                os.O_RDONLY
+                | getattr(os, "O_NOFOLLOW", 0)
+                | nonblock
+            )
+        else:
+            flags = (
+                os.O_RDWR
+                | os.O_CREAT
+                | getattr(os, "O_NOFOLLOW", 0)
+                | nonblock
+            )
+        deadline = time.monotonic() + _STATE_LOCK_TIMEOUT
+        thread_lock = _state_thread_lock(key)
+        remaining = deadline - time.monotonic()
+        acquired = remaining > 0 and thread_lock.acquire(timeout=remaining)
+        if not acquired:
+            raise InstallError(f"timed out waiting for state lock: {lock_path}")
+        descriptor: int | None = None
+        locked = False
+        try:
+            open_mode = 0 if read_only else 0o600
+            try:
+                descriptor = os.open(lock_path, flags, open_mode)
+            except OSError as exc:
+                raise InstallError(f"cannot open state lock {lock_path}: {exc}") from exc
+            try:
+                opened = os.fstat(descriptor)
+                path_stat = os.stat(lock_path, follow_symlinks=False)
+            except OSError as exc:
+                raise InstallError(
+                    f"cannot inspect state lock {lock_path}: {exc}"
+                ) from exc
+            if not stat.S_ISREG(opened.st_mode) or not stat.S_ISREG(
+                path_stat.st_mode
+            ):
+                raise InstallError(
+                    f"state lock is not a regular file: {lock_path}"
+                )
+            if (opened.st_dev, opened.st_ino) != (
+                path_stat.st_dev,
+                path_stat.st_ino,
+            ) or (
+                existing is not None
+                and (opened.st_dev, opened.st_ino)
+                != (existing.st_dev, existing.st_ino)
+            ):
+                raise InstallError(
+                    f"state lock changed while opening: {lock_path}"
+                )
+            if os.name != "nt":
+                import fcntl
+
+            while True:
+                if os.name == "nt":
+                    try:
+                        acquired = _windows_try_lock(
+                            descriptor, read_only=read_only
+                        )
+                    except OSError as exc:
+                        raise InstallError(
+                            f"cannot acquire state lock {lock_path}: {exc}"
+                        ) from exc
+                    if acquired:
+                        locked = True
+                        break
+                    if time.monotonic() >= deadline:
+                        raise InstallError(
+                            f"timed out waiting for state lock: {lock_path}"
+                        )
+                    time.sleep(0.02)
+                    continue
+                try:
+                    mode = fcntl.LOCK_SH if read_only else fcntl.LOCK_EX
+                    fcntl.flock(descriptor, mode | fcntl.LOCK_NB)
+                    locked = True
+                    break
+                except OSError as exc:
+                    if getattr(exc, "errno", None) not in (
+                        errno.EACCES,
+                        errno.EAGAIN,
+                        errno.EDEADLK,
+                    ):
+                        raise InstallError(
+                            f"cannot acquire state lock {lock_path}: {exc}"
+                        ) from exc
+                    if time.monotonic() >= deadline:
+                        raise InstallError(
+                            f"timed out waiting for state lock: {lock_path}"
+                        )
+                    time.sleep(0.02)
+            try:
+                held_stat = os.stat(lock_path, follow_symlinks=False)
+            except OSError as exc:
+                raise InstallError(
+                    f"cannot inspect held state lock {lock_path}: {exc}"
+                ) from exc
+            if (
+                not stat.S_ISREG(held_stat.st_mode)
+                or (held_stat.st_dev, held_stat.st_ino)
+                != (opened.st_dev, opened.st_ino)
+            ):
+                raise InstallError(
+                    f"state lock changed while acquiring: {lock_path}"
+                )
+            yield
+        finally:
+            if locked and descriptor is not None:
+                try:
+                    if os.name == "nt":
+                        _windows_unlock(descriptor)
+                    else:
+                        fcntl.flock(descriptor, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+            if descriptor is not None:
+                try:
+                    os.close(descriptor)
+                except OSError:
+                    pass
+            thread_lock.release()
+
     def _store_blob(self, data: bytes) -> str:
         digest = _sha256(data)
         path = self._blob_path(digest)
-        if path.exists():
-            if path.is_symlink() or not path.is_file():
-                raise InstallError("backup blob path is not a regular file")
-            try:
-                if _sha256_file(path)[0] != digest:
-                    raise InstallError(
-                        f"backup blob failed integrity check: {digest}"
-                    )
-            except OSError as exc:
-                raise InstallError(f"cannot inspect backup blob: {exc}") from exc
+        if path.exists() or path.is_symlink():
+            existing = _read_regular_file(
+                path,
+                missing_message="backup blob path is not a regular file",
+                read_label=f"backup blob {digest}",
+                max_bytes=len(data),
+                too_large_message=(
+                    f"backup blob failed integrity check: {digest}"
+                ),
+            )
+            if _sha256(existing) != digest:
+                raise InstallError(
+                    f"backup blob failed integrity check: {digest}"
+                )
             return digest
         _atomic_write(path, data)
         return digest
 
     def _load_blob(self, digest: str, size: int) -> bytes:
         path = self._blob_path(digest)
-        if path.is_symlink() or not path.is_file():
-            raise InstallError(f"missing backup blob: {digest}")
-        try:
-            data = path.read_bytes()
-        except OSError as exc:
-            raise InstallError(f"cannot read backup blob {digest}: {exc}") from exc
+        data = _read_regular_file(
+            path,
+            missing_message=f"missing backup blob: {digest}",
+            read_label=f"backup blob {digest}",
+            max_bytes=size,
+            too_large_message=f"backup blob failed integrity check: {digest}",
+        )
         if len(data) != size or _sha256(data) != digest:
             raise InstallError(f"backup blob failed integrity check: {digest}")
         return data
 
     def _load_record(self, mod_id: str) -> InstallRecord:
-        path = self._record_path(mod_id)
-        if path.is_symlink() or not path.is_file():
-            raise InstallError(f"mod is not installed: {mod_id!r}")
-        try:
-            raw = path.read_bytes()
-        except OSError as exc:
-            raise InstallError(f"cannot read install record for {mod_id!r}: {exc}") from exc
-        if len(raw) > _MAX_RECORD_BYTES:
-            raise InstallError(f"install record for {mod_id!r} is too large")
+        path = self._record_path(mod_id, allow_legacy_reserved=True)
+        raw = _read_regular_file(
+            path,
+            missing_message=f"mod is not installed: {mod_id!r}",
+            read_label=f"install record for {mod_id!r}",
+            max_bytes=_MAX_RECORD_BYTES,
+            too_large_message=f"install record for {mod_id!r} is too large",
+        )
         try:
             document = json.loads(
                 raw.decode("utf-8"), object_pairs_hook=_reject_duplicate_keys
@@ -292,7 +729,13 @@ class Installer:
         root_value = document["root"]
         if not isinstance(root_value, str) or not root_value:
             raise InstallError("install record game root is invalid")
-        if os.path.normcase(root_value) != os.path.normcase(self._root_key):
+        try:
+            normalized_root = strip_extended_path_prefix(Path(root_value))
+        except (OSError, ValueError, TypeError) as exc:
+            raise InstallError("install record game root is invalid") from exc
+        if os.path.normcase(str(normalized_root)) != os.path.normcase(
+            self._root_key
+        ):
             raise InstallError(
                 f"install record for {mod_id!r} belongs to another game root"
             )
@@ -380,10 +823,7 @@ class Installer:
             created_dirs=tuple(created_dirs),
         )
 
-    def _write_record(self, record: InstallRecord) -> None:
-        if os.path.normcase(record.root) != os.path.normcase(self._root_key):
-            raise InstallError("refusing to write a record for another game root")
-        path = self._record_path(record.mod_id)
+    def _encode_record(self, record: InstallRecord) -> bytes:
         document = {
             "version": _RECORD_VERSION,
             "root": record.root,
@@ -404,7 +844,31 @@ class Installer:
         encoded = (
             json.dumps(document, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
         ).encode("utf-8")
-        _atomic_write(path, encoded)
+        if len(encoded) > _MAX_RECORD_BYTES:
+            raise InstallError(f"install record for {record.mod_id!r} is too large")
+        return encoded
+
+    def _write_record(self, record: InstallRecord) -> None:
+        """Atomically create an install record, never replacing an existing one."""
+        if os.path.normcase(record.root) != os.path.normcase(self._root_key):
+            raise InstallError("refusing to write a record for another game root")
+        if not 1 <= len(record.files) <= _MAX_RECORD_FILES:
+            raise InstallError("install record file list is invalid")
+        seen_dirs: set[str] = set()
+        for relative in record.created_dirs:
+            key = _path_key(relative)
+            if key in seen_dirs:
+                raise InstallError(
+                    f"duplicate directory in install record: {relative!r}"
+                )
+            seen_dirs.add(key)
+        path = self._record_path(record.mod_id)
+        encoded = self._encode_record(record)
+        _atomic_write_new(
+            path,
+            encoded,
+            conflict_message=f"mod is already installed: {record.mod_id!r}",
+        )
 
     def _all_records(self) -> tuple[InstallRecord, ...]:
         directory = self.state_root / _RECORD_DIR
@@ -423,132 +887,467 @@ class Installer:
             if not entry.is_file() or not entry.name.endswith(".json"):
                 continue
             mod_id = entry.name[: -len(".json")]
-            record = self._load_record(mod_id)
+            try:
+                record = self._load_record(mod_id)
+            except InstallError:
+                if not entry.exists() and not entry.is_symlink():
+                    continue
+                raise
             records.append(record)
         return tuple(records)
 
-    def _check_staged_file(self, item: StagedFile) -> None:
-        if not isinstance(item, StagedFile):
-            raise InstallError("staged build contains an invalid file record")
+    def _check_install_file(
+        self,
+        item: StagedFile | InstallPayloadFile,
+        expected_type: type[StagedFile] | type[InstallPayloadFile],
+    ) -> None:
+        if not isinstance(item, expected_type):
+            raise InstallError("install source contains an invalid file record")
         try:
             validate_asset_path(item.path)
         except ContractError as exc:
-            raise InstallError(f"staged file path is unsafe: {exc}") from exc
+            raise InstallError(f"install file path is unsafe: {exc}") from exc
         if (
             not isinstance(item.sha256, str)
             or not _SHA256_RE.fullmatch(item.sha256)
             or not _is_int(item.size)
             or item.size < 0
+            or not isinstance(item.data, bytes)
             or len(item.data) != item.size
             or _sha256(item.data) != item.sha256
         ):
-            raise InstallError(f"staged file failed integrity check: {item.path!r}")
+            raise InstallError(f"install file failed integrity check: {item.path!r}")
+
+    def _install_source(
+        self, staged: StagedBuild | InstallPayload
+    ) -> tuple[
+        str,
+        bool,
+        tuple[StagedFile | InstallPayloadFile, ...],
+        type[StagedFile] | type[InstallPayloadFile],
+    ]:
+        if isinstance(staged, StagedBuild):
+            mod_id = staged.mod_id
+            allow_replace = True
+            file_type: type[StagedFile] | type[InstallPayloadFile] = StagedFile
+        elif isinstance(staged, InstallPayload):
+            mod_id = staged.mod_id
+            allow_replace = staged.allow_replace
+            file_type = InstallPayloadFile
+        else:
+            raise InstallError("staged must be a StagedBuild or InstallPayload")
+        if not isinstance(allow_replace, bool):
+            raise InstallError("install payload allow_replace must be a boolean")
+        _validate_mod_id(mod_id)
+        if not isinstance(staged.files, tuple) or not staged.files:
+            raise InstallError("staged build has no files")
+        return mod_id, allow_replace, staged.files, file_type
 
     def _ensure_destination_absent_or_file(self, relative: str) -> Path:
         destination = _safe_below(self.root, relative, "destination")
+        current = self.root
+        for part in relative.split("/")[:-1]:
+            current = current / part
+            try:
+                exists = current.exists()
+            except OSError as exc:
+                raise InstallError(
+                    f"cannot inspect destination parent {relative!r}: {exc}"
+                ) from exc
+            if not exists:
+                break
+            if not current.is_dir():
+                raise InstallError(
+                    f"destination parent is not a directory: {current}"
+                )
         if destination.exists() and not destination.is_file():
             raise InstallError(
                 f"destination is not a regular file: {relative!r}"
             )
         return destination
 
-    def plan_install(self, staged: StagedBuild) -> InstallPlan:
+    def _state_lock_exists(self) -> bool:
+        _check_path_links(self.state_root, "state directory")
+        if not self.state_root.exists():
+            return False
+        if not self.state_root.is_dir():
+            raise InstallError(
+                f"state directory is not a real directory: {self.state_root}"
+            )
+        lock_path = self.state_root / _STATE_LOCK_FILE
+        try:
+            return bool(
+                lock_path.exists()
+                or lock_path.is_symlink()
+                or lock_path.is_junction()
+            )
+        except OSError as exc:
+            raise InstallError(f"cannot inspect state lock: {exc}") from exc
+
+    def _read_operation(self, operation: Callable[[], _T]) -> _T:
+        """Run a read-only check, retrying under the lock if one appears."""
+        while True:
+            if self._state_lock_exists():
+                with self._state_lock(read_only=True):
+                    return operation()
+            try:
+                result = operation()
+            except Exception:
+                if not self._state_lock_exists():
+                    raise
+                continue
+            if not self._state_lock_exists():
+                return result
+
+    def plan_install(self, staged: StagedBuild | InstallPayload) -> InstallPlan:
         """Validate preconditions and describe an install without writing."""
-        if not isinstance(staged, StagedBuild):
-            raise InstallError("staged must be a StagedBuild")
-        _validate_mod_id(staged.mod_id)
-        if self._record_path(staged.mod_id).exists():
-            raise InstallError(f"mod is already installed: {staged.mod_id!r}")
-        if not isinstance(staged.files, tuple) or not staged.files:
-            raise InstallError("staged build has no files")
+        return self._read_operation(
+            lambda: self._plan_install_unlocked(staged)
+        )
+
+    def _list_destination_entries(
+        self,
+        parent: Path,
+        listings: dict[Path, dict[str, list[str]]],
+    ) -> dict[str, list[str]]:
+        entries = listings.get(parent)
+        if entries is not None:
+            return entries
+        _check_path_links(parent, "destination parent")
+        entries = {}
+        try:
+            for entry in parent.iterdir():
+                entries.setdefault(entry.name.casefold(), []).append(entry.name)
+        except OSError as exc:
+            raise InstallError(
+                f"cannot inspect destination parent {parent}: {exc}"
+            ) from exc
+        listings[parent] = entries
+        return entries
+
+    def _check_case_collision(
+        self,
+        display: str,
+        listings: dict[Path, dict[str, list[str]]],
+        *,
+        label: str,
+    ) -> None:
+        parts = display.split("/")
+        parent = self.root.joinpath(*parts[:-1])
+        if not parent.is_dir():
+            return
+        name = parts[-1]
+        entries = self._list_destination_entries(parent, listings)
+        for existing in entries.get(name.casefold(), ()):
+            if existing != name:
+                existing_display = "/".join([*parts[:-1], existing])
+                raise InstallError(
+                    f"install {label} {display!r} case-collides with "
+                    f"existing path {existing_display!r}"
+                )
+
+    def _check_directory_case_collisions(
+        self,
+        new_dir_prefixes: dict[str, str],
+        listings: dict[Path, dict[str, list[str]]],
+    ) -> None:
+        for display in new_dir_prefixes.values():
+            self._check_case_collision(display, listings, label="directory")
+
+    def _canonical_path_key(self, relative: str) -> str:
+        path = self.root.joinpath(*relative.split("/"))
+        try:
+            resolved = strip_extended_path_prefix(path.resolve(strict=False))
+            root = strip_extended_path_prefix(self.root.resolve(strict=False))
+            canonical = resolved.relative_to(root)
+        except (OSError, RuntimeError, ValueError):
+            return _path_key(relative)
+        return canonical.as_posix().casefold()
+
+    def _plan_install_unlocked(
+        self, staged: StagedBuild | InstallPayload
+    ) -> InstallPlan:
+        mod_id, allow_replace, files, expected_type = self._install_source(staged)
+        if len(files) > _MAX_RECORD_FILES:
+            raise InstallError(
+                f"install has too many files: {len(files)} > {_MAX_RECORD_FILES}"
+            )
+        if self._record_path(mod_id).exists():
+            raise InstallError(f"mod is already installed: {mod_id!r}")
         existing = self._all_records()
+        managed_dirs = {
+            _path_key(directory)
+            for record in existing
+            for directory in record.created_dirs
+        }
         owned: dict[str, tuple[str, str]] = {}
         for record in existing:
-            if record.mod_id == staged.mod_id:
-                raise InstallError(f"mod is already installed: {staged.mod_id!r}")
-            for item in record.files:
-                owned[_path_key(item.path)] = (item.path, record.mod_id)
+            if record.mod_id == mod_id:
+                raise InstallError(f"mod is already installed: {mod_id!r}")
+            for owned_item in record.files:
+                owned[self._canonical_path_key(owned_item.path)] = (
+                    owned_item.path,
+                    record.mod_id,
+                )
+        owned_prefixes: dict[str, tuple[str, str]] = {}
+        owned_dir_prefixes: dict[str, tuple[str, str]] = {}
+        for owner_key, (installed_path, owner) in owned.items():
+            parts = owner_key.split("/")
+            display_parts = installed_path.split("/")
+            for index in range(1, len(parts)):
+                prefix = "/".join(parts[:index])
+                owned_prefixes.setdefault(prefix, (installed_path, owner))
+                owned_dir_prefixes.setdefault(
+                    prefix,
+                    ("/".join(display_parts[:index]), owner),
+                )
+        new_keys: dict[str, str] = {}
+        new_prefixes: dict[str, str] = {}
+        new_dir_prefixes: dict[str, str] = {}
+        for file_item in files:
+            self._check_install_file(file_item, expected_type)
+            key = self._canonical_path_key(file_item.path)
+            if key in new_keys:
+                raise InstallError(
+                    f"duplicate staged output path: {file_item.path!r}"
+                )
+            new_keys[key] = file_item.path
+            parts = key.split("/")
+            display_parts = file_item.path.split("/")
+            for index in range(1, len(parts)):
+                prefix = "/".join(parts[:index])
+                new_prefixes.setdefault(prefix, file_item.path)
+                display = "/".join(display_parts[:index])
+                previous_display = new_dir_prefixes.get(prefix)
+                if previous_display is not None and previous_display != display:
+                    raise InstallError(
+                        f"install directories collide after case folding: "
+                        f"{display!r} conflicts with {previous_display!r}"
+                    )
+                new_dir_prefixes[prefix] = display
+        for key, path in new_keys.items():
+            if key in new_prefixes:
+                raise InstallError(
+                    f"install path {path!r} collides with a directory path "
+                    f"used by {new_prefixes[key]!r}"
+                )
         planned: list[InstallPlannedFile] = []
+        record_files: list[InstallRecordFile] = []
         seen_paths: set[str] = set()
-        for item in sorted(staged.files, key=lambda value: value.path):
-            self._check_staged_file(item)
-            key = _path_key(item.path)
+        listings: dict[Path, dict[str, list[str]]] = {}
+        for planned_item in sorted(files, key=lambda value: value.path):
+            path = planned_item.path
+            key = self._canonical_path_key(path)
             if key in seen_paths:
-                raise InstallError(f"duplicate staged output path: {item.path!r}")
+                raise InstallError(f"duplicate staged output path: {path!r}")
             seen_paths.add(key)
             if key in owned:
                 installed_path, owner = owned[key]
                 raise InstallError(
-                    f"path {item.path!r} is already managed by installed mod "
+                    f"path {path!r} is already managed by installed mod "
                     f"{owner!r} (as {installed_path!r})"
                 )
-            destination = self._ensure_destination_absent_or_file(item.path)
+            if key in owned_prefixes:
+                installed_path, owner = owned_prefixes[key]
+                raise InstallError(
+                    f"path {path!r} collides with installed file "
+                    f"{installed_path!r} managed by mod {owner!r}"
+                )
+            parts = key.split("/")
+            display_parts = path.split("/")
+            for index in range(1, len(parts)):
+                prefix = "/".join(parts[:index])
+                if prefix in owned:
+                    installed_path, owner = owned[prefix]
+                    raise InstallError(
+                        f"path {path!r} is beneath installed file "
+                        f"{installed_path!r} managed by mod {owner!r}"
+                    )
+            path_dir_prefixes: dict[str, str] = {}
+            for index in range(1, len(parts)):
+                prefix = "/".join(parts[:index])
+                display = "/".join(display_parts[:index])
+                path_dir_prefixes[prefix] = display
+                owned_dir = owned_dir_prefixes.get(prefix)
+                if owned_dir is not None and owned_dir[0] != display:
+                    raise InstallError(
+                        f"install directory {display!r} conflicts with "
+                        f"installed directory {owned_dir[0]!r} managed by "
+                        f"mod {owned_dir[1]!r}"
+                    )
+            self._check_directory_case_collisions(path_dir_prefixes, listings)
+            self._check_case_collision(path, listings, label="path")
+            if key != _path_key(path):
+                raise InstallError(
+                    f"install path must use its canonical name: {path!r}"
+                )
+            destination = self._ensure_destination_absent_or_file(path)
             if destination.exists():
+                if not allow_replace:
+                    raise InstallError(
+                        f"install payload must not replace an existing file: "
+                        f"{path!r}"
+                    )
                 try:
                     current_sha, current_size = _sha256_file(destination)
                 except OSError as exc:
                     raise InstallError(
-                        f"cannot read existing destination {item.path!r}: {exc}"
+                        f"cannot read existing destination {path!r}: {exc}"
                     ) from exc
-                if current_size != destination.stat().st_size:
+                try:
+                    current_stat_size = destination.stat().st_size
+                except OSError as exc:
                     raise InstallError(
-                        f"destination changed while reading: {item.path!r}"
+                        f"cannot inspect existing destination {path!r}: {exc}"
+                    ) from exc
+                if current_size != current_stat_size:
+                    raise InstallError(
+                        f"destination changed while reading: {path!r}"
                     )
                 planned.append(
                     InstallPlannedFile(
-                        path=item.path,
+                        path=path,
                         action="replace",
                         current_sha256=current_sha,
-                        new_sha256=item.sha256,
-                        size=item.size,
+                        new_sha256=planned_item.sha256,
+                        size=planned_item.size,
+                    )
+                )
+                record_files.append(
+                    InstallRecordFile(
+                        path=path,
+                        sha256=planned_item.sha256,
+                        size=planned_item.size,
+                        existed_before=True,
+                        original_sha256=current_sha,
+                        original_size=current_size,
                     )
                 )
             else:
                 planned.append(
                     InstallPlannedFile(
-                        path=item.path,
+                        path=path,
                         action="create",
                         current_sha256=None,
-                        new_sha256=item.sha256,
-                        size=item.size,
+                        new_sha256=planned_item.sha256,
+                        size=planned_item.size,
                     )
                 )
+                record_files.append(
+                    InstallRecordFile(
+                        path=path,
+                        sha256=planned_item.sha256,
+                        size=planned_item.size,
+                        existed_before=False,
+                        original_sha256=None,
+                        original_size=None,
+                    )
+                )
+        self._encode_record(
+            InstallRecord(
+                root=self._root_key,
+                mod_id=mod_id,
+                files=tuple(record_files),
+                created_dirs=self._planned_created_dirs(
+                    planned, managed_dirs
+                ),
+            )
+        )
         return InstallPlan(
-            mod_id=staged.mod_id,
+            mod_id=mod_id,
             root=self.root,
             files=tuple(planned),
         )
 
-    def _mkdirs_below(self, parent: Path, created: list[str]) -> None:
+    def _planned_created_dirs(
+        self,
+        planned: list[InstallPlannedFile],
+        managed_dirs: set[str],
+    ) -> tuple[str, ...]:
+        """Predict created_dirs for plan-time record sizing.
+
+        The prediction matches steady-state apply, but concurrent external
+        directory changes can alter the actual list. Apply re-encodes the
+        authoritative record before publishing and rolls back on failure.
+        """
+        created: list[str] = []
+        seen: set[str] = set()
+        newly_created: set[str] = set()
+        for item in planned:
+            parts = item.path.split("/")[:-1]
+            for index in range(1, len(parts) + 1):
+                relative_parts = parts[:index]
+                relative = "/".join(relative_parts)
+                key = relative.casefold()
+                current = self.root.joinpath(*relative_parts)
+                if current.is_dir() or key in newly_created:
+                    if key in managed_dirs and key not in seen:
+                        created.append(relative)
+                        seen.add(key)
+                    continue
+                created.append(relative)
+                seen.add(key)
+                newly_created.add(key)
+        return tuple(created)
+
+    def _mkdirs_below(
+        self,
+        parent: Path,
+        created: list[str],
+        managed_dirs: set[str] | frozenset[str] = frozenset(),
+    ) -> None:
         relative_parts = parent.relative_to(self.root).parts
         current = self.root
+        seen = {created_item.casefold() for created_item in created}
         for part in relative_parts:
             current = current / part
+            relative = str(current.relative_to(self.root)).replace(os.sep, "/")
+            key = relative.casefold()
             _check_path_links(current, "destination directory")
             if current.exists():
                 if not current.is_dir():
                     raise InstallError(
                         f"destination parent is not a directory: {current}"
                     )
+                if key in managed_dirs and key not in seen:
+                    created.append(relative)
+                    seen.add(key)
                 continue
+            if key in seen:
+                raise InstallError(
+                    f"case-colliding destination directories: {relative!r}"
+                )
             try:
                 current.mkdir()
+            except FileExistsError:
+                _check_path_links(current, "destination directory")
+                if not current.is_dir():
+                    raise InstallError(
+                        f"destination parent is not a directory: {current}"
+                    )
+                if key in managed_dirs and key not in seen:
+                    created.append(relative)
+                    seen.add(key)
+                continue
             except OSError as exc:
                 raise InstallError(f"cannot create directory {current}: {exc}") from exc
-            created.append(str(current.relative_to(self.root)).replace(os.sep, "/"))
+            created.append(relative)
+            seen.add(key)
 
     def _rollback_applied(
         self, applied: list[tuple[InstallPlannedFile, bytes | None]]
-    ) -> None:
+    ) -> bool:
+        all_restored = True
         for planned, original in reversed(applied):
-            destination = _safe_below(self.root, planned.path, "destination")
             try:
+                destination = _safe_below(self.root, planned.path, "destination")
                 if original is None:
                     destination.unlink(missing_ok=True)
                 else:
                     _atomic_write(destination, original)
             except (OSError, InstallError):
-                pass
+                all_restored = False
+        return all_restored
 
     def _remove_created_dirs(self, created_dirs: tuple[str, ...]) -> None:
         for relative in sorted(
@@ -561,35 +1360,59 @@ class Installer:
             except (OSError, InstallError):
                 pass
 
-    def apply_install(self, staged: StagedBuild) -> InstallRecord:
+    def apply_install(self, staged: StagedBuild | InstallPayload) -> InstallRecord:
         """Apply a planned install transactionally and write an install record."""
-        plan = self.plan_install(staged)
-        staged_by_path = {item.path: item for item in staged.files}
-        self._ensure_state_root()
-        originals: dict[str, bytes] = {}
-        for planned in plan.files:
-            if planned.action == "replace":
-                destination = _safe_below(self.root, planned.path, "destination")
-                try:
-                    data = destination.read_bytes()
-                except OSError as exc:
-                    raise InstallError(
-                        f"cannot back up existing destination {planned.path!r}: {exc}"
-                    ) from exc
-                if _sha256(data) != planned.current_sha256:
-                    raise InstallError(
-                        f"destination changed before install: {planned.path!r}"
-                    )
-                if self._store_blob(data) != planned.current_sha256:
-                    raise InstallError("backup digest mismatch")
-                originals[planned.path] = data
+        self._install_source(staged)
+        lock_path = _safe_below(self.state_root, _STATE_LOCK_FILE, "state lock")
+        if not lock_path.exists() and not lock_path.is_symlink():
+            self.plan_install(staged)
+        with self._state_lock():
+            return self._apply_install_locked(staged)
 
+    def _apply_install_locked(
+        self, staged: StagedBuild | InstallPayload
+    ) -> InstallRecord:
+        _mod_id, _allow_replace, files, expected_type = self._install_source(
+            staged
+        )
+        plan = self._plan_install_unlocked(staged)
+        staged_by_path = {item.path: item for item in files}
+        managed_dirs = {
+            _path_key(directory)
+            for record in self._all_records()
+            for directory in record.created_dirs
+        }
+        originals: dict[str, bytes] = {}
+        stored_blobs: set[str] = set()
         applied: list[tuple[InstallPlannedFile, bytes | None]] = []
         created_dirs: list[str] = []
         try:
             for planned in plan.files:
+                if planned.action == "replace":
+                    destination = _safe_below(
+                        self.root, planned.path, "destination"
+                    )
+                    try:
+                        data = destination.read_bytes()
+                    except OSError as exc:
+                        raise InstallError(
+                            f"cannot back up existing destination "
+                            f"{planned.path!r}: {exc}"
+                        ) from exc
+                    if _sha256(data) != planned.current_sha256:
+                        raise InstallError(
+                            f"destination changed before install: "
+                            f"{planned.path!r}"
+                        )
+                    digest = self._store_blob(data)
+                    stored_blobs.add(digest)
+                    if digest != planned.current_sha256:
+                        raise InstallError("backup digest mismatch")
+                    originals[planned.path] = data
+
+            for planned in plan.files:
                 item = staged_by_path[planned.path]
-                self._check_staged_file(item)
+                self._check_install_file(item, expected_type)
                 destination = _safe_below(self.root, planned.path, "destination")
                 if planned.action == "replace":
                     if not destination.is_file():
@@ -605,12 +1428,15 @@ class Installer:
                     raise InstallError(
                         f"destination appeared during install: {planned.path!r}"
                     )
-                self._mkdirs_below(destination.parent, created_dirs)
-                _atomic_write(destination, item.data)
+                self._mkdirs_below(destination.parent, created_dirs, managed_dirs)
+                if planned.action == "replace":
+                    _atomic_write(destination, item.data)
+                else:
+                    _atomic_write_new(destination, item.data)
                 applied.append((planned, originals.get(planned.path)))
             record = InstallRecord(
                 root=self._root_key,
-                mod_id=staged.mod_id,
+                mod_id=plan.mod_id,
                 files=tuple(
                     InstallRecordFile(
                         path=planned.path,
@@ -630,8 +1456,10 @@ class Installer:
             )
             self._write_record(record)
         except BaseException as exc:
-            self._rollback_applied(applied)
+            rollback_ok = self._rollback_applied(applied)
             self._remove_created_dirs(tuple(created_dirs))
+            if rollback_ok:
+                self._prune_blob_digests(stored_blobs)
             if isinstance(exc, InstallError):
                 raise
             if isinstance(exc, OSError):
@@ -641,7 +1469,9 @@ class Installer:
 
     def verify_install(self, mod_id: str) -> InstallRecord:
         """Verify installed files and backup blobs match the install record."""
-        mod_id = _validate_mod_id(mod_id)
+        return self._read_operation(lambda: self._verify_install_locked(mod_id))
+
+    def _verify_install_locked(self, mod_id: str) -> InstallRecord:
         record = self._load_record(mod_id)
         for item in record.files:
             destination = _safe_below(self.root, item.path, "installed file")
@@ -661,7 +1491,11 @@ class Installer:
 
     def plan_uninstall(self, mod_id: str) -> UninstallPlan:
         """Validate and describe restoring an installed mod without writing."""
-        mod_id = _validate_mod_id(mod_id)
+        return self._read_operation(
+            lambda: self._plan_uninstall_unlocked(mod_id)
+        )
+
+    def _plan_uninstall_unlocked(self, mod_id: str) -> UninstallPlan:
         record = self._load_record(mod_id)
         planned: list[UninstallPlannedFile] = []
         for item in record.files:
@@ -715,19 +1549,58 @@ class Installer:
 
     def apply_uninstall(self, mod_id: str) -> InstallRecord:
         """Restore original files and remove the install record."""
-        mod_id = _validate_mod_id(mod_id)
-        plan = self.plan_uninstall(mod_id)
+        self.plan_uninstall(mod_id)
+        with self._state_lock():
+            return self._apply_uninstall_locked(mod_id)
+
+    def _recheck_installed_file(
+        self,
+        planned: UninstallPlannedFile,
+        record_item: InstallRecordFile,
+    ) -> Path:
+        destination = _safe_below(self.root, planned.path, "installed file")
+        if destination.is_symlink() or not destination.is_file():
+            raise InstallError(
+                f"installed file is missing or not regular: {planned.path!r}"
+            )
+        try:
+            digest, size = _sha256_file(destination)
+        except OSError as exc:
+            raise InstallError(
+                f"cannot read installed file {planned.path!r}: {exc}"
+            ) from exc
+        if digest != planned.installed_sha256 or size != record_item.size:
+            raise InstallError(
+                f"installed file was modified since install: {planned.path!r}"
+            )
+        return destination
+
+    def _apply_uninstall_locked(self, mod_id: str) -> InstallRecord:
+        plan = self._plan_uninstall_unlocked(mod_id)
         record = self._load_record(mod_id)
         record_by_path = {item.path: item for item in record.files}
         before: dict[str, bytes] = {}
         for planned in plan.files:
             destination = _safe_below(self.root, planned.path, "installed file")
+            if destination.is_symlink() or not destination.is_file():
+                raise InstallError(
+                    f"installed file is missing or not regular: {planned.path!r}"
+                )
             try:
-                before[planned.path] = destination.read_bytes()
+                data = destination.read_bytes()
             except OSError as exc:
                 raise InstallError(
                     f"cannot read installed file {planned.path!r}: {exc}"
                 ) from exc
+            record_item = record_by_path[planned.path]
+            if (
+                len(data) != record_item.size
+                or _sha256(data) != planned.installed_sha256
+            ):
+                raise InstallError(
+                    f"installed file was modified since install: {planned.path!r}"
+                )
+            before[planned.path] = data
         restored: list[UninstallPlannedFile] = []
         try:
             for planned in plan.files:
@@ -738,18 +1611,26 @@ class Installer:
                     data = self._load_blob(
                         record_item.original_sha256, record_item.original_size
                     )
-                    destination = _safe_below(self.root, planned.path, "destination")
+                    destination = self._recheck_installed_file(
+                        planned, record_item
+                    )
                     self._mkdirs_below(destination.parent, [])
                     _atomic_write(destination, data)
                 else:
-                    destination = _safe_below(self.root, planned.path, "installed file")
+                    destination = self._recheck_installed_file(
+                        planned, record_item
+                    )
                     destination.unlink()
                 restored.append(planned)
-            self._record_path(mod_id).unlink()
+            self._record_path(
+                mod_id, allow_legacy_reserved=True
+            ).unlink()
         except BaseException as exc:
             for planned in reversed(restored):
-                destination = _safe_below(self.root, planned.path, "destination")
                 try:
+                    destination = _safe_below(
+                        self.root, planned.path, "destination"
+                    )
                     _atomic_write(destination, before[planned.path])
                 except (OSError, InstallError):
                     pass
@@ -762,12 +1643,8 @@ class Installer:
         self._prune_orphan_blobs(record)
         return record
 
-    def _prune_orphan_blobs(self, removed: InstallRecord) -> None:
-        referenced = {
-            item.original_sha256
-            for item in removed.files
-            if item.original_sha256 is not None
-        }
+    def _prune_blob_digests(self, digests: set[str]) -> None:
+        referenced = set(digests)
         if not referenced:
             return
         try:
@@ -784,9 +1661,18 @@ class Installer:
         except (OSError, InstallError):
             pass
 
+    def _prune_orphan_blobs(self, removed: InstallRecord) -> None:
+        self._prune_blob_digests({
+            item.original_sha256
+            for item in removed.files
+            if item.original_sha256 is not None
+        })
+
 
 __all__ = [
     "InstallError",
+    "InstallPayload",
+    "InstallPayloadFile",
     "InstallPlan",
     "InstallPlannedFile",
     "InstallRecord",

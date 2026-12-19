@@ -1,10 +1,12 @@
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
+import errno
 import hashlib
 import io
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import tempfile
@@ -35,6 +37,7 @@ from moonanchor.adapters.record import (
     RepakError,
     build_patch_pak,
     record_registry,
+    verify_patch_pak,
 )
 from tests.test_record_datatable import build_fixture
 
@@ -329,6 +332,28 @@ class PatchPakBuilderTests(unittest.TestCase):
                 "must not replace files under Record/Content/Paks",
             ),
             (
+                "paks directory entry",
+                self.manual_staged([
+                    self.manual_file("Record/Content/Paks", b"a")
+                ]),
+                "must not replace files under Record/Content/Paks",
+            ),
+            (
+                "paks ancestor entry",
+                self.manual_staged([
+                    self.manual_file("Record/Content", b"a")
+                ]),
+                "must not replace files under Record/Content/Paks",
+            ),
+            (
+                "entry prefix collision",
+                self.manual_staged([
+                    self.manual_file("Record/A", b"a"),
+                    self.manual_file("Record/A/B", b"b"),
+                ]),
+                "path collision",
+            ),
+            (
                 "case collision",
                 self.manual_staged([
                     self.manual_file("Record/Content/A.uasset", b"a"),
@@ -409,6 +434,132 @@ class PatchPakBuilderTests(unittest.TestCase):
         self.assertFalse((self.base / "stage.pak").exists())
         self.assertEqual(fake.pack_calls, [])
 
+    def test_output_resolution_runtime_error_becomes_patch_pak_error(self):
+        staged = self.make_staged()
+        expected = {item.path: item.sha256 for item in staged.changed_files}
+        fake = FakeRepakCli(listing=expected)
+        output = self.base / "loop-output.pak"
+        real_resolve = Path.resolve
+
+        def looping_resolve(path, strict=False):
+            if path == output:
+                raise RuntimeError("Symlink loop")
+            return real_resolve(path, strict=strict)
+
+        with mock.patch.object(Path, "resolve", looping_resolve):
+            with self.assertRaises(PatchPakError) as ctx:
+                build_patch_pak(staged, output, fake)
+        self.assertIn("cannot resolve patch pak output", str(ctx.exception))
+        self.assertEqual(fake.pack_calls, [])
+        self.assertFalse(output.exists())
+
+    def test_output_path_containment_normalizes_windows_extended_paths(self):
+        if os.name != "nt":
+            self.skipTest("Windows extended-length paths")
+        stage_root = self.base / "stage"
+        output_inside = stage_root / "out.pak"
+        output_outside = self.base / "outside.pak"
+        staged = type("Staged", (), {"root": str(stage_root)})()
+        real_resolve = Path.resolve
+
+        def extended_resolve(path, strict=False):
+            resolved = real_resolve(path, strict=strict)
+            if path in (output_inside, output_outside):
+                return Path("\\\\?\\" + str(resolved))
+            return resolved
+
+        with mock.patch.object(Path, "resolve", extended_resolve):
+            with self.assertRaises(PatchPakError) as ctx:
+                patch_pak_module._validate_output_path(staged, output_inside)
+            self.assertIn("must not be inside", str(ctx.exception))
+            self.assertEqual(
+                patch_pak_module._validate_output_path(staged, output_outside),
+                output_outside,
+            )
+
+    def test_bool_file_count_is_rejected_by_build_and_verify(self):
+        staged = self.manual_staged([
+            self.manual_file("Record/Content/A.uasset", b"a")
+        ])
+        listing = {"Record/Content/A.uasset": sha256(b"a")}
+        repak = FakeRepakCli(
+            info=PakInfo(
+                RECORD_PAK_MOUNT_POINT,
+                RECORD_PAK_VERSION,
+                True,
+            ),
+            listing=listing,
+        )
+        with self.assertRaises(PatchPakError) as ctx:
+            build_patch_pak(staged, self.base / "bool-count.pak", repak)
+        self.assertIn("file count", str(ctx.exception))
+        real_pak = self.base / "real-count.pak"
+        real_pak.write_bytes(b"fake pak bytes")
+        with self.assertRaises(PatchPakError) as ctx:
+            verify_patch_pak(real_pak, repak, mod_id="bool-count")
+        self.assertIn("file count", str(ctx.exception))
+
+    def test_build_patch_pak_rejects_mutated_snapshot_during_verification(self):
+        staged = self.make_staged()
+        expected = {
+            item.path: item.sha256 for item in staged.changed_files
+        }
+
+        class MutatingRepakCli(FakeRepakCli):
+            def hash_list(self, pak_path):
+                Path(pak_path).write_bytes(b"mutated verified bytes")
+                return super().hash_list(pak_path)
+
+        fake = MutatingRepakCli(listing=expected)
+        output = self.base / "mutated-snapshot.pak"
+        with self.assertRaises(PatchPakError) as ctx:
+            build_patch_pak(staged, output, fake)
+        self.assertIn("changed during verification", str(ctx.exception))
+        self.assertFalse(output.exists())
+
+    def test_build_patch_pak_rejects_invalid_staged_root(self):
+        staged = self.make_staged()
+        expected = {
+            item.path: item.sha256 for item in staged.changed_files
+        }
+        fake = FakeRepakCli(listing=expected)
+        for bad_root in (None, b"bytes-root", ""):
+            with self.subTest(root=bad_root):
+                bad_staged = replace(staged, root=bad_root)
+                with self.assertRaises(PatchPakError):
+                    build_patch_pak(
+                        bad_staged, self.base / "bad-root.pak", fake
+                    )
+                self.assertFalse((self.base / "bad-root.pak").exists())
+
+    def test_build_patch_pak_rejects_malformed_hash_list_results(self):
+        staged = self.make_staged()
+        expected = {
+            item.path: item.sha256 for item in staged.changed_files
+        }
+        first_path = sorted(expected)[0]
+        cases = [
+            ("none", None),
+            ("list", list(expected)),
+            ("non-string key", {1: expected[first_path]}),
+            ("invalid digest", {first_path: None}),
+            ("wrong path", {"Engine/Content/Test.uasset": expected[first_path]}),
+            ("empty", {}),
+        ]
+        for label, result in cases:
+            with self.subTest(case=label):
+                fake = FakeRepakCli(listing=expected)
+                output = self.base / f"malformed-hash-{label.replace(' ', '-')}.pak"
+                with mock.patch.object(
+                    fake, "hash_list", return_value=result
+                ):
+                    with self.assertRaises(PatchPakError) as ctx:
+                        build_patch_pak(staged, output, fake)
+                self.assertIn(
+                    "verification failed", str(ctx.exception)
+                )
+                self.assertFalse(output.exists())
+
     def test_publication_primitive_rejects_existing_destination(self):
         source = self.base / "source.pak"
         destination = self.base / "destination.pak"
@@ -420,6 +571,96 @@ class PatchPakBuilderTests(unittest.TestCase):
         self.assertEqual(destination.read_bytes(), b"winner")
         self.assertEqual(source.read_bytes(), b"loser")
         self.assertTrue(source.exists())
+
+    @unittest.skipIf(os.name == "nt", "POSIX hard-link fallback")
+    def test_publish_falls_back_when_links_unsupported(self):
+        normal_source = self.base / "normal-source.pak"
+        normal_destination = self.base / "normal-destination.pak"
+        normal_source.write_bytes(b"normal")
+        patch_pak_module._publish_no_overwrite(
+            normal_source, normal_destination
+        )
+        expected_mode = stat.S_IMODE(normal_destination.stat().st_mode)
+        link_errors = list(
+            dict.fromkeys(
+                (
+                    errno.EPERM,
+                    errno.EOPNOTSUPP,
+                    getattr(errno, "ENOTSUP", errno.EOPNOTSUPP),
+                    errno.ENOSYS,
+                )
+            )
+        )
+        for error_number in link_errors:
+            with self.subTest(errno=error_number):
+                source = self.base / f"source-{error_number}.pak"
+                destination = self.base / f"destination-{error_number}.pak"
+                source.write_bytes(b"pakbytes")
+                with mock.patch.object(
+                    patch_pak_module.os,
+                    "link",
+                    side_effect=OSError(error_number, "links unsupported"),
+                ):
+                    patch_pak_module._publish_no_overwrite(source, destination)
+                self.assertEqual(destination.read_bytes(), b"pakbytes")
+                self.assertEqual(
+                    stat.S_IMODE(destination.stat().st_mode), expected_mode
+                )
+                self.assertFalse(source.exists())
+                source.write_bytes(b"loser")
+                destination.write_bytes(b"winner")
+                with mock.patch.object(
+                    patch_pak_module.os,
+                    "link",
+                    side_effect=OSError(error_number, "links unsupported"),
+                ):
+                    with self.assertRaises(PatchPakError) as ctx:
+                        patch_pak_module._publish_no_overwrite(
+                            source, destination
+                        )
+                self.assertIn("already exists", str(ctx.exception))
+                self.assertEqual(destination.read_bytes(), b"winner")
+                self.assertTrue(source.exists())
+
+    def test_exclusive_file_write_cleans_up_partial_destination(self):
+        destination = self.base / "partial.pak"
+        with mock.patch.object(
+            patch_pak_module.os, "fsync", side_effect=OSError("disk full")
+        ):
+            with self.assertRaises(OSError):
+                patch_pak_module._write_exclusive_file(
+                    destination, b"partial"
+                )
+        self.assertFalse(destination.exists())
+
+    @unittest.skipIf(os.name == "nt", "POSIX FIFO semantics")
+    def test_read_pak_file_rejects_fifo_without_blocking(self):
+        fifo = self.base / "fifo.pak"
+        try:
+            os.mkfifo(fifo)
+        except (AttributeError, OSError) as exc:
+            self.skipTest(f"FIFOs unavailable: {exc}")
+        script = (
+            "import pathlib, sys\n"
+            f"sys.path.insert(0, {str(ROOT)!r})\n"
+            "from moonanchor.adapters.record.patch_pak import (\n"
+            "    PatchPakError, _read_pak_file,\n"
+            ")\n"
+            "try:\n"
+            "    _read_pak_file(pathlib.Path(sys.argv[1]))\n"
+            "except PatchPakError as exc:\n"
+            "    print(str(exc))\n"
+            "else:\n"
+            "    print('NO ERROR')\n"
+        )
+        completed = subprocess.run(
+            [sys.executable, "-B", "-c", script, str(fifo)],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("not a regular file", completed.stdout)
 
     def test_concurrent_publication_has_one_atomic_winner(self):
         staged = self.make_staged()

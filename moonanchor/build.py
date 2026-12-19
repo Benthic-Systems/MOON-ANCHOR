@@ -27,6 +27,7 @@ from .contracts import (
     ContractError,
     ModOperation,
     validate_asset_path,
+    validate_mod_id,
 )
 from .importer import load_mod
 from .manifest import SUPPORTED_FORMAT_VERSIONS
@@ -42,7 +43,6 @@ STAGED_BUILD_VERSION = 2
 STAGED_BUILD_VERSION_LEGACY = 1
 _MAX_BUILD_JSON = 4 * 1024 * 1024
 _MAX_STAGED_FILES = 10_000
-_MOD_ID_RE = re.compile(r"[a-z][a-z0-9-]{0,63}\Z")
 _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
 
 
@@ -425,6 +425,12 @@ def stage_build(result: BuildResult, stage_dir: str | os.PathLike[str]) -> Path:
     """Write deterministic artifacts and a report into an empty directory."""
     if not isinstance(result, BuildResult):
         raise BuildError("result must be a BuildResult")
+    try:
+        validate_mod_id(result.mod_id)
+    except ContractError as exc:
+        raise BuildError(
+            f"invalid staged build mod id: {result.mod_id!r}"
+        ) from exc
     stage = Path(stage_dir)
     _assert_no_link_components(stage, "stage directory")
     if stage.exists() and (not stage.is_dir() or any(stage.iterdir())):
@@ -523,8 +529,10 @@ def load_staged_build(stage_dir: str | os.PathLike[str]) -> StagedBuild:
     ):
         raise BuildError("unsupported staged build version")
     mod_id = document["mod_id"]
-    if not isinstance(mod_id, str) or not _MOD_ID_RE.fullmatch(mod_id):
-        raise BuildError("invalid staged build mod id")
+    try:
+        validate_mod_id(mod_id)
+    except ContractError as exc:
+        raise BuildError("invalid staged build mod id") from exc
     format_version = document["format_version"]
     if format_version not in SUPPORTED_FORMAT_VERSIONS:
         raise BuildError("unsupported staged build format version")

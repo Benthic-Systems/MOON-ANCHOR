@@ -51,6 +51,17 @@ def build_parser():
     uninstall.add_argument("--state-dir", type=Path, required=True)
     uninstall.add_argument("--apply", action="store_true")
 
+    install_pak = commands.add_parser(
+        "install-pak",
+        help="dry-run or apply a verified Record patch pak to a game root",
+    )
+    install_pak.add_argument("pak", type=Path)
+    install_pak.add_argument("--mod-id", default=None)
+    install_pak.add_argument("--game-root", type=Path, required=True)
+    install_pak.add_argument("--state-dir", type=Path, required=True)
+    install_pak.add_argument("--repak", type=Path, default=None)
+    install_pak.add_argument("--apply", action="store_true")
+
     verify = commands.add_parser(
         "verify-install", help="verify installed files and backup metadata"
     )
@@ -120,6 +131,39 @@ def _run_install(args) -> int:
     return 0
 
 
+def _default_pak_mod_id(path: Path) -> str:
+    stem = path.stem
+    if stem.casefold().endswith("_p"):
+        stem = stem[:-2]
+    return stem
+
+
+def _run_install_pak(args) -> int:
+    from .adapters.record import (
+        RepakCli,
+        patch_pak_install_payload,
+        verify_patch_pak,
+    )
+
+    repak_path = args.repak or os.environ.get("MOONANCHOR_REPAK")
+    if not repak_path:
+        raise ValueError(
+            "repak executable is required via --repak or MOONANCHOR_REPAK"
+        )
+    mod_id = args.mod_id if args.mod_id is not None else _default_pak_mod_id(args.pak)
+    patch_pak = verify_patch_pak(args.pak, RepakCli(repak_path), mod_id=mod_id)
+    payload = patch_pak_install_payload(patch_pak)
+    installer = Installer(args.game_root, args.state_dir)
+    plan = installer.plan_install(payload)
+    if not args.apply:
+        print(_render_install_plan(plan))
+        print("Dry run: no files were written. Re-run with --apply to install.")
+        return 0
+    record = installer.apply_install(payload)
+    print(f"Installed {terminal_text(record.mod_id)}: {len(record.files)} file(s)")
+    return 0
+
+
 def _run_uninstall(args) -> int:
     installer = Installer(args.game_root, args.state_dir)
     plan = installer.plan_uninstall(args.mod_id)
@@ -170,6 +214,8 @@ def main(argv=None):
             return _run_build(args)
         if args.command == "install":
             return _run_install(args)
+        if args.command == "install-pak":
+            return _run_install_pak(args)
         if args.command == "uninstall":
             return _run_uninstall(args)
         if args.command == "verify-install":

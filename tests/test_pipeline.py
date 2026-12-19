@@ -1,3 +1,4 @@
+from dataclasses import replace
 import hashlib
 import json
 import math
@@ -140,6 +141,17 @@ class ManifestOperationsTests(unittest.TestCase):
                 write_mod(mod_dir, [cell_operation()])
                 manifest = mod_dir / "manifest.json"
                 manifest.write_text(json.dumps(document), encoding="utf-8")
+                with self.assertRaises((ValueError, TypeError)):
+                    validate(manifest)
+
+    def test_manifest_rejects_reserved_mod_ids(self):
+        for mod_id in ("con", "prn", "aux", "nul", "com1", "com9", "lpt1", "lpt9"):
+            with self.subTest(mod_id=mod_id):
+                manifest = write_mod(
+                    self.base / f"reserved-{mod_id}",
+                    [cell_operation()],
+                    mod_id=mod_id,
+                )
                 with self.assertRaises((ValueError, TypeError)):
                     validate(manifest)
 
@@ -504,6 +516,27 @@ class StagingTests(unittest.TestCase):
             stage_build(self.result, occupied)
         with self.assertRaises(BuildError):
             stage_build(object(), self.base / "bad-result")
+
+    def test_stage_build_rejects_invalid_mod_id(self):
+        from moonanchor import BuildResult
+
+        for mod_id in ("con", "nul", "com1", "bad_id"):
+            with self.subTest(mod_id=mod_id):
+                bad = BuildResult(
+                    format_version="1.1.0",
+                    mod_id=mod_id,
+                    operations=(),
+                    outputs=(),
+                )
+                stage = self.base / f"bad-stage-{mod_id}"
+                with self.assertRaises(BuildError):
+                    stage_build(bad, stage)
+                self.assertFalse(stage.exists())
+        bad = replace(self.result, mod_id="con")
+        stage = self.base / "bad-stage-replaced"
+        with self.assertRaises(BuildError):
+            stage_build(bad, stage)
+        self.assertFalse(stage.exists())
 
     def test_stage_and_load_reject_junction_paths(self):
         target_stage = self.base / "junction-stage"

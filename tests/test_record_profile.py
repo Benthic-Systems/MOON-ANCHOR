@@ -1,4 +1,5 @@
 from pathlib import Path
+import os
 import subprocess
 import sys
 import tempfile
@@ -61,6 +62,22 @@ class RecordProfileTests(unittest.TestCase):
             RecordProfile(self.root, cache_root=self.root / ".cache")
         with self.assertRaises(ProfileError):
             RecordProfile(self.root, cache_root=self.root)
+
+    def test_rejects_inside_cache_with_extended_path_prefix(self):
+        if os.name != "nt":
+            self.skipTest("Windows extended-length paths")
+        cache = self.root / "cache"
+        real_resolve = Path.resolve
+
+        def extended_resolve(path, strict=False):
+            resolved = real_resolve(path, strict=strict)
+            if path == cache:
+                return Path("\\\\?\\" + str(resolved))
+            return resolved
+
+        with mock.patch.object(Path, "resolve", extended_resolve):
+            with self.assertRaises(ProfileError):
+                RecordProfile(self.root, cache_root=cache)
 
     def test_rejects_missing_install_files(self):
         (self.root / "Record/Content/Script.uep").unlink()

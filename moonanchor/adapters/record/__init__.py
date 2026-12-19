@@ -23,9 +23,14 @@ from .patch_pak import (
     PatchPak,
     PatchPakError,
     PatchPakFile,
+    RECORD_PAK_INSTALL_DIR,
     RECORD_PAK_MOUNT_POINT,
     RECORD_PAK_VERSION,
+    RECORD_PATCH_PAK_SUFFIX,
     build_patch_pak,
+    patch_pak_install_path,
+    patch_pak_install_payload,
+    verify_patch_pak,
 )
 from .profile import ProfileError, RecordProfile
 from .repak import PakInfo, RepakCli, RepakError
@@ -68,12 +73,17 @@ __all__ = [
     "PatchPakError",
     "PatchPakFile",
     "ProfileError",
+    "RECORD_PAK_INSTALL_DIR",
     "RECORD_PAK_MOUNT_POINT",
     "RECORD_PAK_VERSION",
+    "RECORD_PATCH_PAK_SUFFIX",
     "RecordProfile",
     "RepakCli",
     "RepakError",
     "build_patch_pak",
+    "patch_pak_install_path",
+    "patch_pak_install_payload",
+    "verify_patch_pak",
 ]
 
 

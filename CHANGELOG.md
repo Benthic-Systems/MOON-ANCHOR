@@ -2,6 +2,75 @@
 
 All notable changes to MOON ANCHOR are documented here.
 
+## [0.6.0] - 2026-12-19
+
+### Added
+- `Installer` support for prebuilt `InstallPayload`/`InstallPayloadFile`
+  artifacts, no-overwrite creation for new destinations and install records
+  (Windows rename and POSIX hard-link publication, with an exclusive
+  create/write fallback on POSIX without hard links that is no-overwrite but
+  not crash-atomic), and an `allow_replace=False` mode that refuses existing or
+  concurrently created files. Installer files require immutable `bytes`,
+  mutating install/uninstall operations serialize on a region-locked
+  state-directory lock with regular-file and path-identity checks, concurrent
+  directory creation is handled without losing shared-directory cleanup,
+  read-only planning/verification use a read-only/shared lock (including
+  Windows shared byte-range locks) and retry if a lock appears (thread lock
+  waits also honor the lock timeout), unlocked read paths reject linked state
+  directories, state-lock opens reject non-regular files without blocking on
+  FIFOs, apply preflights payloads before creating state scaffolding, source
+  record types match their StagedBuild/InstallPayload contract, install records
+  and backup blobs are read from checked regular
+  files with strict size bounds, extended-length
+  path prefixes are normalized for roots and records, and Windows
+  extended-length paths are normalized during containment checks across
+  installer, patch-pak, and profile paths; resolution failures such as symlink
+  loops become installer/patch-pak errors.
+- Centralized mod-ID validation rejects reserved Windows device names across
+  manifests, staged builds, patch paks, and the installer while legacy
+  records (including reserved IDs and extended-prefix roots) remain loadable,
+  verifiable, and uninstallable; `plan_install` rejects casefolded
+  file/directory prefix collisions, display-name case conflicts within new or
+  installed directories and against existing on-disk files and directories, and
+  canonicalizes existing paths so Windows short-name aliases cannot bypass
+  ownership checks. Extended-path normalization only strips drive/UNC forms,
+  preserving absolute volume-GUID paths.
+- Installer planning rejects destinations beneath existing non-directory
+  parents and casefolded file/directory prefix collisions; failed installs
+  prune stored backup blobs only after a successful rollback, and rollback
+  helpers contain per-path failures so they cannot mask the original error or
+  stop restoring remaining files. Uninstall re-validates installed file hashes
+  after the locked plan and immediately before each restore/remove, and
+  install-record size/file-count limits are enforced during planning and the
+  authoritative record is re-validated before publishing (rolling back on
+  concurrent filesystem changes).
+- Fixed `moonanchor.adapters.record.__all__` to export module attribute names
+  correctly for wildcard imports and added export/wildcard regression tests.
+- Record patch-pak installation: `verify_patch_pak` re-checks an immutable
+  snapshot of an existing pak through `repak info`/`hash-list` and rejects
+  source changes during or after verification, accepts input paks beneath
+  symlinked ancestors while safely opening only a regular final file;
+  `patch_pak_install_path` places it at `Record/Content/Paks/<mod-id>_P.pak`
+  for UE4.27 patch priority; pak entries reject the Paks directory itself,
+  its ancestors, and file/directory prefix collisions;
+  `patch_pak_install_payload` accepts only
+  verified patch paks from `verify_patch_pak`/`build_patch_pak` and produces a
+  no-overwrite installer payload; `verify_patch_pak` and `build_patch_pak`
+  validate returned `hash_list` mappings and re-check their immutable packed
+  snapshots before publishing/returning; output publication uses atomic
+  no-overwrite rename/link with an exclusive create/write fallback on POSIX
+  without hard links (preserving snapshot mode), and pak reads reject
+  non-regular paths without blocking on FIFOs; `stage_build` validates
+  `result.mod_id` before creating a stage directory; and manifest content
+  containment normalizes Windows extended-length paths.
+- CLI command `install-pak` with dry-run/apply, `--mod-id` (defaulting to the
+  file stem with a conventional trailing `_P` stripped), `--repak` or
+  `MOONANCHOR_REPAK`, and integration with `verify-install` and `uninstall`.
+
+### Changed
+- Installer validation checks all file records before sorting, so malformed
+  payloads fail as install errors instead of attribute errors.
+
 ## [0.5.0] - 2026-12-19
 
 ### Added
