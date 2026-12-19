@@ -4,8 +4,10 @@ import io
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -470,13 +472,34 @@ class ProcessCheckTests(unittest.TestCase):
         self.assertIn("and 1 more process(es)", message)
         self.assertIn("close the game", message)
 
-    def test_native_process_scan_observes_current_process(self):
+    def test_native_process_scan_observes_a_child_process(self):
         if sys.platform != "win32" and not sys.platform.startswith("linux"):
             self.skipTest("native process scan is Windows/Linux only")
-        matches = find_running_game_processes(
-            Path(sys.executable).resolve().parent
+        child = subprocess.Popen(
+            [sys.executable, "-B", "-c", "import time; time.sleep(30)"]
         )
-        self.assertIn(os.getpid(), {item.pid for item in matches})
+        try:
+            root = Path(sys.executable).resolve().parent
+            deadline = time.monotonic() + 10
+            pids: set[int] = set()
+            while time.monotonic() < deadline:
+                pids = {
+                    item.pid
+                    for item in find_running_game_processes(root)
+                }
+                if child.pid in pids:
+                    break
+                time.sleep(0.02)
+            self.assertIn(child.pid, pids)
+            if sys.platform.startswith("linux"):
+                self.assertNotIn(os.getpid(), pids)
+        finally:
+            child.terminate()
+            try:
+                child.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait(timeout=10)
 
     @unittest.skipUnless(
         sys.platform.startswith("linux"), "procfs test requires Linux"
