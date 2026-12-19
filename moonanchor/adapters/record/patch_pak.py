@@ -21,7 +21,11 @@ import re
 import tempfile
 
 from ...build import STAGED_BUILD_VERSION, StagedBuild, StagedFile
-from ...contracts import ContractError, validate_asset_path
+from ...contracts import (
+    ContractError,
+    strip_extended_path_prefix,
+    validate_asset_path,
+)
 from ...install import InstallPayload, InstallPayloadFile
 from .repak import PakInfo, RepakCli, RepakError
 
@@ -122,7 +126,9 @@ def _assert_no_link_components(path: Path, label: str) -> None:
 
 def _is_within(candidate: Path, root: Path) -> bool:
     try:
-        candidate.relative_to(root)
+        strip_extended_path_prefix(candidate).relative_to(
+            strip_extended_path_prefix(root)
+        )
     except ValueError:
         return False
     return True

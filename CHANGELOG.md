@@ -8,10 +8,14 @@ All notable changes to MOON ANCHOR are documented here.
 - `Installer` support for prebuilt `InstallPayload`/`InstallPayloadFile`
   artifacts, atomic no-overwrite creation for new destinations and install
   records, and an `allow_replace=False` mode that refuses existing or
-  concurrently created files. Mutating install/uninstall operations serialize
-  on a state-directory lock, concurrent directory creation is handled without
-  losing shared-directory cleanup, and Windows extended-length paths are
-  normalized during containment checks.
+  concurrently created files. Installer files require immutable `bytes`,
+  mutating install/uninstall operations serialize on a region-locked
+  state-directory lock with regular-file and path-identity checks, concurrent
+  directory creation is handled without losing shared-directory cleanup, and
+  Windows extended-length paths are normalized during containment checks
+  across installer, patch-pak, and profile paths.
+- Fixed `moonanchor.adapters.record.__all__` to export module attribute names
+  correctly for wildcard imports and added export/wildcard regression tests.
 - Record patch-pak installation: `verify_patch_pak` re-checks an immutable
   snapshot of an existing pak through `repak info`/`hash-list` and rejects
   source changes during or after verification; `patch_pak_install_path` places

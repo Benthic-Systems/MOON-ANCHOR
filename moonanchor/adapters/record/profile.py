@@ -12,7 +12,12 @@ import os
 from pathlib import Path
 
 from ...cache import AssetCache
-from ...contracts import API_VERSION, AssetBundle, ContractError
+from ...contracts import (
+    API_VERSION,
+    AssetBundle,
+    ContractError,
+    strip_extended_path_prefix,
+)
 from .catalog import AssetCatalog, CatalogError
 from .repak import RepakCli
 from .source import CatalogAssetSource
@@ -35,7 +40,9 @@ _SCRIPT_RELATIVE = Path("Record/Content/Script.uep")
 
 def _is_within(candidate: Path, root: Path) -> bool:
     try:
-        candidate.relative_to(root)
+        strip_extended_path_prefix(candidate).relative_to(
+            strip_extended_path_prefix(root)
+        )
     except ValueError:
         return False
     return True

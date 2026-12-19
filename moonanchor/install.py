@@ -10,6 +10,7 @@ executed.
 """
 from __future__ import annotations
 
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 import errno
@@ -18,13 +19,18 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import tempfile
 import threading
 import time
 from typing import Any
 
 from .build import StagedBuild, StagedFile
-from .contracts import ContractError, validate_asset_path
+from .contracts import (
+    ContractError,
+    strip_extended_path_prefix,
+    validate_asset_path,
+)
 
 
 class InstallError(ValueError):
@@ -74,20 +80,10 @@ def _sha256_file(path: Path) -> tuple[str, int]:
     return digest.hexdigest(), size
 
 
-def _strip_extended_path_prefix(path: Path) -> Path:
-    """Normalize Windows extended-length paths before containment checks."""
-    text = str(path)
-    if text.startswith("\\\\?\\UNC\\"):
-        return Path("\\\\" + text[8:])
-    if text.startswith("\\\\?\\"):
-        return Path(text[4:])
-    return path
-
-
 def _is_within(candidate: Path, root: Path) -> bool:
     try:
-        _strip_extended_path_prefix(candidate).relative_to(
-            _strip_extended_path_prefix(root)
+        strip_extended_path_prefix(candidate).relative_to(
+            strip_extended_path_prefix(root)
         )
     except ValueError:
         return False
@@ -124,8 +120,8 @@ def _safe_below(root: Path, relative: str, label: str) -> Path:
         current = current / part
         _check_path_links(current, label)
     try:
-        resolved = _strip_extended_path_prefix(current.resolve(strict=False))
-        resolved_root = _strip_extended_path_prefix(root.resolve(strict=False))
+        resolved = strip_extended_path_prefix(current.resolve(strict=False))
+        resolved_root = strip_extended_path_prefix(root.resolve(strict=False))
     except OSError as exc:
         raise InstallError(f"cannot resolve {label} path {current}: {exc}") from exc
     if not _is_within(resolved, resolved_root):
@@ -157,7 +153,12 @@ def _atomic_write_new(
     *,
     conflict_message: str | None = None,
 ) -> None:
-    """Atomically create ``path`` without replacing a concurrently created file."""
+    """Atomically create ``path`` without replacing a concurrently created file.
+
+    Windows uses an atomic no-overwrite rename. POSIX uses hard-link
+    publication to a complete temporary file, so it requires a filesystem with
+    hard-link support.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary = tempfile.mkstemp(prefix=".moonanchor-", dir=path.parent)
     temporary_path = Path(temporary)
@@ -313,23 +314,41 @@ class Installer:
             raise InstallError("state directory is not a real directory")
 
     @contextmanager
-    def _state_lock(self):
+    def _state_lock(self) -> Iterator[None]:
         """Serialize mutating state operations across threads and processes."""
         self._ensure_state_root()
         lock_path = _safe_below(self.state_root, _STATE_LOCK_FILE, "state lock")
         key = os.path.normcase(str(self.state_root))
+        flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
         with _state_thread_lock(key):
             try:
-                descriptor = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+                descriptor = os.open(lock_path, flags, 0o600)
             except OSError as exc:
                 raise InstallError(f"cannot open state lock {lock_path}: {exc}") from exc
             locked = False
             try:
+                try:
+                    opened = os.fstat(descriptor)
+                    path_stat = os.stat(lock_path, follow_symlinks=False)
+                except OSError as exc:
+                    raise InstallError(
+                        f"cannot inspect state lock {lock_path}: {exc}"
+                    ) from exc
+                if not stat.S_ISREG(opened.st_mode) or not stat.S_ISREG(
+                    path_stat.st_mode
+                ):
+                    raise InstallError(
+                        f"state lock is not a regular file: {lock_path}"
+                    )
+                if (opened.st_dev, opened.st_ino) != (
+                    path_stat.st_dev,
+                    path_stat.st_ino,
+                ):
+                    raise InstallError(
+                        f"state lock changed while opening: {lock_path}"
+                    )
                 if os.name == "nt":
                     import msvcrt
-
-                    if os.fstat(descriptor).st_size == 0:
-                        os.write(descriptor, b"\0")
                 else:
                     import fcntl
 
@@ -337,8 +356,6 @@ class Installer:
                 while True:
                     try:
                         if os.name == "nt":
-                            import msvcrt
-
                             os.lseek(descriptor, 0, os.SEEK_SET)
                             msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
                         else:
@@ -361,13 +378,25 @@ class Installer:
                                 f"timed out waiting for state lock: {lock_path}"
                             ) from exc
                         time.sleep(0.02)
+                try:
+                    held_stat = os.stat(lock_path, follow_symlinks=False)
+                except OSError as exc:
+                    raise InstallError(
+                        f"cannot inspect held state lock {lock_path}: {exc}"
+                    ) from exc
+                if (
+                    not stat.S_ISREG(held_stat.st_mode)
+                    or (held_stat.st_dev, held_stat.st_ino)
+                    != (opened.st_dev, opened.st_ino)
+                ):
+                    raise InstallError(
+                        f"state lock changed while acquiring: {lock_path}"
+                    )
                 yield
             finally:
                 if locked:
                     try:
                         if os.name == "nt":
-                            import msvcrt
-
                             os.lseek(descriptor, 0, os.SEEK_SET)
                             msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
                         else:
@@ -595,9 +624,9 @@ class Installer:
             or not _SHA256_RE.fullmatch(item.sha256)
             or not _is_int(item.size)
             or item.size < 0
-            or not isinstance(item.data, (bytes, bytearray, memoryview))
+            or not isinstance(item.data, bytes)
             or len(item.data) != item.size
-            or _sha256(bytes(item.data)) != item.sha256
+            or _sha256(item.data) != item.sha256
         ):
             raise InstallError(f"install file failed integrity check: {item.path!r}")
 

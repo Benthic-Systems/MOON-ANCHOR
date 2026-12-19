@@ -83,7 +83,9 @@ python -B -m moonanchor build path\to\manifest.json --stage stage\my-mod
 Installation and uninstallation are dry-run by default and keep backups and
 install records in a state directory outside the game root. Mutating install
 and uninstall operations serialize on a lock file in that state directory, and
-install records are created atomically without overwriting. Pass `--apply` only
+install records are created atomically without overwriting. New-file
+publication uses a no-overwrite rename on Windows and hard-link publication on
+POSIX, where it requires filesystem hard-link support. Pass `--apply` only
 after reviewing the plan:
 
 ```powershell

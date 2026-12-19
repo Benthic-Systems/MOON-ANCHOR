@@ -11,6 +11,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 import hashlib
 import json
+from pathlib import Path
 import re
 from types import MappingProxyType
 from typing import Any, Protocol, runtime_checkable
@@ -56,6 +57,16 @@ def validate_asset_path(path: object) -> str:
             raise ContractError(f"asset path segment has a trailing space or dot: {path!r}")
         if part.split(".", 1)[0].upper() in _RESERVED_WINDOWS_NAMES:
             raise ContractError(f"asset path uses a reserved Windows name: {path!r}")
+    return path
+
+
+def strip_extended_path_prefix(path: Path) -> Path:
+    """Normalize Windows extended-length ``\\\\?\\`` paths for containment checks."""
+    text = str(path)
+    if text.startswith("\\\\?\\UNC\\"):
+        return Path("\\\\" + text[8:])
+    if text.startswith("\\\\?\\"):
+        return Path(text[4:])
     return path
 
 

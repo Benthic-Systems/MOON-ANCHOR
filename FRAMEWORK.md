@@ -127,7 +127,8 @@ installer (`moonanchor/install.py`) is a separate step:
 - serializes mutating install/uninstall operations across threads and
   processes with a lock file in the state directory, creates install records
   atomically without overwriting, and snapshots immutable pak data for
-  verification;
+  verification; new-file publication uses no-overwrite rename on Windows and
+  hard-link publication on POSIX (requiring hard-link support);
 - backs up originals and replaces files transactionally with rollback on
   failure;
 - writes an install record listing every changed file, its hash, and backup

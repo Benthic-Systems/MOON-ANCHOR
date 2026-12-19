@@ -73,7 +73,7 @@ __all__ = [
     "PatchPakError",
     "PatchPakFile",
     "ProfileError",
-    RECORD_PAK_INSTALL_DIR,
+    "RECORD_PAK_INSTALL_DIR",
     "RECORD_PAK_MOUNT_POINT",
     "RECORD_PAK_VERSION",
     "RECORD_PATCH_PAK_SUFFIX",

@@ -4,6 +4,7 @@ import hashlib
 import io
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import threading
@@ -18,8 +19,12 @@ from moonanchor import (
     Installer,
     InstallPayload,
     InstallPayloadFile,
+    StagedBuild,
+    StagedFile,
 )
 from moonanchor import cli as cli_module
+import moonanchor
+import moonanchor.adapters.record as record_adapter
 from moonanchor.adapters.record import (
     PakInfo,
     PatchPak,
@@ -31,6 +36,7 @@ from moonanchor.adapters.record import (
     RECORD_PATCH_PAK_SUFFIX,
     RepakCli,
     RepakError,
+    build_patch_pak,
     patch_pak_install_path,
     patch_pak_install_payload,
     verify_patch_pak,
@@ -296,8 +302,10 @@ class PatchPakInstallTests(unittest.TestCase):
         self.assertEqual(item.sha256, sha256(self.pak_bytes))
         self.assertEqual(item.size, len(self.pak_bytes))
 
+        with self.assertRaises(PatchPakError) as ctx:
+            patch_pak_install_payload(object())
+        self.assertIn("must be a PatchPak", str(ctx.exception))
         for label, bad in (
-            ("not a patch pak", object()),
             ("wrong version", replace(patch_pak, pak_version="V8B")),
             (
                 "wrong mount",
@@ -306,8 +314,46 @@ class PatchPakInstallTests(unittest.TestCase):
             ("bad digest", replace(patch_pak, sha256="bad")),
         ):
             with self.subTest(case=label):
-                with self.assertRaises(PatchPakError):
+                with self.assertRaises(PatchPakError) as ctx:
                     patch_pak_install_payload(bad)
+                self.assertIn("must be produced by", str(ctx.exception))
+
+    def test_patch_pak_install_payload_rejects_bad_verified_metadata(self):
+        wrong_version = verify_patch_pak(
+            self.pak_path,
+            self.make_repak(
+                info=PakInfo(RECORD_PAK_MOUNT_POINT, "V8B", 2)
+            ),
+            mod_id="my-mod",
+            version="V8B",
+        )
+        with self.assertRaises(PatchPakError) as ctx:
+            patch_pak_install_payload(wrong_version)
+        self.assertIn("unsupported patch pak version", str(ctx.exception))
+
+        wrong_mount = verify_patch_pak(
+            self.pak_path,
+            self.make_repak(
+                info=PakInfo("../../../Other/", RECORD_PAK_VERSION, 2)
+            ),
+            mod_id="my-mod",
+            mount_point="../../../Other/",
+        )
+        with self.assertRaises(PatchPakError) as ctx:
+            patch_pak_install_payload(wrong_mount)
+        self.assertIn("unsupported patch pak mount point", str(ctx.exception))
+
+        invalid_snapshot = self.verify()
+        object.__setattr__(invalid_snapshot, "_verified_data", b"not the pak")
+        with self.assertRaises(PatchPakError) as ctx:
+            patch_pak_install_payload(invalid_snapshot)
+        self.assertIn("verified snapshot is invalid", str(ctx.exception))
+
+        missing_snapshot = self.verify()
+        object.__setattr__(missing_snapshot, "_verified_data", None)
+        with self.assertRaises(PatchPakError) as ctx:
+            patch_pak_install_payload(missing_snapshot)
+        self.assertIn("verified snapshot is missing", str(ctx.exception))
 
     def test_patch_pak_install_payload_requires_verified_provenance(self):
         forged = PatchPak(
@@ -492,6 +538,20 @@ class InstallPayloadCoreTests(unittest.TestCase):
             (
                 "bad file size",
                 InstallPayload("payload-mod", (bad_size,)),
+                "integrity",
+            ),
+            (
+                "mutable file data",
+                InstallPayload(
+                    "payload-mod",
+                    (
+                        replace(
+                            self.file,
+                            data=bytearray(self.file.data),
+                            sha256=sha256(bytes(self.file.data)),
+                        ),
+                    ),
+                ),
                 "integrity",
             ),
             (
@@ -879,6 +939,176 @@ class InstallPayloadCoreTests(unittest.TestCase):
                     [],
                 )
 
+    def test_build_patch_pak_output_can_be_installed(self):
+        data = b"asset-bytes"
+        target = "Record/Content/Test/DT_Test.uasset"
+        staged = StagedBuild(
+            root=self.base / "build-stage",
+            mod_id="built-mod",
+            format_version="1.1.0",
+            files=(
+                StagedFile(
+                    path=target,
+                    target=target,
+                    data=data,
+                    sha256=sha256(data),
+                    size=len(data),
+                    changed=True,
+                ),
+            ),
+        )
+        pak_bytes = b"built patch pak bytes"
+        listing = {target: sha256(data)}
+
+        class PackingRepakCli(PinnedRepakCli):
+            def pack_directory(
+                self,
+                input_dir,
+                output_pak,
+                *,
+                version="V11",
+                mount_point="../../../",
+            ):
+                output = Path(output_pak)
+                output.write_bytes(pak_bytes)
+                return output
+
+        repak = PackingRepakCli(
+            info=PakInfo(
+                RECORD_PAK_MOUNT_POINT,
+                RECORD_PAK_VERSION,
+                len(listing),
+            ),
+            listing=listing,
+        )
+        built = build_patch_pak(staged, self.base / "dist" / "built-mod.pak", repak)
+        payload = patch_pak_install_payload(built)
+        installer = Installer(self.root, self.state)
+        installer.apply_install(payload)
+        destination = self.root / "Record/Content/Paks/built-mod_P.pak"
+        self.assertEqual(destination.read_bytes(), pak_bytes)
+        installer.verify_install("built-mod")
+        installer.apply_uninstall("built-mod")
+        self.assertFalse(destination.exists())
+
+    def test_state_lock_rejects_existing_link(self):
+        state = self.base / "link-state"
+        state.mkdir()
+        lock_path = state / ".lock"
+        lock_path.write_bytes(b"")
+        original_is_symlink = Path.is_symlink
+
+        def fake_symlink(path):
+            return path == lock_path or original_is_symlink(path)
+
+        installer = Installer(self.root, state)
+        with mock.patch.object(Path, "is_symlink", fake_symlink):
+            with self.assertRaises(InstallError) as ctx:
+                installer.apply_install(self.payload)
+        self.assertIn("link", str(ctx.exception))
+        self.assertFalse((state / "installs/payload-mod.json").exists())
+        self.assertFalse((self.root / "Record/Content/New/data.bin").exists())
+
+    def test_cross_process_fresh_state_lock_serializes_installs(self):
+        root = self.base / "proc-game"
+        root.mkdir()
+        state = self.base / "proc-state"
+        script = (
+            "import hashlib, pathlib, sys\n"
+            f"sys.path.insert(0, {str(ROOT)!r})\n"
+            "from moonanchor import Installer, InstallPayload, InstallPayloadFile\n"
+            "root = pathlib.Path(sys.argv[1])\n"
+            "state = pathlib.Path(sys.argv[2])\n"
+            "mod_id = sys.argv[3]\n"
+            "data = mod_id.encode()\n"
+            "payload = InstallPayload(\n"
+            "    mod_id,\n"
+            "    (InstallPayloadFile(\n"
+            "        f'Record/Content/Paks/{mod_id}.bin',\n"
+            "        data, hashlib.sha256(data).hexdigest(), len(data)\n"
+            "    ),),\n"
+            "    allow_replace=False,\n"
+            ")\n"
+            "Installer(root, state).apply_install(payload)\n"
+            "print('installed', mod_id)\n"
+        )
+        processes = [
+            subprocess.Popen(
+                [
+                    sys.executable,
+                    "-B",
+                    "-c",
+                    script,
+                    str(root),
+                    str(state),
+                    mod_id,
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            for mod_id in ("proc-mod-a", "proc-mod-b")
+        ]
+        for process in processes:
+            stdout, stderr = process.communicate(timeout=30)
+            self.assertEqual(process.returncode, 0, stderr)
+            self.assertIn("installed proc-mod", stdout)
+        installer = Installer(root, state)
+        installer.verify_install("proc-mod-a")
+        installer.verify_install("proc-mod-b")
+        installer.apply_uninstall("proc-mod-a")
+        installer.apply_uninstall("proc-mod-b")
+        self.assertEqual(list(root.rglob("*")), [])
+
+    def test_cross_process_state_lock_timeout_and_release(self):
+        from moonanchor import install as install_module
+
+        state = self.base / "timeout-state"
+        script = (
+            "import pathlib, sys, time\n"
+            f"sys.path.insert(0, {str(ROOT)!r})\n"
+            "from moonanchor import Installer\n"
+            "root = pathlib.Path(sys.argv[1])\n"
+            "state = pathlib.Path(sys.argv[2])\n"
+            "with Installer(root, state)._state_lock():\n"
+            "    print('locked', flush=True)\n"
+            "    time.sleep(1.0)\n"
+        )
+        process = subprocess.Popen(
+            [
+                sys.executable,
+                "-B",
+                "-c",
+                script,
+                str(self.root),
+                str(state),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            self.assertEqual(process.stdout.readline().strip(), "locked")
+            destination = self.root / "Record/Content/New/data.bin"
+            parent_installer = Installer(self.root, state)
+            with mock.patch.object(install_module, "_STATE_LOCK_TIMEOUT", 0.2):
+                with self.assertRaises(InstallError) as ctx:
+                    parent_installer.apply_install(self.payload)
+            self.assertIn("timed out waiting for state lock", str(ctx.exception))
+            self.assertFalse(destination.exists())
+            stdout, stderr = process.communicate(timeout=15)
+            self.assertEqual(process.returncode, 0, stderr)
+            self.assertEqual(stdout, "")
+        finally:
+            if process.poll() is None:
+                process.kill()
+            try:
+                process.communicate(timeout=15)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        parent_installer.apply_install(self.payload)
+        self.assertEqual(destination.read_bytes(), b"payload")
+
     def test_mkdirs_handles_concurrently_created_directory(self):
         from moonanchor import install as install_module
 
@@ -903,6 +1133,7 @@ class InstallPayloadCoreTests(unittest.TestCase):
 
     def test_safe_below_normalizes_windows_extended_paths(self):
         from moonanchor import install as install_module
+        from moonanchor.contracts import strip_extended_path_prefix
 
         target = self.root / "Record/Content/Test/data.bin"
         expected_root = self.root.resolve()
@@ -920,23 +1151,30 @@ class InstallPayloadCoreTests(unittest.TestCase):
             )
         self.assertEqual(resolved, target)
         self.assertEqual(
-            str(install_module._strip_extended_path_prefix(
-                Path("\\\\?\\C:\\Game\\File")
-            )),
+            str(strip_extended_path_prefix(Path("\\\\?\\C:\\Game\\File"))),
             "C:\\Game\\File",
         )
         self.assertEqual(
-            str(install_module._strip_extended_path_prefix(
-                Path("\\\\?\\UNC\\server\\share\\File")
-            )),
+            str(strip_extended_path_prefix(Path("\\\\?\\UNC\\server\\share\\File"))),
             "\\\\server\\share\\File",
         )
         self.assertEqual(expected_root, self.root.resolve())
 
     @unittest.skipUnless(os.name == "nt", "Windows extended path semantics")
     def test_is_within_normalizes_extended_windows_paths(self):
+        from moonanchor.contracts import strip_extended_path_prefix
         from moonanchor import install as install_module
 
+        self.assertTrue(
+            strip_extended_path_prefix(
+                Path("\\\\?\\C:\\Game\\File")
+            ).is_relative_to(strip_extended_path_prefix(Path("C:\\Game")))
+        )
+        self.assertFalse(
+            strip_extended_path_prefix(
+                Path("\\\\?\\C:\\Other\\File")
+            ).is_relative_to(strip_extended_path_prefix(Path("C:\\Game")))
+        )
         self.assertTrue(
             install_module._is_within(
                 Path("\\\\?\\C:\\Game\\File"), Path("C:\\Game")
@@ -947,6 +1185,25 @@ class InstallPayloadCoreTests(unittest.TestCase):
                 Path("\\\\?\\C:\\Other\\File"), Path("C:\\Game")
             )
         )
+
+
+class ExportsTests(unittest.TestCase):
+    def test_public_all_names_resolve_and_wildcard_import_works(self):
+        for module in (moonanchor, record_adapter):
+            with self.subTest(module=module.__name__):
+                self.assertIsInstance(module.__all__, list)
+                for name in module.__all__:
+                    self.assertIsInstance(name, str)
+                    self.assertTrue(
+                        hasattr(module, name),
+                        f"{module.__name__}.{name} is missing",
+                    )
+        namespace = {}
+        exec("from moonanchor.adapters.record import *", namespace)
+        self.assertEqual(
+            namespace["RECORD_PAK_INSTALL_DIR"], "Record/Content/Paks"
+        )
+        self.assertEqual(namespace["RECORD_PATCH_PAK_SUFFIX"], "_P.pak")
 
 
 class CliInstallPakTests(unittest.TestCase):

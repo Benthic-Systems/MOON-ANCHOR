@@ -409,6 +409,28 @@ class PatchPakBuilderTests(unittest.TestCase):
         self.assertFalse((self.base / "stage.pak").exists())
         self.assertEqual(fake.pack_calls, [])
 
+    def test_output_path_containment_normalizes_windows_extended_paths(self):
+        stage_root = self.base / "stage"
+        output_inside = stage_root / "out.pak"
+        output_outside = self.base / "outside.pak"
+        staged = type("Staged", (), {"root": str(stage_root)})()
+        real_resolve = Path.resolve
+
+        def extended_resolve(path, strict=False):
+            resolved = real_resolve(path, strict=strict)
+            if path in (output_inside, output_outside):
+                return Path("\\\\?\\" + str(resolved))
+            return resolved
+
+        with mock.patch.object(Path, "resolve", extended_resolve):
+            with self.assertRaises(PatchPakError) as ctx:
+                patch_pak_module._validate_output_path(staged, output_inside)
+            self.assertIn("must not be inside", str(ctx.exception))
+            self.assertEqual(
+                patch_pak_module._validate_output_path(staged, output_outside),
+                output_outside,
+            )
+
     def test_publication_primitive_rejects_existing_destination(self):
         source = self.base / "source.pak"
         destination = self.base / "destination.pak"
