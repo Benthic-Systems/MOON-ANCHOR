@@ -83,12 +83,12 @@ class Element {
 }
 
 const ids=[
-	'budget','turns','budget-value','turns-value','budget-max','max-cards','cards','cards-error','status','summary','results','metrics','copy','calculate','example','sort-order','more',
+	'budget','turns','budget-dec','budget-inc','turns-dec','turns-inc','max-cards','cards','cards-error','status','summary','results','metrics','copy','calculate','example','sort-order','more',
 	'servant-select','level-select','category-filter','keyword-filter','card-search',
 	'library-summary','library','library-status','starter-deck','rules-facts','slot-count',
 	'load-starter',
 	'preset-name','preset-save','preset-select','preset-load','preset-delete','preset-status',
-	'cap-max','slot-max','turn-max','starter-max','library-starter-size','library-slot-max'
+	'cap-max','slot-max','turn-max','starter-max','library-starter-size','library-slot-max','starter-note'
 ];
 const DEFAULT_CARDS='Slash | 1\nFlower Storm | 1\nHard Strike | 2\nRosa Shield | 1';
 function createSandbox(){
@@ -481,15 +481,20 @@ test('static HTML: required IDs, script references, labels, buttons, and default
 	assert.ok(buttonTags.length>=4,'expected static buttons in HTML');
 	for(const tag of buttonTags)assert.match(tag,/\btype=["']button["']/, 'button must have type="button": '+tag);
 	assert.match(tagById('budget'),/\bvalue=["']5["']/);
-	assert.match(tagById('budget'),/\btype=["']range["']/);
-	assert.match(tagById('turns'),/\btype=["']range["']/);
-	assert.match(tagById('turns'),/\bmax=["']12["']/);
+	assert.match(tagById('budget'),/\btype=["']number["']/);
+	assert.match(tagById('turns'),/\btype=["']number["']/);
+	for(const id of ['budget-dec','budget-inc','turns-dec','turns-inc'])assert.match(tagById(id),/\btype=["']button["']/);
+	assert.match(tagById('budget-inc'),/aria-label=["']Increase AP per turn["']/);
+	assert.match(tagById('budget-dec'),/aria-label=["']Decrease AP per turn["']/);
+	assert.match(tagById('turns-inc'),/aria-label=["']Increase Turns["']/);
+	assert.match(tagById('turns-dec'),/aria-label=["']Decrease Turns["']/);
+	assert.match(tagById('turns'),/\bmax=["']100["']/);
 	assert.match(tagById('turns'),/\bvalue=["']1["']/);
 	assert.match(tagById('max-cards'),/\bmax=["']12["']/);
 	assert.equal(textareaValueById('cards'),DEFAULT_CARDS);
 	assert.match(html,/<span\b[^>]*\bid=["']slot-count["'][^>]*>4 \/ 12 slots<\/span>/);
 	assert.match(html,/<span\b[^>]*\bid=["']cap-max["'][^>]*>12<\/span>/);
-	assert.match(html,/<span\b[^>]*\bid=["']turn-max["'][^>]*>12<\/span>/);
+	assert.match(html,/<span\b[^>]*\bid=["']turn-max["'][^>]*>100<\/span>/);
 	assert.match(html,/<span\b[^>]*\bid=["']slot-max["'][^>]*>12<\/span>/);
 	assert.match(html,/<span\b[^>]*\bid=["']starter-max["'][^>]*>13<\/span>/);
 	assert.match(html,/<span\b[^>]*\bid=["']library-starter-size["'][^>]*>13<\/span>/);
@@ -811,7 +816,7 @@ test('multiple turns pack cards that one budget cannot',()=>{
 	els.turns.value='1';
 });
 test('invalid turns rejected',()=>{
-	for(const turns of ['0','13','1.5','']){
+	for(const turns of ['0','101','1.5','']){
 		els.turns.value=turns;
 		calculate('5','A | 1');
 		assert.equal(els.copy.disabled,true);
@@ -1024,24 +1029,29 @@ test('static design: disclosure, live summary, and responsive a11y rules',()=>{
 	assert.match(html,/\.meter\{[^}]*gap:2px/);
 	assert.match(html,/\.card-add\{[^}]*background:transparent/);
 });
-test('slider values update their labels',()=>{
-	els.budget.value='7';els.budget.dispatch('input');
-	assert.equal(els['budget-value'].textContent,'7');
-	els.turns.value='3';els.turns.dispatch('input');
-	assert.equal(els['turns-value'].textContent,'3');
+test('stepper buttons adjust parameter values',()=>{
+	prepareDefault();
+	els.budget.value='5';els['budget-inc'].dispatch('click');
+	assert.equal(els.budget.value,'6');
+	els['budget-dec'].dispatch('click');els['budget-dec'].dispatch('click');
+	assert.equal(els.budget.value,'4');
+	els.turns.value='1';els['turns-inc'].dispatch('click');
+	assert.equal(els.turns.value,'2');
+	els['turns-dec'].dispatch('click');
+	assert.equal(els.turns.value,'1');
 	els.example.dispatch('click');
-	assert.equal(els['budget-value'].textContent,'5');
-	assert.equal(els['turns-value'].textContent,'1');
+	els.turns.value='13';els.calculate.dispatch('click');
+	assert.equal(els.summary.textContent,'15 matching sets');
+	els.example.dispatch('click');
+	assert.equal(els.budget.value,'5');
+	assert.equal(els.turns.value,'1');
 });
-test('URL hash preserves budgets above the slider default range',()=>{
+test('URL hash restores budgets above 20',()=>{
 	const share=createSandbox();
 	share.win.location.hash='#budget=500&cards='+encodeURIComponent('A | 1');
 	vm.runInContext(dataScript,share.sandbox,{filename:'card-data.js'});
 	for(const code of inlineScripts)vm.runInContext(code,share.sandbox,{filename:'card-ledger-v2.html (large budget)'});
 	assert.equal(share.els.budget.value,'500');
-	assert.equal(share.els.budget.max,'500');
-	assert.equal(share.els['budget-max'].textContent,'500');
-	assert.equal(share.els['budget-value'].textContent,'500');
 	assert.equal(share.els.summary.textContent,'1 matching set');
 });
 test('starter draw tags explain themselves',()=>{
@@ -1051,6 +1061,8 @@ test('starter draw tags explain themselves',()=>{
 	assert.match(tag.title,/starter deck/i);
 	assert.match(els['starter-deck'].textContent,/tagged "Starter draw"/);
 	assert.equal(els.metrics.children[0].textContent,'5 AP per turn');
+	assert.equal(els['starter-note'].hidden,false);
+	assert.match(els['starter-note'].textContent,/starter deck/i);
 });
 test('library cards omit the keyword when there is none',()=>{
 	resetLibraryToSaber();
@@ -1117,6 +1129,14 @@ test('URL hash ignores malformed card lines',()=>{
 	vm.runInContext(dataScript,share.sandbox,{filename:'card-data.js'});
 	for(const code of inlineScripts)vm.runInContext(code,share.sandbox,{filename:'card-ledger-v2.html (malformed cards hash)'});
 	assert.equal(share.els.cards.value,DEFAULT_CARDS);
+	assert.equal(share.els.summary.textContent,'15 matching sets');
+});
+test('URL hash restores turns above the hand limit',()=>{
+	const share=createSandbox();
+	share.win.location.hash='#turns=50';
+	vm.runInContext(dataScript,share.sandbox,{filename:'card-data.js'});
+	for(const code of inlineScripts)vm.runInContext(code,share.sandbox,{filename:'card-ledger-v2.html (many turns)'});
+	assert.equal(share.els.turns.value,'50');
 	assert.equal(share.els.summary.textContent,'15 matching sets');
 });
 test('saved plans persist, load, and delete',()=>{
