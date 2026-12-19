@@ -308,6 +308,26 @@ class OperationConflictHandler(Protocol):
 
 
 @runtime_checkable
+class OperationDiagnosticHandler(Protocol):
+    """Optional handler extension describing one applied operation.
+
+    A handler may implement ``describe_change(operation, before, after)``
+    returning a short, human-readable, non-empty description of the resolved
+    edit (for example a DataTable cell's old and new values). The pipeline
+    passes the decoded value before the operation and the value returned by
+    ``apply()`` as ``before`` and ``after``, and includes the description in
+    build and preflight reports. Handlers without this method remain valid
+    ``OperationHandler`` adapters. Invalid descriptions or exceptions raised
+    by the hook are reported as build errors.
+    """
+
+    def describe_change(
+        self, operation: ModOperation, before: object, after: object
+    ) -> str:
+        ...
+
+
+@runtime_checkable
 class GameProfile(Protocol):
     """Configured game installation adapter."""
 

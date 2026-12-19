@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 from . import __version__
-from .build import build_mod, load_staged_build, stage_build
+from .build import build_mod, load_staged_build, preflight_mod, stage_build
 from .importer import main as importer_main
 from .install import Installer
 from .preview import main as preview_main
@@ -34,6 +34,12 @@ def build_parser():
     )
     build.add_argument("manifest", type=Path)
     build.add_argument("--stage", type=Path, required=True)
+
+    preflight = commands.add_parser(
+        "preflight",
+        help="validate and resolve a Record mod without staging build artifacts",
+    )
+    preflight.add_argument("manifest", type=Path)
 
     install = commands.add_parser(
         "install", help="dry-run or apply a staged build to a game root"
@@ -115,6 +121,21 @@ def _run_build(args) -> int:
     result = build_mod(args.manifest, source, registry)
     stage_build(result, args.stage)
     print(result.report(), end="")
+    return 0
+
+
+def _run_preflight(args) -> int:
+    from .adapters.record import RecordProfile, record_registry
+
+    profile = RecordProfile.from_environment()
+    source = profile.asset_source()
+    registry = record_registry()
+    result = preflight_mod(args.manifest, source, registry)
+    print(result.report(), end="")
+    print(
+        "Preflight only: no build artifacts were written "
+        "(local asset cache may be updated)."
+    )
     return 0
 
 
@@ -212,6 +233,8 @@ def main(argv=None):
     try:
         if args.command == "build":
             return _run_build(args)
+        if args.command == "preflight":
+            return _run_preflight(args)
         if args.command == "install":
             return _run_install(args)
         if args.command == "install-pak":

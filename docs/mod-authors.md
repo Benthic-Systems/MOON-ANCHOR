@@ -74,22 +74,33 @@ implicit versus explicit default `array_index`, or two values for the same
 locale key). Different cells or keys on the same target are allowed. Exact
 duplicate operations are also rejected.
 
-Use one operation per edited cell or key so the build report and patch
-contents describe every change unambiguously.
+Use one operation per edited cell or key so the build and preflight reports
+and patch contents describe every change unambiguously.
 
 ## Build, package, and install
 
 ```powershell
 python -B -m moonanchor validate path\to\manifest.json
 python -B -m moonanchor preview path\to\manifest.json
+python -B -m moonanchor preflight path\to\manifest.json
 python -B -m moonanchor build path\to\manifest.json --stage stage\my-mod
 python -B -m moonanchor package stage\my-mod --output dist\my-mod.pak --repak <path-to-repak>
 ```
 
-Builds read pristine assets through a configured read-only source, verify a
-byte-exact no-op codec round trip, apply operations to an isolated model,
-verify the re-decoded structure, and stage deterministic files plus
-`build.json` and `build-report.txt`.
+`preflight` runs the same manifest, conflict, asset-source, codec, edit, and
+structural checks as `build` without writing build or stage artifacts, then
+prints the resolved per-operation changes and target states. Reading uncached
+game assets may still populate the configured or default `.cache/record` local
+asset cache.
+Builds stage deterministic files plus `build.json` and `build-report.txt`.
+Both reports list each operation with `[changed]` or `[unchanged]` and its
+resolved old and new values, for example:
+
+```text
+Operations:
+  1. datatable.set_cell -> Record/Content/Test/DT_Test.uasset [changed]
+     row 'Alpha' property 'Level' array_index 0: 5 -> 9
+```
 
 Packaging and installation are separate steps. `install`, `uninstall`, and
 `install-pak` are dry-run by default; review the printed plan before using

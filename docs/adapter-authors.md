@@ -16,6 +16,9 @@ library.
   and `apply()`.
 - `OperationConflictHandler` is an optional capability adding
   `conflict_key(operation) -> str`.
+- `OperationDiagnosticHandler` is an optional capability adding
+  `describe_change(operation, before, after) -> str` for build and preflight
+  reports.
 
 ## Registering adapters
 
@@ -61,6 +64,27 @@ Handlers without `conflict_key` remain valid `OperationHandler` implementations;
 only exact duplicate operations and target codec conflicts are checked for
 them. Structurally invalid or raising conflict keys are reported as build
 errors.
+
+## Operation change descriptions
+
+Handlers may optionally implement `describe_change(operation, before, after)`
+returning a short, non-empty, human-readable description of the resolved edit,
+such as the old and new values of one cell or localized string. The pipeline
+passes the decoded model before applying the operation and the value returned
+by `apply()` (which may be the same object for a no-op). Build and preflight
+reports include the description beneath the operation line:
+
+```text
+  1. datatable.set_cell -> Record/Content/Test/DT_Test.uasset [changed]
+     row 'Alpha' property 'Level' array_index 0: 5 -> 9
+```
+
+Descriptions are deterministic display text, not executable content, and are
+terminal-escaped when rendered. They should not mutate the model arguments.
+Handlers without `describe_change` remain valid; their reports still show the
+operation's `[changed]` or `[unchanged]` state. Non-callable hooks, empty or
+non-string results, and exceptions raised by `describe_change` are reported as
+build errors with the operation index and target.
 
 ## Security rules
 

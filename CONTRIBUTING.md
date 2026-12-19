@@ -18,7 +18,8 @@ node tools/ap-planner/test-card-ledger-v2.cjs
 - Validation and inspection must never execute mod content.
 - New adapters must implement the versioned protocols in `moonanchor/contracts.py`
   and pass `check_codec_roundtrip` before edits are trusted. See
-  `docs/adapter-authors.md` for the plugin API and optional conflict keys.
+  `docs/adapter-authors.md` for the plugin API and optional conflict keys and
+  change descriptions.
 
 ## Pull requests
 

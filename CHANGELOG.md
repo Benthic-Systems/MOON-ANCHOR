@@ -2,6 +2,28 @@
 
 All notable changes to MOON ANCHOR are documented here.
 
+## [0.8.0] - 2026-12-19
+
+### Added
+- Optional `OperationDiagnosticHandler` plugin protocol with
+  `describe_change(operation, before, after)`. Built-in `datatable.set_cell`
+  and `locres.replace_string` handlers describe resolved cell or localization
+  changes with old and new values; handlers without the hook remain valid.
+- Build reports now mark each operation `[changed]` or `[unchanged]`, include
+  terminal-escaped resolved change descriptions, and are exposed as
+  `BuildResult.diagnostics` (`OperationDiagnostic` records).
+- No-staging preflight pipeline: `preflight_mod()` returns `PreflightResult`
+  with per-operation diagnostics and target states, and CLI
+  `python -m moonanchor preflight <manifest>` runs the same manifest,
+  conflict, asset-source, codec, edit, encode, and structural checks before
+  staging or packaging. It writes no build or stage artifacts, but reading
+  uncached assets may still populate the configured or default
+  `.cache/record` local cache.
+- Invalid `describe_change()` hooks (non-callable, raising, empty, or
+  non-string results) fail as `BuildError` with operation and target context.
+- Apply failures now include the 1-based operation index alongside the
+  operation identifier and target.
+
 ## [0.7.0] - 2026-12-19
 
 ### Added
