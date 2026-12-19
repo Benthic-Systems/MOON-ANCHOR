@@ -18,7 +18,7 @@ builds, and installs them safely, and never executes mod content.
 
 ## Status
 
-Alpha (`v0.11.0`). In-game load/override confirmation remains an explicit
+Alpha (`v0.12.0`). In-game load/override confirmation remains an explicit
 user-local opt-in check; an Unreal sample project is still future work.
 Fate/EXTRA Record compatibility is unverified; integration needs a supported
 route or written permission plus safe, authorized validation.
@@ -28,6 +28,23 @@ route or written permission plus safe, authorized validation.
 - Python 3.12 or newer (no third-party packages required)
 - Node.js for the AP planner tests/build (optional)
 - `repak` for patch-pak packaging and installation (optional)
+
+## Install
+
+Release builds produce a stdlib-only wheel that exposes the `moonanchor`
+console script. To install a GitHub Release, download the wheel and
+`SHA256SUMS`, verify the hash (see [docs/releasing.md](docs/releasing.md)),
+and install it into a virtual environment:
+
+```powershell
+python -m venv moonanchor-env
+.\moonanchor-env\Scripts\python -m pip install .\moonanchor-0.12.0-py3-none-any.whl
+.\moonanchor-env\Scripts\moonanchor --version
+```
+
+From a source checkout, install the same command with `python -m pip install .`,
+or run it directly with `python -B -m moonanchor`. Release gates and the
+tagging procedure are documented in [docs/releasing.md](docs/releasing.md).
 
 <a name="quick-start"></a>
 
@@ -48,6 +65,8 @@ python -B -m moonanchor validate examples/lantern/manifest.json
 python -B -m moonanchor inspect examples/lantern/manifest.json
 python -B -m moonanchor preview examples/lantern/manifest.json
 ```
+
+Installed packages provide the same commands as `moonanchor <command>`.
 
 Run the test suite:
 
@@ -232,6 +251,7 @@ This writes to `dist/AP-PLANNER/` and a landing page at `dist/index.html`
 - [docs/mod-authors.md](docs/mod-authors.md) - operations and conflict rules
 - [docs/adapter-authors.md](docs/adapter-authors.md) - plugin contracts
 - [docs/security.md](docs/security.md) - security rules
+- [docs/releasing.md](docs/releasing.md) - release gates and procedure
 - [FRAMEWORK.md](FRAMEWORK.md) - layers, adapters, pipeline, milestones
 - [ARCHITECTURE.md](ARCHITECTURE.md) - earlier Unreal sample idea
 - [SCOPE.md](SCOPE.md) - milestone and boundaries

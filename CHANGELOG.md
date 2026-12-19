@@ -2,6 +2,41 @@
 
 All notable changes to MOON ANCHOR are documented here.
 
+## [0.12.0] - 2026-12-19
+
+### Added
+- Installable `moonanchor` console script declared in `pyproject.toml`,
+  alongside `python -m moonanchor`.
+- Tag-driven release workflow (`.github/workflows/release.yml`): a `vX.Y.Z`
+  tag must match `moonanchor.__version__`, runs the Python and AP planner test
+  suites, builds a stdlib-only sdist/wheel, verifies the installed wheel CLI,
+  derives release notes from `CHANGELOG.md` with `tools/release_notes.py`,
+  writes `SHA256SUMS`, and uploads workflow artifacts. Publishing a GitHub
+  Release is disabled by default and requires the repository variable
+  `RELEASE_AUTHORIZED=true` plus approval through the protected `release`
+  environment.
+- `tools/verify_wheel.py` installs a built wheel into a fresh temporary
+  virtual environment, checks the installed module path/version and console
+  script, and validates a sample; the PR test workflow also builds and
+  verifies wheels on Linux and Windows.
+- GitHub Actions in the release and test workflows are pinned to commit SHAs
+  on Node 24-supporting action majors, and planner CI runs on Node 24.
+- `docs/releasing.md` documents the release gates, the disabled-by-default
+  publish gate, version/tag procedure, self-contained validation for release
+  downloads, and artifact verification.
+- Release-foundation tests covering package entry point and dynamic version
+  metadata, CLI entry invocation, version consistency across docs and
+  changelog, release-note extraction, installed-wheel verification script
+  errors, and workflow action-pinning, publish-gating, and guide invariants.
+- Public download/install roadmap and decision gates in `FRAMEWORK.md`.
+
+### Changed
+- Package version is single-sourced from `moonanchor.__version__` through
+  setuptools `dynamic = ["version"]`; version bumped to `0.12.0`.
+- Package metadata uses the SPDX `MIT` license expression and `license-files`
+  (setuptools 77+), and local setuptools `build/` / `*.egg-info/` outputs are
+  ignored by git.
+
 ## [0.11.0] - 2026-12-19
 
 ### Added

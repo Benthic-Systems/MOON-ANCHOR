@@ -2,6 +2,8 @@
 .cache/
 __pycache__/
 *.pyc
+build/
+*.egg-info/
 dist/
 data/reverse-engineering/
 tmp*/
