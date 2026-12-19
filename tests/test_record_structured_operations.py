@@ -1012,7 +1012,7 @@ class DataTableSetStructFieldHandlerTests(unittest.TestCase):
                     "row": "Alpha",
                     "property": "Tag",
                     "path": ["TagName"],
-                    "value": ["ItemB"],
+                    "value": None,
                 },
                 op=FIELD_OP,
             ),

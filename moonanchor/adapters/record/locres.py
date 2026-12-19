@@ -3,11 +3,259 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import struct
+import zlib
 
 from ...contracts import API_VERSION, AssetBundle, ContractError
 
 _MAGIC = bytes.fromhex("0e147475674a03fc4a15909dc3377f1b")
 _ENCODINGS = frozenset({"empty", "narrow", "wide"})
+
+_MASK64 = 0xFFFFFFFFFFFFFFFF
+_CITY_K0 = 0xC3A5C85C97CB3127
+_CITY_K1 = 0xB492B66FBE98F273
+_CITY_K2 = 0x9AE16A3B2F90404F
+_CITY_HASH_MUL = 0x9DDFEA08EB382D69
+
+
+def _u64(value: int) -> int:
+    return value & _MASK64
+
+
+def _fetch64(data: bytes, offset: int) -> int:
+    return int.from_bytes(data[offset : offset + 8], "little")
+
+
+def _fetch32(data: bytes, offset: int) -> int:
+    return int.from_bytes(data[offset : offset + 4], "little")
+
+
+def _rotate64(value: int, shift: int) -> int:
+    value = _u64(value)
+    if shift == 0:
+        return value
+    return _u64((value >> shift) | (value << (64 - shift)))
+
+
+def _shift_mix(value: int) -> int:
+    value = _u64(value)
+    return _u64(value ^ (value >> 47))
+
+
+def _byte_swap64(value: int) -> int:
+    return int.from_bytes(_u64(value).to_bytes(8, "little"), "big")
+
+
+def _hash128_to_64(low: int, high: int) -> int:
+    low = _u64(low)
+    high = _u64(high)
+    first = _u64((low ^ high) * _CITY_HASH_MUL)
+    first ^= first >> 47
+    second = _u64((high ^ first) * _CITY_HASH_MUL)
+    second ^= second >> 47
+    return _u64(second * _CITY_HASH_MUL)
+
+
+def _hash_len16(low: int, high: int, mul: int | None = None) -> int:
+    if mul is None:
+        return _hash128_to_64(low, high)
+    low = _u64(low)
+    high = _u64(high)
+    mul = _u64(mul)
+    first = _u64((low ^ high) * mul)
+    first ^= first >> 47
+    second = _u64((high ^ first) * mul)
+    second ^= second >> 47
+    return _u64(second * mul)
+
+
+def _city_hash_len0_to_16(data: bytes, offset: int) -> int:
+    length = len(data) - offset
+    if length >= 8:
+        mul = _u64(_CITY_K2 + length * 2)
+        first = _u64(_fetch64(data, offset) + _CITY_K2)
+        second = _fetch64(data, offset + length - 8)
+        third = _u64(_rotate64(second, 37) * mul + first)
+        fourth = _u64((_rotate64(first, 25) + second) * mul)
+        return _hash_len16(third, fourth, mul)
+    if length >= 4:
+        mul = _u64(_CITY_K2 + length * 2)
+        first = _fetch32(data, offset)
+        return _hash_len16(
+            length + (first << 3),
+            _fetch32(data, offset + length - 4),
+            mul,
+        )
+    if length > 0:
+        first = data[offset]
+        second = data[offset + (length >> 1)]
+        third = data[offset + length - 1]
+        low = first + (second << 8)
+        high = length + (third << 2)
+        return _u64(
+            _shift_mix(_u64((low * _CITY_K2) ^ (high * _CITY_K0)))
+            * _CITY_K2
+        )
+    return _CITY_K2
+
+
+def _city_hash_len17_to_32(data: bytes) -> int:
+    length = len(data)
+    mul = _u64(_CITY_K2 + length * 2)
+    first = _u64(_fetch64(data, 0) * _CITY_K1)
+    second = _fetch64(data, 8)
+    third = _u64(_fetch64(data, length - 8) * mul)
+    fourth = _u64(_fetch64(data, length - 16) * _CITY_K2)
+    return _hash_len16(
+        _u64(
+            _rotate64(_u64(first + second), 43)
+            + _rotate64(third, 30)
+            + fourth
+        ),
+        _u64(first + _rotate64(_u64(second + _CITY_K2), 18) + third),
+        mul,
+    )
+
+
+def _city_hash_len33_to_64(data: bytes) -> int:
+    length = len(data)
+    mul = _u64(_CITY_K2 + length * 2)
+    first = _u64(_fetch64(data, 0) * _CITY_K2)
+    second = _fetch64(data, 8)
+    third = _fetch64(data, length - 24)
+    fourth = _fetch64(data, length - 32)
+    fifth = _u64(_fetch64(data, 16) * _CITY_K2)
+    sixth = _u64(_fetch64(data, 24) * 9)
+    seventh = _fetch64(data, length - 8)
+    eighth = _u64(_fetch64(data, length - 16) * mul)
+    u = _u64(
+        _rotate64(_u64(first + seventh), 43)
+        + _u64(_rotate64(second, 30) + third) * 9
+    )
+    v = _u64((_u64((first + seventh) ^ fourth) + sixth + 1))
+    w = _u64(
+        _byte_swap64(_u64((u + v) * mul)) + eighth
+    )
+    x = _u64(_rotate64(_u64(fifth + sixth), 42) + third)
+    y = _u64(_byte_swap64(_u64((v + w) * mul)) + seventh) * mul
+    z = _u64(fifth + sixth + third)
+    first = _u64(
+        _u64(_byte_swap64(_u64((x + z) * mul + y)) + second)
+    )
+    second = _u64(
+        _shift_mix(_u64((z + first) * mul + fourth + eighth)) * mul
+    )
+    return _u64(second + x)
+
+
+def _weak_hash_len32(
+    data: bytes, offset: int, first_seed: int, second_seed: int
+) -> tuple[int, int]:
+    first_seed = _u64(first_seed + _fetch64(data, offset))
+    second_seed = _rotate64(
+        _u64(second_seed + first_seed + _fetch64(data, offset + 24)), 21
+    )
+    third = first_seed
+    first_seed = _u64(first_seed + _fetch64(data, offset + 8))
+    first_seed = _u64(first_seed + _fetch64(data, offset + 16))
+    second_seed = _u64(second_seed + _rotate64(first_seed, 44))
+    return (
+        _u64(first_seed + _fetch64(data, offset + 24)),
+        _u64(second_seed + third),
+    )
+
+
+def _city_hash64(data: bytes) -> int:
+    length = len(data)
+    if length <= 32:
+        if length <= 16:
+            return _city_hash_len0_to_16(data, 0)
+        return _city_hash_len17_to_32(data)
+    if length <= 64:
+        return _city_hash_len33_to_64(data)
+    x = _fetch64(data, length - 40)
+    y = _fetch64(data, length - 16) + _fetch64(data, length - 56)
+    z = _hash_len16(
+        _fetch64(data, length - 48) + length,
+        _fetch64(data, length - 24),
+    )
+    v = _weak_hash_len32(data, length - 64, length, z)
+    w = _weak_hash_len32(
+        data, length - 32, _u64(y + _CITY_K1), x
+    )
+    x = _u64(x * _CITY_K1 + _fetch64(data, 0))
+    chunk_length = (length - 1) & ~63
+    offset = 0
+    while chunk_length != 0:
+        x = _u64(
+            _rotate64(
+                _u64(
+                    x
+                    + y
+                    + v[0]
+                    + _fetch64(data, offset + 8)
+                ),
+                37,
+            )
+            * _CITY_K1
+        )
+        y = _u64(
+            _rotate64(
+                _u64(
+                    y
+                    + v[1]
+                    + _fetch64(data, offset + 48)
+                ),
+                42,
+            )
+            * _CITY_K1
+        )
+        x ^= w[1]
+        y = _u64(y + v[0] + _fetch64(data, offset + 40))
+        z = _u64(_rotate64(_u64(z + w[0]), 33) * _CITY_K1)
+        v = _weak_hash_len32(
+            data, offset, _u64(v[1] * _CITY_K1), _u64(x + w[0])
+        )
+        w = _weak_hash_len32(
+            data,
+            offset + 32,
+            _u64(z + w[1]),
+            _u64(y + _fetch64(data, offset + 16)),
+        )
+        z, x = x, z
+        offset += 64
+        chunk_length -= 64
+    return _hash_len16(
+        _u64(
+            _hash_len16(v[0], w[0])
+            + _u64(_shift_mix(y) * _CITY_K1)
+            + z
+        ),
+        _u64(_hash_len16(v[1], w[1]) + x),
+    )
+
+
+def _str_crc32(text: str) -> int:
+    """UE-style ``FCrc::StrCrc32`` (4-byte widened UTF-16 code units)."""
+    encoded = text.encode("utf-16-le")
+    widened = bytearray()
+    for index in range(0, len(encoded), 2):
+        unit = encoded[index] | (encoded[index + 1] << 8)
+        widened.extend(unit.to_bytes(4, "little"))
+    return zlib.crc32(bytes(widened)) & 0xFFFFFFFF
+
+
+def _locres_key_hash(text: str, version: int) -> int:
+    """Hash a namespace or key for optimized locres versions 2 and 3."""
+    if version == 3:
+        if not text:
+            return 0
+        value = _city_hash64(text.encode("utf-16-le"))
+        low = value & 0xFFFFFFFF
+        high = (value >> 32) & 0xFFFFFFFF
+        return (low + high * 23) & 0xFFFFFFFF
+    if version == 2:
+        return _str_crc32(text)
+    raise LocResError(f"unsupported locres version {version}; expected 2 or 3")
 
 
 class LocResError(ContractError):

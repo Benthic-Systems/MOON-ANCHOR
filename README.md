@@ -4,7 +4,7 @@ MOON ANCHOR is a content modding project intended for Fate/EXTRA Record. Its sel
 
 ## Project status
 
-MOON ANCHOR is now a local-first framework core (`moonanchor`, v0.9.0): a stdlib-only manifest validator/importer/preview, versioned adapter contracts (`API_VERSION`), an in-process `AdapterRegistry`, codec round-trip conformance checks, a deterministic declarative build pipeline with typed DataTable and localization operations, resolved per-operation diagnostics, no-staging preflight checks, verified Record patch-pak packaging and installation through optional `repak`, and a dry-run-first transactional installer with verified uninstall/restore. The AP planner is a static, offline browser tool with bundled demo card data, rule-limit enforcement, data-driven filters, and a CSP-protected build. In-game load/override confirmation remains an explicit user-local opt-in check, and an Unreal sample project remains future work. The scaffold does not load mods into a game itself or execute mod code. Fate/EXTRA Record compatibility remains unverified; integration requires a supported route or written permission and safe, authorized validation.
+MOON ANCHOR is now a local-first framework core (`moonanchor`, v0.10.0): a stdlib-only manifest validator/importer/preview, versioned adapter contracts (`API_VERSION`), an in-process `AdapterRegistry`, codec round-trip conformance checks, a deterministic declarative build pipeline with typed DataTable and localization operations, resolved per-operation diagnostics, no-staging preflight checks, verified Record patch-pak packaging and installation through optional `repak`, and a dry-run-first transactional installer with verified uninstall/restore. The AP planner is a static, offline browser tool with bundled demo card data, rule-limit enforcement, data-driven filters, and a CSP-protected build. In-game load/override confirmation remains an explicit user-local opt-in check, and an Unreal sample project remains future work. The scaffold does not load mods into a game itself or execute mod code. Fate/EXTRA Record compatibility remains unverified; integration requires a supported route or written permission and safe, authorized validation.
 
 ## Getting started
 
@@ -74,13 +74,18 @@ python -B -m moonanchor validate examples/locres-patch/manifest.json
 The built-in operations are `datatable.set_cell` (typed scalar DataTable cell
 edits), `datatable.set_text` (FText cell replacement by history fields),
 `datatable.set_struct` (native `Vector`/`Rotator`/`Quat`/`LinearColor`/`Color`
-struct cells), `datatable.set_struct_field` (scalar, FText, or native-struct
-fields inside tagged structs by field path), and `locres.replace_string`
-(localized string replacement by namespace and key). Operations that target
-the same logical cell, struct field, or key are rejected before either is
-applied; different cells, struct fields, or keys on one target can be edited
-together. See [docs/mod-authors.md](docs/mod-authors.md) for the operation
-reference and conflict rules.
+struct cells), `datatable.set_struct_field` (scalar, FText, native-struct, or
+array fields inside tagged structs by field path), `datatable.set_array`
+(scalar, FText, native-struct, or tagged-struct array cell replacement),
+`datatable.set_map_entry` / `datatable.remove_map_entry` (self-contained
+scalar key/value `MapProperty` entry edits), and `locres.replace_string` /
+`locres.add_string` / `locres.remove_string` (localized string replacement,
+insertion, and removal by namespace and key). Operations that target the same
+logical cell, struct field, map entry, or localization key are rejected
+before either is applied; different cells, struct fields, map entries, or
+keys on one target can be edited together. See
+[docs/mod-authors.md](docs/mod-authors.md) for the operation reference and
+conflict rules.
 
 Builds read pristine assets through the Record profile environment
 (`MOONANCHOR_RECORD_DIR`, `MOONANCHOR_RECORD_CACHE`,

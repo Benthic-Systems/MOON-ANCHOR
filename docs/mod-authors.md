@@ -122,9 +122,11 @@ reordered. Missing, ambiguous, or non-struct path segments are rejected.
 
 The final field may be a scalar (using the same typed values as
 `datatable.set_cell`), an FText field (using the `datatable.set_text` value
-object schema), or a native struct field (using the `datatable.set_struct`
-value object schema). Arrays, maps, object references, soft object references,
-and whole tagged structs inside a struct are not editable with this operation.
+object schema), a native struct field (using the `datatable.set_struct`
+value object schema), or an array field (using the `datatable.set_array`
+value schema for the whole array). Maps, object references, soft object
+references, and whole tagged structs inside a struct are not editable with
+this operation.
 
 ```json
 {
@@ -135,6 +137,76 @@ and whole tagged structs inside a struct are not editable with this operation.
     "property": "Tag",
     "path": ["TagName"],
     "value": "ExampleTag"
+  }
+}
+```
+
+### `datatable.set_array`
+
+Replaces one top-level `ArrayProperty` DataTable cell. Parameters are `row`,
+`property`, optional `array_index` (default `0`), and `value`, which must be a
+JSON array. The whole array is replaced, so its length may grow, shrink, or
+become empty. Supported element encodings depend on the decoded array's inner
+type:
+
+| Inner type | Element value |
+| --- | --- |
+| `IntProperty` | Signed 32-bit integer |
+| `FloatProperty` | Finite number canonicalized to float32 |
+| `BoolProperty` | Boolean |
+| `ByteProperty` | Integer from 0 to 255 |
+| `EnumProperty`, `NameProperty` | Non-empty string without NUL |
+| `StrProperty` | String without NUL |
+| `TextProperty` | FText object using the `datatable.set_text` value schema; omitted flags preserve the existing element's flags at that index, or `0` for new positions |
+| `StructProperty` (native) | Object using the matching `datatable.set_struct` schema |
+| `StructProperty` (tagged) | Object keyed by every field name of the element struct, with values using these same scalar/FText/struct/array/tagged-struct rules recursively |
+
+Tagged struct array elements cannot add, remove, or reorder fields. A
+non-empty tagged-struct array whose existing elements are all absent cannot
+infer its fields and is rejected. Arrays whose inner type is an object
+reference, soft object reference, map, or another array are rejected; their
+cells stay untouched.
+
+```json
+{
+  "op": "datatable.set_array",
+  "target": "Record/Content/Example/DT_Example.uasset",
+  "params": {
+    "row": "ExampleRow",
+    "property": "Numbers",
+    "value": [4, 5, 6]
+  }
+}
+```
+
+### `datatable.set_map_entry` and `datatable.remove_map_entry`
+
+Edit one entry in a decoded `MapProperty` DataTable cell whose key and value
+types are both self-contained scalars: `BoolProperty`, `FloatProperty`,
+`IntProperty`, or `StrProperty`. Keys and values follow those scalar types
+(int32 integers, finite float32 numbers, booleans, and strings without NUL).
+Maps using FName-backed types (`NameProperty`, `EnumProperty`, byte-enum
+`ByteProperty`, FText string-table ids, soft objects) or object references,
+structs, arrays, or other complex types stay opaque and are rejected.
+
+| Operation | Required parameters | Meaning |
+| --- | --- | --- |
+| `datatable.set_map_entry` | `row`, `property`, `key`, `value` | Update an existing key in place or append a new key; optional `array_index` selects the property instance |
+| `datatable.remove_map_entry` | `row`, `property`, `key` | Remove an existing key; optional `array_index` selects the property instance |
+
+Existing entry order is preserved, new keys are appended, and a set whose
+value is unchanged is a no-op. Missing or duplicate keys, malformed map
+bodies, non-finite floats, and unsupported map types are rejected.
+
+```json
+{
+  "op": "datatable.set_map_entry",
+  "target": "Record/Content/Example/DT_Example.uasset",
+  "params": {
+    "row": "ExampleRow",
+    "property": "Lookup",
+    "key": "ExampleKey",
+    "value": 7
   }
 }
 ```
@@ -159,6 +231,36 @@ keys with the same original text are not changed. A missing namespace, missing
 key, duplicate key, or invalid model is rejected. A replacement equal to the
 current text is a no-op and produces an unchanged target.
 
+### `locres.add_string`
+
+Adds one entry to a version 2 or 3 `.locres` localization table.
+
+| Parameter | Required | Meaning |
+| --- | --- | --- |
+| `namespace` | no | Namespace name; defaults to the empty default namespace and is created when absent |
+| `key` | yes | Non-empty new key inside the namespace |
+| `value` | yes | Localized string text (empty strings are allowed; NUL is rejected) |
+| `source` | no | Source string whose CRC32 hash is stored as the entry's source hash; defaults to the empty string |
+| `source_hash` | no | Explicit unsigned 32-bit source-string hash instead of `source`; `source` and `source_hash` cannot both be given |
+
+The new entry's key and namespace hashes use the file version's optimized
+hash algorithm (CRC32 for version 2, folded CityHash64 UTF-16 for version 3).
+A fresh string-table row is appended for the new text, so existing string
+indices, encodings, and entries stay intact. Duplicate keys within the target
+namespace and duplicate namespaces with the same name are rejected; use
+`locres.replace_string` to change an existing entry.
+
+### `locres.remove_string`
+
+Removes one entry from a version 2 or 3 `.locres` localization table using
+required `key` and optional `namespace` (defaults to the empty namespace).
+Missing namespaces or keys, duplicate keys, and out-of-range indices are
+rejected. The namespace is kept even when it becomes empty. Unrelated
+entries keep their string indices and encodings; the removed entry's
+string-table row is retained (so other indices stay stable) and its
+`ref_count` is decremented only when it matched the number of referencing
+entries.
+
 ## Conflicts and determinism
 
 Two operations that edit the same logical location on one target are rejected
@@ -167,14 +269,21 @@ implicit versus explicit default `array_index`, or two values for the same
 locale key). Different cells or keys on the same target are allowed. Exact
 duplicate operations are also rejected.
 
-`datatable.set_cell`, `datatable.set_text`, and `datatable.set_struct` share
-the same row/property/array-index edit location, so they conflict with one
-another on one cell. `datatable.set_struct_field` adds its path to that
-location, allowing different fields of the same tagged struct to be edited
-together while rejecting two edits to the same field.
+`datatable.set_cell`, `datatable.set_text`, `datatable.set_struct`, and
+`datatable.set_array` share the same row/property/array-index edit location,
+so they conflict with one another on one cell. `datatable.set_struct_field`
+adds its path to that location, allowing different fields of the same tagged
+struct to be edited together while rejecting two edits to the same field.
+`datatable.set_map_entry` and `datatable.remove_map_entry` add the map key to
+the location, allowing different keys of one map to be edited together while
+rejecting two edits to the same key. The locres handlers
+(`locres.replace_string`, `locres.add_string`, and `locres.remove_string`)
+share the namespace/key location, so adding, replacing, and removing the same
+entry conflict with one another.
 
-Use one operation per edited cell, field, or key so the build and preflight
-reports and patch contents describe every change unambiguously.
+Use one operation per edited cell, field, map key, or localization entry so
+the build and preflight reports and patch contents describe every change
+unambiguously.
 
 ## Build, package, and install
 
@@ -203,6 +312,10 @@ Operations:
      row 'Alpha' property 'Vector' array_index 0: DataTableVector(x=1.0, y=2.0, z=3.0) -> DataTableVector(x=4.0, y=5.0, z=6.0)
   3. datatable.set_struct_field -> Record/Content/Test/DT_Test.uasset [changed]
      row 'Alpha' property 'Tag' array_index 0 path ('TagName',): 'ItemA' -> 'ItemB'
+  4. datatable.set_array -> Record/Content/Test/DT_Test.uasset [changed]
+     row 'Alpha' property 'Numbers' array_index 0: (1, 2, 3) -> (4, 5, 6)
+  5. locres.add_string -> Record/Content/Localization/Game/en/Game.locres [changed]
+     namespace '' key 'ExampleKey': None -> 'New text'
 ```
 
 Packaging and installation are separate steps. `install`, `uninstall`, and
