@@ -755,6 +755,8 @@ test('multiple turns pack cards that one budget cannot',()=>{
 		return /Turn 1:/.test(text)&&/Turn 2:/.test(text);
 	});
 	assert.ok(withPlan,'expected at least one entry with a two-turn schedule');
+	const planText=allText(withPlan.children[withPlan.children.length-1]);
+	assert.match(planText,/\[slot \d+\]/, 'schedule should identify slots, got: '+planText);
 	els.turns.value='1';
 });
 test('invalid turns rejected',()=>{

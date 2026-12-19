@@ -82,7 +82,7 @@ const STARTER_MAX=starterSizes.length?Math.max.apply(null,starterSizes):13;
 const capMaxEl=$('#cap-max'),slotMaxEl=$('#slot-max'),turnMaxEl=$('#turn-max'),starterMaxEl=$('#starter-max'),libStarterEl=$('#library-starter-size'),libSlotMaxEl=$('#library-slot-max');
 const CATEGORIES=['all'],KEYWORDS=['all'],LEVELS=[],RULE_KEYS=['HandMax','DrawNumber','DeckMax','SameCommandMax','DeckEditCommandMaxPerCategory'];
 const names=x=>x.slots.map(c=>c.name+' [slot '+c.slot+']').join(' + ');
-const scheduleText=schedule=>schedule.map((turn,i)=>'Turn '+(i+1)+': '+turn.slots.map(c=>c.name).join(' + ')+' ('+turn.cost+' AP)').join(' · ');
+const scheduleText=schedule=>schedule.map((turn,i)=>'Turn '+(i+1)+': '+turn.slots.map(c=>c.name+' [slot '+c.slot+']').join(' + ')+' ('+turn.cost+' AP)').join(' · ');
 const limitLabel=x=>Number.isFinite(x)?String(x):'none';
 function nonemptyLines(){return cardsEl.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean).length}
 function updateSlotCount(){slotCountEl.textContent=nonemptyLines()+' / '+MAX_SLOTS+' slots'}
