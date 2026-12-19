@@ -2,6 +2,23 @@
 
 All notable changes to MOON ANCHOR are documented here.
 
+## [0.6.0] - 2026-12-19
+
+### Added
+- `Installer` support for prebuilt `InstallPayload`/`InstallPayloadFile`
+  artifacts, including an `allow_replace=False` mode that refuses existing
+  destinations and records them like staged files.
+- Record patch-pak installation: `verify_patch_pak` re-checks an existing pak
+  through `repak info`/`hash-list`, `patch_pak_install_path` places it at
+  `Record/Content/Paks/<mod-id>_P.pak` for UE4.27 patch priority, and
+  `patch_pak_install_payload` produces a no-overwrite installer payload.
+- CLI command `install-pak` with dry-run/apply, `--mod-id`, `--repak` or
+  `MOONANCHOR_REPAK`, and integration with `verify-install` and `uninstall`.
+
+### Changed
+- Installer validation checks all file records before sorting, so malformed
+  payloads fail as install errors instead of attribute errors.
+
 ## [0.5.0] - 2026-12-19
 
 ### Added

@@ -2,13 +2,15 @@
 
 The installer writes only explicitly patched files below the chosen game root
 and keeps install records, original backups, and metadata in a separate state
-directory outside that root. Installs are verified before replacement, can be
-rolled back on failure, and uninstall refuses to overwrite files changed since
-installation. No mod content is executed.
+directory outside that root. It accepts both staged builds and prebuilt
+``InstallPayload`` files (for example verified Record patch paks). Installs are
+verified before replacement, can be rolled back on failure, and uninstall
+refuses to overwrite files changed since installation. No mod content is
+executed.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
 import json
 import os
@@ -149,6 +151,25 @@ class UninstallPlannedFile:
     action: str
     installed_sha256: str
     original_sha256: str | None
+
+
+@dataclass(frozen=True)
+class InstallPayloadFile:
+    """One prebuilt file to install at a game-relative destination path."""
+
+    path: str
+    data: bytes = field(repr=False)
+    sha256: str
+    size: int
+
+
+@dataclass(frozen=True)
+class InstallPayload:
+    """Prebuilt installable files, such as a verified adapter package."""
+
+    mod_id: str
+    files: tuple[InstallPayloadFile, ...]
+    allow_replace: bool = True
 
 
 @dataclass(frozen=True)
@@ -427,22 +448,41 @@ class Installer:
             records.append(record)
         return tuple(records)
 
-    def _check_staged_file(self, item: StagedFile) -> None:
-        if not isinstance(item, StagedFile):
-            raise InstallError("staged build contains an invalid file record")
+    def _check_install_file(self, item: StagedFile | InstallPayloadFile) -> None:
+        if not isinstance(item, (StagedFile, InstallPayloadFile)):
+            raise InstallError("install source contains an invalid file record")
         try:
             validate_asset_path(item.path)
         except ContractError as exc:
-            raise InstallError(f"staged file path is unsafe: {exc}") from exc
+            raise InstallError(f"install file path is unsafe: {exc}") from exc
         if (
             not isinstance(item.sha256, str)
             or not _SHA256_RE.fullmatch(item.sha256)
             or not _is_int(item.size)
             or item.size < 0
+            or not isinstance(item.data, (bytes, bytearray, memoryview))
             or len(item.data) != item.size
-            or _sha256(item.data) != item.sha256
+            or _sha256(bytes(item.data)) != item.sha256
         ):
-            raise InstallError(f"staged file failed integrity check: {item.path!r}")
+            raise InstallError(f"install file failed integrity check: {item.path!r}")
+
+    def _install_source(
+        self, staged: StagedBuild | InstallPayload
+    ) -> tuple[str, bool, tuple[StagedFile | InstallPayloadFile, ...]]:
+        if isinstance(staged, StagedBuild):
+            mod_id = staged.mod_id
+            allow_replace = True
+        elif isinstance(staged, InstallPayload):
+            mod_id = staged.mod_id
+            allow_replace = staged.allow_replace
+        else:
+            raise InstallError("staged must be a StagedBuild or InstallPayload")
+        if not isinstance(allow_replace, bool):
+            raise InstallError("install payload allow_replace must be a boolean")
+        _validate_mod_id(mod_id)
+        if not isinstance(staged.files, tuple) or not staged.files:
+            raise InstallError("staged build has no files")
+        return mod_id, allow_replace, staged.files
 
     def _ensure_destination_absent_or_file(self, relative: str) -> Path:
         destination = _safe_below(self.root, relative, "destination")
@@ -452,26 +492,23 @@ class Installer:
             )
         return destination
 
-    def plan_install(self, staged: StagedBuild) -> InstallPlan:
+    def plan_install(self, staged: StagedBuild | InstallPayload) -> InstallPlan:
         """Validate preconditions and describe an install without writing."""
-        if not isinstance(staged, StagedBuild):
-            raise InstallError("staged must be a StagedBuild")
-        _validate_mod_id(staged.mod_id)
-        if self._record_path(staged.mod_id).exists():
-            raise InstallError(f"mod is already installed: {staged.mod_id!r}")
-        if not isinstance(staged.files, tuple) or not staged.files:
-            raise InstallError("staged build has no files")
+        mod_id, allow_replace, files = self._install_source(staged)
+        if self._record_path(mod_id).exists():
+            raise InstallError(f"mod is already installed: {mod_id!r}")
         existing = self._all_records()
         owned: dict[str, tuple[str, str]] = {}
         for record in existing:
-            if record.mod_id == staged.mod_id:
-                raise InstallError(f"mod is already installed: {staged.mod_id!r}")
+            if record.mod_id == mod_id:
+                raise InstallError(f"mod is already installed: {mod_id!r}")
             for item in record.files:
                 owned[_path_key(item.path)] = (item.path, record.mod_id)
         planned: list[InstallPlannedFile] = []
         seen_paths: set[str] = set()
-        for item in sorted(staged.files, key=lambda value: value.path):
-            self._check_staged_file(item)
+        for item in files:
+            self._check_install_file(item)
+        for item in sorted(files, key=lambda value: value.path):
             key = _path_key(item.path)
             if key in seen_paths:
                 raise InstallError(f"duplicate staged output path: {item.path!r}")
@@ -484,6 +521,11 @@ class Installer:
                 )
             destination = self._ensure_destination_absent_or_file(item.path)
             if destination.exists():
+                if not allow_replace:
+                    raise InstallError(
+                        f"install payload must not replace an existing file: "
+                        f"{item.path!r}"
+                    )
                 try:
                     current_sha, current_size = _sha256_file(destination)
                 except OSError as exc:
@@ -514,7 +556,7 @@ class Installer:
                     )
                 )
         return InstallPlan(
-            mod_id=staged.mod_id,
+            mod_id=mod_id,
             root=self.root,
             files=tuple(planned),
         )
@@ -561,10 +603,11 @@ class Installer:
             except (OSError, InstallError):
                 pass
 
-    def apply_install(self, staged: StagedBuild) -> InstallRecord:
+    def apply_install(self, staged: StagedBuild | InstallPayload) -> InstallRecord:
         """Apply a planned install transactionally and write an install record."""
+        _mod_id, _allow_replace, files = self._install_source(staged)
         plan = self.plan_install(staged)
-        staged_by_path = {item.path: item for item in staged.files}
+        staged_by_path = {item.path: item for item in files}
         self._ensure_state_root()
         originals: dict[str, bytes] = {}
         for planned in plan.files:
@@ -589,7 +632,7 @@ class Installer:
         try:
             for planned in plan.files:
                 item = staged_by_path[planned.path]
-                self._check_staged_file(item)
+                self._check_install_file(item)
                 destination = _safe_below(self.root, planned.path, "destination")
                 if planned.action == "replace":
                     if not destination.is_file():
@@ -610,7 +653,7 @@ class Installer:
                 applied.append((planned, originals.get(planned.path)))
             record = InstallRecord(
                 root=self._root_key,
-                mod_id=staged.mod_id,
+                mod_id=plan.mod_id,
                 files=tuple(
                     InstallRecordFile(
                         path=planned.path,
@@ -787,6 +830,8 @@ class Installer:
 
 __all__ = [
     "InstallError",
+    "InstallPayload",
+    "InstallPayloadFile",
     "InstallPlan",
     "InstallPlannedFile",
     "InstallRecord",

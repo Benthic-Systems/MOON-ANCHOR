@@ -6,8 +6,10 @@ are rejected. The external ``repak`` backend packs a temporary directory into a
 UE4.27 V11 pak with a ``../../../`` mount point, then the result's reported
 mount point, version, file count, and exact staged path/SHA-256 set are
 verified before being atomically published under a new output path. Concurrent
-publication attempts cannot overwrite one another. No encryption key or game
-installation is required.
+publication attempts cannot overwrite one another. Existing patch paks can be
+re-verified with ``repak`` and converted into a no-overwrite installer payload
+for placement in a game's ``Record/Content/Paks`` directory as a ``_P.pak``
+patch. No encryption key or game installation is required.
 """
 from __future__ import annotations
 
@@ -20,6 +22,7 @@ import tempfile
 
 from ...build import STAGED_BUILD_VERSION, StagedBuild, StagedFile
 from ...contracts import ContractError, validate_asset_path
+from ...install import InstallPayload, InstallPayloadFile
 from .repak import PakInfo, RepakCli, RepakError
 
 
@@ -29,6 +32,8 @@ class PatchPakError(ValueError):
 
 RECORD_PAK_VERSION = "V11"
 RECORD_PAK_MOUNT_POINT = "../../../"
+RECORD_PAK_INSTALL_DIR = "Record/Content/Paks"
+RECORD_PATCH_PAK_SUFFIX = "_P.pak"
 
 _MOD_ID_RE = re.compile(r"[a-z][a-z0-9-]{0,63}\Z")
 _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
@@ -39,7 +44,7 @@ _PAKS_PREFIX = "record/content/paks/"
 class PatchPakFile:
     path: str
     sha256: str
-    size: int
+    size: int | None = None
 
 
 @dataclass(frozen=True)
@@ -228,6 +233,226 @@ def _validate_output_path(staged: StagedBuild, output_pak: object) -> Path:
     return output
 
 
+def patch_pak_install_path(mod_id: object) -> str:
+    """Return the game-relative placement path for a mod patch pak.
+
+    The ``_P.pak`` suffix makes UE4.27 give the pak patch priority over the
+    base game pak, so its changed assets override the originals at startup.
+    """
+    if not isinstance(mod_id, str) or not _MOD_ID_RE.fullmatch(mod_id):
+        raise PatchPakError(f"invalid staged build mod id: {mod_id!r}")
+    relative = f"{RECORD_PAK_INSTALL_DIR}/{mod_id}{RECORD_PATCH_PAK_SUFFIX}"
+    try:
+        validate_asset_path(relative)
+    except ContractError as exc:
+        raise PatchPakError(f"invalid patch pak install path: {exc}") from exc
+    return relative
+
+
+def _validate_pak_file_path(pak_path: object) -> Path:
+    if (
+        not isinstance(pak_path, (str, os.PathLike))
+        or not isinstance(os.fspath(pak_path), str)
+        or not os.fspath(pak_path)
+        or "\x00" in os.fspath(pak_path)
+    ):
+        raise PatchPakError("patch pak path must be a non-empty path")
+    path = Path(pak_path)
+    if path.suffix.casefold() != ".pak":
+        raise PatchPakError("patch pak must use a .pak extension")
+    _assert_no_link_components(path, "patch pak")
+    if _is_link(path, "patch pak") or not path.is_file():
+        raise PatchPakError(f"patch pak is missing or not a regular file: {path}")
+    return path
+
+
+def verify_patch_pak(
+    pak_path: str | os.PathLike[str],
+    repak: RepakCli,
+    *,
+    mod_id: str,
+    version: str = RECORD_PAK_VERSION,
+    mount_point: str = RECORD_PAK_MOUNT_POINT,
+) -> PatchPak:
+    """Verify an existing Record patch pak with ``repak`` before installing."""
+    if not isinstance(repak, RepakCli):
+        raise PatchPakError("repak backend must be a RepakCli")
+    patch_pak_install_path(mod_id)
+    path = _validate_pak_file_path(pak_path)
+    try:
+        digest, size = _sha256_file(path)
+    except OSError as exc:
+        raise PatchPakError(f"cannot hash patch pak {path}: {exc}") from exc
+    try:
+        info = repak.pak_info(path)
+    except (ContractError, RepakError) as exc:
+        raise PatchPakError(f"cannot inspect Record patch pak with repak: {exc}") from exc
+    if not isinstance(info, PakInfo):
+        raise PatchPakError("repak backend returned invalid pak metadata")
+    if info.mount_point != mount_point:
+        raise PatchPakError(
+            "patch pak verification failed: "
+            f"mount point {info.mount_point!r} does not match {mount_point!r}"
+        )
+    if info.version != version:
+        raise PatchPakError(
+            "patch pak verification failed: "
+            f"version {info.version!r} does not match {version!r}"
+        )
+    try:
+        hashes = repak.hash_list(path)
+    except (ContractError, RepakError) as exc:
+        raise PatchPakError(f"cannot verify Record patch pak with repak: {exc}") from exc
+    if not isinstance(hashes, dict) or not hashes:
+        raise PatchPakError("patch pak verification failed: pak has no entries")
+    seen: dict[str, str] = {}
+    for asset_path, asset_digest in hashes.items():
+        try:
+            validated = validate_asset_path(asset_path)
+        except ContractError as exc:
+            raise PatchPakError(
+                f"patch pak verification failed: invalid entry path: {exc}"
+            ) from exc
+        if not validated.startswith("Record/"):
+            raise PatchPakError(
+                "patch pak verification failed: entry path must start with "
+                f"'Record/': {validated!r}"
+            )
+        if validated.casefold().startswith(_PAKS_PREFIX):
+            raise PatchPakError(
+                "patch pak verification failed: entry must not be under "
+                f"Record/Content/Paks: {validated!r}"
+            )
+        if (
+            not isinstance(asset_digest, str)
+            or not _SHA256_RE.fullmatch(asset_digest)
+        ):
+            raise PatchPakError(
+                f"patch pak verification failed: invalid digest for {validated!r}"
+            )
+        key = validated.casefold()
+        if key in seen:
+            raise PatchPakError(
+                "patch pak verification failed: duplicate or case-colliding "
+                f"entry: {validated!r}"
+            )
+        seen[key] = validated
+    if info.file_count is not None:
+        if (
+            not isinstance(info.file_count, int)
+            or isinstance(info.file_count, bool)
+            or info.file_count != len(hashes)
+        ):
+            raise PatchPakError(
+                "patch pak verification failed: "
+                f"file count {info.file_count!r} does not match {len(hashes)}"
+            )
+    return PatchPak(
+        path=path,
+        mod_id=mod_id,
+        sha256=digest,
+        size=size,
+        pak_version=info.version,
+        mount_point=info.mount_point,
+        files=tuple(
+            PatchPakFile(path=asset_path, sha256=hashes[asset_path])
+            for asset_path in sorted(hashes)
+        ),
+    )
+
+
+def _validate_patch_pak_files(files: object) -> None:
+    if not isinstance(files, tuple) or not files:
+        raise PatchPakError("patch pak metadata has no files")
+    seen: dict[str, str] = {}
+    for index, item in enumerate(files, start=1):
+        if not isinstance(item, PatchPakFile):
+            raise PatchPakError(f"patch pak metadata file {index} is invalid")
+        try:
+            path = validate_asset_path(item.path)
+        except ContractError as exc:
+            raise PatchPakError(
+                f"patch pak metadata file {index} has an invalid path: {exc}"
+            ) from exc
+        if not path.startswith("Record/") or path.casefold().startswith(_PAKS_PREFIX):
+            raise PatchPakError(
+                f"patch pak metadata file {index} is not a safe Record path"
+            )
+        if not isinstance(item.sha256, str) or not _SHA256_RE.fullmatch(item.sha256):
+            raise PatchPakError(
+                f"patch pak metadata file {index} has an invalid digest"
+            )
+        if item.size is not None and (
+            not isinstance(item.size, int)
+            or isinstance(item.size, bool)
+            or item.size < 0
+        ):
+            raise PatchPakError(
+                f"patch pak metadata file {index} has an invalid size"
+            )
+        key = path.casefold()
+        if key in seen:
+            raise PatchPakError(
+                "patch pak metadata has a duplicate or case-colliding path: "
+                f"{path!r}"
+            )
+        seen[key] = path
+
+
+def patch_pak_install_payload(patch_pak: PatchPak) -> InstallPayload:
+    """Build a no-overwrite installer payload for a verified patch pak."""
+    if not isinstance(patch_pak, PatchPak):
+        raise PatchPakError("patch_pak must be a PatchPak")
+    if patch_pak.pak_version != RECORD_PAK_VERSION:
+        raise PatchPakError(
+            f"unsupported patch pak version: {patch_pak.pak_version!r}"
+        )
+    if patch_pak.mount_point != RECORD_PAK_MOUNT_POINT:
+        raise PatchPakError(
+            f"unsupported patch pak mount point: {patch_pak.mount_point!r}"
+        )
+    _validate_patch_pak_files(patch_pak.files)
+    destination = patch_pak_install_path(patch_pak.mod_id)
+    if (
+        not isinstance(patch_pak.path, (str, os.PathLike))
+        or not isinstance(os.fspath(patch_pak.path), str)
+        or "\x00" in os.fspath(patch_pak.path)
+    ):
+        raise PatchPakError("patch pak path must be a non-empty path")
+    source = Path(patch_pak.path)
+    if source.suffix.casefold() != ".pak":
+        raise PatchPakError("patch pak must use a .pak extension")
+    _assert_no_link_components(source, "patch pak")
+    if _is_link(source, "patch pak") or not source.is_file():
+        raise PatchPakError(f"patch pak is missing or not a regular file: {source}")
+    if (
+        not isinstance(patch_pak.sha256, str)
+        or not _SHA256_RE.fullmatch(patch_pak.sha256)
+        or not isinstance(patch_pak.size, int)
+        or isinstance(patch_pak.size, bool)
+        or patch_pak.size < 0
+    ):
+        raise PatchPakError("patch pak metadata has an invalid digest or size")
+    try:
+        data = source.read_bytes()
+    except OSError as exc:
+        raise PatchPakError(f"cannot read patch pak {source}: {exc}") from exc
+    if len(data) != patch_pak.size or _sha256(data) != patch_pak.sha256:
+        raise PatchPakError("patch pak changed after verification")
+    return InstallPayload(
+        mod_id=patch_pak.mod_id,
+        files=(
+            InstallPayloadFile(
+                path=destination,
+                data=data,
+                sha256=patch_pak.sha256,
+                size=patch_pak.size,
+            ),
+        ),
+        allow_replace=False,
+    )
+
+
 def build_patch_pak(
     staged: StagedBuild,
     output_pak: str | os.PathLike[str],
@@ -360,7 +585,12 @@ __all__ = [
     "PatchPak",
     "PatchPakError",
     "PatchPakFile",
+    "RECORD_PAK_INSTALL_DIR",
     "RECORD_PAK_MOUNT_POINT",
     "RECORD_PAK_VERSION",
+    "RECORD_PATCH_PAK_SUFFIX",
     "build_patch_pak",
+    "patch_pak_install_path",
+    "patch_pak_install_payload",
+    "verify_patch_pak",
 ]

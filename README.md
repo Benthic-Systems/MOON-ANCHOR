@@ -4,7 +4,7 @@ MOON ANCHOR is a content modding project intended for Fate/EXTRA Record. Its sel
 
 ## Project status
 
-MOON ANCHOR is now a local-first framework core (`moonanchor`, v0.5.0): a stdlib-only manifest validator/importer/preview, versioned adapter contracts (`API_VERSION`), an in-process `AdapterRegistry`, codec round-trip conformance checks, a deterministic declarative build pipeline, verified Record patch-pak packaging through optional `repak`, and a dry-run-first transactional installer with verified uninstall/restore. The AP planner is a static, offline browser tool with bundled demo card data, rule-limit enforcement, data-driven filters, and a CSP-protected build. Live game load/override verification and an Unreal sample project remain future work. The scaffold does not load mods into a game or execute mod code. Fate/EXTRA Record compatibility remains unverified; integration requires a supported route or written permission and safe, authorized validation.
+MOON ANCHOR is now a local-first framework core (`moonanchor`, v0.6.0): a stdlib-only manifest validator/importer/preview, versioned adapter contracts (`API_VERSION`), an in-process `AdapterRegistry`, codec round-trip conformance checks, a deterministic declarative build pipeline, verified Record patch-pak packaging and installation through optional `repak`, and a dry-run-first transactional installer with verified uninstall/restore. The AP planner is a static, offline browser tool with bundled demo card data, rule-limit enforcement, data-driven filters, and a CSP-protected build. In-game load/override confirmation remains an explicit user-local opt-in check, and an Unreal sample project remains future work. The scaffold does not load mods into a game itself or execute mod code. Fate/EXTRA Record compatibility remains unverified; integration requires a supported route or written permission and safe, authorized validation.
 
 ## Getting started
 
@@ -106,9 +106,28 @@ point, entry count, and exact path/SHA-256 set through `repak info` and
 The output must be a new `.pak` path; existing files, concurrently created
 outputs, and non-`.pak` paths are rejected. Staged build metadata records which
 targets changed; version 1 stages still load but are rejected for packaging
-until rebuilt and restaged because their changed state is unknown. The
-installer does not yet place patch paks into the game or verify live game
-override behavior.
+until rebuilt and restaged because their changed state is unknown.
+
+A packaged patch pak can be installed, verified, and uninstalled through the
+same transactional installer. The pak is re-verified through `repak info` and
+`repak hash-list` before placement, and is installed as
+`Record/Content/Paks/<mod-id>_P.pak` so UE4.27 treats it as a patch pak with
+priority over the base game pak. Installation is dry-run by default and never
+replaces an existing destination file:
+
+```powershell
+python -B -m moonanchor install-pak dist\my-mod.pak --mod-id my-mod --game-root <game-dir> --state-dir .cache\installs --repak <path-to-repak>
+python -B -m moonanchor install-pak dist\my-mod.pak --mod-id my-mod --game-root <game-dir> --state-dir .cache\installs --repak <path-to-repak> --apply
+python -B -m moonanchor verify-install my-mod --game-root <game-dir> --state-dir .cache\installs
+python -B -m moonanchor uninstall my-mod --game-root <game-dir> --state-dir .cache\installs --apply
+```
+
+`--mod-id` defaults to the `.pak` file stem; `--repak` can be replaced by
+`MOONANCHOR_REPAK`. Uninstall removes the patch pak byte-exactly and removes
+directories created by the install. For an explicit live override check, run
+`install-pak --apply` against a user-controlled game install, launch the game,
+confirm the edited value appears, and then run `uninstall --apply`. Automated
+tests use synthetic stand-in game roots and never modify an installed game.
 
 ## Repository layout
 

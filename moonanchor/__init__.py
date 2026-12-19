@@ -31,6 +31,8 @@ from .contracts import (
 from .importer import load_mod
 from .install import (
     InstallError,
+    InstallPayload,
+    InstallPayloadFile,
     InstallPlan,
     InstallPlannedFile,
     InstallRecord,
@@ -44,7 +46,7 @@ from .model import ContentRecord, LoadedMod
 from .preview import render_preview
 from .registry import AdapterRegistry
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 __all__ = [
     "API_VERSION",
@@ -64,6 +66,8 @@ __all__ = [
     "ContractError",
     "GameProfile",
     "InstallError",
+    "InstallPayload",
+    "InstallPayloadFile",
     "InstallPlan",
     "InstallPlannedFile",
     "InstallRecord",
