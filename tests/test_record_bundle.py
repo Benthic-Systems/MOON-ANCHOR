@@ -253,6 +253,57 @@ class ModBundleBuildAndLoadTests(unittest.TestCase):
             ],
         )
 
+    def test_build_enforces_size_caps_and_recursion_errors(self):
+        pak_bytes = b"123456789"
+        stage, staged, staged_path, staged_sha = write_stage(
+            self.base / "cap-pak"
+        )
+        manifest = write_manifest(self.base / "cap-pak")
+        repak = FakeRepak(staged_path, staged_sha, pak_bytes)
+        with mock.patch.object(bundle_module, "_MAX_PAK_BYTES", len(pak_bytes) - 1):
+            output = self.base / "too-big-pak.moonmod"
+            with self.assertRaises(BundleError) as ctx:
+                build_mod_bundle(staged, manifest, output, repak)
+            self.assertIn("too large", str(ctx.exception))
+            self.assertFalse(output.exists())
+
+        stage, staged, staged_path, staged_sha = write_stage(
+            self.base / "cap-archive"
+        )
+        manifest = write_manifest(self.base / "cap-archive")
+        repak = FakeRepak(staged_path, staged_sha, pak_bytes)
+        output = self.base / "too-big-archive.moonmod"
+        with mock.patch.object(bundle_module, "_MAX_ARCHIVE_BYTES", 1):
+            with self.assertRaises(BundleError) as ctx:
+                build_mod_bundle(staged, manifest, output, repak)
+        self.assertIn("too large", str(ctx.exception))
+        self.assertFalse(output.exists())
+        self.assertEqual(list(output.parent.glob(".moonanchor-bundle-*")), [])
+
+        raw_manifest = (
+            '{"format_version":"1.1.0","id":"bundle-mod",'
+            '"content":["content/notes.json"],"operations":['
+            '{"op":"datatable.set_cell",'
+            '"target":"Record/Content/Test/New.uasset",'
+            '"params":{"x":'
+            + "[" * 1500
+            + "]" * 1500
+            + "}}]}"
+        ).encode("utf-8")
+        deep_root = self.base / "deep-op"
+        content = deep_root / "content" / "notes.json"
+        content.parent.mkdir(parents=True)
+        content.write_bytes(b'{"title":"Title","description":"Description"}')
+        deep_manifest = deep_root / "manifest.json"
+        deep_manifest.write_bytes(raw_manifest)
+        with self.assertRaises(BundleError):
+            build_mod_bundle(
+                staged,
+                deep_manifest,
+                self.base / "deep-op.moonmod",
+                repak,
+            )
+
     def test_build_bundle_rejects_bad_outputs_and_manifest(self):
         self.make_bundle()
         with self.assertRaises(BundleError):
@@ -450,7 +501,7 @@ class ModBundleValidationTests(unittest.TestCase):
             load_mod_bundle(target)
         self.assertIn("unsupported compression", str(ctx.exception))
 
-        deep = b'{"x":' + b"[" * 5000 + b"]" * 5000 + b"}"
+        deep = b'{"x":' + b"[" * 50000 + b"]" * 50000 + b"}"
         path = self.mutate(
             replace_entry(self.entries, "bundle.json", lambda _data: deep),
             "deep.moonmod",

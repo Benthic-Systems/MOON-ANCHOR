@@ -574,7 +574,7 @@ def _validate_manifest_and_content(
                 )
             try:
                 ModOperation(entry["op"], entry["target"], entry["params"])
-            except ContractError as exc:
+            except (ContractError, RecursionError) as exc:
                 raise BundleError(
                     f"invalid source manifest operation {index}: {exc}"
                 ) from exc
@@ -847,6 +847,10 @@ def build_mod_bundle(
             ) from exc
         if len(pak_data) != patch_pak.size or _sha256(pak_data) != patch_pak.sha256:
             raise BundleError("built patch pak failed bundle integrity check")
+        if len(pak_data) > _MAX_PAK_BYTES:
+            raise BundleError(
+                "built patch pak is too large for a mod bundle"
+            )
         source_metadata = []
         source_members: dict[str, bytes] = {}
         for name, data in source_files:
@@ -915,10 +919,12 @@ def build_mod_bundle(
                             archive_size += len(chunk)
                             archive_hasher.update(chunk)
                     archive_sha256 = archive_hasher.hexdigest()
-                except (OSError, ValueError, RuntimeError) as exc:
+                except (OSError, ValueError, RuntimeError, RecursionError) as exc:
                     raise BundleError(
                         f"cannot write mod bundle: {exc}"
                     ) from exc
+                if archive_size > _MAX_ARCHIVE_BYTES:
+                    raise BundleError("mod bundle is too large")
                 _publish_no_overwrite(temp_path, output)
             except BundleError:
                 raise
