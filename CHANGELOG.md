@@ -6,14 +6,19 @@ All notable changes to MOON ANCHOR are documented here.
 
 ### Added
 - `Installer` support for prebuilt `InstallPayload`/`InstallPayloadFile`
-  artifacts, including atomic no-overwrite creation for new destinations and
-  install records, an `allow_replace=False` mode that refuses existing or
-  concurrently created files, and rollback of a losing concurrent install.
+  artifacts, atomic no-overwrite creation for new destinations and install
+  records, and an `allow_replace=False` mode that refuses existing or
+  concurrently created files. Mutating install/uninstall operations serialize
+  on a state-directory lock, concurrent directory creation is handled without
+  losing shared-directory cleanup, and Windows extended-length paths are
+  normalized during containment checks.
 - Record patch-pak installation: `verify_patch_pak` re-checks an immutable
   snapshot of an existing pak through `repak info`/`hash-list` and rejects
   source changes during or after verification; `patch_pak_install_path` places
   it at `Record/Content/Paks/<mod-id>_P.pak` for UE4.27 patch priority; and
-  `patch_pak_install_payload` produces a no-overwrite installer payload.
+  `patch_pak_install_payload` accepts only verified patch paks from
+  `verify_patch_pak`/`build_patch_pak` and produces a no-overwrite installer
+  payload.
 - CLI command `install-pak` with dry-run/apply, `--mod-id` (defaulting to the
   file stem with a conventional trailing `_P` stripped), `--repak` or
   `MOONANCHOR_REPAK`, and integration with `verify-install` and `uninstall`.

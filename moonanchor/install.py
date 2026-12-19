@@ -10,13 +10,17 @@ executed.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass, field
+import errno
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import tempfile
+import threading
+import time
 from typing import Any
 
 from .build import StagedBuild, StagedFile
@@ -30,10 +34,23 @@ class InstallError(ValueError):
 _RECORD_VERSION = 1
 _RECORD_DIR = "installs"
 _BLOB_DIR = "blobs"
+_STATE_LOCK_FILE = ".lock"
+_STATE_LOCK_TIMEOUT = 60.0
 _MAX_RECORD_BYTES = 4 * 1024 * 1024
 _MAX_RECORD_FILES = 100_000
 _MOD_ID_RE = re.compile(r"[a-z][a-z0-9-]{0,63}\Z")
 _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
+_STATE_THREAD_LOCKS: dict[str, threading.Lock] = {}
+_STATE_THREAD_LOCKS_GUARD = threading.Lock()
+
+
+def _state_thread_lock(key: str) -> threading.Lock:
+    with _STATE_THREAD_LOCKS_GUARD:
+        lock = _STATE_THREAD_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _STATE_THREAD_LOCKS[key] = lock
+        return lock
 
 
 def _is_int(value: object) -> bool:
@@ -57,9 +74,21 @@ def _sha256_file(path: Path) -> tuple[str, int]:
     return digest.hexdigest(), size
 
 
+def _strip_extended_path_prefix(path: Path) -> Path:
+    """Normalize Windows extended-length paths before containment checks."""
+    text = str(path)
+    if text.startswith("\\\\?\\UNC\\"):
+        return Path("\\\\" + text[8:])
+    if text.startswith("\\\\?\\"):
+        return Path(text[4:])
+    return path
+
+
 def _is_within(candidate: Path, root: Path) -> bool:
     try:
-        candidate.relative_to(root)
+        _strip_extended_path_prefix(candidate).relative_to(
+            _strip_extended_path_prefix(root)
+        )
     except ValueError:
         return False
     return True
@@ -89,15 +118,17 @@ def _safe_below(root: Path, relative: str, label: str) -> Path:
         validate_asset_path(relative)
     except ContractError as exc:
         raise InstallError(f"unsafe {label} path {relative!r}: {exc}") from exc
+    _check_path_links(root, label)
     current = root
     for part in relative.split("/"):
         current = current / part
         _check_path_links(current, label)
     try:
-        resolved = current.resolve(strict=False)
+        resolved = _strip_extended_path_prefix(current.resolve(strict=False))
+        resolved_root = _strip_extended_path_prefix(root.resolve(strict=False))
     except OSError as exc:
         raise InstallError(f"cannot resolve {label} path {current}: {exc}") from exc
-    if not _is_within(resolved, root):
+    if not _is_within(resolved, resolved_root):
         raise InstallError(f"{label} path escapes its root: {relative!r}")
     return current
 
@@ -280,6 +311,73 @@ class Installer:
             raise InstallError(f"cannot create state directory: {exc}") from exc
         if self.state_root.is_symlink() or not self.state_root.is_dir():
             raise InstallError("state directory is not a real directory")
+
+    @contextmanager
+    def _state_lock(self):
+        """Serialize mutating state operations across threads and processes."""
+        self._ensure_state_root()
+        lock_path = _safe_below(self.state_root, _STATE_LOCK_FILE, "state lock")
+        key = os.path.normcase(str(self.state_root))
+        with _state_thread_lock(key):
+            try:
+                descriptor = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+            except OSError as exc:
+                raise InstallError(f"cannot open state lock {lock_path}: {exc}") from exc
+            locked = False
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    if os.fstat(descriptor).st_size == 0:
+                        os.write(descriptor, b"\0")
+                else:
+                    import fcntl
+
+                deadline = time.monotonic() + _STATE_LOCK_TIMEOUT
+                while True:
+                    try:
+                        if os.name == "nt":
+                            import msvcrt
+
+                            os.lseek(descriptor, 0, os.SEEK_SET)
+                            msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+                        else:
+                            fcntl.flock(
+                                descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB
+                            )
+                        locked = True
+                        break
+                    except OSError as exc:
+                        if getattr(exc, "errno", None) not in (
+                            errno.EACCES,
+                            errno.EAGAIN,
+                            errno.EDEADLK,
+                        ):
+                            raise InstallError(
+                                f"cannot acquire state lock {lock_path}: {exc}"
+                            ) from exc
+                        if time.monotonic() >= deadline:
+                            raise InstallError(
+                                f"timed out waiting for state lock: {lock_path}"
+                            ) from exc
+                        time.sleep(0.02)
+                yield
+            finally:
+                if locked:
+                    try:
+                        if os.name == "nt":
+                            import msvcrt
+
+                            os.lseek(descriptor, 0, os.SEEK_SET)
+                            msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
+                        else:
+                            fcntl.flock(descriptor, fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+                try:
+                    os.close(descriptor)
+                except OSError:
+                    pass
 
     def _store_blob(self, data: bytes) -> str:
         digest = _sha256(data)
@@ -598,23 +696,45 @@ class Installer:
             files=tuple(planned),
         )
 
-    def _mkdirs_below(self, parent: Path, created: list[str]) -> None:
+    def _mkdirs_below(
+        self,
+        parent: Path,
+        created: list[str],
+        managed_dirs: frozenset[str] = frozenset(),
+    ) -> None:
         relative_parts = parent.relative_to(self.root).parts
         current = self.root
+        seen = {item.casefold() for item in created}
         for part in relative_parts:
             current = current / part
+            relative = str(current.relative_to(self.root)).replace(os.sep, "/")
+            key = relative.casefold()
             _check_path_links(current, "destination directory")
             if current.exists():
                 if not current.is_dir():
                     raise InstallError(
                         f"destination parent is not a directory: {current}"
                     )
+                if key in managed_dirs and key not in seen:
+                    created.append(relative)
+                    seen.add(key)
                 continue
             try:
                 current.mkdir()
+            except FileExistsError:
+                _check_path_links(current, "destination directory")
+                if not current.is_dir():
+                    raise InstallError(
+                        f"destination parent is not a directory: {current}"
+                    )
+                if key in managed_dirs and key not in seen:
+                    created.append(relative)
+                    seen.add(key)
+                continue
             except OSError as exc:
                 raise InstallError(f"cannot create directory {current}: {exc}") from exc
-            created.append(str(current.relative_to(self.root)).replace(os.sep, "/"))
+            created.append(relative)
+            seen.add(key)
 
     def _rollback_applied(
         self, applied: list[tuple[InstallPlannedFile, bytes | None]]
@@ -642,10 +762,21 @@ class Installer:
 
     def apply_install(self, staged: StagedBuild | InstallPayload) -> InstallRecord:
         """Apply a planned install transactionally and write an install record."""
+        self._install_source(staged)
+        with self._state_lock():
+            return self._apply_install_locked(staged)
+
+    def _apply_install_locked(
+        self, staged: StagedBuild | InstallPayload
+    ) -> InstallRecord:
         _mod_id, _allow_replace, files = self._install_source(staged)
         plan = self.plan_install(staged)
         staged_by_path = {item.path: item for item in files}
-        self._ensure_state_root()
+        managed_dirs = {
+            _path_key(directory)
+            for record in self._all_records()
+            for directory in record.created_dirs
+        }
         originals: dict[str, bytes] = {}
         for planned in plan.files:
             if planned.action == "replace":
@@ -685,7 +816,7 @@ class Installer:
                     raise InstallError(
                         f"destination appeared during install: {planned.path!r}"
                     )
-                self._mkdirs_below(destination.parent, created_dirs)
+                self._mkdirs_below(destination.parent, created_dirs, managed_dirs)
                 if planned.action == "replace":
                     _atomic_write(destination, item.data)
                 else:
@@ -799,6 +930,11 @@ class Installer:
     def apply_uninstall(self, mod_id: str) -> InstallRecord:
         """Restore original files and remove the install record."""
         mod_id = _validate_mod_id(mod_id)
+        self.plan_uninstall(mod_id)
+        with self._state_lock():
+            return self._apply_uninstall_locked(mod_id)
+
+    def _apply_uninstall_locked(self, mod_id: str) -> InstallRecord:
         plan = self.plan_uninstall(mod_id)
         record = self._load_record(mod_id)
         record_by_path = {item.path: item for item in record.files}

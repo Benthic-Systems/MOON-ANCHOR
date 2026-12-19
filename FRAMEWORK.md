@@ -124,6 +124,10 @@ installer (`moonanchor/install.py`) is a separate step:
   blobs in a state directory outside the game root;
 - rejects linked/junction or escaping destination and staging paths, and
   case-insensitive overlapping installed mod paths;
+- serializes mutating install/uninstall operations across threads and
+  processes with a lock file in the state directory, creates install records
+  atomically without overwriting, and snapshots immutable pak data for
+  verification;
 - backs up originals and replaces files transactionally with rollback on
   failure;
 - writes an install record listing every changed file, its hash, and backup

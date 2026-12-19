@@ -47,6 +47,9 @@ class PatchPakFile:
     size: int | None = None
 
 
+_PATCH_PAK_VERIFICATION_TOKEN = object()
+
+
 @dataclass(frozen=True)
 class PatchPak:
     path: Path
@@ -57,8 +60,36 @@ class PatchPak:
     mount_point: str
     files: tuple[PatchPakFile, ...]
     _verified_data: bytes | None = field(
-        default=None, repr=False, compare=False
+        default=None, init=False, repr=False, compare=False
     )
+    _verification: object | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
+
+
+def _make_verified_patch_pak(
+    *,
+    path: Path,
+    mod_id: str,
+    sha256: str,
+    size: int,
+    pak_version: str,
+    mount_point: str,
+    files: tuple[PatchPakFile, ...],
+    data: bytes,
+) -> PatchPak:
+    patch_pak = PatchPak(
+        path=path,
+        mod_id=mod_id,
+        sha256=sha256,
+        size=size,
+        pak_version=pak_version,
+        mount_point=mount_point,
+        files=files,
+    )
+    object.__setattr__(patch_pak, "_verified_data", data)
+    object.__setattr__(patch_pak, "_verification", _PATCH_PAK_VERIFICATION_TOKEN)
+    return patch_pak
 
 
 def _is_link(path: Path, label: str) -> bool:
@@ -123,19 +154,6 @@ def _publish_no_overwrite(source: Path, destination: Path) -> None:
 
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
-
-
-def _sha256_file(path: Path) -> tuple[str, int]:
-    digest = hashlib.sha256()
-    size = 0
-    with path.open("rb") as handle:
-        while True:
-            chunk = handle.read(1024 * 1024)
-            if not chunk:
-                break
-            digest.update(chunk)
-            size += len(chunk)
-    return digest.hexdigest(), size
 
 
 def _validate_staged_files(staged: StagedBuild) -> tuple[tuple[StagedFile, bytes], ...]:
@@ -387,7 +405,7 @@ def verify_patch_pak(
         raise PatchPakError(f"cannot re-read patch pak {path}: {exc}") from exc
     if current != data:
         raise PatchPakError("patch pak changed during verification")
-    return PatchPak(
+    return _make_verified_patch_pak(
         path=path,
         mod_id=mod_id,
         sha256=digest,
@@ -398,7 +416,7 @@ def verify_patch_pak(
             PatchPakFile(path=asset_path, sha256=hashes[asset_path])
             for asset_path in sorted(hashes)
         ),
-        _verified_data=data,
+        data=data,
     )
 
 
@@ -444,6 +462,10 @@ def patch_pak_install_payload(patch_pak: PatchPak) -> InstallPayload:
     """Build a no-overwrite installer payload for a verified patch pak."""
     if not isinstance(patch_pak, PatchPak):
         raise PatchPakError("patch_pak must be a PatchPak")
+    if patch_pak._verification is not _PATCH_PAK_VERIFICATION_TOKEN:
+        raise PatchPakError(
+            "patch pak must be produced by verify_patch_pak or build_patch_pak"
+        )
     if patch_pak.pak_version != RECORD_PAK_VERSION:
         raise PatchPakError(
             f"unsupported patch pak version: {patch_pak.pak_version!r}"
@@ -475,20 +497,17 @@ def patch_pak_install_payload(patch_pak: PatchPak) -> InstallPayload:
     ):
         raise PatchPakError("patch pak metadata has an invalid digest or size")
     verified_data = patch_pak._verified_data
-    if verified_data is not None:
-        if (
-            not isinstance(verified_data, bytes)
-            or len(verified_data) != patch_pak.size
-            or _sha256(verified_data) != patch_pak.sha256
-        ):
-            raise PatchPakError("patch pak verified snapshot is invalid")
+    if not isinstance(verified_data, bytes):
+        raise PatchPakError("patch pak verified snapshot is missing")
+    if len(verified_data) != patch_pak.size or _sha256(verified_data) != patch_pak.sha256:
+        raise PatchPakError("patch pak verified snapshot is invalid")
     try:
         data = source.read_bytes()
     except OSError as exc:
         raise PatchPakError(f"cannot read patch pak {source}: {exc}") from exc
     if len(data) != patch_pak.size or _sha256(data) != patch_pak.sha256:
         raise PatchPakError("patch pak changed after verification")
-    if verified_data is not None and data != verified_data:
+    if data != verified_data:
         raise PatchPakError("patch pak changed after verification")
     return InstallPayload(
         mod_id=patch_pak.mod_id,
@@ -610,18 +629,20 @@ def build_patch_pak(
                     f"mismatched={len(mismatched)}"
                 )
             try:
-                digest, size = _sha256_file(temporary_pak)
+                temporary_data = temporary_pak.read_bytes()
             except OSError as exc:
                 raise PatchPakError(
-                    f"cannot hash packed patch pak: {exc}"
+                    f"cannot read packed patch pak: {exc}"
                 ) from exc
+            digest = _sha256(temporary_data)
+            size = len(temporary_data)
             _assert_no_link_components(output, "patch pak output")
             if output.exists():
                 raise PatchPakError(f"patch pak output already exists: {output}")
             _publish_no_overwrite(temporary_pak, output)
     except OSError as exc:
         raise PatchPakError(f"cannot package Record patch pak: {exc}") from exc
-    return PatchPak(
+    return _make_verified_patch_pak(
         path=output,
         mod_id=staged.mod_id,
         sha256=digest,
@@ -629,6 +650,7 @@ def build_patch_pak(
         pak_version=version,
         mount_point=mount_point,
         files=tuple(expected[path] for path in sorted(expected)),
+        data=temporary_data,
     )
 
 

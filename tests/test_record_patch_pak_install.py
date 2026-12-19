@@ -24,6 +24,7 @@ from moonanchor.adapters.record import (
     PakInfo,
     PatchPak,
     PatchPakError,
+    PatchPakFile,
     RECORD_PAK_INSTALL_DIR,
     RECORD_PAK_MOUNT_POINT,
     RECORD_PAK_VERSION,
@@ -308,6 +309,31 @@ class PatchPakInstallTests(unittest.TestCase):
                 with self.assertRaises(PatchPakError):
                     patch_pak_install_payload(bad)
 
+    def test_patch_pak_install_payload_requires_verified_provenance(self):
+        forged = PatchPak(
+            path=self.pak_path,
+            mod_id="my-mod",
+            sha256=sha256(self.pak_bytes),
+            size=len(self.pak_bytes),
+            pak_version=RECORD_PAK_VERSION,
+            mount_point=RECORD_PAK_MOUNT_POINT,
+            files=(
+                PatchPakFile(
+                    path="Record/Content/Test/DT_Test.uasset",
+                    sha256=sha256(b"uasset"),
+                    size=5,
+                ),
+            ),
+        )
+        with self.assertRaises(PatchPakError) as ctx:
+            patch_pak_install_payload(forged)
+        self.assertIn("must be produced by", str(ctx.exception))
+        verified = self.verify()
+        self.assertEqual(
+            patch_pak_install_payload(verified).files[0].data,
+            self.pak_bytes,
+        )
+
     def test_patch_pak_install_path_uses_patch_suffix_and_rejects_unsafe_ids(self):
         self.assertEqual(
             patch_pak_install_path("my-mod"),
@@ -557,8 +583,6 @@ class InstallPayloadCoreTests(unittest.TestCase):
         self.assertEqual(leftovers, [])
 
     def test_concurrent_installs_with_same_mod_id_have_one_record(self):
-        from moonanchor import install as install_module
-
         (self.root / "Record/Content").mkdir(parents=True)
         installer_a = Installer(self.root, self.state)
         installer_b = Installer(self.root, self.state)
@@ -599,32 +623,24 @@ class InstallPayloadCoreTests(unittest.TestCase):
             if path.is_dir()
         )
         barrier = threading.Barrier(2)
-        real_write_record = install_module.Installer._write_record
-
-        def synchronized_write_record(installer, record):
-            barrier.wait(timeout=10)
-            return real_write_record(installer, record)
-
         outcomes = []
 
         def run(installer, payload):
+            barrier.wait(timeout=10)
             try:
                 outcomes.append(("ok", installer.apply_install(payload)))
             except BaseException as exc:
                 outcomes.append(("error", exc))
 
-        with mock.patch.object(
-            install_module.Installer, "_write_record", synchronized_write_record
-        ):
-            threads = [
-                threading.Thread(target=run, args=(installer_a, payload_a)),
-                threading.Thread(target=run, args=(installer_b, payload_b)),
-            ]
-            for thread in threads:
-                thread.start()
-            for thread in threads:
-                thread.join(timeout=15)
-                self.assertFalse(thread.is_alive())
+        threads = [
+            threading.Thread(target=run, args=(installer_a, payload_a)),
+            threading.Thread(target=run, args=(installer_b, payload_b)),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=15)
+            self.assertFalse(thread.is_alive())
 
         successes = [value for kind, value in outcomes if kind == "ok"]
         errors = [value for kind, value in outcomes if kind == "error"]
@@ -673,8 +689,8 @@ class InstallPayloadCoreTests(unittest.TestCase):
         destination.parent.mkdir(parents=True)
         real_mkdirs = install_module.Installer._mkdirs_below
 
-        def racing_mkdirs(installer, parent, created):
-            real_mkdirs(installer, parent, created)
+        def racing_mkdirs(installer, parent, created, managed_dirs=frozenset()):
+            real_mkdirs(installer, parent, created, managed_dirs)
             if installer is self.installer and not destination.exists():
                 destination.write_bytes(b"concurrent winner")
 
@@ -688,18 +704,9 @@ class InstallPayloadCoreTests(unittest.TestCase):
         self.assertFalse((self.state / "installs/payload-mod.json").exists())
 
     def test_concurrent_create_installs_have_one_winner(self):
-        from moonanchor import install as install_module
-
         destination = self.root / "Record/Content/New/data.bin"
         destination.parent.mkdir(parents=True)
         barrier = threading.Barrier(2)
-        real_write_new = install_module._atomic_write_new
-
-        def synchronized_write_new(path, data, **kwargs):
-            if Path(path).suffix != ".json":
-                barrier.wait(timeout=10)
-            return real_write_new(path, data, **kwargs)
-
         installer_a = Installer(self.root, self.state)
         installer_b = Installer(self.root, self.state)
         data_a = b"payload-a"
@@ -731,23 +738,21 @@ class InstallPayloadCoreTests(unittest.TestCase):
         outcomes = []
 
         def run(installer, payload):
+            barrier.wait(timeout=10)
             try:
                 outcomes.append(("ok", installer.apply_install(payload)))
             except BaseException as exc:
                 outcomes.append(("error", exc))
 
-        with mock.patch.object(
-            install_module, "_atomic_write_new", synchronized_write_new
-        ):
-            threads = [
-                threading.Thread(target=run, args=(installer_a, payload_a)),
-                threading.Thread(target=run, args=(installer_b, payload_b)),
-            ]
-            for thread in threads:
-                thread.start()
-            for thread in threads:
-                thread.join(timeout=15)
-                self.assertFalse(thread.is_alive())
+        threads = [
+            threading.Thread(target=run, args=(installer_a, payload_a)),
+            threading.Thread(target=run, args=(installer_b, payload_b)),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=15)
+            self.assertFalse(thread.is_alive())
         successes = [value for kind, value in outcomes if kind == "ok"]
         errors = [value for kind, value in outcomes if kind == "error"]
         self.assertEqual(len(successes), 1)
@@ -760,6 +765,183 @@ class InstallPayloadCoreTests(unittest.TestCase):
         other_id = "mod-b" if winner_id == "mod-a" else "mod-a"
         self.assertFalse((self.state / "installs" / f"{other_id}.json").exists())
         self.assertEqual(successes[0].files[0].sha256, sha256(installed))
+
+    def test_concurrent_same_mod_id_replace_installs_do_not_clobber_winner(self):
+        destination = self.root / "Record/Content/Replace/field.bin"
+        destination.parent.mkdir(parents=True)
+        destination.write_bytes(b"original")
+        barrier = threading.Barrier(2)
+        data_a = b"replacement-a"
+        data_b = b"replacement-b"
+
+        def make_payload(data):
+            return InstallPayload(
+                "replace-mod",
+                (
+                    InstallPayloadFile(
+                        path="Record/Content/Replace/field.bin",
+                        data=data,
+                        sha256=sha256(data),
+                        size=len(data),
+                    ),
+                ),
+                allow_replace=True,
+            )
+
+        installer_a = Installer(self.root, self.state)
+        installer_b = Installer(self.root, self.state)
+        outcomes = []
+
+        def run(installer, payload):
+            barrier.wait(timeout=10)
+            try:
+                outcomes.append(("ok", installer.apply_install(payload)))
+            except BaseException as exc:
+                outcomes.append(("error", exc))
+
+        threads = [
+            threading.Thread(target=run, args=(installer_a, make_payload(data_a))),
+            threading.Thread(target=run, args=(installer_b, make_payload(data_b))),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=15)
+            self.assertFalse(thread.is_alive())
+
+        successes = [value for kind, value in outcomes if kind == "ok"]
+        errors = [value for kind, value in outcomes if kind == "error"]
+        self.assertEqual(len(successes), 1)
+        self.assertEqual(len(errors), 1)
+        self.assertIsInstance(errors[0], InstallError)
+        self.assertIn("already installed", str(errors[0]))
+        winner = successes[0]
+        installed = destination.read_bytes()
+        self.assertIn(installed, (data_a, data_b))
+        self.assertEqual(winner.files[0].sha256, sha256(installed))
+        installer_a.verify_install("replace-mod")
+        installer_a.apply_uninstall("replace-mod")
+        self.assertEqual(destination.read_bytes(), b"original")
+
+    def test_concurrent_installs_into_fresh_root_remove_shared_directories(self):
+        for order in (("mod-a", "mod-b"), ("mod-b", "mod-a")):
+            with self.subTest(uninstall_order=order):
+                root = self.base / f"fresh-{order[0]}"
+                root.mkdir()
+                state = self.base / f"fresh-state-{order[0]}"
+                barrier = threading.Barrier(2)
+                outcomes = []
+
+                def run(mod_id, filename):
+                    data = mod_id.encode("utf-8")
+                    payload = InstallPayload(
+                        mod_id,
+                        (
+                            InstallPayloadFile(
+                                path=f"Record/Content/Paks/{filename}",
+                                data=data,
+                                sha256=sha256(data),
+                                size=len(data),
+                            ),
+                        ),
+                        allow_replace=False,
+                    )
+                    barrier.wait(timeout=10)
+                    try:
+                        outcomes.append(
+                            ("ok", Installer(root, state).apply_install(payload))
+                        )
+                    except BaseException as exc:
+                        outcomes.append(("error", exc))
+
+                threads = [
+                    threading.Thread(
+                        target=run, args=("mod-a", "mod-a_P.pak")
+                    ),
+                    threading.Thread(
+                        target=run, args=("mod-b", "mod-b_P.pak")
+                    ),
+                ]
+                for thread in threads:
+                    thread.start()
+                for thread in threads:
+                    thread.join(timeout=15)
+                    self.assertFalse(thread.is_alive())
+                self.assertEqual(
+                    [kind for kind, _ in outcomes], ["ok", "ok"]
+                )
+                installer = Installer(root, state)
+                for mod_id in order:
+                    installer.verify_install(mod_id)
+                    installer.apply_uninstall(mod_id)
+                self.assertEqual(
+                    [path for path in root.rglob("*")],
+                    [],
+                )
+
+    def test_mkdirs_handles_concurrently_created_directory(self):
+        from moonanchor import install as install_module
+
+        destination = self.root / "Record/Content/New/data.bin"
+        real_mkdir = Path.mkdir
+        created_first = {"done": False}
+
+        def racing_mkdir(path, *args, **kwargs):
+            if (
+                path == self.root / "Record"
+                and not created_first["done"]
+            ):
+                created_first["done"] = True
+                real_mkdir(path, *args, **kwargs)
+                raise FileExistsError("simulated concurrent directory creation")
+            return real_mkdir(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "mkdir", racing_mkdir):
+            self.installer.apply_install(self.payload)
+        self.assertEqual(destination.read_bytes(), b"payload")
+        self.installer.verify_install("payload-mod")
+
+    def test_safe_below_normalizes_windows_extended_paths(self):
+        from moonanchor import install as install_module
+
+        target = self.root / "Record/Content/Test/data.bin"
+        expected_root = self.root.resolve()
+        real_resolve = Path.resolve
+
+        def extended_resolve(path, strict=False):
+            resolved = real_resolve(path, strict=strict)
+            if path in (target, self.root):
+                return Path("\\\\?\\" + str(resolved))
+            return resolved
+
+        with mock.patch.object(Path, "resolve", extended_resolve):
+            resolved = install_module._safe_below(
+                self.root, "Record/Content/Test/data.bin", "destination"
+            )
+        self.assertEqual(resolved, target)
+        self.assertEqual(
+            str(install_module._strip_extended_path_prefix(
+                Path("\\\\?\\C:\\Game\\File")
+            )),
+            "C:\\Game\\File",
+        )
+        self.assertEqual(
+            str(install_module._strip_extended_path_prefix(
+                Path("\\\\?\\UNC\\server\\share\\File")
+            )),
+            "\\\\server\\share\\File",
+        )
+        self.assertTrue(
+            install_module._is_within(
+                Path("\\\\?\\C:\\Game\\File"), Path("C:\\Game")
+            )
+        )
+        self.assertFalse(
+            install_module._is_within(
+                Path("\\\\?\\C:\\Other\\File"), Path("C:\\Game")
+            )
+        )
+        self.assertEqual(expected_root, self.root.resolve())
 
 
 class CliInstallPakTests(unittest.TestCase):
