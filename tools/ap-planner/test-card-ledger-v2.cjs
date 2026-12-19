@@ -83,7 +83,7 @@ class Element {
 }
 
 const ids=[
-	'budget','turns','max-cards','cards','status','summary','results','metrics','copy','calculate','example','sort-order','more',
+	'budget','turns','max-cards','cards','cards-error','status','summary','results','metrics','copy','calculate','example','sort-order','more',
 	'servant-select','level-select','category-filter','keyword-filter','card-search',
 	'library-summary','library','library-status','starter-deck','rules-facts','slot-count',
 	'load-starter',
@@ -739,7 +739,7 @@ test('data sanity: cost levels match expected rules',()=>{
 test('duplicate names remain distinct slots',()=>{
 	calculate('2','A | 1\nA | 1');
 	assert.equal(els.summary.textContent,'3 matching sets');
-	assert.match(els.results.children[2].children[0].textContent,/slot 2/);
+	assert.match(allText(els.results.children[2]),/slot 2/);
 });
 test('zero cost and exact budget',()=>{
 	calculate('2','Free | 0\nCost | 2');
@@ -783,7 +783,7 @@ test('same command copies are limited by bundled rules',()=>{
 	calculate('100',Array.from({length:max+1},()=>'Slash | 1').join('\n'));
 	assert.equal(els.summary.textContent,((1<<(max+1))-2)+' matching sets');
 	for(const entry of els.results.children){
-		const text=entry.children[0].textContent;
+		const text=allText(entry);
 		assert.ok((text.match(/Slash/g)||[]).length<=max,'set exceeds SameCommandMax: '+text);
 	}
 });
@@ -909,12 +909,72 @@ test('subset counts agree with independent recursive enumeration',()=>{
 test('sort order changes without losing sets',()=>{
 	els['sort-order'].value='high';
 	calculate('3','A | 1\nB | 2');
-	assert.match(els.results.children[0].children[0].textContent,/A \[slot 1\] \+/);
+	assert.match(allText(els.results.children[0]),/A · 1 AP[\s\S]*B · 2 AP/);
 	els['sort-order'].value='few';
 	els['sort-order'].dispatch('change');
-	assert.match(els.results.children[0].children[0].textContent,/A \[slot 1\]/);
+	assert.match(allText(els.results.children[0]),/A · 1 AP/);
 	els.example.dispatch('click');
 	assert.equal(els.summary.textContent,'15 matching sets');
+});
+test('results render card pills and a segment per card',()=>{
+	calculate('5','A | 1\nB | 2');
+	const entry=els.results.children[2],meter=entry.children[1];
+	assert.equal(meter.children.length,2);
+	assert.equal(meter.children[0].style.width,'20%');
+	assert.equal(meter.children[1].style.width,'40%');
+	assert.equal(meter.children[0].title,'A · 1 AP');
+	assert.match(allText(entry.children[0]),/A · 1 AP[\s\S]*B · 2 AP/);
+});
+test('zero-cost cards get a visible meter marker',()=>{
+	calculate('5','Free | 0\nCost | 2');
+	const zero=els.results.children.find(entry=>entry.children[1].children.some(segment=>segment.classList.contains('zero')));
+	assert.ok(zero,'expected a zero-cost segment');
+	const segment=zero.children[1].children.find(s=>s.classList.contains('zero'));
+	assert.equal(segment.style.width,'0%');
+});
+test('full-budget sets are marked with text, not color alone',()=>{
+	calculate('3','A | 1\nB | 2');
+	const full=els.results.children.find(entry=>entry.classList.contains('full'));
+	assert.ok(full,'expected a full-budget entry');
+	assert.match(allText(full),/Full budget/);
+});
+test('slot numbers appear only for duplicate names in a set',()=>{
+	calculate('2','A | 1\nA | 1');
+	assert.doesNotMatch(allText(els.results.children[0]),/\[slot/);
+	assert.match(allText(els.results.children[2]),/\[slot 1\][\s\S]*\[slot 2\]/);
+});
+test('inline validation flags malformed card lines',()=>{
+	els.cards.value='Slash | 1\nBroken line\nCost | x\n'+Array.from({length:10},(_,i)=>'C'+i+' | 0').join('\n');
+	els.cards.dispatch('input');
+	assert.equal(els['cards-error'].hidden,false);
+	assert.match(els['cards-error'].textContent,/Line 2/);
+	assert.match(els['cards-error'].textContent,/Line 3/);
+	assert.match(els['cards-error'].textContent,/Too many slots/);
+	assert.equal(els.cards.getAttribute('aria-invalid'),'true');
+	els.cards.value='Slash | 1';
+	els.cards.dispatch('input');
+	assert.equal(els['cards-error'].hidden,true);
+	assert.equal(els.cards.getAttribute('aria-invalid'),null);
+});
+test('Add feedback swaps the label and keeps the accessible name',()=>{
+	prepareDefault();
+	const button=findAddButton(findCard('Slash'));
+	button.dispatch('click');
+	assert.equal(button.textContent,'Added ✓');
+	assert.equal(button.classList.contains('added'),true);
+	assert.equal(button.getAttribute('aria-label'),'Add Slash to card slots');
+});
+test('static design: disclosure, live summary, and responsive a11y rules',()=>{
+	assert.match(html,/<details[^>]*>[\s\S]*?<summary>How this works<\/summary>/i);
+	assert.doesNotMatch(html,/class="number"/);
+	assert.match(tagById('summary'),/aria-live=["']polite["']/);
+	assert.match(html,/@media\(min-width:741px\)\{\.layout>\.panel:first-child\{position:sticky/);
+	assert.match(html,/@media\(pointer:coarse\)\{\.card-add\{min-height:44px/);
+	assert.match(html,/@media\(prefers-reduced-motion:reduce\)/);
+	assert.match(html,/-webkit-line-clamp:2/);
+	assert.match(tagById('cards'),/aria-describedby=["'][^"']*\bcards-error\b/);
+	assert.match(html,/\.results\{[^}]*grid-template-columns:minmax\(0,1fr\)/);
+	assert.match(html,/\.pill\{[^}]*overflow-wrap:anywhere/);
 });
 // Shareable state
 test('calculate writes shareable state to the URL hash',()=>{
@@ -1011,7 +1071,7 @@ test('blocked localStorage does not break initialization',()=>{
 });
 test('card names render as text',()=>{
 	calculate('1','<img src=x onerror=alert(1)> | 1');
-	assert.equal(els.results.children[0].children[0].textContent,'<img src=x onerror=alert(1)> [slot 1]');
+	assert.equal(allText(els.results.children[0].children[0].children[0]),'<img src=x onerror=alert(1)> · 1 AP');
 });
 test('slot count tracks input edits and reset',()=>{
 	els.cards.value='A | 1\n\n  \nB | 2';
@@ -1385,7 +1445,7 @@ test('budget 0 with a zero-cost card yields one matching set',()=>{
 	calculate('0','Free | 0');
 	assert.equal(els.summary.textContent,'1 matching set');
 	assert.equal(els.results.children.length,1);
-	assert.equal(els.results.children[0].children[0].textContent,'Free [slot 1]');
+	assert.equal(allText(els.results.children[0].children[0].children[0]),'Free · 0 AP');
 });
 test('cost above MAX_SAFE_INTEGER is rejected',()=>{
 	calculate('5','A | 9007199254740992');
