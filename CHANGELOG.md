@@ -2,6 +2,24 @@
 
 All notable changes to MOON ANCHOR are documented here.
 
+## [Unreleased]
+
+### Added
+- Catalog format version 2 with optional validated display metadata (`name`,
+  `description`, `author`, `version`, `https://` `homepage`, unique
+  `tags`) and strict `catalog build --metadata <file.json>` sidecar input;
+  version 1 catalogs remain readable.
+- `catalog list` (with `--json`), `catalog show`, and `catalog install`
+  CLI commands for offline catalog discovery and verified local bundle
+  installation, plus `catalog verify --skip-remote` and public catalog
+  metadata/entry verification helpers.
+- Offline guidance for remote `https://` catalog entries (URL, expected
+  size/SHA-256, and pinned `install <file> --sha256 <digest>` command) and a
+  GitHub Pages-compatible hosting guide in `docs/catalog-hosting.md`.
+
+### Fixed
+- Restored the malformed README catalog build command example.
+
 ## [1.0.0] - 2026-12-19
 
 ### Added

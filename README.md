@@ -14,6 +14,8 @@ builds, and installs them safely, and never executes mod content.
 - Resolved per-operation diagnostics and no-staging `preflight`
 - Dry-run-first transactional installer with backup and byte-exact restore
 - Verified Record patch-pak packaging and installation via optional `repak`
+- Portable `.moonmod` bundles and static mod catalogs with offline discovery
+  and verified local installation
 - Offline browser AP card planner with bundled demo data
 
 ## Status
@@ -244,16 +246,35 @@ the installer conflict checks. Uninstall each mod independently with
 
 ### Static mod catalogs
 
-Build and verify deterministic local catalog metadata for `.moonmod` bundles:
+Build, inspect, verify, and install from deterministic catalog metadata for
+`.moonmod` bundles:
 
 ```powershell
-python -B -m moonanchor catalog build distundles*.moonmod --output distcatalog.json
-python -B -m moonanchor catalog verify distcatalog.json
+python -B -m moonanchor catalog build dist\bundles\*.moonmod --output dist\catalog.json
+python -B -m moonanchor catalog build dist\bundles\*.moonmod --output dist\catalog.json --metadata dist\catalog-metadata.json
+python -B -m moonanchor catalog list dist\catalog.json
+python -B -m moonanchor catalog show dist\catalog.json my-mod
+python -B -m moonanchor catalog verify dist\catalog.json
+python -B -m moonanchor catalog install dist\catalog.json my-mod
+python -B -m moonanchor catalog install dist\catalog.json my-mod --apply
 ```
+
+Catalog format version 2 adds optional validated display metadata (`name`,
+`description`, `author`, `version`, `https://` `homepage`, and unique
+`tags`); version 1 catalogs remain readable. Authors supply display metadata
+with `--metadata <catalog-metadata.json>`, a strict JSON object keyed by mod
+id that must cover every bundled mod. `catalog list` and `show` present
+entries and next steps, `catalog install` runs the existing dry-run/`--apply`
+installer for a verified local bundle, and `catalog verify --skip-remote`
+verifies local entries while reporting skipped `https://` entries.
 
 Catalogs are strict, schema-validated discovery metadata with bundle size and
 SHA-256 checks; they do not grant trust, and downloading/installing a bundle
-still runs full bundle validation and `repak` verification.
+still runs full bundle validation and `repak` verification. The core stays
+offline: remote entries are shown with their URL, size, checksum, and a
+ready-to-run install command after manual download. See
+[docs/catalog-hosting.md](docs/catalog-hosting.md) for a GitHub
+Pages-compatible static layout.
 
 ### Optional Windows executable
 
@@ -330,6 +351,7 @@ This writes to `dist/AP-PLANNER/` and a landing page at `dist/index.html`
 
 - [API.md](API.md) - Python API reference
 - [docs/mod-authors.md](docs/mod-authors.md) - operations and conflict rules
+- [docs/catalog-hosting.md](docs/catalog-hosting.md) - static catalog hosting and publishing
 - [docs/adapter-authors.md](docs/adapter-authors.md) - plugin contracts
 - [docs/security.md](docs/security.md) - security rules
 - [docs/releasing.md](docs/releasing.md) - release gates and procedure

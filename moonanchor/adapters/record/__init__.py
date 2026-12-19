@@ -33,11 +33,15 @@ from .mcpk import McpkArchive, McpkCodec, McpkDirectory, McpkError, McpkFile
 from .mod_catalog import (
     MOD_CATALOG_FORMAT_VERSION,
     ModCatalog,
+    ModCatalogDisplay,
     ModCatalogEntry,
     ModCatalogError,
     build_mod_catalog,
+    load_catalog_metadata,
     load_mod_catalog,
+    resolve_catalog_bundle_path,
     verify_mod_catalog,
+    verify_mod_catalog_entry,
 )
 from .operations import (
     DataTableAddRowHandler,
@@ -142,6 +146,7 @@ __all__ = [
     "McpkFile",
     "ModBundle",
     "ModCatalog",
+    "ModCatalogDisplay",
     "ModCatalogEntry",
     "ModCatalogError",
     "OperationConflictHandler",
@@ -164,12 +169,15 @@ __all__ = [
     "discover_record_game_root",
     "find_record_game_roots",
     "find_repak_executable",
+    "load_catalog_metadata",
     "load_mod_bundle",
     "load_mod_catalog",
     "patch_pak_install_path",
     "patch_pak_install_payload",
+    "resolve_catalog_bundle_path",
     "verify_mod_bundle",
     "verify_mod_catalog",
+    "verify_mod_catalog_entry",
     "verify_patch_pak",
 ]
 

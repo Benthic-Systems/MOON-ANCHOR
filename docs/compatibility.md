@@ -43,10 +43,12 @@ synthetic fixtures and tests are supported.
   128 MiB, `bundle.json` at most 4 MiB, source manifest/content JSON at most
   64 KiB each, 1-100 source content files, at most 128 archive members, and at
   most 1 MiB central directory (checked before ZIP parsing).
-- **Mod catalogs:** static catalog JSON format version 1 for profile
-  `record.pc`; deterministic sorted entries, at most 4 MiB / 1000 entries,
-  strict schema/duplicate/path validation, and local bundle verification of
-  size, checksum, and metadata. Bundles in catalogs must match the verified
+- **Mod catalogs:** static catalog JSON format versions 1 and 2 for profile
+  `record.pc`; version 2 adds optional validated `display` metadata (`name`,
+  `description`, `author`, `version`, `https://` `homepage`, unique
+  `tags`). Deterministic sorted entries, at most 4 MiB / 1000 entries, strict
+  schema/duplicate/path validation, and local bundle verification of size,
+  checksum, and metadata. Bundles in catalogs must match the verified
   `.moonmod` format above.
 
 ## Operation support
@@ -94,9 +96,12 @@ schemas, and conflict rules. In summary:
   `1.0.0` authorization status is recorded in [SCOPE.md](../SCOPE.md).
 - Running-game detection is best-effort for processes the user can inspect
   and fails closed on unsupported platforms or enumeration failures.
-- Catalog hosting and catalog download UX are not implemented; catalogs are
-  local static metadata files, and remote entries are not fetched or verified
-  programmatically.
+- Offline catalog UX is implemented (`catalog list`/`show`/`install`,
+  `catalog verify --skip-remote`, and v2 display metadata), with a GitHub
+  Pages-compatible layout documented in
+  [docs/catalog-hosting.md](catalog-hosting.md). Hosted catalog browser pages
+  and automatic bundle downloading are not implemented; the core never fetches
+  remote entries.
 - The optional Windows executable wrapper is a CI-built archive only; the
   Python package wheel is the primary supported runtime, and PyInstaller's
   compiled bootloader output may not be bit-for-bit reproducible across
