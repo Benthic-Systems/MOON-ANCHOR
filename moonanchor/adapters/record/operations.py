@@ -48,6 +48,10 @@ def _validate_name(value: object, label: str) -> str:
         raise DataTableOperationError(
             f"{label} must be a non-empty string without NUL characters"
         )
+    if _contains_surrogate(value):
+        raise DataTableOperationError(
+            f"{label} must not contain surrogate characters"
+        )
     return value
 
 
@@ -153,11 +157,19 @@ def _coerce_scalar(
             raise DataTableOperationError(
                 "StrProperty cell value must not contain NUL characters"
             )
+        if _contains_surrogate(value):
+            raise DataTableOperationError(
+                "StrProperty cell value must not contain surrogate characters"
+            )
         return value
     if kind in ("NameProperty", "EnumProperty"):
         if not isinstance(value, str) or not value or "\x00" in value:
             raise DataTableOperationError(
                 f"{kind} cell value must be a non-empty string without NUL characters"
+            )
+        if _contains_surrogate(value):
+            raise DataTableOperationError(
+                f"{kind} cell value must not contain surrogate characters"
             )
         return value
     if kind == "ByteProperty":
@@ -165,6 +177,10 @@ def _coerce_scalar(
             if not isinstance(value, str) or not value or "\x00" in value:
                 raise DataTableOperationError(
                     "ByteProperty enum cell value must be a non-empty string"
+                )
+            if _contains_surrogate(value):
+                raise DataTableOperationError(
+                    "ByteProperty enum cell value must not contain surrogate characters"
                 )
             return value
         if (
@@ -187,6 +203,23 @@ _MAX_DECLARATIVE_DEPTH = 64
 _MAP_SCALAR_TYPES = frozenset(
     {"BoolProperty", "FloatProperty", "IntProperty", "StrProperty"}
 )
+_SUPPORTED_ARRAY_ELEMENT_TYPES = frozenset(
+    {
+        "IntProperty",
+        "FloatProperty",
+        "BoolProperty",
+        "ByteProperty",
+        "EnumProperty",
+        "NameProperty",
+        "StrProperty",
+        "TextProperty",
+        "StructProperty",
+    }
+)
+
+
+def _contains_surrogate(value: str) -> bool:
+    return any(0xD800 <= ord(char) <= 0xDFFF for char in value)
 _NATIVE_STRUCT_VALUE_TYPES = (
     (DataTableVector, "Vector"),
     (DataTableRotator, "Rotator"),
@@ -214,6 +247,10 @@ def _validate_plain_value(
             raise DataTableOperationError(
                 f"{op_name} {label} must not contain NUL characters"
             )
+        if _contains_surrogate(value):
+            raise DataTableOperationError(
+                f"{op_name} {label} must not contain surrogate characters"
+            )
         return
     if isinstance(value, int):
         return
@@ -224,15 +261,16 @@ def _validate_plain_value(
             )
         return
     if isinstance(value, Mapping):
-        if not value:
-            raise DataTableOperationError(
-                f"{op_name} {label} objects must not be empty"
-            )
         for key, item in value.items():
             if not isinstance(key, str) or not key:
                 raise DataTableOperationError(
                     f"{op_name} {label} object field names must be non-empty "
                     "strings"
+                )
+            if _contains_surrogate(key):
+                raise DataTableOperationError(
+                    f"{op_name} {label} object field names must not contain "
+                    "surrogate characters"
                 )
             _validate_plain_value(
                 item,
@@ -324,6 +362,10 @@ def _coerce_array_scalar(
                 f"{op_name} {label} must be a non-empty string without NUL "
                 "characters"
             )
+        if _contains_surrogate(value):
+            raise DataTableOperationError(
+                f"{op_name} {label} must not contain surrogate characters"
+            )
         return value
     if inner_type == "StrProperty":
         if not isinstance(value, str):
@@ -333,6 +375,10 @@ def _coerce_array_scalar(
         if "\x00" in value:
             raise DataTableOperationError(
                 f"{op_name} {label} must not contain NUL characters"
+            )
+        if _contains_surrogate(value):
+            raise DataTableOperationError(
+                f"{op_name} {label} must not contain surrogate characters"
             )
         return value
     raise DataTableOperationError(
@@ -412,6 +458,11 @@ def _coerce_array_property(
             f"{op_name} requires a decoded ArrayProperty tuple value"
         )
     inner_type = prop.inner_type
+    if inner_type not in _SUPPORTED_ARRAY_ELEMENT_TYPES:
+        raise DataTableOperationError(
+            f"{op_name} does not support ArrayProperty inner type "
+            f"{inner_type!r}"
+        )
     old_values = prop.value
     if inner_type == "StructProperty":
         struct_type = _array_struct_type(prop, old_values)
@@ -516,6 +567,10 @@ def _validate_map_scalar(
             raise DataTableOperationError(
                 f"{op_name} {label} must not contain NUL characters"
             )
+        if _contains_surrogate(value):
+            raise DataTableOperationError(
+                f"{op_name} {label} must not contain surrogate characters"
+            )
         return
     raise DataTableOperationError(
         f"{op_name} {label} must be a scalar value"
@@ -523,7 +578,12 @@ def _validate_map_scalar(
 
 
 def _coerce_map_scalar(
-    value: object, type_name: str, label: str, *, op_name: str
+    value: object,
+    type_name: str,
+    label: str,
+    *,
+    op_name: str,
+    exact_int_float: bool = False,
 ) -> object:
     if type_name == "IntProperty":
         if (
@@ -536,7 +596,18 @@ def _coerce_map_scalar(
             )
         return value
     if type_name == "FloatProperty":
-        return _finite_float32(value, f"{op_name} {label}")
+        canonical = _finite_float32(value, f"{op_name} {label}")
+        if (
+            exact_int_float
+            and isinstance(value, int)
+            and not isinstance(value, bool)
+            and canonical != value
+        ):
+            raise DataTableOperationError(
+                f"{op_name} {label} integer must be exactly representable "
+                "as a 32-bit float key"
+            )
+        return canonical
     if type_name == "BoolProperty":
         if not isinstance(value, bool):
             raise DataTableOperationError(
@@ -551,6 +622,10 @@ def _coerce_map_scalar(
         if "\x00" in value:
             raise DataTableOperationError(
                 f"{op_name} {label} must not contain NUL characters"
+            )
+        if _contains_surrogate(value):
+            raise DataTableOperationError(
+                f"{op_name} {label} must not contain surrogate characters"
             )
         return value
     raise DataTableOperationError(
@@ -622,7 +697,7 @@ def _write_map_scalar(
     if type_name == "StrProperty":
         try:
             return _write_datatable_fstring(value, label)
-        except DataTableError as exc:
+        except (DataTableError, UnicodeEncodeError) as exc:
             raise DataTableOperationError(
                 f"{op_name} {label} is invalid: {exc}"
             ) from exc
@@ -683,7 +758,7 @@ def _decode_map_entries(
                 "entry count)"
             )
         entries: list[tuple[object, object, bytes, bytes]] = []
-        keys: list[object] = []
+        seen_keys: set[object] = set()
         for index in range(count):
             key_start = reader.pos
             key = _read_map_scalar(
@@ -701,12 +776,12 @@ def _decode_map_entries(
                 op_name=op_name,
             )
             value_raw = body[value_start : reader.pos]
-            if any(_map_key_equal(key, other) for other in keys):
+            if key in seen_keys:
                 raise DataTableOperationError(
                     f"{op_name} cannot edit a MapProperty body with duplicate "
                     "keys"
                 )
-            keys.append(key)
+            seen_keys.add(key)
             entries.append((key, value, key_raw, value_raw))
         if reader.pos != len(body):
             raise DataTableOperationError(
@@ -745,14 +820,26 @@ def _encode_map_entries(
 def _map_key_descriptor(key: object) -> str:
     if isinstance(key, bool):
         return f"bool {key!r}"
-    if isinstance(key, (int, float)):
+    if isinstance(key, int):
         try:
-            number = _finite_float32(key, "map key")
+            canonical = _finite_float32(key, "map key")
+        except DataTableOperationError:
+            return f"number {key}"
+        if canonical == key:
+            if canonical.is_integer():
+                return f"number {int(canonical)}"
+            return f"number {canonical!r}"
+        return f"number {key}"
+    if isinstance(key, float):
+        try:
+            canonical = _finite_float32(key, "map key")
         except DataTableOperationError:
             return f"number {key!r}"
-        if number == 0.0:
-            number = 0.0
-        return f"number {number!r}"
+        if canonical == 0.0:
+            canonical = 0.0
+        if canonical.is_integer():
+            return f"number {int(canonical)}"
+        return f"number {canonical!r}"
     return f"string {key!r}"
 
 
@@ -846,6 +933,11 @@ def _parse_text_value(value: object, *, op_name: str) -> dict[str, object]:
                 "characters"
             )
         spec["text"] = text
+    for item in spec.values():
+        if isinstance(item, str) and _contains_surrogate(item):
+            raise DataTableOperationError(
+                f"{op_name} value must not contain surrogate characters"
+            )
     return spec
 
 
@@ -1466,6 +1558,10 @@ class DataTableSetStructFieldHandler:
             )
         path = tuple(_validate_name(item, "path field") for item in raw_path)
         value = operation.params["value"]
+        if isinstance(value, Mapping) and not value:
+            raise DataTableOperationError(
+                "datatable.set_struct_field value object must not be empty"
+            )
         _validate_plain_value(
             value,
             op_name=DataTableSetStructFieldHandler.op,
@@ -1757,6 +1853,7 @@ class DataTableSetMapEntryHandler:
             key_type,
             "map key",
             op_name=DataTableSetMapEntryHandler.op,
+            exact_int_float=True,
         )
         new_value = _coerce_map_scalar(
             map_value,
@@ -1834,6 +1931,7 @@ class DataTableSetMapEntryHandler:
             key_type,
             "map key",
             op_name=DataTableSetMapEntryHandler.op,
+            exact_int_float=True,
         )
         old_value = next(
             (
@@ -1941,6 +2039,7 @@ class DataTableRemoveMapEntryHandler:
             key_type,
             "map key",
             op_name=DataTableRemoveMapEntryHandler.op,
+            exact_int_float=True,
         )
         matches = [
             index
@@ -1995,6 +2094,7 @@ class DataTableRemoveMapEntryHandler:
             key_type,
             "map key",
             op_name=DataTableRemoveMapEntryHandler.op,
+            exact_int_float=True,
         )
         old_value = next(
             (
@@ -2171,16 +2271,28 @@ class LocResReplaceStringHandler:
             raise LocResOperationError("namespace must be a string")
         if "\x00" in namespace:
             raise LocResOperationError("namespace must not contain NUL characters")
+        if _contains_surrogate(namespace):
+            raise LocResOperationError(
+                "namespace must not contain surrogate characters"
+            )
         key = operation.params["key"]
         if not isinstance(key, str) or not key:
             raise LocResOperationError("key must be a non-empty string")
         if "\x00" in key:
             raise LocResOperationError("key must not contain NUL characters")
+        if _contains_surrogate(key):
+            raise LocResOperationError(
+                "key must not contain surrogate characters"
+            )
         value = operation.params["value"]
         if not isinstance(value, str):
             raise LocResOperationError("value must be a string")
         if "\x00" in value:
             raise LocResOperationError("value must not contain NUL characters")
+        if _contains_surrogate(value):
+            raise LocResOperationError(
+                "value must not contain surrogate characters"
+            )
         return namespace, key, value
 
     def validate(self, operation: ModOperation) -> None:
@@ -2243,6 +2355,10 @@ class LocResReplaceStringHandler:
 
     def apply(self, value: object, operation: ModOperation) -> LocResFile:
         namespace, key, new_text = self._params(operation)
+        value = self._validate_model(value)
+        _validate_locres_indices(
+            value, op_name=LocResReplaceStringHandler.op
+        )
         value, entry, current = self._resolve(value, namespace, key)
         if current.text == new_text:
             return value
@@ -2342,17 +2458,29 @@ class LocResAddStringHandler:
             raise LocResOperationError(
                 "namespace must not contain NUL characters"
             )
+        if _contains_surrogate(namespace):
+            raise LocResOperationError(
+                "namespace must not contain surrogate characters"
+            )
         key = operation.params["key"]
         if not isinstance(key, str) or not key:
             raise LocResOperationError("key must be a non-empty string")
         if "\x00" in key:
             raise LocResOperationError("key must not contain NUL characters")
+        if _contains_surrogate(key):
+            raise LocResOperationError(
+                "key must not contain surrogate characters"
+            )
         value = operation.params["value"]
         if not isinstance(value, str):
             raise LocResOperationError("value must be a string")
         if "\x00" in value:
             raise LocResOperationError(
                 "value must not contain NUL characters"
+            )
+        if _contains_surrogate(value):
+            raise LocResOperationError(
+                "value must not contain surrogate characters"
             )
         if "source" in operation.params and "source_hash" in operation.params:
             raise LocResOperationError(
@@ -2376,6 +2504,10 @@ class LocResAddStringHandler:
             if "\x00" in source:
                 raise LocResOperationError(
                     "source must not contain NUL characters"
+                )
+            if _contains_surrogate(source):
+                raise LocResOperationError(
+                    "source must not contain surrogate characters"
                 )
             source_hash = _str_crc32(source)
         return namespace, key, value, source_hash
@@ -2504,11 +2636,19 @@ class LocResRemoveStringHandler:
             raise LocResOperationError(
                 "namespace must not contain NUL characters"
             )
+        if _contains_surrogate(namespace):
+            raise LocResOperationError(
+                "namespace must not contain surrogate characters"
+            )
         key = operation.params["key"]
         if not isinstance(key, str) or not key:
             raise LocResOperationError("key must be a non-empty string")
         if "\x00" in key:
             raise LocResOperationError("key must not contain NUL characters")
+        if _contains_surrogate(key):
+            raise LocResOperationError(
+                "key must not contain surrogate characters"
+            )
         return namespace, key
 
     def validate(self, operation: ModOperation) -> None:
@@ -2549,6 +2689,7 @@ class LocResRemoveStringHandler:
     def apply(self, value: object, operation: ModOperation) -> LocResFile:
         namespace, key = self._params(operation)
         model = _validate_locres_model(value, op_name=self.op)
+        _validate_locres_indices(model, op_name=self.op)
         namespace_item, entry = self._resolve(model, namespace, key)
         if entry.string_index >= len(model.strings):
             raise LocResOperationError(

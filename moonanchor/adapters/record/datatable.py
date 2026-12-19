@@ -1152,12 +1152,17 @@ def _encode_array_property(
             if (
                 same_package
                 and original_array is not None
+                and original_array.name.display != "None"
                 and prop.name == original_array.name.display
             ):
                 name_bytes = original_array.name.raw
             else:
                 name_bytes = pkg.fname_bytes(prop.name, "array inner name")
-            if same_package and original_array is not None:
+            if (
+                same_package
+                and original_array is not None
+                and original_array.type.display == "StructProperty"
+            ):
                 type_bytes = original_array.type.raw
             else:
                 type_bytes = pkg.fname_bytes("StructProperty", "array inner type")

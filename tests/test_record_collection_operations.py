@@ -540,6 +540,151 @@ class DataTableSetArrayHandlerTests(unittest.TestCase):
                 structs[1].get("Tag").value.get("TagName").value, "ItemA"
             )
 
+    def test_empty_array_cannot_bypass_unsupported_inner_types(self):
+        table = self.codec.decode(fixture_bundle())
+        with self.assertRaises(DataTableOperationError) as ctx:
+            self.handler.apply(
+                table,
+                operation(
+                    {
+                        "row": "Alpha",
+                        "property": "ObjectRefs",
+                        "value": [],
+                    }
+                ),
+            )
+        self.assertIn(
+            "does not support ArrayProperty inner type 'ObjectProperty'",
+            str(ctx.exception),
+        )
+        bundle = custom_bundle(
+            [
+                array_prop("Level", "SoftObjectProperty", []),
+                array_prop("Rate", "ArrayProperty", []),
+                array_prop("Title", "MapProperty", []),
+            ]
+        )
+        custom_table = self.codec.decode(bundle)
+        for prop_name, inner_type in (
+            ("Level", "SoftObjectProperty"),
+            ("Rate", "ArrayProperty"),
+            ("Title", "MapProperty"),
+        ):
+            with self.subTest(property=prop_name):
+                with self.assertRaises(DataTableOperationError) as ctx:
+                    self.handler.apply(
+                        custom_table,
+                        operation(
+                            {
+                                "row": "Alpha",
+                                "property": prop_name,
+                                "value": [],
+                            }
+                        ),
+                    )
+                self.assertIn(
+                    f"does not support ArrayProperty inner type "
+                    f"{inner_type!r}",
+                    str(ctx.exception),
+                )
+                existing = custom_table.row("Alpha").get(prop_name).value
+                self.assertEqual(existing, ())
+
+        nested_bundle = custom_bundle(
+            [
+                struct_prop(
+                    "Tag",
+                    "GameplayTag",
+                    struct_body(
+                        array_prop(
+                            "Numbers",
+                            "ObjectProperty",
+                            [struct.pack("<i", -2)],
+                        )
+                    ),
+                )
+            ]
+        )
+        nested_table = self.codec.decode(nested_bundle)
+        field_handler = DataTableSetStructFieldHandler()
+        op = operation(
+            {
+                "row": "Alpha",
+                "property": "Tag",
+                "path": ["Numbers"],
+                "value": [],
+            },
+            op="datatable.set_struct_field",
+        )
+        with self.assertRaises(DataTableOperationError) as ctx:
+            field_handler.apply(nested_table, op)
+        self.assertIn(
+            "does not support ArrayProperty inner type 'ObjectProperty'",
+            str(ctx.exception),
+        )
+
+    def test_zero_field_tagged_struct_array_elements_accept_empty_object(self):
+        bundle = custom_bundle(
+            [
+                array_struct_prop(
+                    "Structs",
+                    "RecCue",
+                    [struct_body()],
+                )
+            ]
+        )
+        table = self.codec.decode(bundle)
+        updated, decoded = self.apply_and_roundtrip(
+            {
+                "row": "Alpha",
+                "property": "Structs",
+                "value": [{}],
+            },
+            table=table,
+            bundle=bundle,
+        )
+        for item in (updated, decoded):
+            structs = item.row("Alpha").get("Structs").value
+            self.assertEqual(len(structs), 1)
+            self.assertEqual(structs[0], DataTableStruct("RecCue", ()))
+
+    def test_populates_placeholder_empty_native_struct_array(self):
+        body = (
+            struct.pack("<i", 0)
+            + fname("Structs")
+            + fname("None")
+            + struct.pack("<q", 0)
+            + fname("Vector")
+            + b"\x00" * 16
+            + b"\x00"
+        )
+        bundle = custom_bundle(
+            [
+                prop(
+                    "Structs",
+                    "ArrayProperty",
+                    body,
+                    type_specific=fname("StructProperty"),
+                )
+            ]
+        )
+        table = self.codec.decode(bundle)
+        self.assertEqual(table.row("Alpha").get("Structs").value, ())
+        updated, decoded = self.apply_and_roundtrip(
+            {
+                "row": "Alpha",
+                "property": "Structs",
+                "value": [{"x": 1.0, "y": 2.0, "z": 3.0}],
+            },
+            table=table,
+            bundle=bundle,
+        )
+        for item in (updated, decoded):
+            self.assertEqual(
+                item.row("Alpha").get("Structs").value,
+                (DataTableVector(1.0, 2.0, 3.0),),
+            )
+
     def test_struct_field_can_replace_array_fields(self):
         bundle = custom_bundle(
             [
@@ -652,7 +797,11 @@ class DataTableSetArrayHandlerTests(unittest.TestCase):
                 }
             ),
             operation(
-                {"row": "Alpha", "property": "Numbers", "value": [{}]}
+                {
+                    "row": "Alpha",
+                    "property": "Numbers",
+                    "value": ["\ud800"],
+                }
             ),
             operation(
                 {
@@ -738,6 +887,15 @@ class DataTableSetArrayHandlerTests(unittest.TestCase):
                     "value": [{"Count": 1}],
                 },
                 "missing field(s): Note",
+            ),
+            (
+                self.table,
+                {
+                    "row": "Alpha",
+                    "property": "Structs",
+                    "value": [{}],
+                },
+                "missing field(s): Count, Note",
             ),
             (
                 self.table,
@@ -1182,6 +1340,24 @@ class DataTableMapHandlerTests(unittest.TestCase):
                 {
                     "row": "Alpha",
                     "property": "Rate",
+                    "key": "\ud800",
+                    "value": 1,
+                },
+                op=MAP_SET_OP,
+            ),
+            operation(
+                {
+                    "row": "Alpha",
+                    "property": "Rate",
+                    "key": "A",
+                    "value": "\ud800",
+                },
+                op=MAP_SET_OP,
+            ),
+            operation(
+                {
+                    "row": "Alpha",
+                    "property": "Rate",
                     "key": 10**400,
                     "value": 1,
                 },
@@ -1399,6 +1575,132 @@ class DataTableMapHandlerTests(unittest.TestCase):
                     with self.assertRaises(DataTableOperationError):
                         handler.apply(table, operation(params, op=op_name))
 
+    def test_large_integer_keys_keep_distinct_conflict_locations(self):
+        large_pairs = [
+            (100000000, 100000001),
+            (16777216, 16777217),
+            (2147483646, 2147483647),
+            (123456789, 123456790),
+        ]
+        for first, second in large_pairs:
+            with self.subTest(first=first, second=second):
+                first_op = operation(
+                    {
+                        "row": "Alpha",
+                        "property": "Label",
+                        "key": first,
+                        "value": 1,
+                    },
+                    op=MAP_SET_OP,
+                )
+                second_op = operation(
+                    {
+                        "row": "Alpha",
+                        "property": "Label",
+                        "key": second,
+                        "value": 2,
+                    },
+                    op=MAP_SET_OP,
+                )
+                self.assertNotEqual(
+                    self.set_handler.conflict_key(first_op),
+                    self.set_handler.conflict_key(second_op),
+                )
+                self.assertNotEqual(
+                    self.remove_handler.conflict_key(
+                        operation(
+                            {
+                                "row": "Alpha",
+                                "property": "Label",
+                                "key": first,
+                            },
+                            op=MAP_REMOVE_OP,
+                        )
+                    ),
+                    self.remove_handler.conflict_key(
+                        operation(
+                            {
+                                "row": "Alpha",
+                                "property": "Label",
+                                "key": second,
+                            },
+                            op=MAP_REMOVE_OP,
+                        )
+                    ),
+                )
+
+    def test_large_map_edits_scale_linearly(self):
+        entry_count = 20_000
+        body = struct.pack("<i", entry_count) + b"".join(
+            struct.pack("<ii", index, index * 2)
+            for index in range(entry_count)
+        )
+        bundle = custom_bundle(
+            [
+                raw_map_prop(
+                    "Label", "IntProperty", "IntProperty", body
+                )
+            ]
+        )
+        table = self.codec.decode(bundle)
+        updated, decoded = self.apply_and_roundtrip(
+            self.set_handler,
+            {
+                "row": "Alpha",
+                "property": "Label",
+                "key": entry_count - 1,
+                "value": 123456,
+            },
+            op_name=MAP_SET_OP,
+            table=table,
+            bundle=bundle,
+        )
+        for item in (updated, decoded):
+            pairs = read_test_map_pairs(item.row("Alpha").get("Label"))
+            self.assertEqual(len(pairs), entry_count)
+            self.assertEqual(pairs[0], (0, 0))
+            self.assertEqual(pairs[-1], (entry_count - 1, 123456))
+
+    def test_float_map_rejects_inexact_integer_keys(self):
+        bundle = custom_bundle(
+            [
+                map_prop(
+                    "Level",
+                    "FloatProperty",
+                    "StrProperty",
+                    [(1.5, "a")],
+                )
+            ]
+        )
+        table = self.codec.decode(bundle)
+        with self.assertRaises(DataTableOperationError) as ctx:
+            self.set_handler.apply(
+                table,
+                operation(
+                    {
+                        "row": "Alpha",
+                        "property": "Level",
+                        "key": 100000001,
+                        "value": "x",
+                    },
+                    op=MAP_SET_OP,
+                ),
+            )
+        self.assertIn("exactly representable", str(ctx.exception))
+        with self.assertRaises(DataTableOperationError) as ctx:
+            self.remove_handler.apply(
+                table,
+                operation(
+                    {
+                        "row": "Alpha",
+                        "property": "Level",
+                        "key": 100000001,
+                    },
+                    op=MAP_REMOVE_OP,
+                ),
+            )
+        self.assertIn("exactly representable", str(ctx.exception))
+
     def test_conflict_keys_and_protocols(self):
         set_int = operation(
             {
@@ -1436,7 +1738,7 @@ class DataTableMapHandlerTests(unittest.TestCase):
         )
         self.assertEqual(
             self.set_handler.conflict_key(set_int),
-            "row 'Alpha' property 'Label' array_index 0 map key number 1.0",
+            "row 'Alpha' property 'Label' array_index 0 map key number 1",
         )
         self.assertEqual(
             self.set_handler.conflict_key(set_int),
@@ -1655,6 +1957,72 @@ class CollectionOperationsBuildTests(unittest.TestCase):
         self.assertEqual(
             result.diagnostics[1].description,
             "row 'Alpha' property 'Rate' array_index 0 map key 'B': 2 -> None",
+        )
+
+    def test_different_large_integer_map_keys_do_not_conflict(self):
+        fixture = build_fixture(
+            raw_rows=[
+                (
+                    fname("Alpha"),
+                    [
+                        map_prop(
+                            "Rate",
+                            "IntProperty",
+                            "IntProperty",
+                            [(100000000, 1), (100000001, 2)],
+                        )
+                    ],
+                )
+            ]
+        )
+        source = MemoryAssetSource(
+            {
+                TARGET: AssetBundle(
+                    {
+                        "DT_Test.uasset": fixture["uasset"],
+                        "DT_Test.uexp": fixture["uexp"],
+                    }
+                )
+            }
+        )
+        manifest = write_mod(
+            self.base / "large-int-keys",
+            [
+                {
+                    "op": MAP_SET_OP,
+                    "target": TARGET,
+                    "params": {
+                        "row": "Alpha",
+                        "property": "Rate",
+                        "key": 100000000,
+                        "value": 10,
+                    },
+                },
+                {
+                    "op": MAP_SET_OP,
+                    "target": TARGET,
+                    "params": {
+                        "row": "Alpha",
+                        "property": "Rate",
+                        "key": 100000001,
+                        "value": 20,
+                    },
+                },
+            ],
+            mod_id="large-int-keys-mod",
+        )
+        result = build_mod(manifest, source, self.registry)
+        self.assertEqual(len(result.diagnostics), 2)
+        self.assertTrue(all(item.changed for item in result.diagnostics))
+        self.assertEqual(
+            result.diagnostics[0].description,
+            "row 'Alpha' property 'Rate' array_index 0 map key 100000000: "
+            "1 -> 10",
+        )
+        self.assertEqual(
+            result.diagnostics[1].description,
+            "row 'Alpha' property 'Rate' array_index 0 map key 100000001: "
+            "2 -> 20",
         )
 
     def test_same_map_key_set_and_remove_conflict(self):

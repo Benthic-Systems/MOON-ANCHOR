@@ -236,7 +236,12 @@ def _city_hash64(data: bytes) -> int:
 
 def _str_crc32(text: str) -> int:
     """UE-style ``FCrc::StrCrc32`` (4-byte widened UTF-16 code units)."""
-    encoded = text.encode("utf-16-le")
+    try:
+        encoded = text.encode("utf-16-le")
+    except UnicodeEncodeError as exc:
+        raise LocResError(
+            "locres string must not contain surrogate code points"
+        ) from exc
     widened = bytearray()
     for index in range(0, len(encoded), 2):
         unit = encoded[index] | (encoded[index + 1] << 8)
@@ -249,7 +254,13 @@ def _locres_key_hash(text: str, version: int) -> int:
     if version == 3:
         if not text:
             return 0
-        value = _city_hash64(text.encode("utf-16-le"))
+        try:
+            encoded = text.encode("utf-16-le")
+        except UnicodeEncodeError as exc:
+            raise LocResError(
+                "locres string must not contain surrogate code points"
+            ) from exc
+        value = _city_hash64(encoded)
         low = value & 0xFFFFFFFF
         high = (value >> 32) & 0xFFFFFFFF
         return (low + high * 23) & 0xFFFFFFFF

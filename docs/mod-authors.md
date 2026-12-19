@@ -184,10 +184,13 @@ cells stay untouched.
 Edit one entry in a decoded `MapProperty` DataTable cell whose key and value
 types are both self-contained scalars: `BoolProperty`, `FloatProperty`,
 `IntProperty`, or `StrProperty`. Keys and values follow those scalar types
-(int32 integers, finite float32 numbers, booleans, and strings without NUL).
-Maps using FName-backed types (`NameProperty`, `EnumProperty`, byte-enum
-`ByteProperty`, FText string-table ids, soft objects) or object references,
-structs, arrays, or other complex types stay opaque and are rejected.
+(int32 integers, finite float32 numbers, booleans, and strings without NUL or
+surrogate code points). For `FloatProperty` maps, integer keys must be exactly
+representable as 32-bit floats; distinct int32 keys keep distinct conflict
+locations. Maps using FName-backed types (`NameProperty`, `EnumProperty`,
+byte-enum `ByteProperty`, FText string-table ids, soft objects) or object
+references, structs, arrays, or other complex types stay opaque and are
+rejected.
 
 | Operation | Required parameters | Meaning |
 | --- | --- | --- |

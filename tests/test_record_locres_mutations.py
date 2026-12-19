@@ -177,6 +177,71 @@ class LocResAddStringHandlerTests(unittest.TestCase):
             self.assertEqual(entry.source_hash, 2908429949)
             self.assertEqual(item.translation("Locres", "Test crc"), "v2")
 
+    def test_long_and_non_ascii_locres_key_hashes(self):
+        updated, decoded = self.apply_and_roundtrip(
+            {
+                "key": "Test" * 20,
+                "value": "long key",
+            }
+        )
+        for item in (updated, decoded):
+            namespace = next(
+                ns for ns in item.namespaces if ns.name == ""
+            )
+            entry = next(
+                entry
+                for entry in namespace.entries
+                if entry.key == "Test" * 20
+            )
+            self.assertEqual(entry.key_hash, 3317857492)
+            self.assertEqual(
+                item.translation("", "Test" * 20), "long key"
+            )
+        updated2, decoded2 = self.apply_and_roundtrip(
+            {
+                "namespace": "\u65e5\u672c\u8a9e",
+                "key": "\u30ad\u30fc",
+                "value": "\u5024",
+            }
+        )
+        for item in (updated2, decoded2):
+            self.assertEqual(
+                item.translation("\u65e5\u672c\u8a9e", "\u30ad\u30fc"),
+                "\u5024",
+            )
+            namespace = next(
+                ns
+                for ns in item.namespaces
+                if ns.name == "\u65e5\u672c\u8a9e"
+            )
+            self.assertEqual(namespace.entries[0].key, "\u30ad\u30fc")
+            self.assertNotEqual(namespace.name_hash, 0)
+            self.assertNotEqual(namespace.entries[0].key_hash, 0)
+
+    def test_version_2_crc32_hash_vector(self):
+        raw = build_locres(version=2)
+        bundle = AssetBundle({"Game.locres": raw})
+        locres = self.codec.decode(bundle)
+        updated, decoded = self.apply_and_roundtrip(
+            {
+                "key": "God Dammit!",
+                "value": "crc",
+            },
+            model=locres,
+            bundle=bundle,
+        )
+        for item in (updated, decoded):
+            namespace = next(
+                ns for ns in item.namespaces if ns.name == ""
+            )
+            entry = next(
+                entry
+                for entry in namespace.entries
+                if entry.key == "God Dammit!"
+            )
+            self.assertEqual(entry.key_hash, 0x3E93A807)
+            self.assertEqual(item.translation("", "God Dammit!"), "crc")
+
     def test_rejects_duplicate_keys_and_ambiguous_namespaces(self):
         for params, needle in (
             (
@@ -302,9 +367,23 @@ class LocResAddStringHandlerTests(unittest.TestCase):
             operation({"key": "bad\x00key", "value": "x"}),
             operation({"key": "K4", "value": 5}),
             operation({"key": "K4", "value": "bad\x00"}),
-            operation({"key": "K4", "value": "x", "source": 5}),
+            operation(
+                {"key": "K4", "value": "x", "source": 5}
+            ),
             operation(
                 {"key": "K4", "value": "x", "source": "bad\x00"}
+            ),
+            operation(
+                {"key": "K4", "value": "x", "source": "\ud800"}
+            ),
+            operation(
+                {"key": "\ud800", "value": "x"}
+            ),
+            operation(
+                {"namespace": "\ud800", "key": "K4", "value": "x"}
+            ),
+            operation(
+                {"key": "K4", "value": "\ud800"}
             ),
             operation(
                 {"key": "K4", "value": "x", "source": "s", "source_hash": 1}
@@ -503,6 +582,33 @@ class LocResRemoveStringHandlerTests(unittest.TestCase):
             )
         self.assertIn("out-of-range", str(ctx.exception))
 
+    def test_rejects_malformed_non_target_indices(self):
+        bad_namespace = replace(
+            self.locres.namespaces[1],
+            entries=(
+                replace(
+                    self.locres.namespaces[1].entries[0],
+                    string_index=99,
+                ),
+            ),
+        )
+        model = replace(
+            self.locres,
+            namespaces=(self.locres.namespaces[0], bad_namespace),
+        )
+        with self.assertRaises(LocResOperationError) as ctx:
+            self.handler.apply(
+                model, operation({"key": "K1"}, op=REMOVE_OP)
+            )
+        self.assertIn("out-of-range", str(ctx.exception))
+        with self.assertRaises(LocResOperationError):
+            LocResReplaceStringHandler().apply(
+                model,
+                operation(
+                    {"key": "K1", "value": "x"}, op=REPLACE_OP
+                ),
+            )
+
     def test_apply_rejects_invalid_models(self):
         good = operation({"key": "K1"}, op=REMOVE_OP)
         for model in (
@@ -601,6 +707,10 @@ class LocResRemoveStringHandlerTests(unittest.TestCase):
             operation({"key": ""}, op=REMOVE_OP),
             operation({"key": 5}, op=REMOVE_OP),
             operation({"key": "bad\x00key"}, op=REMOVE_OP),
+            operation({"key": "\ud800"}, op=REMOVE_OP),
+            operation(
+                {"key": "K1", "namespace": "\ud800"}, op=REMOVE_OP
+            ),
         ]
         for item in invalid:
             with self.subTest(operation=getattr(item, "params", item)):
@@ -794,6 +904,26 @@ class LocResMutationBuildTests(unittest.TestCase):
             preflight.diagnostics[0].description,
             "namespace 'NS' key 'K3': '\u30c6\u30b9\u30c8' -> None",
         )
+
+    def test_surrogate_manifest_fails_as_build_error(self):
+        manifest = self.manifest(
+            [
+                {
+                    "op": ADD_OP,
+                    "target": TARGET,
+                    "params": {
+                        "key": "NewKey",
+                        "value": "x",
+                        "source": "\ud800",
+                    },
+                }
+            ],
+            mod_id="locres-surrogate-mod",
+        )
+        with self.assertRaises(BuildError):
+            preflight_mod(manifest, self.source, self.registry)
+        with self.assertRaises(BuildError):
+            build_mod(manifest, self.source, self.registry)
 
     def test_conflicts_between_add_replace_and_remove_are_rejected(self):
         conflict_pairs = [
