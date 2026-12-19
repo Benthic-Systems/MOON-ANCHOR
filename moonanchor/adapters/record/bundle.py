@@ -16,7 +16,7 @@ caller-controlled paths.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 import errno
 import hashlib
@@ -27,20 +27,16 @@ import re
 import stat
 import tempfile
 import zipfile
-import zlib
 
 from ...build import StagedBuild
 from ...contracts import (
     ContractError,
+    ModOperation,
     strip_extended_path_prefix,
     validate_mod_id,
 )
 from ...install import InstallPayload
-from ...manifest import (
-    SUPPORTED_FORMAT_VERSIONS,
-    content_path,
-    read_validated_manifest,
-)
+from ...manifest import SUPPORTED_FORMAT_VERSIONS, content_path
 from .patch_pak import (
     PatchPakError,
     RECORD_PAK_MOUNT_POINT,
@@ -64,9 +60,9 @@ _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
 _CONTENT_PATH_RE = re.compile(r"(?:[a-z0-9_-]+/)*[a-z0-9_-]+\.json\Z")
 _RESERVED_NAME_RE = re.compile(r"(?:con|prn|aux|nul|com[1-9]|lpt[1-9])\Z")
 
-_MAX_ARCHIVE_BYTES = 1024 * 1024 * 1024
+_MAX_ARCHIVE_BYTES = 256 * 1024 * 1024
 _MAX_BUNDLE_JSON_BYTES = 4 * 1024 * 1024
-_MAX_PAK_BYTES = 1024 * 1024 * 1024
+_MAX_PAK_BYTES = 128 * 1024 * 1024
 _MAX_CONTENT_BYTES = 64 * 1024
 _MAX_SOURCE_FILES = 100
 _MAX_ARCHIVE_MEMBERS = 128
@@ -239,14 +235,25 @@ def _reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]
     return result
 
 
+def _reject_json_constant(value: str) -> object:
+    raise BundleError(f"invalid JSON constant: {value}")
+
+
 def _parse_json_object(data: bytes, label: str) -> dict[str, object]:
     try:
         value = json.loads(
-            data.decode("utf-8"), object_pairs_hook=_reject_duplicate_keys
+            data.decode("utf-8"),
+            object_pairs_hook=_reject_duplicate_keys,
+            parse_constant=_reject_json_constant,
         )
     except BundleError:
         raise
-    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+    except (
+        UnicodeDecodeError,
+        json.JSONDecodeError,
+        ValueError,
+        RecursionError,
+    ) as exc:
         raise BundleError(f"invalid {label} JSON: {exc}") from exc
     if not isinstance(value, dict):
         raise BundleError(f"{label} must be a JSON object")
@@ -421,19 +428,19 @@ def _zip_read(
         raise BundleError(f"bundle {label} is encrypted")
     if info.is_dir():
         raise BundleError(f"bundle {label} must be a file")
+    if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+        raise BundleError(
+            f"bundle {label} uses unsupported compression method "
+            f"{info.compress_type}"
+        )
     if info.file_size > max_bytes:
         raise BundleError(f"bundle {label} is too large")
     try:
         with archive.open(info, "r") as handle:
             data = handle.read(max_bytes + 1)
-    except (
-        OSError,
-        RuntimeError,
-        NotImplementedError,
-        zipfile.BadZipFile,
-        EOFError,
-        zlib.error,
-    ) as exc:
+    except BundleError:
+        raise
+    except Exception as exc:  # decompressor-specific errors stay domain errors
         raise BundleError(f"cannot read bundle {label}: {exc}") from exc
     if len(data) > max_bytes:
         raise BundleError(f"bundle {label} is too large")
@@ -509,6 +516,71 @@ def _read_archive(stream) -> tuple[dict[str, object], bytes]:
         raise BundleError(f"cannot read mod bundle: {exc}") from exc
 
 
+def _validate_manifest_and_content(
+    manifest_bytes: bytes,
+    load_content: Callable[[str], bytes],
+) -> tuple[str, str, tuple[tuple[str, bytes], ...]]:
+    document = _parse_json_object(manifest_bytes, "source manifest")
+    format_version = document.get("format_version")
+    if format_version not in SUPPORTED_FORMAT_VERSIONS:
+        raise BundleError(
+            "unsupported source manifest format version: "
+            f"{format_version!r}"
+        )
+    expected_fields = {"format_version", "id", "content"}
+    if format_version == "1.1.0":
+        expected_fields.add("operations")
+    if set(document) != expected_fields:
+        raise BundleError("source manifest has unexpected fields")
+    try:
+        mod_id = validate_mod_id(document["id"])
+    except ContractError as exc:
+        raise BundleError(f"invalid source manifest mod id: {exc}") from exc
+    entries = document["content"]
+    if (
+        not isinstance(entries, list)
+        or not 1 <= len(entries) <= _MAX_SOURCE_FILES
+    ):
+        raise BundleError("source manifest content list is invalid")
+    loaded: list[tuple[str, bytes]] = []
+    seen: set[str] = set()
+    for name in entries:
+        validated_name = _validate_content_name(name, "source manifest")
+        if validated_name in seen:
+            raise BundleError("duplicate path in source manifest")
+        seen.add(validated_name)
+        data = load_content(validated_name)
+        if not isinstance(data, bytes):
+            raise BundleError("source content must be bytes")
+        _validate_content_data(
+            data, f"source content {validated_name!r}"
+        )
+        loaded.append((validated_name, data))
+    if format_version == "1.1.0":
+        operations = document["operations"]
+        if (
+            not isinstance(operations, list)
+            or not 1 <= len(operations) <= 100
+        ):
+            raise BundleError("source manifest operations are invalid")
+        for index, entry in enumerate(operations, start=1):
+            if not isinstance(entry, dict) or set(entry) != {
+                "op",
+                "target",
+                "params",
+            }:
+                raise BundleError(
+                    f"source manifest operation {index} is malformed"
+                )
+            try:
+                ModOperation(entry["op"], entry["target"], entry["params"])
+            except ContractError as exc:
+                raise BundleError(
+                    f"invalid source manifest operation {index}: {exc}"
+                ) from exc
+    return format_version, mod_id, tuple(loaded)
+
+
 def _validate_source_manifest(
     metadata: dict[str, object],
     manifest_bytes: bytes,
@@ -519,65 +591,46 @@ def _validate_source_manifest(
         manifest_bytes
     ) != metadata["manifest_sha256"]:
         raise BundleError("bundle source manifest failed integrity check")
-    document = _parse_json_object(manifest_bytes, "bundle source manifest")
-    format_version = metadata["manifest_format_version"]
-    expected_fields = {"format_version", "id", "content"}
-    if format_version == "1.1.0":
-        expected_fields.add("operations")
-    if (
-        set(document) != expected_fields
-        or document["format_version"] != format_version
-        or document["id"] != metadata["mod_id"]
-    ):
-        raise BundleError(
-            "bundle source manifest does not match bundle metadata"
-        )
-    entries = document["content"]
-    if (
-        not isinstance(entries, list)
-        or not 1 <= len(entries) <= _MAX_SOURCE_FILES
-    ):
-        raise BundleError("bundle source manifest content list is invalid")
-    content_paths: list[str] = []
-    for name in entries:
-        validated = _validate_content_name(name, "manifest")
-        if validated in content_paths:
-            raise BundleError("duplicate path in bundle source manifest")
-        content_paths.append(validated)
-    if format_version == "1.1.0":
-        operations = document["operations"]
-        if (
-            not isinstance(operations, list)
-            or not 1 <= len(operations) <= 100
-            or any(
-                not isinstance(item, dict)
-                or set(item) != {"op", "target", "params"}
-                for item in operations
-            )
-        ):
-            raise BundleError("bundle source manifest operations are invalid")
-    expected_files = [f"source/files/{name}" for name in content_paths]
-    actual_files = [item.path for item in metadata["source_files"]]
-    if set(actual_files) != set(expected_files) or len(actual_files) != len(
-        expected_files
-    ):
-        raise BundleError(
-            "bundle source files do not match the source manifest"
-        )
     source_by_path = {item.path: item for item in metadata["source_files"]}
-    for archive_path in expected_files:
+
+    def load_content(name: str) -> bytes:
+        archive_path = f"source/files/{name}"
+        item = source_by_path.get(archive_path)
+        if item is None or archive_path not in by_name:
+            raise BundleError(
+                "bundle source files do not match the source manifest"
+            )
         data = _zip_read(
             archive,
             by_name[archive_path],
             _MAX_CONTENT_BYTES,
             f"source file {archive_path}",
         )
-        item = source_by_path[archive_path]
         if len(data) != item.size or _sha256(data) != item.sha256:
             raise BundleError(
                 f"bundle source file failed integrity check: {item.path!r}"
             )
-        _validate_content_data(data, f"bundle source file {item.path!r}")
+        return data
+
+    format_version, mod_id, loaded = _validate_manifest_and_content(
+        manifest_bytes, load_content
+    )
+    if (
+        format_version != metadata["manifest_format_version"]
+        or mod_id != metadata["mod_id"]
+    ):
+        raise BundleError(
+            "bundle source manifest does not match bundle metadata"
+        )
+    expected_files = {
+        f"source/files/{name}" for name, _data in loaded
+    }
+    if expected_files != set(source_by_path) or len(loaded) != len(
+        source_by_path
+    ):
+        raise BundleError(
+            "bundle source files do not match the source manifest"
+        )
 
 
 def load_mod_bundle(path: str | os.PathLike[str]) -> ModBundle:
@@ -590,38 +643,77 @@ def load_mod_bundle(path: str | os.PathLike[str]) -> ModBundle:
     bundle_path = Path(text)
     if _is_link(bundle_path):
         raise BundleError(f"mod bundle must not be a link: {bundle_path}")
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+    )
+    descriptor: int | None = None
+    stream = None
     try:
-        stream = bundle_path.open("rb")
-    except OSError as exc:
-        raise BundleError(f"cannot open mod bundle {bundle_path}: {exc}") from exc
-    with stream:
         try:
-            opened = os.fstat(stream.fileno())
+            descriptor = os.open(bundle_path, flags)
+        except OSError as exc:
+            raise BundleError(
+                f"cannot open mod bundle {bundle_path}: {exc}"
+            ) from exc
+        try:
+            opened = os.fstat(descriptor)
             if not stat.S_ISREG(opened.st_mode):
                 raise BundleError(
                     f"mod bundle must be a regular file: {bundle_path}"
                 )
+            try:
+                current = os.stat(bundle_path, follow_symlinks=False)
+            except OSError as exc:
+                raise BundleError(
+                    f"cannot inspect mod bundle {bundle_path}: {exc}"
+                ) from exc
+            if (opened.st_dev, opened.st_ino) != (
+                current.st_dev,
+                current.st_ino,
+            ):
+                raise BundleError(
+                    f"mod bundle changed while opening: {bundle_path}"
+                )
             if opened.st_size > _MAX_ARCHIVE_BYTES:
                 raise BundleError("mod bundle is too large")
-            hasher = hashlib.sha256()
-            archive_size = 0
-            while True:
-                chunk = stream.read(1024 * 1024)
-                if not chunk:
-                    break
-                archive_size += len(chunk)
-                if archive_size > _MAX_ARCHIVE_BYTES:
-                    raise BundleError("mod bundle is too large")
-                hasher.update(chunk)
-            archive_sha256 = hasher.hexdigest()
-            stream.seek(0)
-            metadata, pak_data = _read_archive(stream)
-        except BundleError:
-            raise
-        except (OSError, ValueError) as exc:
-            raise BundleError(
-                f"cannot read mod bundle {bundle_path}: {exc}"
-            ) from exc
+            stream = os.fdopen(descriptor, "rb")
+            descriptor = None
+        finally:
+            if descriptor is not None:
+                try:
+                    os.close(descriptor)
+                except OSError:
+                    pass
+        with stream:
+            try:
+                hasher = hashlib.sha256()
+                archive_size = 0
+                while True:
+                    chunk = stream.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    archive_size += len(chunk)
+                    if archive_size > _MAX_ARCHIVE_BYTES:
+                        raise BundleError("mod bundle is too large")
+                    hasher.update(chunk)
+                archive_sha256 = hasher.hexdigest()
+                stream.seek(0)
+                metadata, pak_data = _read_archive(stream)
+            except BundleError:
+                raise
+            except (OSError, ValueError, RecursionError) as exc:
+                raise BundleError(
+                    f"cannot read mod bundle {bundle_path}: {exc}"
+                ) from exc
+    except BundleError:
+        raise
+    except (OSError, ValueError, RecursionError) as exc:
+        raise BundleError(
+            f"cannot read mod bundle {bundle_path}: {exc}"
+        ) from exc
     return ModBundle(
         path=bundle_path,
         mod_id=metadata["mod_id"],
@@ -687,34 +779,26 @@ def _read_manifest_source(manifest_path: object):
         raise BundleError("source manifest must be a non-empty path")
     manifest = Path(text)
     try:
-        validated = read_validated_manifest(manifest)
-    except (OSError, ValueError, RecursionError) as exc:
+        resolved = manifest.resolve()
+    except (OSError, RuntimeError, ValueError) as exc:
         raise BundleError(f"invalid source manifest: {exc}") from exc
-    resolved = manifest.resolve()
     raw = _read_bounded_regular(
         resolved, _MAX_CONTENT_BYTES, "source manifest"
     )
-    _parse_json_object(raw, "source manifest")
-    source_files: list[tuple[str, bytes]] = []
-    seen: set[str] = set()
-    for item in validated["content"]:
-        name = item["source"]
-        validated_name = _validate_content_name(name, "source manifest")
-        if validated_name in seen:
-            raise BundleError(
-                f"duplicate source manifest content path: {name!r}"
-            )
-        seen.add(validated_name)
+
+    def load_content(name: str) -> bytes:
         try:
             content_file = content_path(resolved.parent, name)
         except ValueError as exc:
             raise BundleError(f"invalid source content path: {exc}") from exc
-        data = _read_bounded_regular(
+        return _read_bounded_regular(
             content_file, _MAX_CONTENT_BYTES, f"source content {name!r}"
         )
-        _validate_content_data(data, f"source content {name!r}")
-        source_files.append((name, data))
-    return validated, raw, source_files
+
+    format_version, mod_id, loaded = _validate_manifest_and_content(
+        raw, load_content
+    )
+    return format_version, mod_id, raw, loaded
 
 
 def build_mod_bundle(
@@ -729,12 +813,14 @@ def build_mod_bundle(
     if not isinstance(repak, RepakCli):
         raise BundleError("repak backend must be a RepakCli")
     output = _validate_bundle_output(staged, output_path)
-    validated, manifest_raw, source_files = _read_manifest_source(manifest_path)
-    if validated["id"] != staged.mod_id:
+    format_version, mod_id, manifest_raw, source_files = (
+        _read_manifest_source(manifest_path)
+    )
+    if mod_id != staged.mod_id:
         raise BundleError(
             "source manifest mod id does not match the staged build"
         )
-    if validated["format_version"] != staged.format_version:
+    if format_version != staged.format_version:
         raise BundleError(
             "source manifest format version does not match the staged build"
         )
@@ -807,39 +893,37 @@ def build_mod_bundle(
             **source_members,
         }
         try:
-            descriptor, temp_name = tempfile.mkstemp(
-                prefix=".moonanchor-bundle-",
-                suffix=".tmp",
-                dir=output.parent,
+            staging = tempfile.TemporaryDirectory(
+                prefix=".moonanchor-bundle-", dir=output.parent
             )
-            os.close(descriptor)
         except OSError as exc:
             raise BundleError(
-                f"cannot create temporary bundle file: {exc}"
+                f"cannot create temporary bundle directory: {exc}"
             ) from exc
-        temp_path = Path(temp_name)
-        try:
+        with staging as staging_dir:
+            temp_path = Path(staging_dir) / "bundle.tmp"
             try:
-                _write_archive(temp_path, members)
-                archive_hasher = hashlib.sha256()
-                archive_size = 0
-                with temp_path.open("rb") as handle:
-                    while True:
-                        chunk = handle.read(1024 * 1024)
-                        if not chunk:
-                            break
-                        archive_size += len(chunk)
-                        archive_hasher.update(chunk)
-                archive_sha256 = archive_hasher.hexdigest()
-            except (OSError, ValueError, RuntimeError) as exc:
-                raise BundleError(f"cannot write mod bundle: {exc}") from exc
-            _publish_no_overwrite(temp_path, output)
-        finally:
-            if temp_path.exists() or temp_path.is_symlink():
                 try:
-                    temp_path.unlink()
-                except OSError:
-                    pass
+                    _write_archive(temp_path, members)
+                    archive_hasher = hashlib.sha256()
+                    archive_size = 0
+                    with temp_path.open("rb") as handle:
+                        while True:
+                            chunk = handle.read(1024 * 1024)
+                            if not chunk:
+                                break
+                            archive_size += len(chunk)
+                            archive_hasher.update(chunk)
+                    archive_sha256 = archive_hasher.hexdigest()
+                except (OSError, ValueError, RuntimeError) as exc:
+                    raise BundleError(
+                        f"cannot write mod bundle: {exc}"
+                    ) from exc
+                _publish_no_overwrite(temp_path, output)
+            except BundleError:
+                raise
+            except OSError as exc:
+                raise BundleError(f"cannot write mod bundle: {exc}") from exc
     return ModBundle(
         path=output,
         mod_id=staged.mod_id,

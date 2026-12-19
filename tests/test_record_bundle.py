@@ -203,6 +203,10 @@ class ModBundleBuildAndLoadTests(unittest.TestCase):
         second = self.base / "dist" / "second.moonmod"
         build_mod_bundle(self.staged, self.manifest_path, second, self.repak)
         self.assertEqual(self.output.read_bytes(), second.read_bytes())
+        self.assertEqual(
+            sorted(path.name for path in self.output.parent.iterdir()),
+            ["bundle-mod.moonmod", "second.moonmod"],
+        )
 
         loaded = load_mod_bundle(self.output)
         self.assertIsInstance(loaded, ModBundle)
@@ -429,6 +433,105 @@ class ModBundleValidationTests(unittest.TestCase):
         )
         with self.assertRaises(BundleError):
             load_mod_bundle(path)
+
+    def test_unsupported_compression_and_deep_json_are_rejected(self):
+        target = self.base / "lzma.moonmod"
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            with zipfile.ZipFile(target, "w") as archive:
+                for name, data in self.entries:
+                    if name == "source/files/content/notes.json":
+                        archive.writestr(
+                            name, data, compress_type=zipfile.ZIP_LZMA
+                        )
+                    else:
+                        archive.writestr(name, data)
+        with self.assertRaises(BundleError) as ctx:
+            load_mod_bundle(target)
+        self.assertIn("unsupported compression", str(ctx.exception))
+
+        deep = b'{"x":' + b"[" * 5000 + b"]" * 5000 + b"}"
+        path = self.mutate(
+            replace_entry(self.entries, "bundle.json", lambda _data: deep),
+            "deep.moonmod",
+        )
+        with self.assertRaises(BundleError):
+            load_mod_bundle(path)
+
+    def test_invalid_manifest_operations_are_rejected(self):
+        cases = (
+            (
+                "bad-op",
+                {
+                    "op": "BAD OP!",
+                    "target": "Record/Content/Test/New.uasset",
+                    "params": {},
+                },
+            ),
+            (
+                "bad-target",
+                {
+                    "op": "datatable.set_cell",
+                    "target": "../../evil\\path",
+                    "params": {},
+                },
+            ),
+            (
+                "nan-params",
+                {
+                    "op": "datatable.set_cell",
+                    "target": "Record/Content/Test/New.uasset",
+                    "params": {"x": float("nan")},
+                },
+            ),
+        )
+        for label, operation in cases:
+            with self.subTest(label=label):
+                document = {
+                    "format_version": "1.1.0",
+                    "id": "bundle-mod",
+                    "content": ["content/notes.json"],
+                    "operations": [operation],
+                }
+                raw = json.dumps(document).encode("utf-8")
+                entries = replace_entry(
+                    self.entries,
+                    "source/manifest.json",
+                    lambda _data: raw,
+                )
+                metadata = self.metadata(entries)
+                metadata["source"]["manifest"]["sha256"] = sha256(raw)
+                metadata["source"]["manifest"]["size"] = len(raw)
+                path = self.mutate(
+                    self.set_metadata(entries, metadata),
+                    f"operation-{label}.moonmod",
+                )
+                with self.assertRaises(BundleError):
+                    load_mod_bundle(path)
+
+    def test_posix_fifo_and_symlink_are_rejected(self):
+        if not hasattr(os, "mkfifo"):
+            self.skipTest("FIFO test requires POSIX mkfifo")
+        fifo = self.base / "fifo.moonmod"
+        os.mkfifo(fifo)
+        with self.assertRaises(BundleError) as ctx:
+            load_mod_bundle(fifo)
+        self.assertIn("regular file", str(ctx.exception))
+        link = self.base / "link.moonmod"
+        os.symlink(self.bundle_path, link)
+        with self.assertRaises(BundleError) as ctx:
+            load_mod_bundle(link)
+        self.assertIn("link", str(ctx.exception))
+
+    def test_pak_size_cap_is_enforced(self):
+        metadata = self.metadata(self.entries)
+        metadata["pak"]["size"] = bundle_module._MAX_PAK_BYTES + 1
+        path = self.mutate(
+            self.set_metadata(self.entries, metadata), "too-big.moonmod"
+        )
+        with self.assertRaises(BundleError) as ctx:
+            load_mod_bundle(path)
+        self.assertIn("size", str(ctx.exception))
 
     def test_manifest_consistency_and_malformed_archives(self):
         changed_manifest = replace_entry(

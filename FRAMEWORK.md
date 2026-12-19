@@ -321,8 +321,6 @@ live Record acceptance check.
    actions, `docs/releasing.md`, and release-foundation tests.
 7. **Player-grade install flow** (done for repository scope): added Record
    game-root discovery from `MOONANCHOR_RECORD_DIR` or Steam libraries with
-7. **Player-grade install flow** (done for repository scope): added Record
-   game-root discovery from `MOONANCHOR_RECORD_DIR` or Steam libraries with
    explicit `--game-root` override, per-user default state directories scoped
    per game root and outside it (`MOONANCHOR_STATE_DIR` override), `repak`
    discovery from flag/environment/PATH with actionable errors, `list`/`status`
