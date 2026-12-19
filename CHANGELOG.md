@@ -22,7 +22,7 @@ All notable changes to MOON ANCHOR are documented here.
   records (including reserved IDs and extended-prefix roots) remain loadable,
   verifiable, and uninstallable; `plan_install` rejects casefolded
   file/directory prefix collisions, display-name case conflicts within new or
-  installed directories and against existing on-disk directories, and
+  installed directories and against existing on-disk files and directories, and
   canonicalizes existing paths so Windows short-name aliases cannot bypass
   ownership checks. Extended-path normalization only strips drive/UNC forms,
   preserving absolute volume-GUID paths.

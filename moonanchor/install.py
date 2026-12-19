@@ -774,41 +774,54 @@ class Installer:
             lambda: self._plan_install_unlocked(staged)
         )
 
+    def _list_destination_entries(
+        self,
+        parent: Path,
+        listings: dict[Path, dict[str, list[str]]],
+    ) -> dict[str, list[str]]:
+        entries = listings.get(parent)
+        if entries is not None:
+            return entries
+        _check_path_links(parent, "destination parent")
+        entries = {}
+        try:
+            for entry in parent.iterdir():
+                entries.setdefault(entry.name.casefold(), []).append(entry.name)
+        except OSError as exc:
+            raise InstallError(
+                f"cannot inspect destination parent {parent}: {exc}"
+            ) from exc
+        listings[parent] = entries
+        return entries
+
+    def _check_case_collision(
+        self,
+        display: str,
+        listings: dict[Path, dict[str, list[str]]],
+        *,
+        label: str,
+    ) -> None:
+        parts = display.split("/")
+        parent = self.root.joinpath(*parts[:-1])
+        if not parent.is_dir():
+            return
+        name = parts[-1]
+        entries = self._list_destination_entries(parent, listings)
+        for existing in entries.get(name.casefold(), ()):
+            if existing != name:
+                existing_display = "/".join([*parts[:-1], existing])
+                raise InstallError(
+                    f"install {label} {display!r} case-collides with "
+                    f"existing path {existing_display!r}"
+                )
+
     def _check_directory_case_collisions(
         self,
         new_dir_prefixes: dict[str, str],
         listings: dict[Path, dict[str, list[str]]],
     ) -> None:
         for display in new_dir_prefixes.values():
-            parts = display.split("/")
-            parent = self.root.joinpath(*parts[:-1])
-            name = parts[-1]
-            if not parent.is_dir():
-                continue
-            entries = listings.get(parent)
-            if entries is None:
-                entries = {}
-                try:
-                    for entry in parent.iterdir():
-                        try:
-                            if not entry.is_dir():
-                                continue
-                        except OSError:
-                            continue
-                        entries.setdefault(entry.name.casefold(), []).append(
-                            entry.name
-                        )
-                except OSError as exc:
-                    raise InstallError(
-                        f"cannot inspect destination parent {parent}: {exc}"
-                    ) from exc
-                listings[parent] = entries
-            for existing in entries.get(name.casefold(), ()):
-                if existing != name:
-                    raise InstallError(
-                        f"install directory {display!r} case-collides with "
-                        f"existing directory {existing!r}"
-                    )
+            self._check_case_collision(display, listings, label="directory")
 
     def _canonical_path_key(self, relative: str) -> str:
         path = self.root.joinpath(*relative.split("/"))
@@ -926,6 +939,7 @@ class Installer:
                         f"mod {owned_dir[1]!r}"
                     )
             self._check_directory_case_collisions(path_dir_prefixes, listings)
+            self._check_case_collision(path, listings, label="path")
             if key != _path_key(path):
                 raise InstallError(
                     f"install path must use its canonical name: {path!r}"

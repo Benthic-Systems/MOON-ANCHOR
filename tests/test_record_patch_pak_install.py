@@ -1661,6 +1661,56 @@ class InstallPayloadCoreTests(unittest.TestCase):
             self.installer.plan_install(payload)
         self.assertIn("case-collid", str(ctx.exception).lower())
 
+    def test_plan_rejects_case_colliding_existing_file(self):
+        existing = self.root / "Record/base.bin"
+        existing.parent.mkdir(parents=True)
+        existing.write_bytes(b"original")
+        data = b"replacement"
+        payload = InstallPayload(
+            "case-file-mod",
+            (
+                InstallPayloadFile(
+                    path="Record/BASE.bin",
+                    data=data,
+                    sha256=sha256(data),
+                    size=len(data),
+                ),
+            ),
+            allow_replace=True,
+        )
+        with self.assertRaises(InstallError) as ctx:
+            self.installer.plan_install(payload)
+        self.assertIn("case-collid", str(ctx.exception).lower())
+        with self.assertRaises(InstallError):
+            self.installer.apply_install(payload)
+        self.assertEqual(existing.read_bytes(), b"original")
+        self.assertEqual(
+            [entry.name for entry in existing.parent.iterdir()], ["base.bin"]
+        )
+        self.assertFalse((self.state / "installs/case-file-mod.json").exists())
+
+    def test_plan_rejects_directory_case_colliding_with_existing_file(self):
+        existing = self.root / "Record/foo"
+        existing.parent.mkdir(parents=True)
+        existing.write_bytes(b"original")
+        data = b"new"
+        payload = InstallPayload(
+            "file-dir-case-mod",
+            (
+                InstallPayloadFile(
+                    path="Record/Foo/x.bin",
+                    data=data,
+                    sha256=sha256(data),
+                    size=len(data),
+                ),
+            ),
+            allow_replace=False,
+        )
+        with self.assertRaises(InstallError) as ctx:
+            self.installer.plan_install(payload)
+        self.assertIn("case-collid", str(ctx.exception).lower())
+        self.assertEqual(existing.read_bytes(), b"original")
+
     def test_same_process_state_lock_waiter_honors_timeout(self):
         from moonanchor import install as install_module
 
