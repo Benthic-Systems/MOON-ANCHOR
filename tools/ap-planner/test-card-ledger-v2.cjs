@@ -658,18 +658,35 @@ test('build-site.cjs removes only the previously referenced hashed data file',()
 		fs.rmSync(tempDir,{recursive:true,force:true});
 	}
 });
-test('normal builds remove previously copied private icons',()=>{
+test('normal builds remove only manifest-listed private icons',()=>{
 	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-private-'));
 	try{
 		const plannerDir=path.join(tempDir,'AP-PLANNER');
-		fs.mkdirSync(plannerDir,{recursive:true});
+		const imagesDir=path.join(plannerDir,'images');
+		fs.mkdirSync(imagesDir,{recursive:true});
 		fs.writeFileSync(path.join(plannerDir,'card-icons.js'),'private mapping');
-		fs.mkdirSync(path.join(plannerDir,'images'));
-		fs.writeFileSync(path.join(plannerDir,'images','T_Com_001_Icon.png'),'private image');
+		fs.writeFileSync(path.join(imagesDir,'T_Com_001_Icon.png'),'private image');
+		fs.writeFileSync(path.join(imagesDir,'unrelated.png'),'keep me');
+		fs.writeFileSync(path.join(plannerDir,'.card-icons-manifest.json'),JSON.stringify(['card-icons.js','images/T_Com_001_Icon.png']));
 		const result=childProcess.spawnSync(process.execPath,[path.join(__dirname,'build-site.cjs'),tempDir],{encoding:'utf8'});
 		assert.equal(result.status,0,'build-site.cjs failed: '+(result.stderr||result.stdout));
-		assert.equal(fs.existsSync(path.join(plannerDir,'card-icons.js')),false,'private mapping must be removed');
-		assert.equal(fs.existsSync(path.join(plannerDir,'images')),false,'private images must be removed');
+		assert.equal(fs.existsSync(path.join(plannerDir,'card-icons.js')),false,'manifest-listed mapping must be removed');
+		assert.equal(fs.existsSync(path.join(imagesDir,'T_Com_001_Icon.png')),false,'manifest-listed image must be removed');
+		assert.equal(fs.existsSync(path.join(imagesDir,'unrelated.png')),true,'unrelated images must be kept');
+		assert.equal(fs.existsSync(path.join(plannerDir,'.card-icons-manifest.json')),false,'manifest must be removed');
+	}finally{
+		fs.rmSync(tempDir,{recursive:true,force:true});
+	}
+});
+test('normal builds leave unmanifested images alone',()=>{
+	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-private-'));
+	try{
+		const imagesDir=path.join(tempDir,'AP-PLANNER','images');
+		fs.mkdirSync(imagesDir,{recursive:true});
+		fs.writeFileSync(path.join(imagesDir,'unrelated.png'),'keep me');
+		const result=childProcess.spawnSync(process.execPath,[path.join(__dirname,'build-site.cjs'),tempDir],{encoding:'utf8'});
+		assert.equal(result.status,0,'build-site.cjs failed: '+(result.stderr||result.stdout));
+		assert.equal(fs.existsSync(path.join(imagesDir,'unrelated.png')),true,'unrelated images must be kept without a manifest');
 	}finally{
 		fs.rmSync(tempDir,{recursive:true,force:true});
 	}

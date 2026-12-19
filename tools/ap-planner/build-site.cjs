@@ -15,6 +15,7 @@ const DATA_SOURCE = path.join(SOURCE_DIR, 'card-data.js');
 const HTML_NAME = 'index.html';
 const DATA_BASENAME = 'card-data.js';
 const PLANNER_DIR = 'AP-PLANNER';
+const ICON_MANIFEST = '.card-icons-manifest.json';
 const FONTS_SOURCE = path.join(SOURCE_DIR, 'fonts');
 const LANDING_HTML = `<!doctype html>
 <html lang="en">
@@ -207,10 +208,38 @@ function main() {
   if (withIcons) {
     fs.copyFileSync(iconsScript, path.join(plannerDir, 'card-icons.js'));
     fs.cpSync(imagesDir, path.join(plannerDir, 'images'), { recursive: true });
+    const generated = ['card-icons.js'];
+    const walk = (dir, prefix) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const rel = `${prefix}/${entry.name}`;
+        if (entry.isDirectory()) walk(path.join(dir, entry.name), rel);
+        else generated.push(rel);
+      }
+    };
+    walk(imagesDir, 'images');
+    fs.writeFileSync(path.join(plannerDir, ICON_MANIFEST), JSON.stringify(generated, null, 2) + '\n');
   } else {
     // Never leave private game assets behind from an earlier --with-icons build.
-    for (const stale of ['card-icons.js', 'images']) {
-      fs.rmSync(path.join(plannerDir, stale), { recursive: true, force: true });
+    // Only remove files the builder recorded as generated, never unrelated ones.
+    const manifestPath = path.join(plannerDir, ICON_MANIFEST);
+    if (fs.existsSync(manifestPath)) {
+      let generated = [];
+      try {
+        const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+        if (Array.isArray(parsed)) generated = parsed;
+      } catch {
+        generated = [];
+      }
+      const plannerRoot = path.resolve(plannerDir) + path.sep;
+      for (const rel of generated) {
+        if (typeof rel !== 'string') continue;
+        const full = path.resolve(plannerDir, rel);
+        if (!full.startsWith(plannerRoot)) continue;
+        fs.rmSync(full, { force: true });
+      }
+      fs.rmSync(manifestPath, { force: true });
+      const imagesOut = path.join(plannerDir, 'images');
+      if (fs.existsSync(imagesOut) && fs.readdirSync(imagesOut).length === 0) fs.rmdirSync(imagesOut);
     }
   }
 
