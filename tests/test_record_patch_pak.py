@@ -1,5 +1,6 @@
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
+import errno
 import hashlib
 import io
 import json
@@ -569,6 +570,57 @@ class PatchPakBuilderTests(unittest.TestCase):
         self.assertEqual(destination.read_bytes(), b"winner")
         self.assertEqual(source.read_bytes(), b"loser")
         self.assertTrue(source.exists())
+
+    @unittest.skipIf(os.name == "nt", "POSIX hard-link fallback")
+    def test_publish_falls_back_when_links_unsupported(self):
+        link_errors = list(
+            dict.fromkeys(
+                (
+                    errno.EPERM,
+                    errno.EOPNOTSUPP,
+                    getattr(errno, "ENOTSUP", errno.EOPNOTSUPP),
+                    errno.ENOSYS,
+                )
+            )
+        )
+        for error_number in link_errors:
+            with self.subTest(errno=error_number):
+                source = self.base / f"source-{error_number}.pak"
+                destination = self.base / f"destination-{error_number}.pak"
+                source.write_bytes(b"pakbytes")
+                with mock.patch.object(
+                    patch_pak_module.os,
+                    "link",
+                    side_effect=OSError(error_number, "links unsupported"),
+                ):
+                    patch_pak_module._publish_no_overwrite(source, destination)
+                self.assertEqual(destination.read_bytes(), b"pakbytes")
+                self.assertFalse(source.exists())
+                source.write_bytes(b"loser")
+                destination.write_bytes(b"winner")
+                with mock.patch.object(
+                    patch_pak_module.os,
+                    "link",
+                    side_effect=OSError(error_number, "links unsupported"),
+                ):
+                    with self.assertRaises(PatchPakError) as ctx:
+                        patch_pak_module._publish_no_overwrite(
+                            source, destination
+                        )
+                self.assertIn("already exists", str(ctx.exception))
+                self.assertEqual(destination.read_bytes(), b"winner")
+                self.assertTrue(source.exists())
+
+    def test_exclusive_file_write_cleans_up_partial_destination(self):
+        destination = self.base / "partial.pak"
+        with mock.patch.object(
+            patch_pak_module.os, "fsync", side_effect=OSError("disk full")
+        ):
+            with self.assertRaises(OSError):
+                patch_pak_module._write_exclusive_file(
+                    destination, b"partial"
+                )
+        self.assertFalse(destination.exists())
 
     def test_concurrent_publication_has_one_atomic_winner(self):
         staged = self.make_staged()

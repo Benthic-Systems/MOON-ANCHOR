@@ -125,10 +125,13 @@ installer (`moonanchor/install.py`) is a separate step:
 - rejects linked/junction or escaping destination and staging paths, and
   case-insensitive overlapping installed mod paths;
 - serializes mutating install/uninstall operations across threads and
-  processes with a lock file in the state directory, creates install records
-  atomically without overwriting, and snapshots immutable pak data for
-  verification; new-file publication uses no-overwrite rename on Windows and
-  hard-link publication on POSIX (requiring hard-link support);
+  processes with a lock file in the state directory, uses shared locks for
+  read-only planning/verification, creates install records without overwriting,
+  and snapshots immutable pak data for verification; new-file publication uses
+  an atomic no-overwrite rename on Windows and atomic hard-link publication on
+  POSIX, falling back to exclusive create/write where hard links are
+  unsupported (no-overwrite, but not crash-atomic, so interrupted writes may
+  leave a partial file or record to remove before retrying);
 - backs up originals and replaces files transactionally with rollback on
   failure;
 - writes an install record listing every changed file, its hash, and backup
@@ -142,7 +145,7 @@ Record-specific patch-pak packaging is available through the Record adapter:
 `python -m moonanchor package <stage> --output <mod.pak>` uses the configured
 `repak` executable to create and verify a patch pak containing only changed
 staged targets. `python -m moonanchor install-pak <mod.pak> [--mod-id <id>]`
-re-verifies that pak through `repak` and installs it atomically at
+re-verifies that pak through `repak` and installs it transactionally at
 `Record/Content/Paks/<mod_id>_P.pak` (patch priority) through the same
 dry-run/apply, backup, verify-install, and uninstall record workflow. Existing
 destination files are never overwritten, and uninstall removes the pak and any

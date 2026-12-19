@@ -5,7 +5,7 @@ unchanged base-game assets. Legacy staged builds without recorded changed state
 are rejected. The external ``repak`` backend packs a temporary directory into a
 UE4.27 V11 pak with a ``../../../`` mount point, then the result's reported
 mount point, version, file count, and exact staged path/SHA-256 set are
-verified before being atomically published under a new output path. Concurrent
+verified before being published under a new output path. Concurrent
 publication attempts cannot overwrite one another. Existing patch paks can be
 re-verified with ``repak`` and converted into a no-overwrite installer payload
 for placement in a game's ``Record/Content/Paks`` directory as a ``_P.pak``
@@ -14,6 +14,7 @@ patch. No encryption key or game installation is required.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import errno
 import hashlib
 import os
 from pathlib import Path
@@ -157,8 +158,35 @@ def _is_within(candidate: Path, root: Path) -> bool:
     return True
 
 
+def _write_exclusive_file(destination: Path, data: bytes) -> None:
+    """Publish with exclusive creation, not crash atomicity."""
+    flags = (
+        os.O_WRONLY
+        | os.O_CREAT
+        | os.O_EXCL
+        | getattr(os, "O_BINARY", 0)
+    )
+    descriptor = os.open(destination, flags, 0o600)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException:
+        try:
+            destination.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
 def _publish_no_overwrite(source: Path, destination: Path) -> None:
-    """Atomically publish ``source`` at ``destination`` without overwriting it."""
+    """Publish ``source`` at ``destination`` without overwriting it.
+
+    POSIX hard-link publication falls back to exclusive create/write on
+    filesystems that do not support hard links; the fallback is no-overwrite
+    but not crash-atomic.
+    """
     if destination.exists() or destination.is_symlink():
         raise PatchPakError(f"patch pak output already exists: {destination}")
     try:
@@ -166,15 +194,26 @@ def _publish_no_overwrite(source: Path, destination: Path) -> None:
             # Windows os.rename fails with FileExistsError instead of replacing.
             os.rename(source, destination)
             return
-        os.link(source, destination)
+        try:
+            os.link(source, destination)
+        except FileExistsError:
+            raise
+        except OSError as exc:
+            if exc.errno not in (
+                errno.EPERM,
+                errno.EOPNOTSUPP,
+                getattr(errno, "ENOTSUP", errno.EOPNOTSUPP),
+                errno.ENOSYS,
+            ):
+                raise
+            data = source.read_bytes()
+            _write_exclusive_file(destination, data)
     except FileExistsError as exc:
         raise PatchPakError(
             f"patch pak output already exists: {destination}"
         ) from exc
     except OSError as exc:
-        raise PatchPakError(
-            f"cannot publish patch pak atomically: {exc}"
-        ) from exc
+        raise PatchPakError(f"cannot publish patch pak: {exc}") from exc
     try:
         source.unlink()
     except OSError:

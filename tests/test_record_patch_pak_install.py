@@ -1572,7 +1572,17 @@ class InstallPayloadCoreTests(unittest.TestCase):
         from moonanchor import install as install_module
 
         target = self.base / "fallback.bin"
-        for error_number in (errno.EPERM, errno.EOPNOTSUPP):
+        link_errors = list(
+            dict.fromkeys(
+                (
+                    errno.EPERM,
+                    errno.EOPNOTSUPP,
+                    getattr(errno, "ENOTSUP", errno.EOPNOTSUPP),
+                    errno.ENOSYS,
+                )
+            )
+        )
+        for error_number in link_errors:
             with self.subTest(errno=error_number):
                 target.unlink(missing_ok=True)
                 with mock.patch.object(
@@ -1599,6 +1609,164 @@ class InstallPayloadCoreTests(unittest.TestCase):
                     ],
                     [],
                 )
+        target.unlink(missing_ok=True)
+        calls = []
+        real_fsync = install_module.os.fsync
+
+        def fsync_then_fail(fd):
+            calls.append(1)
+            if len(calls) == 2:
+                raise OSError(errno.ENOSPC, "disk full")
+            return real_fsync(fd)
+
+        with mock.patch.object(
+            install_module.os,
+            "link",
+            side_effect=OSError(errno.EPERM, "links unsupported"),
+        ), mock.patch.object(
+            install_module.os, "fsync", side_effect=fsync_then_fail
+        ):
+            with self.assertRaises(InstallError) as ctx:
+                install_module._atomic_write_new(target, b"partial")
+        self.assertIn("cannot create destination", str(ctx.exception))
+        self.assertFalse(target.exists())
+        self.assertEqual(
+            [
+                item
+                for item in self.base.iterdir()
+                if item.name.startswith(".moonanchor-")
+            ],
+            [],
+        )
+
+    def test_write_exclusive_new_cleans_up_partial_file_on_failure(self):
+        from moonanchor import install as install_module
+
+        target = self.base / "partial.bin"
+        with mock.patch.object(
+            install_module.os, "fsync", side_effect=OSError("disk full")
+        ):
+            with self.assertRaises(OSError):
+                install_module._write_exclusive_new(target, b"partial")
+        self.assertFalse(target.exists())
+
+    def test_concurrent_directory_removal_rolls_back_oversized_record(self):
+        from moonanchor import install as install_module
+
+        existing = self.root / "Record/Existing/data.bin"
+        existing.parent.mkdir(parents=True)
+        existing.write_bytes(b"original")
+        other_dir = self.root / "Record/Other"
+        other_dir.mkdir(parents=True)
+        new_data = b"replacement"
+        extra_data = b"newfile"
+        payload = InstallPayload(
+            "race-record-mod",
+            (
+                InstallPayloadFile(
+                    path="Record/Existing/data.bin",
+                    data=new_data,
+                    sha256=sha256(new_data),
+                    size=len(new_data),
+                ),
+                InstallPayloadFile(
+                    path="Record/Other/new.bin",
+                    data=extra_data,
+                    sha256=sha256(extra_data),
+                    size=len(extra_data),
+                ),
+            ),
+        )
+        predicted = []
+        real_encode = self.installer._encode_record
+
+        def capture(record):
+            predicted.append(record)
+            return real_encode(record)
+
+        with mock.patch.object(
+            self.installer, "_encode_record", side_effect=capture
+        ):
+            self.installer.plan_install(payload)
+        self.assertEqual(len(predicted), 1)
+        self.assertEqual(predicted[0].created_dirs, ())
+        with mock.patch.object(install_module, "_MAX_RECORD_BYTES", 10**9):
+            predicted_length = len(real_encode(predicted[0]))
+        real_plan = self.installer._plan_install_unlocked
+        removed = {"done": False}
+
+        def racing_plan(staged):
+            result = real_plan(staged)
+            if not removed["done"]:
+                removed["done"] = True
+                other_dir.rmdir()
+            return result
+
+        with mock.patch.object(
+            install_module, "_MAX_RECORD_BYTES", predicted_length
+        ), mock.patch.object(
+            self.installer, "_plan_install_unlocked", side_effect=racing_plan
+        ):
+            with self.assertRaises(InstallError) as ctx:
+                self.installer.apply_install(payload)
+        self.assertIn("too large", str(ctx.exception))
+        self.assertEqual(existing.read_bytes(), b"original")
+        self.assertFalse((other_dir / "new.bin").exists())
+        self.assertFalse(other_dir.exists())
+        self.assertFalse(
+            (self.state / "installs/race-record-mod.json").exists()
+        )
+        blobs_dir = self.state / "blobs"
+        if blobs_dir.exists():
+            self.assertEqual(
+                [path for path in blobs_dir.rglob("*") if path.is_file()], []
+            )
+
+    def test_state_reads_are_bounded_and_regular_file_only(self):
+        from moonanchor import install as install_module
+
+        target = self.root / "Record/Content/New/data.bin"
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b"original")
+        new_data = b"replacement"
+        payload = InstallPayload(
+            "bounded-mod",
+            (
+                InstallPayloadFile(
+                    path="Record/Content/New/data.bin",
+                    data=new_data,
+                    sha256=sha256(new_data),
+                    size=len(new_data),
+                ),
+            ),
+            allow_replace=True,
+        )
+        record = self.installer.apply_install(payload)
+        blob = self.state / "blobs" / record.files[0].original_sha256
+        self.assertTrue(blob.is_file())
+        blob.write_bytes(b"x" * (len(b"original") + 1))
+        with self.assertRaises(InstallError) as ctx:
+            self.installer.verify_install("bounded-mod")
+        self.assertIn("failed integrity check", str(ctx.exception))
+
+        record_path = self.state / "installs" / "bounded-mod.json"
+        self.assertEqual(
+            self.installer._load_record("bounded-mod").mod_id, "bounded-mod"
+        )
+        record_path.write_bytes(b"x" * 1000)
+        with mock.patch.object(install_module, "_MAX_RECORD_BYTES", 100):
+            with self.assertRaises(InstallError) as ctx:
+                self.installer._load_record("bounded-mod")
+        self.assertIn("too large", str(ctx.exception))
+        directory = self.base / "not-a-file"
+        directory.mkdir()
+        with self.assertRaises(InstallError) as ctx:
+            install_module._read_regular_file(
+                directory,
+                missing_message="missing regular file",
+                read_label="test file",
+            )
+        self.assertIn("missing regular file", str(ctx.exception))
 
     def test_plan_install_rejects_too_many_files(self):
         from moonanchor import install as install_module

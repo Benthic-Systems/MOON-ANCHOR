@@ -82,11 +82,15 @@ python -B -m moonanchor build path\to\manifest.json --stage stage\my-mod
 
 Installation and uninstallation are dry-run by default and keep backups and
 install records in a state directory outside the game root. Mutating install
-and uninstall operations serialize on a lock file in that state directory, and
-install records are created atomically without overwriting. New-file
-publication uses a no-overwrite rename on Windows and hard-link publication on
-POSIX, where it requires filesystem hard-link support. Pass `--apply` only
-after reviewing the plan:
+and uninstall operations serialize on a lock file in that state directory,
+while read-only planning and verification use shared locks and reject linked
+state directories; install records are created without overwriting. New-file
+publication uses an atomic no-overwrite rename on Windows and atomic hard-link
+publication on POSIX, falling back to exclusive create/write on POSIX
+filesystems without hard-link support. The fallback is no-overwrite but not
+crash-atomic, so an interrupted write can leave a partial game file or install
+record that must be removed before retrying. Pass `--apply` only after
+reviewing the plan:
 
 ```powershell
 python -B -m moonanchor install stage\my-mod --game-root <game-dir> --state-dir .cache\installs
@@ -106,11 +110,14 @@ Packaging includes only changed staged targets under `Record/`, rejects
 `Record/Content/Paks/` replacements, packs as UE4.27 V11 with a `../../../`
 mount point and no encryption key, verifies the pak's reported version, mount
 point, entry count, and exact path/SHA-256 set through `repak info` and
-`repak hash-list`, and atomically publishes the output only after verification.
-The output must be a new `.pak` path; existing files, concurrently created
-outputs, and non-`.pak` paths are rejected. Staged build metadata records which
-targets changed; version 1 stages still load but are rejected for packaging
-until rebuilt and restaged because their changed state is unknown.
+`repak hash-list`, and publishes the output without overwriting only after
+verification (atomic hard-link publication on POSIX, with an exclusive
+create/write fallback on filesystems without hard links that is no-overwrite
+but not crash-atomic). The output must be a new `.pak` path; existing files,
+concurrently created outputs, and non-`.pak` paths are rejected. Staged build
+metadata records which targets changed; version 1 stages still load but are
+rejected for packaging until rebuilt and restaged because their changed state
+is unknown.
 
 A packaged patch pak can be installed, verified, and uninstalled through the
 same transactional installer. The pak is re-verified through `repak info` and

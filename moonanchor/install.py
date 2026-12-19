@@ -222,7 +222,85 @@ def _atomic_write(path: Path, data: bytes) -> None:
         raise
 
 
+def _read_regular_file(
+    path: Path,
+    *,
+    missing_message: str,
+    read_label: str,
+    max_bytes: int | None = None,
+    too_large_message: str | None = None,
+) -> bytes:
+    try:
+        before = os.stat(path, follow_symlinks=False)
+    except FileNotFoundError as exc:
+        raise InstallError(missing_message) from exc
+    except OSError as exc:
+        raise InstallError(f"cannot inspect {read_label}: {exc}") from exc
+    if not stat.S_ISREG(before.st_mode):
+        raise InstallError(missing_message)
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    try:
+        descriptor = os.open(path, flags)
+    except FileNotFoundError as exc:
+        raise InstallError(missing_message) from exc
+    except OSError as exc:
+        raise InstallError(f"cannot read {read_label}: {exc}") from exc
+    try:
+        try:
+            opened = os.fstat(descriptor)
+            after = os.stat(path, follow_symlinks=False)
+        except OSError as exc:
+            raise InstallError(f"cannot inspect {read_label}: {exc}") from exc
+        if not stat.S_ISREG(opened.st_mode) or not stat.S_ISREG(after.st_mode):
+            raise InstallError(missing_message)
+        identity = (opened.st_dev, opened.st_ino)
+        if identity != (after.st_dev, after.st_ino) or identity != (
+            before.st_dev,
+            before.st_ino,
+        ):
+            raise InstallError(f"{read_label} changed while opening")
+        if max_bytes is not None and opened.st_size > max_bytes:
+            raise InstallError(
+                too_large_message or f"{read_label} is too large"
+            )
+        chunks: list[bytes] = []
+        remaining = None if max_bytes is None else max_bytes + 1
+        while True:
+            if remaining is None:
+                chunk_size = 1024 * 1024
+            else:
+                if remaining <= 0:
+                    break
+                chunk_size = min(1024 * 1024, remaining)
+            try:
+                chunk = os.read(descriptor, chunk_size)
+            except OSError as exc:
+                raise InstallError(f"cannot read {read_label}: {exc}") from exc
+            if not chunk:
+                break
+            chunks.append(chunk)
+            if remaining is not None:
+                remaining -= len(chunk)
+        data = b"".join(chunks)
+        if max_bytes is not None and len(data) > max_bytes:
+            raise InstallError(
+                too_large_message or f"{read_label} is too large"
+            )
+        return data
+    finally:
+        try:
+            os.close(descriptor)
+        except OSError:
+            pass
+
+
 def _write_exclusive_new(path: Path, data: bytes) -> None:
+    """Publish complete bytes with exclusive creation, not crash atomicity."""
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         with os.fdopen(descriptor, "wb") as handle:
@@ -247,7 +325,9 @@ def _atomic_write_new(
 
     Windows uses an atomic no-overwrite rename. POSIX uses hard-link
     publication to a complete temporary file, falling back to an exclusive
-    create/write on filesystems that do not support hard links.
+    create/write on filesystems that do not support hard links. The fallback
+    prevents overwriting existing paths but publishes an initially empty file
+    before writing complete contents, so it is not crash-atomic.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary = tempfile.mkstemp(prefix=".moonanchor-", dir=path.parent)
@@ -558,49 +638,46 @@ class Installer:
     def _store_blob(self, data: bytes) -> str:
         digest = _sha256(data)
         path = self._blob_path(digest)
-        if path.exists():
-            if path.is_symlink() or not path.is_file():
-                raise InstallError("backup blob path is not a regular file")
-            try:
-                if _sha256_file(path)[0] != digest:
-                    raise InstallError(
-                        f"backup blob failed integrity check: {digest}"
-                    )
-            except OSError as exc:
-                raise InstallError(f"cannot inspect backup blob: {exc}") from exc
+        if path.exists() or path.is_symlink():
+            existing = _read_regular_file(
+                path,
+                missing_message="backup blob path is not a regular file",
+                read_label=f"backup blob {digest}",
+                max_bytes=len(data),
+                too_large_message=(
+                    f"backup blob failed integrity check: {digest}"
+                ),
+            )
+            if _sha256(existing) != digest:
+                raise InstallError(
+                    f"backup blob failed integrity check: {digest}"
+                )
             return digest
         _atomic_write(path, data)
         return digest
 
     def _load_blob(self, digest: str, size: int) -> bytes:
         path = self._blob_path(digest)
-        if path.is_symlink() or not path.is_file():
-            raise InstallError(f"missing backup blob: {digest}")
-        try:
-            data = path.read_bytes()
-        except OSError as exc:
-            raise InstallError(f"cannot read backup blob {digest}: {exc}") from exc
+        data = _read_regular_file(
+            path,
+            missing_message=f"missing backup blob: {digest}",
+            read_label=f"backup blob {digest}",
+            max_bytes=size,
+            too_large_message=f"backup blob failed integrity check: {digest}",
+        )
         if len(data) != size or _sha256(data) != digest:
             raise InstallError(f"backup blob failed integrity check: {digest}")
         return data
 
     def _load_record(self, mod_id: str) -> InstallRecord:
         path = self._record_path(mod_id, allow_legacy_reserved=True)
-        if path.is_symlink() or not path.is_file():
-            raise InstallError(f"mod is not installed: {mod_id!r}")
-        try:
-            if path.stat().st_size > _MAX_RECORD_BYTES:
-                raise InstallError(f"install record for {mod_id!r} is too large")
-        except OSError as exc:
-            raise InstallError(
-                f"cannot read install record for {mod_id!r}: {exc}"
-            ) from exc
-        try:
-            raw = path.read_bytes()
-        except OSError as exc:
-            raise InstallError(f"cannot read install record for {mod_id!r}: {exc}") from exc
-        if len(raw) > _MAX_RECORD_BYTES:
-            raise InstallError(f"install record for {mod_id!r} is too large")
+        raw = _read_regular_file(
+            path,
+            missing_message=f"mod is not installed: {mod_id!r}",
+            read_label=f"install record for {mod_id!r}",
+            max_bytes=_MAX_RECORD_BYTES,
+            too_large_message=f"install record for {mod_id!r} is too large",
+        )
         try:
             document = json.loads(
                 raw.decode("utf-8"), object_pairs_hook=_reject_duplicate_keys

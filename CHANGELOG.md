@@ -6,9 +6,10 @@ All notable changes to MOON ANCHOR are documented here.
 
 ### Added
 - `Installer` support for prebuilt `InstallPayload`/`InstallPayloadFile`
-  artifacts, atomic no-overwrite creation for new destinations and install
-  records (POSIX falls back to exclusive create/write when hard links are
-  unsupported), and an `allow_replace=False` mode that refuses existing or
+  artifacts, no-overwrite creation for new destinations and install records
+  (Windows rename and POSIX hard-link publication, with an exclusive
+  create/write fallback on POSIX without hard links that is no-overwrite but
+  not crash-atomic), and an `allow_replace=False` mode that refuses existing or
   concurrently created files. Installer files require immutable `bytes`,
   mutating install/uninstall operations serialize on a region-locked
   state-directory lock with regular-file and path-identity checks, concurrent
@@ -16,7 +17,8 @@ All notable changes to MOON ANCHOR are documented here.
   read-only planning/verification use a read-only/shared lock (including
   Windows shared byte-range locks) and retry if a lock appears (thread lock
   waits also honor the lock timeout), unlocked read paths reject linked state
-  directories, extended-length
+  directories, install records and backup blobs are read from checked regular
+  files with strict size bounds, extended-length
   path prefixes are normalized for roots and records, and Windows
   extended-length paths are normalized during containment checks across
   installer, patch-pak, and profile paths; resolution failures such as symlink
@@ -52,7 +54,9 @@ All notable changes to MOON ANCHOR are documented here.
   verified patch paks from `verify_patch_pak`/`build_patch_pak` and produces a
   no-overwrite installer payload; `verify_patch_pak` and `build_patch_pak`
   validate returned `hash_list` mappings and re-check their immutable packed
-  snapshots before publishing/returning; `stage_build` validates
+  snapshots before publishing/returning; output publication uses atomic
+  no-overwrite rename/link with an exclusive create/write fallback on POSIX
+  without hard links; `stage_build` validates
   `result.mod_id` before creating a stage directory; and manifest content
   containment normalizes Windows extended-length paths.
 - CLI command `install-pak` with dry-run/apply, `--mod-id` (defaulting to the
