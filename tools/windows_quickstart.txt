@@ -1,0 +1,27 @@
+MOON ANCHOR for Windows
+========================
+
+This folder contains moonanchor.exe, the bundled repak.exe tool, and their
+licenses. Python is not required.
+
+AP Planner (no installation):
+  https://benthic-systems.github.io/MOON-ANCHOR/AP-PLANNER/
+
+Validate a mod manifest:
+  moonanchor.exe validate path\to\manifest.json
+
+Preview intended changes:
+  moonanchor.exe preview path\to\manifest.json
+
+Install a mod (dry-run first, then apply with the game closed):
+  moonanchor.exe install path\to\mod --apply
+
+Uninstall and restore backups:
+  moonanchor.exe uninstall <mod-id> --apply
+
+repak is bundled for patch-pak packaging and installation. Override it with
+--repak <path> or the MOONANCHOR_REPAK environment variable if needed.
+
+Always close Fate/EXTRA Record before applying or uninstalling modifications.
+Full documentation:
+  https://github.com/Benthic-Systems/MOON-ANCHOR/blob/main/docs/README.md

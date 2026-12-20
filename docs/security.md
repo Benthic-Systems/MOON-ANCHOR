@@ -144,7 +144,8 @@ back on failure, and keep backup blobs in a state directory outside the game
 root. State defaults to a per-user directory scoped to the detected game root
 and outside it (`MOONANCHOR_STATE_DIR` overrides it), `--game-root`
 auto-detects the Record root from `MOONANCHOR_RECORD_DIR` or Steam library
-metadata, and `repak` is resolved from `--repak`, `MOONANCHOR_REPAK`, or
+metadata, and `repak` is resolved from `--repak`, `MOONANCHOR_REPAK`,
+the bundled executable beside the Windows standalone `moonanchor.exe`, or
 `PATH`. Applying changes refuses while a visible process runs from the game
 root (Windows Toolhelp32; Linux `/proc` including Wine/Proton cmdline/maps;
 macOS `libproc` executable paths via `ctypes`; unsupported platforms and
@@ -157,9 +158,13 @@ The optional Windows standalone executable is built in CI from the same
 stdlib-only package with a pinned PyInstaller build dependency; it is not a
 separate runtime or code path. The build seeds PyInstaller's
 `PYTHONHASHSEED` and `SOURCE_DATE_EPOCH` and uses deterministic ZIP metadata,
-and CI checks that repeated same-toolchain builds are byte-identical. Verify
-the published archive's SHA-256 before running it, and keep `repak` as the
-same explicitly configured external tool.
+and CI checks that repeated same-toolchain builds are byte-identical. Release
+archives also bundle `repak` v0.2.3: the build fetches the upstream release zip
+with `tools/fetch_repak.py`, verifies its pinned size and SHA-256 before
+extracting only `repak.exe`, the Apache/MIT licenses, and readme, and smoke
+tests require it. Verify the published archive's SHA-256 before running it;
+explicit `--repak` or `MOONANCHOR_REPAK` still overrides the bundled tool, and
+source/wheel installs keep `repak` external.
 
 Live checks against a real game install are explicit user-local opt-in steps:
 show the exact change, obtain approval, close the game before applying, verify

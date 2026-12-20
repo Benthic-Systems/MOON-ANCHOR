@@ -25,10 +25,11 @@ framework core plus an offline browser AP planner.
   payload files, with conflict and resolved-change diagnostics.
 - A deterministic declarative build pipeline (`format 1.1.0`) with staged
   artifacts, resolved diagnostics, `preflight`, and patch-pak packaging via
-  optional `repak`.
+  `repak` (bundled as a pinned executable in the Windows standalone archive).
 - A dry-run-first transactional installer with backup, byte-exact
   uninstall/restore, patch-pak installation (`install-pak`), auto-detected
-  Record game roots, per-user state defaults, `repak` discovery, installed-mod
+  Record game roots, per-user state defaults, `repak` discovery (including
+  the bundled standalone executable), installed-mod
   `list`/`status`, and a running-game guard before apply.
 - An offline browser AP card planner with bundled demo data.
 - Stdlib-only wheel/sdist releases with a `moonanchor` console script and

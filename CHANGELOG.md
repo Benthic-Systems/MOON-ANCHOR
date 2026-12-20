@@ -5,6 +5,14 @@ All notable changes to MOON ANCHOR are documented here.
 ## [Unreleased]
 
 ### Added
+- Player distribution for Windows: `tools/fetch_repak.py` fetches the pinned
+  `repak` v0.2.3 release (exact size and SHA-256 verified, expected executable,
+  license, and readme members only), and
+  `tools/build_windows_exe.py --repak-dir` bundles `repak.exe`, its licenses,
+  and `QUICKSTART.txt` in the standalone archive. Frozen executables
+  automatically discover the sibling `repak`, and release publishes a stable
+  `moonanchor-win64.zip` alias whose `SHA256SUMS-windows-exe` covers both zip
+  names.
 - MOON ANCHOR brand emblem (`tools/ap-planner/logo.svg`): an isometric
   hexagon chamber inspired by the requested reference, rendered in the warm
   inverse-Moon-Cell palette (crimson `#ff4d5e`, amber `#e8c27a`, ivory
@@ -38,6 +46,13 @@ All notable changes to MOON ANCHOR are documented here.
   the first build output when the second build fails or raises, and reports the
   specific differing artifact (archive name, archive SHA-256, or checksum file)
   instead of printing equal archive digests for checksum-only mismatches.
+- Fixed ZIP symlink detection in `tools/verify_windows_exe.py` and
+  `tools/fetch_repak.py` to read the Unix mode bits from the high 16 bits of
+  `external_attr`, adding a symlink regression test.
+- Hardened player-distribution tooling: partial repak write cleanup, rejection
+  of empty repak bundle files, `QUICKSTART.txt` required by the repak smoke
+  test, HTTPS/HTTP-exception handling in repak fetch, and in-job checksum
+  verification before release publishing.
 - Added regression tests for environment override, checksum-only and
   archive-name mismatches, second-build failure cleanup, workflow
   `--verify-reproducible` wiring, `.github` Markdown link coverage, stricter

@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from ...contracts import ContractError, validate_asset_path
@@ -62,12 +63,25 @@ def _path_argument(value: str | os.PathLike[str], label: str) -> str:
 _ENV_REPAK = "MOONANCHOR_REPAK"
 
 
+def _bundled_repak_executable() -> str | None:
+    if not getattr(sys, "frozen", False):
+        return None
+    name = "repak.exe" if os.name == "nt" else "repak"
+    candidate = Path(sys.executable).with_name(name)
+    try:
+        if candidate.is_file():
+            return str(candidate)
+    except OSError:
+        return None
+    return None
+
+
 def find_repak_executable(
     explicit: str | os.PathLike[str] | None = None,
     *,
     env: Mapping[str, str] | None = None,
 ) -> str:
-    """Resolve an explicit, environment, or PATH ``repak`` executable."""
+    """Resolve an explicit, environment, bundled, or PATH ``repak`` executable."""
     values = os.environ if env is None else env
     candidate: object = (
         explicit
@@ -92,6 +106,9 @@ def find_repak_executable(
                 f"{_ENV_REPAK} value"
             )
         return text
+    bundled = _bundled_repak_executable()
+    if bundled is not None:
+        return bundled
     search_path = values.get("PATH")
     if search_path is None:
         search_path = os.defpath

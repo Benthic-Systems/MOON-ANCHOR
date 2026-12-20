@@ -14,6 +14,14 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 _VERSION_RE = re.compile(r"^moonanchor-([^-]+)-win64\.zip$")
 _EXPECTED_VALIDATE = "Valid format 1.0.0; checked 1 content file(s)"
+_EXPECTED_REPAK_VERSION = "repak_cli 0.2.3"
+_REPAK_REQUIRED_FILES = (
+    "repak.exe",
+    "QUICKSTART.txt",
+    "licenses/repak/LICENSE-APACHE",
+    "licenses/repak/LICENSE-MIT",
+    "licenses/repak/README.md",
+)
 
 
 class WindowsExeVerifyError(ValueError):
@@ -53,7 +61,7 @@ def _safe_members(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
         seen.add(name)
         if info.is_dir():
             continue
-        if (info.external_attr & 0o170000) == 0o120000:
+        if ((info.external_attr >> 16) & 0o170000) == 0o120000:
             raise WindowsExeVerifyError(f"archive member is a link: {name!r}")
     return members
 
@@ -116,7 +124,9 @@ def _run(command: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
     return result
 
 
-def verify_windows_exe(archive_path: str | os.PathLike[str]) -> str:
+def verify_windows_exe(
+    archive_path: str | os.PathLike[str], *, require_repak: bool = False
+) -> str:
     if sys.platform != "win32":
         raise WindowsExeVerifyError(
             "the standalone Windows executable can only be verified on Windows"
@@ -133,6 +143,19 @@ def verify_windows_exe(archive_path: str | os.PathLike[str]) -> str:
             raise WindowsExeVerifyError(
                 f"archive is missing {top_name}/moonanchor.exe"
             )
+        if require_repak:
+            for relative in _REPAK_REQUIRED_FILES:
+                if not (extracted / top_name / relative).is_file():
+                    raise WindowsExeVerifyError(
+                        f"archive is missing {top_name}/{relative}"
+                    )
+            repak = extracted / top_name / "repak.exe"
+            repak_output = _run([str(repak), "--version"], root)
+            if repak_output.stdout.strip() != _EXPECTED_REPAK_VERSION:
+                raise WindowsExeVerifyError(
+                    "bundled repak version output mismatch: "
+                    f"{repak_output.stdout.strip()!r}"
+                )
         version_output = _run([str(executable), "--version"], root)
         if version_output.stdout.strip() != f"moonanchor {version}":
             raise WindowsExeVerifyError(
@@ -158,9 +181,18 @@ def main(argv: list[str] | None = None) -> int:
         description="Verify a built standalone Windows moonanchor zip archive"
     )
     parser.add_argument("archive", type=Path)
+    parser.add_argument(
+        "--require-repak",
+        action="store_true",
+        help="require bundled repak.exe, licenses, and matching version",
+    )
     args = parser.parse_args(argv)
     try:
-        print(verify_windows_exe(args.archive))
+        print(
+            verify_windows_exe(
+                args.archive, require_repak=args.require_repak
+            )
+        )
     except (WindowsExeVerifyError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

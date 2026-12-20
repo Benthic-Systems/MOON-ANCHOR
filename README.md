@@ -37,9 +37,22 @@ Unreal sample project is still future work.
 
 - Python 3.12 or newer (no third-party packages required)
 - Node.js for the AP planner tests/build (optional)
-- `repak` for patch-pak packaging and installation (optional)
+- `repak` for patch-pak packaging and installation (bundled in the Windows
+  standalone archive; optional for wheel/source installs)
 
 ## Install
+
+### Windows players (no Python required)
+
+Download `moonanchor-win64.zip` from the
+[latest release](https://github.com/Benthic-Systems/MOON-ANCHOR/releases/latest)
+(or the versioned `moonanchor-<version>-win64.zip`), verify it against
+`SHA256SUMS-windows-exe`, unzip it, and run `moonanchor.exe`. The archive
+includes the pinned `repak.exe` tool with its licenses and `QUICKSTART.txt`.
+The [project site](https://benthic-systems.github.io/MOON-ANCHOR/) also links
+the AP Planner, which runs directly in a browser with no installation.
+
+### Python package (wheel or source)
 
 Release builds produce a stdlib-only wheel that exposes the `moonanchor`
 console script. To install a GitHub Release, download the wheel and
@@ -206,12 +219,14 @@ with the game closed.
 `--game-root` defaults to `MOONANCHOR_RECORD_DIR` or the automatically
 detected Steam installation; `--state-dir` defaults to a per-user directory
 scoped to that game root (`MOONANCHOR_STATE_DIR` overrides it); `--repak`
-defaults to `MOONANCHOR_REPAK` or the `repak` on `PATH`:
+defaults to `MOONANCHOR_REPAK`, the `repak.exe` bundled beside the Windows
+standalone executable, or the `repak` on `PATH`:
 
 | Variable | Purpose |
 | --- | --- |
 | `MOONANCHOR_STATE_DIR` | Override the default per-user install-state directory |
 | `MOONANCHOR_RECORD_DIR` | Explicit Record game root (also used by builds) |
+| `MOONANCHOR_REPAK` | Override the `repak` executable (including bundled repak) |
 
 ```powershell
 python -B -m moonanchor install stage\my-mod

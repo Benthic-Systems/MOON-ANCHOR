@@ -75,17 +75,23 @@ The `Release` workflow in `.github/workflows/release.yml` then:
   `tools/release_notes.py`;
 - writes `dist/SHA256SUMS` and uploads the wheel, sdist, checksums, and notes
   as workflow artifacts;
-- builds the optional Windows standalone executable archive in a separate
-  Windows job with pinned PyInstaller, runs it with `--verify-reproducible`
-  (seeded `PYTHONHASHSEED`/`SOURCE_DATE_EPOCH`; repeated builds must be
+- fetches the pinned `repak` v0.2.3 Windows release with
+  `tools/fetch_repak.py` (exact size and SHA-256 verified before extracting
+  the executable, licenses, and readme), builds the optional Windows standalone
+  executable archive in a separate Windows job with pinned PyInstaller and
+  `--repak-dir`, runs it with `--verify-reproducible` (seeded
+  `PYTHONHASHSEED`/`SOURCE_DATE_EPOCH`; repeated builds must be
   byte-identical), verifies its checksums, smoke-tests it without system
-  Python, and uploads the archive as the `windows-exe` artifact.
+  Python with `--require-repak`, and uploads the archive as the
+  `windows-exe` artifact.
 
 When `RELEASE_AUTHORIZED` is `true` and the `release` environment approves the
 deployment, the `publish` job creates the GitHub Release with those assets,
-including `moonanchor-<version>-win64.zip` and `SHA256SUMS-windows-exe`.
-Otherwise the artifacts remain available from the workflow run only.
-GitHub releases come first; PyPI publishing is not enabled yet.
+including `moonanchor-<version>-win64.zip`, the stable `moonanchor-win64.zip`
+alias, and `SHA256SUMS-windows-exe` covering both names. The Windows archive
+includes `moonanchor.exe`, bundled pinned `repak.exe` and licenses, and
+`QUICKSTART.txt`. Otherwise the artifacts remain available from the workflow
+run only. GitHub releases come first; PyPI publishing is not enabled yet.
 
 ## Release candidate and 1.0 gate
 
@@ -122,11 +128,14 @@ Select-String .\SHA256SUMS -Pattern 'moonanchor-<version>-py3-none-any.whl'
 ```
 
 For the optional Windows executable, compare its hash with
-`SHA256SUMS-windows-exe`:
+`SHA256SUMS-windows-exe` (which covers both the versioned zip and the stable
+`moonanchor-win64.zip` alias):
 
 ```powershell
 (Get-FileHash .\moonanchor-<version>-win64.zip -Algorithm SHA256).Hash.ToLower()
 Select-String .\SHA256SUMS-windows-exe -Pattern 'moonanchor-<version>-win64.zip'
+(Get-FileHash .\moonanchor-win64.zip -Algorithm SHA256).Hash.ToLower()
+Select-String .\SHA256SUMS-windows-exe -Pattern 'moonanchor-win64.zip'
 ```
 
 Compare the values, then install into a virtual environment and create a
