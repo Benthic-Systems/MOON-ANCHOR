@@ -1,6 +1,8 @@
 """In-process registry for versioned MOON ANCHOR adapters."""
 from __future__ import annotations
 
+from importlib import metadata as importlib_metadata
+import re
 from typing import TypeVar
 
 from .contracts import (
@@ -14,6 +16,36 @@ from .contracts import (
 )
 
 T = TypeVar("T")
+
+PLUGIN_ENTRY_POINT_GROUP = "moonanchor.plugins"
+_ENTRY_POINT_GROUP_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
+_MAX_ENTRY_POINT_NAME = 200
+
+
+def _validate_entry_point_group(group: object) -> str:
+    if (
+        not isinstance(group, str)
+        or _ENTRY_POINT_GROUP_RE.fullmatch(group) is None
+    ):
+        raise ContractError(
+            "plugin entry point group must be an ASCII identifier of at "
+            "most 128 characters (letters, digits, '.', '_', '-')"
+        )
+    return group
+
+
+def _validate_entry_point_name(name: object, group: str) -> str:
+    if (
+        not isinstance(name, str)
+        or not name
+        or len(name) > _MAX_ENTRY_POINT_NAME
+        or name != name.strip()
+        or any(ord(char) < 0x20 or ord(char) == 0x7F for char in name)
+    ):
+        raise ContractError(
+            f"invalid plugin entry point name in group {group!r}: {name!r}"
+        )
+    return name
 
 
 class AdapterRegistry:
@@ -61,6 +93,73 @@ class AdapterRegistry:
             if not callable(getattr(handler, method, None)):
                 raise ContractError(f"operation handler {key!r} does not implement {method}()")
         self._add(self._operations, key, handler, "operation")
+
+    def load_plugin_entry_points(
+        self, group: str = PLUGIN_ENTRY_POINT_GROUP
+    ) -> tuple[str, ...]:
+        """Load installed plugin entry points into this registry atomically.
+
+        Each entry point in *group* must resolve to a callable
+        register(registry) that registers adapters through this registry.
+        Entry points are processed in sorted name order. If discovery,
+        loading, or registration fails for any entry point, all adapters
+        registered by this call are rolled back and ContractError is raised.
+        Returns the loaded entry point names in load order.
+        """
+        validated_group = _validate_entry_point_group(group)
+        try:
+            discovered = importlib_metadata.entry_points(group=validated_group)
+            items = list(discovered)
+        except Exception as exc:
+            raise ContractError(
+                "cannot discover plugin entry points for group "
+                f"{validated_group!r}: {exc}"
+            ) from exc
+        ordered: list[tuple[str, object]] = []
+        seen: set[str] = set()
+        for entry_point in items:
+            name = _validate_entry_point_name(
+                getattr(entry_point, "name", None), validated_group
+            )
+            if name in seen:
+                raise ContractError(
+                    f"duplicate plugin entry point name {name!r} in group "
+                    f"{validated_group!r}"
+                )
+            seen.add(name)
+            ordered.append((name, entry_point))
+        ordered.sort(key=lambda item: item[0])
+        snapshot = (
+            dict(self._profiles),
+            dict(self._codecs),
+            dict(self._operations),
+        )
+        loaded: list[str] = []
+        try:
+            for name, entry_point in ordered:
+                try:
+                    register = entry_point.load()
+                except Exception as exc:
+                    raise ContractError(
+                        f"plugin entry point {name!r} failed to load: {exc}"
+                    ) from exc
+                if not callable(register):
+                    raise ContractError(
+                        f"plugin entry point {name!r} must load a callable "
+                        "register(registry)"
+                    )
+                try:
+                    register(self)
+                except Exception as exc:
+                    raise ContractError(
+                        f"plugin entry point {name!r} failed to register: "
+                        f"{exc}"
+                    ) from exc
+                loaded.append(name)
+        except BaseException:
+            self._profiles, self._codecs, self._operations = snapshot
+            raise
+        return tuple(loaded)
 
     def profile(self, profile_id: str) -> GameProfile:
         return self._lookup(self._profiles, profile_id, "profile")

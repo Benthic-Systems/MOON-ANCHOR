@@ -8,8 +8,9 @@ framework core plus an offline browser AP planner.
 
 - A stdlib-only `moonanchor` package: manifest validation, importer, preview,
   and a unified CLI.
-- Versioned adapter contracts (`API_VERSION`) and an in-process
-  `AdapterRegistry`.
+- Versioned adapter contracts (`API_VERSION`), an in-process
+  `AdapterRegistry`, and explicit atomic `moonanchor.plugins` entry point
+  plugin discovery with rollback on failure.
 - Record profile adapters: asset catalog/cache, DataTable, `.locres`, and
   `Script.uep` (MCPK) codecs with no-op round-trip verification.
 - A deterministic declarative build pipeline (`format 1.1.0`) with staged
@@ -64,7 +65,8 @@ framework core plus an offline browser AP planner.
 - A self-owned Unreal sample project and its content loader.
 - Further operation handlers (including high-risk opaque/raw asset
   replacement and script/MCPK editing decisions) and conflict diagnostics.
-- Plugin API stability and community beta.
+- Plugin API stability and community beta beyond entry-point loading
+  and validation.
 - Byte-for-byte reproducible standalone executable builds across
   toolchains; the archive metadata is deterministic per build output and the
   release checksum pins each artifact.

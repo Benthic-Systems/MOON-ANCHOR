@@ -239,7 +239,10 @@ and stand-in roots and never modify an installed game.
 ### 5. Community surface
 
 - stable imports from `moonanchor` plus documented CLI commands;
-- plugin entry points for profiles/codecs with an explicit API version;
+- plugin entry points for profiles/codecs with an explicit API version:
+  installed packages register through the `moonanchor.plugins` entry point
+  group and `AdapterRegistry.load_plugin_entry_points` loads `register(registry)`
+  callables explicitly, in sorted name order, with atomic rollback on failure;
   optional capabilities such as `conflict_key` and `describe_change` are
   additive within `API_VERSION = 1`, while breaking protocol changes require a
   version bump;
@@ -398,6 +401,12 @@ minor releases under the same scope and record.
     inline styles, a restrictive CSP meta tag, HTML-escaped metadata and
     checksums, resolved bundle links, ready-to-run commands, no external
     resources or local paths, and no-overwrite output.
+18. **Plugin entry-point discovery** (done): added
+    `PLUGIN_ENTRY_POINT_GROUP` (`moonanchor.plugins`) and
+    `AdapterRegistry.load_plugin_entry_points` with `importlib.metadata`
+    discovery, sorted loading, group/name/duplicate/callable validation,
+    explicit opt-in execution, atomic rollback on discovery/load/registration
+    failure, and `register(registry)` in the example plugin.
 
 ## Roadmap to public download and install
 

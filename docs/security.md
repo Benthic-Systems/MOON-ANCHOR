@@ -6,6 +6,13 @@ modifying a game installation.
 
 ## Trust boundaries
 
+- Third-party plugin entry points are installed code, not mod content. The
+  core never loads `moonanchor.plugins` entry points automatically;
+  `AdapterRegistry.load_plugin_entry_points` must be called explicitly by an
+  application. Entry point groups, names, and duplicates are validated before
+  any load, each target must be a callable `register(registry)`, every adapter
+  still passes `AdapterRegistry` `api_version`/identifier/method validation,
+  and any failure rolls back all adapters registered by that call.
 - Mod manifests and content are untrusted JSON. Parsing bounds file sizes,
   rejects duplicate keys, unsafe paths, links, reserved names, and unsupported
   schema fields.

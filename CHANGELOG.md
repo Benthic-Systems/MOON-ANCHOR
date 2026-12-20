@@ -32,6 +32,13 @@ All notable changes to MOON ANCHOR are documented here.
   catalog JSON is supported; generating a page never downloads bundles,
   includes no external resources or local filesystem paths, and never
   overwrites existing output.
+- Plugin entry-point loading: `PLUGIN_ENTRY_POINT_GROUP`
+  (`moonanchor.plugins`) and `AdapterRegistry.load_plugin_entry_points(group=...)`
+  discover installed entry points through `importlib.metadata`, validate
+  groups/names/duplicates, call each `register(registry)` callable in sorted
+  name order, and roll back all registrations from that call if discovery,
+  loading, or registration fails. Loading is explicit opt-in and never
+  automatic; the example plugin now exposes `register(registry)`.
 
 ### Changed
 - `catalog show` resolves hosted bundle download URLs and prints

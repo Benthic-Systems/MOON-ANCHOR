@@ -153,12 +153,21 @@ class SampleProfile:
         return MemoryAssetSource({TARGET: sample_bundle()})
 
 
-def build_registry() -> AdapterRegistry:
-    """Register all example adapters through the documented public API."""
-    registry = AdapterRegistry()
+def register(registry: AdapterRegistry) -> None:
+    """Entry-point callable registering all example adapters."""
+    if not isinstance(registry, AdapterRegistry):
+        raise ContractError(
+            "sample plugin register() requires an AdapterRegistry"
+        )
     registry.register_profile(SampleProfile())
     registry.register_codec(SampleCodec())
     registry.register_operation(SampleSetTitleHandler())
+
+
+def build_registry() -> AdapterRegistry:
+    """Register all example adapters through the documented public API."""
+    registry = AdapterRegistry()
+    register(registry)
     return registry
 
 

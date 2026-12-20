@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -22,10 +23,12 @@ from moonanchor import (
     OperationConflictHandler,
     OperationDiagnosticHandler,
     OperationHandler,
+    PLUGIN_ENTRY_POINT_GROUP,
     build_mod,
     check_codec_roundtrip,
     preflight_mod,
 )
+from moonanchor import registry as registry_module
 from tests.test_pipeline import write_mod
 
 EXAMPLE = ROOT / "examples" / "sample-plugin" / "sample_plugin.py"
@@ -422,6 +425,208 @@ class OptionalCapabilityMatrixTests(unittest.TestCase):
         bad_handler.op = "Bad Op"
         with self.assertRaises(ContractError):
             AdapterRegistry().register_operation(bad_handler)
+
+
+class FakeEntryPoint:
+    def __init__(self, name, target):
+        self.name = name
+        self._target = target
+        self.load_calls = 0
+
+    def load(self):
+        self.load_calls += 1
+        if isinstance(self._target, BaseException):
+            raise self._target
+        return self._target
+
+
+class PluginEntryPointTests(unittest.TestCase):
+    def setUp(self):
+        self.example = load_example()
+
+    def discover(self, entry_points):
+        return mock.patch.object(
+            registry_module.importlib_metadata,
+            "entry_points",
+            return_value=entry_points,
+        )
+
+    def test_entry_points_load_in_sorted_order_and_register_adapters(self):
+        order = []
+
+        def register_alpha(registry):
+            order.append("alpha")
+            registry.register_codec(self.example.SampleCodec())
+
+        def register_zeta(registry):
+            order.append("zeta")
+            registry.register_profile(self.example.SampleProfile())
+
+        entry_points = [
+            FakeEntryPoint("zeta", register_zeta),
+            FakeEntryPoint("alpha", register_alpha),
+        ]
+        registry = AdapterRegistry()
+        with self.discover(entry_points) as discover:
+            loaded = registry.load_plugin_entry_points()
+        discover.assert_called_once_with(group=PLUGIN_ENTRY_POINT_GROUP)
+        self.assertEqual(loaded, ("alpha", "zeta"))
+        self.assertEqual(order, ["alpha", "zeta"])
+        self.assertEqual(registry.codec_ids, ("sample.pair",))
+        self.assertEqual(registry.profile_ids, ("sample.profile",))
+        self.assertEqual(registry.operation_ids, ())
+        self.assertTrue(all(ep.load_calls == 1 for ep in entry_points))
+
+        sample_ep = FakeEntryPoint("sample", self.example.register)
+        registry = AdapterRegistry()
+        with self.discover([sample_ep]):
+            loaded = registry.load_plugin_entry_points()
+        self.assertEqual(loaded, ("sample",))
+        self.assertEqual(registry.profile_ids, ("sample.profile",))
+        self.assertEqual(registry.codec_ids, ("sample.pair",))
+        self.assertEqual(registry.operation_ids, ("sample.set_title",))
+
+        registry = AdapterRegistry()
+        with self.discover([]) as discover:
+            loaded = registry.load_plugin_entry_points("Custom.Group-1")
+        discover.assert_called_once_with(group="Custom.Group-1")
+        self.assertEqual(loaded, ())
+        self.assertEqual(
+            AdapterRegistry().load_plugin_entry_points(
+                "moonanchor.plugins.test-nonexistent-9f3a"
+            ),
+            (),
+        )
+
+    def test_entry_points_roll_back_all_registrations_on_failure(self):
+        example = self.example
+        existing = example.SampleCodec()
+        existing.codec_id = "toy.existing"
+        registry = AdapterRegistry()
+        registry.register_codec(existing)
+
+        def register_first(target):
+            target.register_profile(example.SampleProfile())
+            target.register_codec(example.SampleCodec())
+
+        def register_duplicate(target):
+            target.register_operation(example.SampleSetTitleHandler())
+            target.register_codec(example.SampleCodec())
+
+        entry_points = [
+            FakeEntryPoint("first", register_first),
+            FakeEntryPoint("second", register_duplicate),
+        ]
+        with self.discover(entry_points):
+            with self.assertRaisesRegex(
+                ContractError, "plugin entry point 'second' failed to register"
+            ) as caught:
+                registry.load_plugin_entry_points()
+        self.assertIn("already registered", str(caught.exception))
+        self.assertIs(registry.codec("toy.existing"), existing)
+        self.assertEqual(registry.codec_ids, ("toy.existing",))
+        self.assertEqual(registry.profile_ids, ())
+        self.assertEqual(registry.operation_ids, ())
+        self.assertEqual(entry_points[1].load_calls, 1)
+
+        def register_then_raise(target):
+            target.register_operation(example.SampleSetTitleHandler())
+            raise RuntimeError("registration exploded")
+
+        registry = AdapterRegistry()
+        entry_points = [
+            FakeEntryPoint("a", register_first),
+            FakeEntryPoint("b", register_then_raise),
+        ]
+        with self.discover(entry_points):
+            with self.assertRaisesRegex(
+                ContractError, "plugin entry point 'b' failed to register"
+            ) as caught:
+                registry.load_plugin_entry_points()
+        self.assertIn("registration exploded", str(caught.exception))
+        self.assertEqual(registry.profile_ids, ())
+        self.assertEqual(registry.codec_ids, ())
+        self.assertEqual(registry.operation_ids, ())
+
+        registry = AdapterRegistry()
+        entry_points = [
+            FakeEntryPoint("good", register_first),
+            FakeEntryPoint("broken", RuntimeError("import failed")),
+        ]
+        with self.discover(entry_points):
+            with self.assertRaisesRegex(
+                ContractError, "plugin entry point 'broken' failed to load"
+            ) as caught:
+                registry.load_plugin_entry_points()
+        self.assertIn("import failed", str(caught.exception))
+        self.assertEqual(registry.profile_ids, ())
+        self.assertEqual(registry.codec_ids, ())
+        self.assertEqual(registry.operation_ids, ())
+
+        registry = AdapterRegistry()
+        entry_points = [
+            FakeEntryPoint("good", register_first),
+            FakeEntryPoint("not-callable", 42),
+        ]
+        with self.discover(entry_points):
+            with self.assertRaisesRegex(
+                ContractError, "must load a callable register"
+            ):
+                registry.load_plugin_entry_points()
+        self.assertEqual(registry.profile_ids, ())
+        self.assertEqual(registry.codec_ids, ())
+        self.assertEqual(registry.operation_ids, ())
+
+    def test_entry_points_validate_group_discovery_and_names(self):
+        for bad_group in ("", "has space", "bad/group", "x" * 129, 5, None, b"x"):
+            with self.subTest(group=bad_group):
+                with self.discover([]) as discover:
+                    with self.assertRaisesRegex(
+                        ContractError, "entry point group"
+                    ):
+                        AdapterRegistry().load_plugin_entry_points(bad_group)
+                discover.assert_not_called()
+
+        with mock.patch.object(
+            registry_module.importlib_metadata,
+            "entry_points",
+            side_effect=RuntimeError("metadata broken"),
+        ):
+            with self.assertRaisesRegex(
+                ContractError, "cannot discover plugin entry points"
+            ) as caught:
+                AdapterRegistry().load_plugin_entry_points()
+        self.assertIn("metadata broken", str(caught.exception))
+
+        invalid_names = ("", " leading", "trailing ", "bad\x07name", "x" * 201, None, 5)
+        for bad_name in invalid_names:
+            with self.subTest(name=bad_name):
+                entry_point = FakeEntryPoint(bad_name, self.example.register)
+                with self.discover([entry_point]):
+                    with self.assertRaisesRegex(
+                        ContractError, "invalid plugin entry point name"
+                    ):
+                        AdapterRegistry().load_plugin_entry_points()
+                self.assertEqual(entry_point.load_calls, 0)
+
+        first = FakeEntryPoint("dup", self.example.register)
+        second = FakeEntryPoint("dup", self.example.register)
+        with self.discover([first, second]):
+            with self.assertRaisesRegex(
+                ContractError, "duplicate plugin entry point name"
+            ):
+                AdapterRegistry().load_plugin_entry_points()
+        self.assertEqual(first.load_calls, 0)
+        self.assertEqual(second.load_calls, 0)
+
+    def test_sample_plugin_register_entry_point_callable(self):
+        registry = AdapterRegistry()
+        self.example.register(registry)
+        self.assertEqual(registry.profile_ids, ("sample.profile",))
+        self.assertEqual(registry.codec_ids, ("sample.pair",))
+        self.assertEqual(registry.operation_ids, ("sample.set_title",))
+        with self.assertRaises(ContractError):
+            self.example.register(object())
 
 
 if __name__ == "__main__":
