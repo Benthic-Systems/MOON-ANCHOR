@@ -209,7 +209,12 @@ compatibility decision is approved:
 - **MCPK/`Script.uep` editing:** would alter game-loaded script containers.
   Requires a separate trust and compatibility decision, strict container
   validation, and an explicit answer on whether script/bytecode edits belong in
-  the declarative safety model at all.
+  the declarative safety model at all. Proposed options, validation rules,
+  conflict semantics, and approval gates are recorded in
+  [mcpk-script-editing-decision.md](mcpk-script-editing-decision.md); Option B
+  (container-level opaque entry replacement) was approved by the project owner
+  on 2026-12-19 subject to the remaining gates, and no typed MCPK operation is
+  implemented yet.
 
 Deferred items must not be enabled implicitly by accepting unknown operation
 names or arbitrary params.
