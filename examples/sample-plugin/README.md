@@ -9,6 +9,8 @@ public `moonanchor` API:
 - `SampleSetTitleHandler` implements `OperationHandler` plus the optional
   `conflict_key()` and `describe_change()` capabilities.
 
+## Run from the repository
+
 Run it from the repository root with no installed game and no third-party
 packages:
 
@@ -22,14 +24,46 @@ only inside a temporary directory that is removed automatically. `sample.meta`
 must be canonical compact sorted-key JSON with finite values; the codec
 rejects other inputs with `ContractError`.
 
-When packaged with a `moonanchor.plugins` entry point pointing at
-`sample_plugin:register` (see
-[docs/adapter-authors.md](../../docs/adapter-authors.md)), installed
-metadata can be inspected without executing plugin code:
+## Build, install, and inspect
+
+`pyproject.toml` packages `sample_plugin.py` as the
+`moonanchor-sample-plugin` wheel and advertises
+`sample = "sample_plugin:register"` in the `moonanchor.plugins` entry point
+group. From the repository root, with `moonanchor` installed (see the main
+[README](../../README.md#install)):
 
 ```powershell
+python -m pip install --upgrade build
+python -m build examples\sample-plugin --outdir dist\sample-plugin
+python -m pip install .\dist\sample-plugin\moonanchor_sample_plugin-0.1.0-py3-none-any.whl
 python -B -m moonanchor plugins list
+python -B -m moonanchor plugins list --json
 ```
 
-See [docs/adapter-authors.md](../../docs/adapter-authors.md) for the complete
-adapter author guide and compatibility checklist.
+The text listing reports one installed entry point without importing plugin
+code:
+
+```text
+Plugin group: moonanchor.plugins
+Installed entry points: 1
+  sample: sample_plugin:register (moonanchor-sample-plugin 0.1.0)
+```
+
+Pass `--plugins` to `moonanchor build` or `moonanchor preflight` to load
+installed `moonanchor.plugins` entry points into the Record registry before
+running:
+
+```powershell
+python -B -m moonanchor preflight path\to\manifest.json --plugins
+```
+
+Without `--plugins`, the CLI never loads plugin code. The synthetic
+`sample.profile` and `sample.pair` targets are exercised by the standalone
+demo above; the CLI always runs with the Record profile and adds plugin codecs
+and operation handlers to the Record registry. Uninstall the example package
+with `python -m pip uninstall moonanchor-sample-plugin`.
+
+The plugin API is in community beta; see
+[docs/compatibility.md](../../docs/compatibility.md#plugin-api-stability-and-beta-status)
+and the complete [adapter author guide](../../docs/adapter-authors.md) for the
+packaging, compatibility checklist, and API stability details.

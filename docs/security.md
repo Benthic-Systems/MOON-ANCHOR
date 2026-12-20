@@ -16,7 +16,10 @@ modifying a game installation.
   duplicates are validated before any load, each target must be a callable
   `register(registry)`, every adapter still passes `AdapterRegistry`
   `api_version`/identifier/method validation, and any failure rolls back all
-  adapters registered by that call.
+  adapters registered by that call. Installing a plugin package is subject to
+  normal Python packaging trust (its build backend and installer run as code);
+  the framework does not sign, sandbox, or audit third-party plugins, and
+  `plugins list` gives metadata-only visibility before any explicit load.
 - Mod manifests and content are untrusted JSON. Parsing bounds file sizes,
   rejects duplicate keys, unsafe paths, links, reserved names, and unsupported
   schema fields.

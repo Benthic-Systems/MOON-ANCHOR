@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "moonanchor-sample-plugin"
+version = "0.1.0"
+description = "Installable example of a third-party MOON ANCHOR adapter plugin."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+authors = [{ name = "Benthic Systems" }]
+keywords = ["moonanchor", "plugin", "example"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+]
+dependencies = ["moonanchor>=1.4.0,<2"]
+
+[project.entry-points."moonanchor.plugins"]
+sample = "sample_plugin:register"
+
+[tool.setuptools]
+py-modules = ["sample_plugin"]

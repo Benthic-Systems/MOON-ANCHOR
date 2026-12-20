@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import tomllib
 import types
 import unittest
 from unittest import mock
@@ -40,7 +41,9 @@ from moonanchor import registry as registry_module
 from moonanchor.adapters.record import RecordProfile
 from tests.test_pipeline import write_mod
 
-EXAMPLE = ROOT / "examples" / "sample-plugin" / "sample_plugin.py"
+EXAMPLE_DIR = ROOT / "examples" / "sample-plugin"
+EXAMPLE = EXAMPLE_DIR / "sample_plugin.py"
+EXAMPLE_PYPROJECT = EXAMPLE_DIR / "pyproject.toml"
 
 
 def load_example():
@@ -247,6 +250,156 @@ class SamplePluginPipelineTests(unittest.TestCase):
         message = str(ctx.exception)
         self.assertIn("conflicting operations 1 and 2", message)
         self.assertIn("meta.title", message)
+
+
+class SamplePluginPackagingTests(unittest.TestCase):
+    def setUp(self):
+        self.project = tomllib.loads(
+            EXAMPLE_PYPROJECT.read_text(encoding="utf-8")
+        )
+        self.example = load_example()
+
+    def write_installed_distribution(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        site = Path(temp.name)
+        project = self.project["project"]
+        name = project["name"]
+        version = project["version"]
+        dist_info = site / f"{name.replace('-', '_')}-{version}.dist-info"
+        dist_info.mkdir()
+        (dist_info / "METADATA").write_text(
+            "Metadata-Version: 2.1\n"
+            f"Name: {name}\n"
+            f"Version: {version}\n",
+            encoding="utf-8",
+        )
+        entry_points = project["entry-points"]
+        lines = []
+        for group, entries in entry_points.items():
+            lines.append(f"[{group}]")
+            lines.extend(
+                f"{entry_name} = {target}"
+                for entry_name, target in sorted(entries.items())
+            )
+        (dist_info / "entry_points.txt").write_text(
+            "\n".join(lines) + "\n", encoding="utf-8"
+        )
+        return site
+
+    def run_with_site(self, site, script):
+        env = os.environ.copy()
+        path_entries = [str(site), str(EXAMPLE_DIR)]
+        if env.get("PYTHONPATH"):
+            path_entries.append(env["PYTHONPATH"])
+        env["PYTHONPATH"] = os.pathsep.join(path_entries)
+        return subprocess.run(
+            [sys.executable, "-B", "-c", script],
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=60,
+        )
+
+    def test_pyproject_declares_installable_plugin_package(self):
+        self.assertEqual(
+            self.project["build-system"]["build-backend"],
+            "setuptools.build_meta",
+        )
+        self.assertIn(
+            "setuptools>=77", self.project["build-system"]["requires"]
+        )
+        project = self.project["project"]
+        self.assertEqual(project["name"], "moonanchor-sample-plugin")
+        self.assertEqual(project["version"], "0.1.0")
+        self.assertEqual(project["readme"], "README.md")
+        self.assertEqual(project["requires-python"], ">=3.12")
+        self.assertEqual(project["dependencies"], ["moonanchor>=1.4.0,<2"])
+        self.assertEqual(
+            project["entry-points"][PLUGIN_ENTRY_POINT_GROUP],
+            {"sample": "sample_plugin:register"},
+        )
+        self.assertEqual(
+            self.project["tool"]["setuptools"]["py-modules"],
+            ["sample_plugin"],
+        )
+        self.assertTrue(EXAMPLE.is_file())
+        module_name, _, attribute = "sample_plugin:register".partition(":")
+        self.assertEqual(module_name, EXAMPLE.stem)
+        self.assertTrue(callable(getattr(self.example, attribute)))
+
+    def test_installed_example_metadata_lists_without_importing_plugin(self):
+        site = self.write_installed_distribution()
+        script = (
+            "import io, json, sys\n"
+            "from contextlib import redirect_stdout\n"
+            "from moonanchor import cli, discover_plugin_entry_points\n"
+            "entries = [entry.to_dict() for entry in discover_plugin_entry_points()]\n"
+            "stdout = io.StringIO()\n"
+            "with redirect_stdout(stdout):\n"
+            "    code = cli.main(['plugins', 'list'])\n"
+            "print(json.dumps({\n"
+            "    'code': code,\n"
+            "    'entries': entries,\n"
+            "    'output': stdout.getvalue(),\n"
+            "    'imported': 'sample_plugin' in sys.modules,\n"
+            "}))\n"
+        )
+        completed = self.run_with_site(site, script)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        document = json.loads(completed.stdout)
+        self.assertEqual(document["code"], 0)
+        self.assertFalse(document["imported"])
+        self.assertEqual(
+            document["entries"],
+            [
+                {
+                    "name": "sample",
+                    "group": PLUGIN_ENTRY_POINT_GROUP,
+                    "value": "sample_plugin:register",
+                    "distribution_name": "moonanchor-sample-plugin",
+                    "distribution_version": "0.1.0",
+                }
+            ],
+        )
+        self.assertEqual(
+            document["output"].splitlines(),
+            [
+                "Plugin group: moonanchor.plugins",
+                "Installed entry points: 1",
+                "  sample: sample_plugin:register (moonanchor-sample-plugin 0.1.0)",
+            ],
+        )
+
+    def test_installed_example_entry_point_loads_explicitly(self):
+        site = self.write_installed_distribution()
+        script = (
+            "import json, sys\n"
+            "from moonanchor import AdapterRegistry\n"
+            "registry = AdapterRegistry()\n"
+            "loaded = registry.load_plugin_entry_points()\n"
+            "print(json.dumps({\n"
+            "    'loaded': list(loaded),\n"
+            "    'profiles': list(registry.profile_ids),\n"
+            "    'codecs': list(registry.codec_ids),\n"
+            "    'operations': list(registry.operation_ids),\n"
+            "    'imported': 'sample_plugin' in sys.modules,\n"
+            "}))\n"
+        )
+        completed = self.run_with_site(site, script)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(
+            json.loads(completed.stdout),
+            {
+                "loaded": ["sample"],
+                "profiles": ["sample.profile"],
+                "codecs": ["sample.pair"],
+                "operations": ["sample.set_title"],
+                "imported": True,
+            },
+        )
 
 
 class OptionalCapabilityMatrixTests(unittest.TestCase):
