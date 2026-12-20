@@ -4,6 +4,10 @@ All notable changes to MOON ANCHOR are documented here.
 
 ## [Unreleased]
 
+### Changed
+- Website landing page Get Started step 03 now describes opening the desktop
+  mod manager window.
+
 ## [1.11.0] - 2026-12-20
 
 ### Added
