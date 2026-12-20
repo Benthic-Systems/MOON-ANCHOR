@@ -23,7 +23,7 @@ builds, and installs them safely, and never executes mod content.
 
 ## Status
 
-Stable (`v1.3.0`). The user-local live Record acceptance check passed (see
+Stable (`v1.4.0`). The user-local live Record acceptance check passed (see
 [docs/acceptance-record.md](docs/acceptance-record.md)), and distribution
 authorization status is recorded in [SCOPE.md](SCOPE.md). Live in-game
 load/override confirmation remains an explicit user-local opt-in check; an
@@ -44,7 +44,7 @@ and install it into a virtual environment:
 
 ```powershell
 python -m venv moonanchor-env
-.\moonanchor-env\Scripts\python -m pip install .\moonanchor-1.3.0-py3-none-any.whl
+.\moonanchor-env\Scripts\python -m pip install .\moonanchor-1.4.0-py3-none-any.whl
 .\moonanchor-env\Scripts\moonanchor --version
 ```
 
