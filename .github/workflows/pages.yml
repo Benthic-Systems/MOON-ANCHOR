@@ -23,7 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Build static site
         run: node tools/ap-planner/build-site.cjs dist
@@ -33,14 +33,16 @@ jobs:
           test -f "dist/AP-PLANNER/card-icons.js"
           test -d "dist/AP-PLANNER/images"
 
-      - name: Run planner tests
-        run: node tools/ap-planner/test-card-ledger-v2.cjs
+      - name: Run site and planner tests
+        run: |
+          node tools/ap-planner/test-site-build.cjs
+          node tools/ap-planner/test-card-ledger-v2.cjs
 
       - name: Configure Pages
-        uses: actions/configure-pages@v6.0.0
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v5.0.1
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: dist
 
@@ -53,4 +55,4 @@ jobs:
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v5.0.1
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

@@ -7,6 +7,7 @@ packages contain JSON descriptions, never executable code.
 
 ```powershell
 python -B -m unittest discover -s tests
+node tools/ap-planner/test-site-build.cjs
 node tools/ap-planner/test-card-ledger-v2.cjs
 ```
 
@@ -24,6 +25,6 @@ node tools/ap-planner/test-card-ledger-v2.cjs
 - Keep changes focused and add tests for new behavior.
 - Update `README.md`, `docs/`, `tools/ap-planner/ROADMAP.md`, `SCOPE.md`, or
   `FRAMEWORK.md` when scope changes.
-- Run the full test suite and planner tests, and preview release notes with
+- Run the full test suite and site/planner tests, and preview release notes with
   `python -B tools/release_notes.py v<version>` before tagging a release (see
   [docs/releasing.md](docs/releasing.md)).

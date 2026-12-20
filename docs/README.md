@@ -9,6 +9,8 @@ Use these guides for authoring, extending and reviewing the framework.
 
 ## Reference
 
+- [Compatibility](compatibility.md). Documents version compatibility and deprecation policy.
+- [Releasing](releasing.md). Describes release gates and the tagging procedure.
 - [Security](security.md). Explains security boundaries.
 - [Catalog hosting](catalog-hosting.md). Describes static catalog layouts and publishing.
 - [Record live acceptance runbook](acceptance-record.md). Covers the local in-game check.
