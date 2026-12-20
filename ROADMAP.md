@@ -1,6 +1,6 @@
 # MOON ANCHOR roadmap
 
-Status snapshot: 2026-12-20, latest stable release `v1.12.0`. The supported
+Status snapshot: 2026-12-20, latest stable release `v1.12.1`. The supported
 scope remains Fate/EXTRA Record on the documented demo layout
 (`docs/compatibility.md`). Items after the next milestone are candidates, not
 commitments.
@@ -18,7 +18,7 @@ commitments.
 
 ## Shipped
 
-- Public download and install roadmap complete through `v1.12.0`:
+- Public download and install roadmap complete through `v1.12.1`:
   stdlib-only wheel/sdist releases, checksummed GitHub Release assets,
   deterministic `.moonmod` bundles, static catalog and hosting support, and
   optional reproducible same-toolchain Windows standalone archives with a

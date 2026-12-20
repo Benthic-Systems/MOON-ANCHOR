@@ -336,9 +336,8 @@ tagging remains gated by `RELEASE_AUTHORIZED=true` and the protected
 acceptance check are recorded for `v1.0.0` in `SCOPE.md` and
 `docs/acceptance-record.md`, with `v1.1.0`, `v1.2.0`, `v1.3.0`, `v1.4.0`,
 `v1.5.0`, `v1.6.0`, `v1.7.0`, `v1.8.0`, `v1.9.0`, `v1.10.0`, `v1.11.0`, and
-`v1.12.0` shipped as compatible minor releases under the same scope and record, and
-`v1.4.1` and
-`v1.7.1` as compatible patch releases.
+`v1.12.0` shipped as compatible minor releases under the same scope and
+record, and `v1.4.1`, `v1.7.1`, and `v1.12.1` as compatible patch releases.
 
 ## Milestones
 
@@ -532,7 +531,7 @@ acceptance check are recorded for `v1.0.0` in `SCOPE.md` and
 
 ## Roadmap to public download and install
 
-### Decision gates (complete through `v1.12.0`)
+### Decision gates (complete through `v1.12.1`)
 
 1. **Distribution authorization:** resolved for `v1.0.0` on 2026-12-19 and
    recorded in `SCOPE.md`; the live Record acceptance checks passed
@@ -566,7 +565,7 @@ acceptance check are recorded for `v1.0.0` in `SCOPE.md` and
   `Script.uep` is read at startup while synthetic entry replacement prevents
   startup, then restored stock (`docs/acceptance-record.md`). Automated tests
   use synthetic fixtures and never modify an installed game.
-- **Public releases through `v1.12.0`:** `v1.0.0`, compatible minor releases
+- **Public releases through `v1.12.1`:** `v1.0.0`, compatible minor releases
   `v1.1.0`-`v1.12.0`, and patch releases followed the release-candidate gate
   in `docs/releasing.md` with CI/compatibility docs current, checksummed
   GitHub Release artifacts, and gated publishing. Catalog UX, hosted catalog
