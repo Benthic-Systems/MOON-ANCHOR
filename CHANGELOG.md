@@ -4,6 +4,8 @@ All notable changes to MOON ANCHOR are documented here.
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-19
+
 ### Added
 - FName-backed, soft-object, and package-local object-reference map entries
   (`NameProperty`, `EnumProperty`, `SoftObjectProperty`, `ObjectProperty`)
@@ -22,6 +24,12 @@ All notable changes to MOON ANCHOR are documented here.
 - Design, authoring, compatibility, and security documentation for the new
   map and array reference rules, plus synthetic round-trip, validation,
   conflict, build/preflight, and cross-package tests.
+
+### Changed
+- Version bumped to `1.5.0`; README, API, scope, framework,
+  compatibility, and landing page version references aligned with the stable
+  `1.5.0` minor release. `1.5.0` is a compatible minor release
+  within the `v1.0.0` distribution scope and authorization record.
 
 ## [1.4.1] - 2026-12-19
 
