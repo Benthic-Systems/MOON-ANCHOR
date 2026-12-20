@@ -72,7 +72,7 @@ test('landing page is self-contained and declares site metadata', () => {
     assert.ok(steps.indexOf('Step 01') >= 0 && steps.indexOf('Step 01') < steps.indexOf('Step 02') && steps.indexOf('Step 02') < steps.indexOf('Step 03'), 'get-started steps must be ordered 01, 02, 03');
     assert.match(steps, /Get <code>moonanchor-win64\.zip<\/code>/);
     assert.match(steps, /Compare the SHA-256 with <code>SHA256SUMS-windows-exe<\/code>/);
-    assert.match(steps, /Run <code>moonanchor\.exe<\/code>/);
+    assert.match(steps, /Double-click <code>moonanchor\.exe<\/code> for the guided menu/);
     assert.match(landing, /<meta name="twitter:image" content="https:\/\/benthic-systems\.github\.io\/MOON-ANCHOR\/og-image\.png">/);
     assert.match(landing, /<a class="skip-link" href="#main">/);
     assert.match(landing, /<main id="main">/);
