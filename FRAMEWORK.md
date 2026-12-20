@@ -275,8 +275,8 @@ documents the gates and procedure; PyPI publishing is not enabled. Public
 tagging remains gated by `RELEASE_AUTHORIZED=true` and the protected
 `release` environment; distribution authorization and the live Record
 acceptance check are recorded for `v1.0.0` in `SCOPE.md` and
-`docs/acceptance-record.md`, with `v1.1.0` shipped as a compatible minor
-release under the same scope and record.
+`docs/acceptance-record.md`, with `v1.1.0` and `v1.2.0` shipped as compatible
+minor releases under the same scope and record.
 
 ## Milestones
 
