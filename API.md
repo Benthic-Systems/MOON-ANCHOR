@@ -70,12 +70,13 @@ from moonanchor import LoadedMod, ContentRecord
 
 ## Installation
 
-- `Installer(game_root, state_dir)` - plan/apply/verify/list/uninstall.
+- `Installer(game_root, state_dir)` - plan/apply/verify/list/uninstall/update.
 - `Installer.list_installs()` - validated install records for the game root,
   sorted by mod id.
 - `InstallPayload`, `InstallPayloadFile`.
 - `InstallPlan`, `InstallPlannedFile`.
 - `UninstallPlan`, `UninstallPlannedFile`.
+- `UpdatePlan`, `UpdatePlannedFile`.
 - `InstallRecord`, `InstallRecordFile`.
 - `InstallError`.
 - `default_state_dir(game_root, env=None, *, platform=None, home=None)` -
@@ -90,6 +91,25 @@ from moonanchor import LoadedMod, ContentRecord
 - `ensure_game_not_running(game_root, *, processes=None)` -
   `ProcessCheckError` when a visible game process is running.
 - `RunningProcess`, `ProcessCheckError`.
+
+## Updates
+
+`moonanchor.updater` provides the https-only verified application updater used
+by `moonanchor self-update` and the desktop window:
+
+- `check_for_update(current_version=__version__, opener=None)` - read the
+  latest GitHub Release metadata and report whether a newer stable version is
+  available.
+- `stage_update(check, staging_parent, opener=None, progress=None)` - download
+  the release archive and `SHA256SUMS-windows-exe`, verify size and SHA-256,
+  and safely extract under a bounded staging folder.
+- `launch_update_helper(staged, target_dir, old_pid, relaunch=True)` and
+  `apply_staged_update(source_dir, target_dir, relaunch=False)` - start the
+  detached helper and atomically replace an installed Windows standalone
+  folder with rollback on failure.
+- `AppSettings`, `load_settings`, `save_settings`, `default_settings_path` -
+  small JSON settings for automatic update checks and an optional static mod
+  catalog URL.
 
 ## Assets and adapters
 

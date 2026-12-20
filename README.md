@@ -22,6 +22,10 @@ validates, builds, and installs them safely, and never executes mod content.
   double-clicked) and terminal guided menu (`menu`): install `.moonmod`
   bundles, remove mods, check setup, open the AP Planner, and manage an
   optional local startup splash patch
+- Verified updates: automatic (opt-out) application update checks on startup
+  with one-click download, SHA-256 verification, and safe restart; in-place mod
+  updates from a newer `.moonmod` file or an optional static catalog URL with
+  original-file backups preserved and rollback on failure
 - Dry-run-first transactional installer with backup and byte-exact restore
 - Verified Record patch-pak packaging and installation via optional `repak`
 - Portable `.moonmod` bundles and static mod catalogs with offline discovery,
@@ -73,6 +77,16 @@ game files are changed automatically. `moonanchor.exe menu` (or
 `python -B -m moonanchor menu`) opens the terminal menu with the same
 operations.
 
+Updates can be managed from the **Updates...** button in the window: check for
+an application update, toggle the startup check (on by default for the desktop
+window; no game files are changed without confirmation), and optionally save a
+static mod catalog https URL for mod update checks. To update an installed mod from a
+downloaded file, select it and choose **Update selected...**. Application
+updates are downloaded from GitHub Releases, checked against
+`SHA256SUMS-windows-exe`, extracted safely, and installed on restart with a
+detached helper; mod updates keep the original game-file backups so uninstall
+still restores the stock files.
+
 From the extracted folder, you can also run individual commands in PowerShell:
 
 ```powershell
@@ -80,7 +94,9 @@ From the extracted folder, you can also run individual commands in PowerShell:
 .\moonanchor.exe validate path\to\manifest.json
 .\moonanchor.exe install path\to\mod
 .\moonanchor.exe install path\to\mod --apply
+.\moonanchor.exe update-mod path\to\newer.moonmod --apply
 .\moonanchor.exe uninstall <mod-id> --apply
+.\moonanchor.exe self-update --check
 ```
 
 Review the dry-run plan before passing `--apply`, and close Fate/EXTRA Record
@@ -269,6 +285,8 @@ python -B -m moonanchor gui
 python -B -m moonanchor menu
 python -B -m moonanchor install stage\my-mod
 python -B -m moonanchor install stage\my-mod --apply
+python -B -m moonanchor update-mod dist\my-mod.moonmod --apply
+python -B -m moonanchor self-update --check
 python -B -m moonanchor list
 python -B -m moonanchor status
 python -B -m moonanchor verify-install <mod-id>

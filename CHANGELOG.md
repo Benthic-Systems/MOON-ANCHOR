@@ -4,6 +4,23 @@ All notable changes to MOON ANCHOR are documented here.
 
 ## [Unreleased]
 
+### Added
+- Automatic and manual application updates: the desktop manager can check
+  GitHub Releases on startup (configurable in the Updates dialog), show the new
+  version with release notes, download the Windows archive, verify
+  `SHA256SUMS-windows-exe` and SHA-256, stage it safely, and swap/relaunch via
+  a detached helper with rollback on failure. Adds `moonanchor self-update
+  [--check|--apply]`, `moonanchor.updater`, and settings persisted in
+  `settings.json`.
+- Mod updates: installed mods can be updated in place from a newer
+  `.moonmod` bundle ("Update selected..." in the desktop manager or
+  `moonanchor update-mod <bundle> [--apply]`) or from an optional static
+  catalog URL. Updates preserve original game-file backups, remove stale files,
+  restore removed stock files, report exact plan changes, and roll back on
+  failure.
+- Desktop Updates dialog for application update checks, the automatic-check
+  setting, optional mod catalog URL, and one-click verified mod updates.
+
 ### Changed
 - Website landing page Get Started step 03 now describes opening the desktop
   mod manager window.

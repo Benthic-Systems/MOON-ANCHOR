@@ -524,6 +524,11 @@ shipped as compatible minor releases under the same scope and record, and
     checks, explicit AP Planner launch, and an optional local-only splash patch
     install/remove action when a local patch is present; no splash assets are
     bundled.
+27. **Verified updates** (done): added https-only GitHub Release checks,
+    startup automatic check with an opt-out setting, one-click application
+    update staging/verification and a detached Windows swap helper with
+    rollback, and backup-preserving in-place mod updates from a selected
+    `.moonmod` bundle or an optional static catalog URL.
 
 ## Roadmap to public download and install
 

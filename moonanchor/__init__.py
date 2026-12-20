@@ -47,6 +47,8 @@ from .install import (
     Installer,
     UninstallPlan,
     UninstallPlannedFile,
+    UpdatePlan,
+    UpdatePlannedFile,
 )
 from .manifest import read_validated_manifest, validate
 from .model import ContentRecord, LoadedMod, PayloadRecord
@@ -112,6 +114,8 @@ __all__ = [
     "StagedFile",
     "UninstallPlan",
     "UninstallPlannedFile",
+    "UpdatePlan",
+    "UpdatePlannedFile",
     "__version__",
     "build_mod",
     "check_codec_roundtrip",

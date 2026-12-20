@@ -430,6 +430,26 @@ class UninstallPlan:
 
 
 @dataclass(frozen=True)
+class UpdatePlannedFile:
+    """One file change in an in-place mod update plan."""
+
+    path: str
+    action: str
+    current_sha256: str | None
+    new_sha256: str | None
+    size: int | None
+
+
+@dataclass(frozen=True)
+class UpdatePlan:
+    """Dry-run or apply plan for replacing an installed mod with a newer bundle."""
+
+    mod_id: str
+    root: Path
+    files: tuple[UpdatePlannedFile, ...]
+
+
+@dataclass(frozen=True)
 class InstallRecordFile:
     """One file recorded in an install record."""
     path: str
@@ -1482,6 +1502,508 @@ class Installer:
         records = self._read_operation(self._all_records)
         return tuple(sorted(records, key=lambda record: record.mod_id))
 
+
+    def plan_update(
+        self, mod_id: str, staged: StagedBuild | InstallPayload
+    ) -> UpdatePlan:
+        """Validate preconditions and describe updating an installed mod."""
+        return self._read_operation(
+            lambda: self._plan_update_details(mod_id, staged)[0]
+        )
+
+    def apply_update(
+        self, mod_id: str, staged: StagedBuild | InstallPayload
+    ) -> InstallRecord:
+        """Replace an installed mod in place while preserving original backups."""
+        self._install_source(staged)
+        lock_path = _safe_below(self.state_root, _STATE_LOCK_FILE, "state lock")
+        if not lock_path.exists() and not lock_path.is_symlink():
+            self.plan_update(mod_id, staged)
+        with self._state_lock():
+            return self._apply_update_locked(mod_id, staged)
+
+    def _plan_update_details(
+        self, mod_id: str, staged: StagedBuild | InstallPayload
+    ) -> tuple[
+        UpdatePlan,
+        InstallRecord,
+        dict[str, StagedFile | InstallPayloadFile],
+        str,
+        tuple[InstallRecordFile, ...],
+    ]:
+        payload_id, allow_replace, files, expected_type = self._install_source(
+            staged
+        )
+        if payload_id != mod_id:
+            raise InstallError(
+                f"update bundle is for mod {payload_id!r}, not installed mod "
+                f"{mod_id!r}"
+            )
+        old_record = self._verify_install_locked(mod_id)
+        if len(files) > _MAX_RECORD_FILES:
+            raise InstallError(
+                f"update has too many files: {len(files)} > {_MAX_RECORD_FILES}"
+            )
+        old_by_key = {
+            self._canonical_path_key(item.path): item
+            for item in old_record.files
+        }
+        other_records = [
+            record
+            for record in self._all_records()
+            if record.mod_id != mod_id
+        ]
+        managed_dirs = {
+            _path_key(directory)
+            for record in other_records
+            for directory in record.created_dirs
+        }
+        owned: dict[str, tuple[str, str]] = {}
+        for record in other_records:
+            for owned_item in record.files:
+                owned[self._canonical_path_key(owned_item.path)] = (
+                    owned_item.path,
+                    record.mod_id,
+                )
+        owned_prefixes: dict[str, tuple[str, str]] = {}
+        owned_dir_prefixes: dict[str, tuple[str, str]] = {}
+        for owner_key, (installed_path, owner) in owned.items():
+            parts = owner_key.split("/")
+            display_parts = installed_path.split("/")
+            for index in range(1, len(parts)):
+                prefix = "/".join(parts[:index])
+                owned_prefixes.setdefault(prefix, (installed_path, owner))
+                owned_dir_prefixes.setdefault(
+                    prefix, ("/".join(display_parts[:index]), owner)
+                )
+        new_keys: dict[str, str] = {}
+        new_prefixes: dict[str, str] = {}
+        new_dir_prefixes: dict[str, str] = {}
+        for file_item in files:
+            self._check_install_file(file_item, expected_type)
+            key = self._canonical_path_key(file_item.path)
+            if key in new_keys:
+                raise InstallError(
+                    f"duplicate staged output path: {file_item.path!r}"
+                )
+            new_keys[key] = file_item.path
+            parts = key.split("/")
+            display_parts = file_item.path.split("/")
+            for index in range(1, len(parts)):
+                prefix = "/".join(parts[:index])
+                new_prefixes.setdefault(prefix, file_item.path)
+                display = "/".join(display_parts[:index])
+                previous_display = new_dir_prefixes.get(prefix)
+                if previous_display is not None and previous_display != display:
+                    raise InstallError(
+                        "update directories collide after case folding: "
+                        f"{display!r} conflicts with {previous_display!r}"
+                    )
+                new_dir_prefixes[prefix] = display
+        for key, path in new_keys.items():
+            if key in new_prefixes:
+                raise InstallError(
+                    f"update path {path!r} collides with a directory path "
+                    f"used by {new_prefixes[key]!r}"
+                )
+        planned: list[UpdatePlannedFile] = []
+        record_files: list[InstallRecordFile] = []
+        install_planned: list[InstallPlannedFile] = []
+        seen_paths: set[str] = set()
+        listings: dict[Path, dict[str, list[str]]] = {}
+        for planned_item in sorted(files, key=lambda value: value.path):
+            path = planned_item.path
+            key = self._canonical_path_key(path)
+            if key in seen_paths:
+                raise InstallError(f"duplicate staged output path: {path!r}")
+            seen_paths.add(key)
+            if key in owned:
+                installed_path, owner = owned[key]
+                raise InstallError(
+                    f"path {path!r} is already managed by installed mod "
+                    f"{owner!r} (as {installed_path!r})"
+                )
+            if key in owned_prefixes:
+                installed_path, owner = owned_prefixes[key]
+                raise InstallError(
+                    f"path {path!r} collides with installed file "
+                    f"{installed_path!r} managed by mod {owner!r}"
+                )
+            parts = key.split("/")
+            display_parts = path.split("/")
+            for index in range(1, len(parts)):
+                prefix = "/".join(parts[:index])
+                if prefix in owned:
+                    installed_path, owner = owned[prefix]
+                    raise InstallError(
+                        f"path {path!r} is beneath installed file "
+                        f"{installed_path!r} managed by mod {owner!r}"
+                    )
+            path_dir_prefixes: dict[str, str] = {}
+            for index in range(1, len(parts)):
+                prefix = "/".join(parts[:index])
+                display = "/".join(display_parts[:index])
+                path_dir_prefixes[prefix] = display
+                owned_dir = owned_dir_prefixes.get(prefix)
+                if owned_dir is not None and owned_dir[0] != display:
+                    raise InstallError(
+                        f"update directory {display!r} conflicts with "
+                        f"installed directory {owned_dir[0]!r} managed by "
+                        f"mod {owned_dir[1]!r}"
+                    )
+            self._check_directory_case_collisions(path_dir_prefixes, listings)
+            self._check_case_collision(path, listings, label="path")
+            if key != _path_key(path):
+                raise InstallError(
+                    f"update path must use its canonical name: {path!r}"
+                )
+            destination = self._ensure_destination_absent_or_file(path)
+            old_item = old_by_key.get(key)
+            if old_item is not None:
+                if old_item.path != path:
+                    raise InstallError(
+                        "update cannot rename installed path: "
+                        f"{old_item.path!r} -> {path!r}"
+                    )
+                if destination.is_symlink() or not destination.is_file():
+                    raise InstallError(
+                        f"installed file is missing or not regular: {path!r}"
+                    )
+                try:
+                    current_sha, current_size = _sha256_file(destination)
+                except OSError as exc:
+                    raise InstallError(
+                        f"cannot read installed file {path!r}: {exc}"
+                    ) from exc
+                if (
+                    current_sha != old_item.sha256
+                    or current_size != old_item.size
+                ):
+                    raise InstallError(
+                        f"installed file was modified since install: {path!r}"
+                    )
+                action = "replace"
+                current_sha = old_item.sha256
+                record_file = InstallRecordFile(
+                    path=path,
+                    sha256=planned_item.sha256,
+                    size=planned_item.size,
+                    existed_before=old_item.existed_before,
+                    original_sha256=old_item.original_sha256,
+                    original_size=old_item.original_size,
+                )
+            elif destination.exists():
+                if not allow_replace:
+                    raise InstallError(
+                        "update payload must not replace an existing file: "
+                        f"{path!r}"
+                    )
+                try:
+                    current_sha, current_size = _sha256_file(destination)
+                except OSError as exc:
+                    raise InstallError(
+                        f"cannot read existing destination {path!r}: {exc}"
+                    ) from exc
+                try:
+                    current_stat_size = destination.stat().st_size
+                except OSError as exc:
+                    raise InstallError(
+                        f"cannot inspect existing destination {path!r}: {exc}"
+                    ) from exc
+                if current_size != current_stat_size:
+                    raise InstallError(
+                        f"destination changed while reading: {path!r}"
+                    )
+                action = "replace"
+                record_file = InstallRecordFile(
+                    path=path,
+                    sha256=planned_item.sha256,
+                    size=planned_item.size,
+                    existed_before=True,
+                    original_sha256=current_sha,
+                    original_size=current_size,
+                )
+            else:
+                action = "create"
+                current_sha = None
+                record_file = InstallRecordFile(
+                    path=path,
+                    sha256=planned_item.sha256,
+                    size=planned_item.size,
+                    existed_before=False,
+                    original_sha256=None,
+                    original_size=None,
+                )
+            planned.append(
+                UpdatePlannedFile(
+                    path=path,
+                    action=action,
+                    current_sha256=current_sha,
+                    new_sha256=planned_item.sha256,
+                    size=planned_item.size,
+                )
+            )
+            record_files.append(record_file)
+            install_planned.append(
+                InstallPlannedFile(
+                    path=path,
+                    action=action,
+                    current_sha256=current_sha,
+                    new_sha256=planned_item.sha256,
+                    size=planned_item.size,
+                )
+            )
+        payload_keys = {
+            self._canonical_path_key(item.path) for item in files
+        }
+        for old_item in sorted(old_record.files, key=lambda value: value.path):
+            key = self._canonical_path_key(old_item.path)
+            if key in payload_keys:
+                continue
+            if old_item.existed_before:
+                if (
+                    old_item.original_sha256 is None
+                    or old_item.original_size is None
+                ):
+                    raise InstallError("install record is missing backup metadata")
+                self._load_blob(
+                    old_item.original_sha256, old_item.original_size
+                )
+                planned.append(
+                    UpdatePlannedFile(
+                        path=old_item.path,
+                        action="restore",
+                        current_sha256=old_item.sha256,
+                        new_sha256=old_item.original_sha256,
+                        size=old_item.original_size,
+                    )
+                )
+            else:
+                planned.append(
+                    UpdatePlannedFile(
+                        path=old_item.path,
+                        action="remove",
+                        current_sha256=old_item.sha256,
+                        new_sha256=None,
+                        size=None,
+                    )
+                )
+        changes = [
+            item
+            for item in planned
+            if not (
+                item.action == "replace"
+                and item.current_sha256 == item.new_sha256
+            )
+        ]
+        if not changes:
+            raise InstallError(f"mod {mod_id!r} is already up to date")
+        changes.sort(key=lambda item: item.path)
+        record_files.sort(key=lambda item: item.path)
+        old_created_keys = {
+            _path_key(directory) for directory in old_record.created_dirs
+        }
+        predicted_record = InstallRecord(
+            root=self._root_key,
+            mod_id=mod_id,
+            files=tuple(record_files),
+            created_dirs=self._planned_created_dirs(
+                install_planned, managed_dirs | old_created_keys
+            ),
+        )
+        self._encode_record(predicted_record)
+        payload_by_path = {item.path: item for item in files}
+        return (
+            UpdatePlan(
+                mod_id=mod_id, root=self.root, files=tuple(changes)
+            ),
+            old_record,
+            payload_by_path,
+            expected_type,
+            tuple(record_files),
+        )
+
+    def _apply_update_locked(
+        self, mod_id: str, staged: StagedBuild | InstallPayload
+    ) -> InstallRecord:
+        (
+            plan,
+            old_record,
+            payload_by_path,
+            expected_type,
+            record_files,
+        ) = self._plan_update_details(mod_id, staged)
+        old_by_path = {item.path: item for item in old_record.files}
+        current_bytes: dict[str, bytes] = {}
+        for item in old_record.files:
+            destination = _safe_below(self.root, item.path, "installed file")
+            if destination.is_symlink() or not destination.is_file():
+                raise InstallError(
+                    f"installed file is missing or not regular: {item.path!r}"
+                )
+            try:
+                data = destination.read_bytes()
+            except OSError as exc:
+                raise InstallError(
+                    f"cannot read installed file {item.path!r}: {exc}"
+                ) from exc
+            if len(data) != item.size or _sha256(data) != item.sha256:
+                raise InstallError(
+                    f"installed file was modified since install: {item.path!r}"
+                )
+            current_bytes[item.path] = data
+        old_backup_bytes: dict[str, bytes] = {}
+        for item in old_record.files:
+            if item.existed_before:
+                if (
+                    item.original_sha256 is None
+                    or item.original_size is None
+                ):
+                    raise InstallError("install record is missing backup metadata")
+                old_backup_bytes[item.path] = self._load_blob(
+                    item.original_sha256, item.original_size
+                )
+        record_path = self._record_path(mod_id, allow_legacy_reserved=True)
+        applied: list[tuple[str, bytes | None]] = []
+        created_dirs: list[str] = []
+        managed_dirs = {
+            _path_key(directory)
+            for record in self._all_records()
+            if record.mod_id != mod_id
+            for directory in record.created_dirs
+        } | {_path_key(directory) for directory in old_record.created_dirs}
+        stored_blobs: set[str] = set()
+        try:
+            old_record_raw = record_path.read_bytes()
+            stock_backups: dict[str, bytes] = {}
+            for entry in plan.files:
+                if entry.action != "replace" or entry.path in old_by_path:
+                    continue
+                destination = _safe_below(self.root, entry.path, "destination")
+                if destination.is_symlink() or not destination.is_file():
+                    raise InstallError(
+                        f"existing destination is not a regular file: "
+                        f"{entry.path!r}"
+                    )
+                try:
+                    data = destination.read_bytes()
+                except OSError as exc:
+                    raise InstallError(
+                        f"cannot back up existing destination "
+                        f"{entry.path!r}: {exc}"
+                    ) from exc
+                if _sha256(data) != entry.current_sha256:
+                    raise InstallError(
+                        f"destination changed before update: {entry.path!r}"
+                    )
+                digest = self._store_blob(data)
+                stored_blobs.add(digest)
+                if digest != entry.current_sha256:
+                    raise InstallError("backup digest mismatch")
+                stock_backups[entry.path] = data
+            for entry in plan.files:
+                if entry.action not in ("restore", "remove"):
+                    continue
+                destination = _safe_below(self.root, entry.path, "destination")
+                if destination.is_symlink() or not destination.is_file():
+                    raise InstallError(
+                        f"installed file is missing or not regular: "
+                        f"{entry.path!r}"
+                    )
+                if entry.action == "restore":
+                    _atomic_write(destination, old_backup_bytes[entry.path])
+                else:
+                    destination.unlink()
+                applied.append((entry.path, current_bytes[entry.path]))
+            for entry in plan.files:
+                if entry.action not in ("create", "replace"):
+                    continue
+                item = payload_by_path[entry.path]
+                self._check_install_file(item, expected_type)
+                destination = _safe_below(self.root, entry.path, "destination")
+                if entry.action == "replace":
+                    if destination.is_symlink() or not destination.is_file():
+                        raise InstallError(
+                            f"destination disappeared before update: "
+                            f"{entry.path!r}"
+                        )
+                    try:
+                        digest, _size = _sha256_file(destination)
+                    except OSError as exc:
+                        raise InstallError(
+                            f"cannot read destination before update: "
+                            f"{entry.path!r}: {exc}"
+                        ) from exc
+                    if digest != entry.current_sha256:
+                        raise InstallError(
+                            f"destination changed during update: {entry.path!r}"
+                        )
+                    self._mkdirs_below(
+                        destination.parent, created_dirs, managed_dirs
+                    )
+                    _atomic_write(destination, item.data)
+                    previous = current_bytes.get(
+                        entry.path, stock_backups.get(entry.path)
+                    )
+                    applied.append((entry.path, previous))
+                else:
+                    if destination.exists() or destination.is_symlink():
+                        raise InstallError(
+                            f"destination appeared during update: "
+                            f"{entry.path!r}"
+                        )
+                    self._mkdirs_below(
+                        destination.parent, created_dirs, managed_dirs
+                    )
+                    _atomic_write_new(destination, item.data)
+                    applied.append((entry.path, None))
+            new_record = InstallRecord(
+                root=self._root_key,
+                mod_id=mod_id,
+                files=record_files,
+                created_dirs=tuple(created_dirs),
+            )
+            _atomic_write(record_path, self._encode_record(new_record))
+        except BaseException as exc:
+            rollback_ok = True
+            for path, previous in reversed(applied):
+                try:
+                    destination = _safe_below(self.root, path, "destination")
+                    if previous is None:
+                        destination.unlink(missing_ok=True)
+                    else:
+                        _atomic_write(destination, previous)
+                except (OSError, InstallError):
+                    rollback_ok = False
+            self._remove_created_dirs(tuple(created_dirs))
+            if rollback_ok:
+                self._prune_blob_digests(stored_blobs)
+            try:
+                if record_path.read_bytes() != old_record_raw:
+                    _atomic_write(record_path, old_record_raw)
+            except (OSError, InstallError, UnboundLocalError):
+                pass
+            if isinstance(exc, InstallError):
+                raise
+            if isinstance(exc, OSError):
+                raise InstallError(f"update failed: {exc}") from exc
+            raise
+        new_dir_keys = {_path_key(directory) for directory in created_dirs}
+        stale_dirs = tuple(
+            directory
+            for directory in old_record.created_dirs
+            if _path_key(directory) not in new_dir_keys
+        )
+        self._remove_created_dirs(stale_dirs)
+        self._prune_blob_digests(
+            {
+                item.original_sha256
+                for item in old_record.files
+                if item.original_sha256 is not None
+            }
+        )
+        return new_record
+
     def _verify_install_locked(self, mod_id: str) -> InstallRecord:
         record = self._load_record(mod_id)
         for item in record.files:
@@ -1691,4 +2213,6 @@ __all__ = [
     "Installer",
     "UninstallPlan",
     "UninstallPlannedFile",
+    "UpdatePlan",
+    "UpdatePlannedFile",
 ]

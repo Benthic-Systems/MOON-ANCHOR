@@ -31,6 +31,14 @@ Preview intended changes:
 Install a mod (dry-run first, then apply with the game closed):
   moonanchor.exe install path\to\mod --apply
 
+Update an installed mod from a newer bundle:
+  moonanchor.exe update-mod path\to\newer.moonmod --apply
+
+Check for application updates:
+  moonanchor.exe self-update --check
+  The desktop window can also check automatically and install a verified
+  update on restart from its Updates... button.
+
 Uninstall and restore backups:
   moonanchor.exe uninstall <mod-id> --apply
 
