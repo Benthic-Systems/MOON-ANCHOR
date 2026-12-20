@@ -31,12 +31,13 @@ framework core plus an offline browser AP planner.
   Record game roots, per-user state defaults, `repak` discovery (including
   the bundled standalone executable), installed-mod
   `list`/`status`, and a running-game guard before apply.
-- A guided interactive player menu (`menu`; also opened by the frozen
-  Windows standalone executable with no arguments) for installing `.moonmod`
-  files, removing mods with restore, checking setup, opening the AP Planner on
-  explicit request, and managing an optional local-only startup splash patch.
-  The menu never changes game files without showing a plan and asking for
-  confirmation; splash patch assets are not bundled in the framework.
+- A desktop mod manager window (`gui`; also opened by the frozen Windows
+  standalone executable with no arguments) and a terminal guided menu
+  (`menu`) for installing `.moonmod` files, removing mods with restore,
+  checking setup, opening the AP Planner on explicit request, and managing an
+  optional local-only startup splash patch. Neither interface changes game
+  files without showing a plan and asking for confirmation; splash patch
+  assets are not bundled in the framework.
 - An offline browser AP card planner with bundled demo data.
 - Stdlib-only wheel/sdist releases with a `moonanchor` console script and
   tag-driven, checksummed GitHub Release artifacts.

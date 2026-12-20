@@ -265,6 +265,13 @@ class WindowsExeBuildTests(unittest.TestCase):
                 archive, checksum = self.build_tool.build_windows_exe(output)
             self.assertEqual(seen["env"]["PYTHONHASHSEED"], "0")
             self.assertEqual(seen["env"]["SOURCE_DATE_EPOCH"], "1766188800")
+            self.assertNotIn("--exclude-module", seen["command"])
+            self.assertIn("--add-data", seen["command"])
+            data_arg = seen["command"][
+                seen["command"].index("--add-data") + 1
+            ]
+            self.assertTrue(data_arg.endswith("moonanchor/assets"))
+            self.assertIn("moonanchor", data_arg)
             self.assertEqual(
                 archive.name,
                 f"moonanchor-{moonanchor.__version__}-win64.zip",
@@ -473,6 +480,23 @@ class WindowsExeBuildTests(unittest.TestCase):
                         handle.read(f"{top}/licenses/repak/{name}"),
                         payloads[name],
                     )
+
+    def test_build_rejects_missing_ui_assets(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            output = base / "out"
+            with (
+                mock.patch.object(
+                    self.build_tool.sys, "platform", "win32"
+                ),
+                mock.patch.object(
+                    self.build_tool, "_ASSETS_SOURCE_DIR", base / "missing"
+                ),
+            ):
+                with self.assertRaisesRegex(
+                    self.build_tool.WindowsExeError, "missing UI asset"
+                ):
+                    self.build_tool.build_windows_exe(output)
 
     def test_build_rejects_incomplete_or_empty_repak_bundle(self):
         with tempfile.TemporaryDirectory() as temp:

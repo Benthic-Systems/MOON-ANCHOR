@@ -33,7 +33,7 @@ Issues = "https://github.com/Benthic-Systems/MOON-ANCHOR/issues"
 include = ["moonanchor*"]
 
 [tool.setuptools.package-data]
-moonanchor = ["py.typed"]
+moonanchor = ["py.typed", "assets/*.png"]
 
 [tool.setuptools.dynamic]
 version = { attr = "moonanchor.__version__" }

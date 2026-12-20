@@ -5,6 +5,15 @@ All notable changes to MOON ANCHOR are documented here.
 ## [Unreleased]
 
 ### Added
+- Desktop mod manager window (`moonanchor gui`; also opened when the
+  standalone Windows executable is launched with no arguments, with the
+  terminal `menu` kept as a fallback): shows installed mods and backups,
+  installs `.moonmod` files or the optional local-only startup splash after
+  a reviewed plan dialog and explicit confirmation, removes mods with backup
+  restore, checks setup, and opens the AP Planner only on request. The
+  standalone build now bundles Tk and the MOON ANCHOR emblem assets (no game
+  or splash assets); the terminal menu remains available via
+  `moonanchor menu`.
 - Public roadmap `ROADMAP.md` covering the shipped `v1.10.0` status, the next
   Fate/EXTRA Record full-release validation milestone, optional future work,
   and out-of-scope items; aligned README, FRAMEWORK, SCOPE, compatibility,
