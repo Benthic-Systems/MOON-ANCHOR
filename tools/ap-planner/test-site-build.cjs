@@ -55,6 +55,13 @@ test('landing page is self-contained and declares site metadata', () => {
     assert.match(landing, /<meta property="og:image:width" content="1200">/);
     assert.match(landing, /<meta property="og:image:height" content="630">/);
     assert.match(landing, /<meta name="twitter:card" content="summary_large_image">/);
+    assert.match(landing, /href="#download">Download<\/a>/);
+    assert.match(landing, /class="button button-primary" href="https:\/\/github\.com\/Benthic-Systems\/MOON-ANCHOR\/releases\/latest\/download\/moonanchor-win64\.zip">Download for Windows/);
+    assert.match(landing, /class="button" href="AP-PLANNER\/">Open AP Planner<\/a>/);
+    assert.match(landing, /id="download"/);
+    assert.equal((landing.match(/class="step-card"/g) || []).length, 3, 'expected three get-started steps');
+    assert.match(landing, /SHA256SUMS-windows-exe/);
+    assert.match(landing, /repak\.exe/);
     assert.match(landing, /<meta name="twitter:image" content="https:\/\/benthic-systems\.github\.io\/MOON-ANCHOR\/og-image\.png">/);
     assert.match(landing, /<a class="skip-link" href="#main">/);
     assert.match(landing, /<main id="main">/);

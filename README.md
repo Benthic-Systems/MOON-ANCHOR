@@ -44,8 +44,9 @@ Unreal sample project is still future work.
 
 ### Windows players (no Python required)
 
-Download `moonanchor-win64.zip` from the
-[latest release](https://github.com/Benthic-Systems/MOON-ANCHOR/releases/latest)
+Download
+[`moonanchor-win64.zip`](https://github.com/Benthic-Systems/MOON-ANCHOR/releases/latest/download/moonanchor-win64.zip)
+from the [latest release](https://github.com/Benthic-Systems/MOON-ANCHOR/releases/latest)
 (or the versioned `moonanchor-<version>-win64.zip`), verify it against
 `SHA256SUMS-windows-exe`, unzip it, and run `moonanchor.exe`. The archive
 includes the pinned `repak.exe` tool with its licenses and `QUICKSTART.txt`.
