@@ -563,6 +563,10 @@ python -B -m moonanchor package stage\my-mod --output dist\my-mod.pak --repak <p
 python -B -m moonanchor bundle stage\my-mod --manifest path\to\manifest.json --output dist\my-mod.moonmod --repak <path-to-repak>
 ```
 
+The Windows standalone archive bundles `repak.exe`, so `--repak` can be
+omitted there; wheel/source runs resolve `repak` from `--repak`,
+`MOONANCHOR_REPAK`, or `PATH`.
+
 `bundle` packages a staged build together with its validated source manifest
 and content into a portable `.moonmod` archive. Players install the bundle with
 `python -B -m moonanchor install dist\my-mod.moonmod` (dry run) followed by

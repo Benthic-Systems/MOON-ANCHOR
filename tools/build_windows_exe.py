@@ -2,8 +2,8 @@
 
 This script runs only in Windows build environments. PyInstaller is a build
 dependency; the resulting executable bundles the same stdlib-only Python
-package and does not add runtime dependencies beyond the optional external
-`repak` tool used for Record pak operations.
+package. Release builds can include a pinned `repak` executable and licenses
+so patch-pak operations work for players without a separate install.
 
 Reproducibility: PyInstaller is run with a fixed `PYTHONHASHSEED` and
 `SOURCE_DATE_EPOCH`, and the surrounding one-folder archive is written with
@@ -29,6 +29,13 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 ENTRY_SCRIPT = ROOT / "tools" / "windows_exe_entry.py"
+_QUICKSTART_SOURCE = ROOT / "tools" / "windows_quickstart.txt"
+_REPAK_BUNDLE_FILES = (
+    "repak.exe",
+    "LICENSE-APACHE",
+    "LICENSE-MIT",
+    "README.md",
+)
 _FIXED_ZIP_TIME = (1980, 1, 1, 0, 0, 0)
 _REPRODUCIBLE_HASH_SEED = "0"
 _DEFAULT_SOURCE_DATE_EPOCH = 315532800  # 1980-01-01T00:00:00Z
@@ -166,6 +173,35 @@ def _reproducible_build_environment(
     return env
 
 
+def _repak_bundle_sources(
+    repak_dir: str | os.PathLike[str],
+) -> tuple[tuple[str, Path], ...]:
+    source = Path(repak_dir)
+    if source.is_symlink() or source.is_junction() or not source.is_dir():
+        raise WindowsExeError(f"invalid repak bundle directory: {source}")
+    sources: list[tuple[str, Path]] = []
+    for name in _REPAK_BUNDLE_FILES:
+        path = source / name
+        if path.is_symlink() or not path.is_file():
+            raise WindowsExeError(f"missing repak bundle file: {path}")
+        sources.append((name, path))
+    if (source / "repak.exe").stat().st_size == 0:
+        raise WindowsExeError(f"empty repak bundle file: {source / 'repak.exe'}")
+    return tuple(sources)
+
+
+def _stage_repak_bundle(
+    built_dir: Path, sources: tuple[tuple[str, Path], ...]
+) -> None:
+    for name, source_path in sources:
+        if name == "repak.exe":
+            target = built_dir / name
+        else:
+            target = built_dir / "licenses" / "repak" / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source_path, target)
+
+
 def _sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -181,6 +217,7 @@ def build_windows_exe(
     output_dir: str | os.PathLike[str],
     *,
     python: str | None = None,
+    repak_dir: str | os.PathLike[str] | None = None,
 ) -> tuple[Path, Path]:
     """Build a one-folder PyInstaller executable and deterministic zip."""
     if sys.platform != "win32":
@@ -205,6 +242,13 @@ def build_windows_exe(
         )
     if not ENTRY_SCRIPT.is_file():
         raise WindowsExeError(f"missing entry script: {ENTRY_SCRIPT}")
+    if not _QUICKSTART_SOURCE.is_file():
+        raise WindowsExeError(
+            f"missing Windows quickstart file: {_QUICKSTART_SOURCE}"
+        )
+    repak_sources = (
+        _repak_bundle_sources(repak_dir) if repak_dir is not None else None
+    )
     try:
         output.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
@@ -272,6 +316,9 @@ def build_windows_exe(
             raise WindowsExeError(
                 f"PyInstaller did not create expected executable: {executable}"
             )
+        shutil.copyfile(_QUICKSTART_SOURCE, built_dir / "QUICKSTART.txt")
+        if repak_sources is not None:
+            _stage_repak_bundle(built_dir, repak_sources)
         staging_zip = temp_root / "bundle.zip"
         _write_deterministic_zip(
             built_dir, staging_zip, f"moonanchor-{version}-win64"
@@ -344,15 +391,19 @@ def verify_reproducible_windows_exe(
     output_dir: str | os.PathLike[str],
     *,
     python: str | None = None,
+    repak_dir: str | os.PathLike[str] | None = None,
 ) -> tuple[Path, Path]:
     """Build twice and require byte-identical archive and checksum files."""
-    archive, checksum = build_windows_exe(output_dir, python=python)
+    build_options: dict[str, object] = {"python": python}
+    if repak_dir is not None:
+        build_options["repak_dir"] = repak_dir
+    archive, checksum = build_windows_exe(output_dir, **build_options)
     try:
         with tempfile.TemporaryDirectory(
             prefix="moonanchor-exe-repro-"
         ) as temp:
             second_archive, second_checksum = build_windows_exe(
-                Path(temp) / "output", python=python
+                Path(temp) / "output", **build_options
             )
             mismatches = _reproducibility_mismatches(
                 archive, checksum, second_archive, second_checksum
@@ -384,14 +435,22 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="build twice and require byte-identical archive and checksum output",
     )
+    parser.add_argument(
+        "--repak-dir",
+        type=Path,
+        default=None,
+        help="directory from tools/fetch_repak.py to bundle repak.exe and licenses",
+    )
     final_args = parser.parse_args(argv)
     try:
         if final_args.verify_reproducible:
             archive, checksum = verify_reproducible_windows_exe(
-                final_args.output
+                final_args.output, repak_dir=final_args.repak_dir
             )
         else:
-            archive, checksum = build_windows_exe(final_args.output)
+            archive, checksum = build_windows_exe(
+                final_args.output, repak_dir=final_args.repak_dir
+            )
     except (WindowsExeError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

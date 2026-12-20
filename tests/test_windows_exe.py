@@ -418,6 +418,97 @@ class WindowsExeBuildTests(unittest.TestCase):
             )
             self.assertFalse((base / "out" / "SHA256SUMS").exists())
 
+    def test_build_bundles_repak_licenses_and_quickstart(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            repak_dir = base / "repak"
+            repak_dir.mkdir()
+            payloads = {
+                "repak.exe": b"repak-exe",
+                "LICENSE-APACHE": b"apache license",
+                "LICENSE-MIT": b"mit license",
+                "README.md": b"repak readme",
+            }
+            for name, payload in payloads.items():
+                (repak_dir / name).write_bytes(payload)
+            output = base / "out"
+
+            def fake_run(command, **kwargs):
+                dist = (
+                    Path(command[command.index("--distpath") + 1])
+                    / "moonanchor"
+                )
+                dist.mkdir(parents=True)
+                (dist / "moonanchor.exe").write_bytes(b"exe")
+                return subprocess.CompletedProcess(command, 0, "", "")
+
+            with (
+                mock.patch.object(self.build_tool.sys, "platform", "win32"),
+                mock.patch.dict(
+                    sys.modules,
+                    {"PyInstaller": types.ModuleType("PyInstaller")},
+                ),
+                mock.patch.object(
+                    self.build_tool,
+                    "_resolve_source_date_epoch",
+                    return_value="1766188800",
+                ),
+                mock.patch.object(
+                    self.build_tool.subprocess, "run", side_effect=fake_run
+                ),
+            ):
+                archive, _ = self.build_tool.build_windows_exe(
+                    output, repak_dir=repak_dir
+                )
+            top = f"moonanchor-{moonanchor.__version__}-win64"
+            with zipfile.ZipFile(archive) as handle:
+                names = handle.namelist()
+                self.assertIn(f"{top}/QUICKSTART.txt", names)
+                self.assertIn(f"{top}/repak.exe", names)
+                self.assertEqual(
+                    handle.read(f"{top}/repak.exe"), payloads["repak.exe"]
+                )
+                for name in ("LICENSE-APACHE", "LICENSE-MIT", "README.md"):
+                    self.assertEqual(
+                        handle.read(f"{top}/licenses/repak/{name}"),
+                        payloads[name],
+                    )
+
+    def test_build_rejects_incomplete_repak_bundle(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            repak_dir = base / "repak"
+            repak_dir.mkdir()
+            (repak_dir / "repak.exe").write_bytes(b"repak")
+            with mock.patch.object(self.build_tool.sys, "platform", "win32"):
+                with self.assertRaisesRegex(
+                    self.build_tool.WindowsExeError, "missing repak bundle"
+                ):
+                    self.build_tool.build_windows_exe(
+                        base / "out", repak_dir=repak_dir
+                    )
+
+    def test_verify_reproducible_passes_repak_dir_to_both_builds(self):
+        def builder(output_dir, *, python=None, repak_dir=None):
+            seen.append(repak_dir)
+            out = Path(output_dir)
+            out.mkdir(parents=True, exist_ok=True)
+            archive = out / "moonanchor-1.0.0-win64.zip"
+            checksum = out / "SHA256SUMS"
+            archive.write_bytes(b"archive")
+            checksum.write_bytes(b"sum")
+            return archive, checksum
+
+        seen = []
+        with tempfile.TemporaryDirectory() as temp:
+            with mock.patch.object(
+                self.build_tool, "build_windows_exe", side_effect=builder
+            ):
+                self.build_tool.verify_reproducible_windows_exe(
+                    Path(temp) / "out", repak_dir="repak-dir"
+                )
+        self.assertEqual(seen, ["repak-dir", "repak-dir"])
+
     def test_entry_script_runs_cli_directly(self):
         result = subprocess.run(
             [sys.executable, "-B", str(ROOT / "tools" / "windows_exe_entry.py"), "--version"],
@@ -441,6 +532,16 @@ class WindowsExeBuildTests(unittest.TestCase):
             with zipfile.ZipFile(bad) as archive:
                 with self.assertRaisesRegex(
                     self.verify_tool.WindowsExeVerifyError, "unsafe"
+                ):
+                    self.verify_tool._safe_members(archive)
+            link = base / "moonanchor-1.0.0-win64.zip"
+            with zipfile.ZipFile(link, "w") as archive:
+                info = zipfile.ZipInfo("moonanchor-1.0.0-win64/link")
+                info.external_attr = 0o120777 << 16
+                archive.writestr(info, b"target")
+            with zipfile.ZipFile(link) as archive:
+                with self.assertRaisesRegex(
+                    self.verify_tool.WindowsExeVerifyError, "link"
                 ):
                     self.verify_tool._safe_members(archive)
             with self.assertRaisesRegex(
@@ -497,6 +598,76 @@ class WindowsExeBuildTests(unittest.TestCase):
                 env = call.kwargs["env"]
                 self.assertNotIn("PYTHONPATH", env)
                 self.assertNotIn("PYTHONHOME", env)
+
+    def test_verify_can_require_bundled_repak(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            archive = base / "moonanchor-1.0.0-win64.zip"
+            top = "moonanchor-1.0.0-win64"
+            with zipfile.ZipFile(archive, "w") as handle:
+                handle.writestr(f"{top}/moonanchor.exe", b"fake exe")
+                handle.writestr(f"{top}/repak.exe", b"fake repak")
+                handle.writestr(
+                    f"{top}/licenses/repak/LICENSE-APACHE", b"apache"
+                )
+                handle.writestr(
+                    f"{top}/licenses/repak/LICENSE-MIT", b"mit"
+                )
+                handle.writestr(f"{top}/licenses/repak/README.md", b"readme")
+
+            def fake_run(command, **kwargs):
+                executable = Path(command[0]).name
+                if executable == "repak.exe":
+                    return subprocess.CompletedProcess(
+                        command, 0, "repak_cli 0.2.3\n", ""
+                    )
+                if command[1] == "--version":
+                    return subprocess.CompletedProcess(
+                        command, 0, "moonanchor 1.0.0\n", ""
+                    )
+                if command[1] == "validate":
+                    return subprocess.CompletedProcess(
+                        command,
+                        0,
+                        "Valid format 1.0.0; checked 1 content file(s)\n",
+                        "",
+                    )
+                raise AssertionError(command)
+
+            with (
+                mock.patch.object(self.verify_tool.sys, "platform", "win32"),
+                mock.patch.object(
+                    self.verify_tool.subprocess,
+                    "run",
+                    side_effect=fake_run,
+                ) as run,
+            ):
+                message = self.verify_tool.verify_windows_exe(
+                    archive, require_repak=True
+                )
+            self.assertIn("Verified Windows executable archive", message)
+            self.assertEqual(run.call_count, 3)
+            self.assertEqual(
+                Path(run.call_args_list[0].args[0][0]).name, "repak.exe"
+            )
+
+            missing_dir = base / "missing"
+            missing_dir.mkdir()
+            missing = missing_dir / "moonanchor-1.0.0-win64.zip"
+            with zipfile.ZipFile(missing, "w") as handle:
+                handle.writestr(f"{top}/moonanchor.exe", b"fake exe")
+            with (
+                mock.patch.object(self.verify_tool.sys, "platform", "win32"),
+                mock.patch.object(
+                    self.verify_tool.subprocess, "run", side_effect=fake_run
+                ),
+            ):
+                with self.assertRaisesRegex(
+                    self.verify_tool.WindowsExeVerifyError, "repak.exe"
+                ):
+                    self.verify_tool.verify_windows_exe(
+                        missing, require_repak=True
+                    )
 
     def test_clean_environment_removes_python_override_variables(self):
         with mock.patch.dict(

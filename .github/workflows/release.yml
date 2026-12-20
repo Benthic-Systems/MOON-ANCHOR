@@ -91,16 +91,19 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Fetch pinned repak bundle
+        run: python -B tools/fetch_repak.py --output build\repak
+
       - name: Build reproducible standalone Windows executable
         run: |
           python -m pip install --disable-pip-version-check "pyinstaller==6.22.3"
-          python -B tools/build_windows_exe.py --output dist-windows --verify-reproducible
+          python -B tools/build_windows_exe.py --output dist-windows --repak-dir build\repak --verify-reproducible
 
       - name: Verify executable archive checksums
         run: python -B tools/verify_checksums.py dist-windows --require "*.zip"
 
       - name: Smoke-test executable archive
-        run: Get-ChildItem dist-windows\*.zip | Select-Object -First 1 | ForEach-Object { python -B tools/verify_windows_exe.py $_.FullName }
+        run: Get-ChildItem dist-windows\*.zip | Select-Object -First 1 | ForEach-Object { python -B tools/verify_windows_exe.py $_.FullName --require-repak }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -131,7 +134,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          cp windows-release/SHA256SUMS windows-release/SHA256SUMS-windows-exe
+          versioned_zip="$(basename windows-release/moonanchor-*-win64.zip)"
+          cp "windows-release/$versioned_zip" windows-release/moonanchor-win64.zip
+          (cd windows-release && sha256sum "$versioned_zip" moonanchor-win64.zip > SHA256SUMS-windows-exe)
+          cat windows-release/SHA256SUMS-windows-exe
           gh release create "$GITHUB_REF_NAME" \
             release-assets/*.whl release-assets/*.tar.gz release-assets/SHA256SUMS \
             windows-release/*.zip windows-release/SHA256SUMS-windows-exe \

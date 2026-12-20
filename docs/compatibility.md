@@ -10,11 +10,11 @@ synthetic fixtures and tests are supported.
 | --- | --- | --- |
 | Python | 3.12+ | Core has no third-party runtime dependencies; CI tests Python 3.12 and 3.14 on Linux, Windows, and macOS, including wheel and sdist build/install verification |
 | Windows | Yes | Primary desktop target; default state under `%LOCALAPPDATA%\MOON ANCHOR\roots\<digest>`; running-game guard uses Toolhelp32/QueryFullProcessImageNameW |
-| Windows executable wrapper | Optional | CI-built one-folder PyInstaller zip from the same stdlib-only package (Python 3.12, pinned PyInstaller); reproducible same-toolchain builds with seeded hash/epoch and deterministic ZIP metadata; smoke-tested without system Python; `repak` remains external |
+| Windows executable wrapper | Optional | CI-built one-folder PyInstaller zip from the same stdlib-only package (Python 3.12, pinned PyInstaller); reproducible same-toolchain builds with seeded hash/epoch and deterministic ZIP metadata; bundles pinned `repak` v0.2.3 and licenses plus `QUICKSTART.txt`; smoke-tested without system Python |
 | Linux | Yes | Default state under `$XDG_STATE_HOME/moonanchor/roots/<digest>` (or `~/.local/state/...`); running-game guard uses `/proc` plus Wine/Proton cmdline/maps scanning |
 | macOS | Yes | Default state under `~/Library/Application Support/MOON ANCHOR/roots/<digest>`; running-game guard uses `libproc` (`proc_listallpids`/`proc_pidpath`) via `ctypes` and fails closed if libproc is unavailable |
 | Node.js | 24 (optional) | Only for the browser AP planner build/tests |
-| `repak` | Optional external binary | Required for patch-pak packaging, `bundle`, `install-pak`, and bundle installation; resolved from `--repak`, `MOONANCHOR_REPAK`, or `PATH` |
+| `repak` | Bundled on Windows; optional external binary elsewhere | Required for patch-pak packaging, `bundle`, `install-pak`, and bundle installation; bundled in the Windows standalone archive and discovered beside the executable, otherwise resolved from `--repak`, `MOONANCHOR_REPAK`, or `PATH` |
 
 ## Record profile and formats
 

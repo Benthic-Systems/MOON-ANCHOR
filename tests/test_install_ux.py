@@ -364,6 +364,44 @@ class RepakDiscoveryTests(unittest.TestCase):
         self.assertIn("MOONANCHOR_REPAK", message)
         self.assertIn("PATH", message)
 
+    def test_bundled_repak_is_used_when_frozen_after_explicit_env(self):
+        name = "repak.exe" if os.name == "nt" else "repak"
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            executable = root / "moonanchor.exe"
+            executable.write_bytes(b"exe")
+            repak = root / name
+            repak.write_bytes(b"repak")
+            with (
+                mock.patch.object(repak_module.sys, "frozen", True, create=True),
+                mock.patch.object(
+                    repak_module.sys, "executable", str(executable)
+                ),
+            ):
+                self.assertEqual(
+                    find_repak_executable(None, env={"PATH": ""}),
+                    str(repak),
+                )
+                self.assertEqual(
+                    find_repak_executable("explicit.exe", env={"PATH": ""}),
+                    "explicit.exe",
+                )
+                self.assertEqual(
+                    find_repak_executable(
+                        None,
+                        env={"MOONANCHOR_REPAK": "env.exe", "PATH": ""},
+                    ),
+                    "env.exe",
+                )
+        with mock.patch.object(
+            repak_module.sys, "frozen", False, create=True
+        ):
+            with mock.patch.object(
+                repak_module.shutil, "which", return_value=None
+            ):
+                with self.assertRaises(RepakError):
+                    find_repak_executable(None, env={"PATH": ""})
+
 
 class ProcessCheckTests(unittest.TestCase):
     def setUp(self):
