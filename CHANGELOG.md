@@ -4,6 +4,8 @@ All notable changes to MOON ANCHOR are documented here.
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-20
+
 ### Added
 - Guided interactive player menu (`moonanchor menu`; also opened when the
   standalone Windows executable is launched with no arguments): install
@@ -21,8 +23,14 @@ All notable changes to MOON ANCHOR are documented here.
 - Website player downloads: landing-page hero "Download for Windows" button
   (direct stable `moonanchor-win64.zip` asset link), "Open AP Planner" action,
   and a three-step Get Started section covering download, checksum
-  verification, bundled repak, dry-run review, and restore; README links the
-  direct download.
+  verification, bundled repak, guided-menu review, and restore; README links
+  the direct download.
+
+### Changed
+- Version bumped to `1.10.0`; API, README, SCOPE, FRAMEWORK, compatibility
+  matrix, and landing page version references aligned with the stable
+  `1.10.0` minor release within the `v1.0.0` distribution scope and
+  authorization record.
 
 ## [1.9.0] - 2026-12-20
 
