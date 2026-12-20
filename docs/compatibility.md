@@ -139,15 +139,17 @@ schemas, and conflict rules. In summary:
 - Package releases follow semantic versioning from `1.0.0`. The release
   gates in [docs/releasing.md](releasing.md), including the user-local live
   Record acceptance check and distribution authorization, were completed for
-  `1.0.0`. `1.1.0`, `1.2.0`, `1.3.0`, `1.4.0`, `1.5.0`, `1.6.0`, and
-  `1.7.0` are compatible minor releases within the same scope and authorization
-  record (`1.5.0` adds FName/soft-object/object-reference map and array
-  operations; `1.6.0` adds manifest 1.2.0 opaque raw whole-asset replacement
-  with hash-pinned payloads; `1.7.0` adds the opt-in loose `Script.uep`
-  route and typed `mcpk.replace_entry` container-level opaque entry
-  replacement); `1.4.1` and `1.7.1` are compatible patch releases with sample
-  plugin packaging/documentation and the plugin author compatibility template
-  and `1.x` deprecation policy respectively.
+  `1.0.0`. `1.1.0`, `1.2.0`, `1.3.0`, `1.4.0`, `1.5.0`, `1.6.0`,
+  `1.7.0`, and `1.8.0` are compatible minor releases within the same scope
+  and authorization record (`1.5.0` adds FName/soft-object/object-reference
+  map and array operations; `1.6.0` adds manifest 1.2.0 opaque raw
+  whole-asset replacement with hash-pinned payloads; `1.7.0` adds the opt-in
+  loose `Script.uep` route and typed `mcpk.replace_entry` container-level
+  opaque entry replacement; `1.8.0` adds reproducible same-toolchain Windows
+  standalone executable builds with CI verification); `1.4.1` and `1.7.1`
+  are compatible patch releases with sample plugin packaging/documentation and
+  the plugin author compatibility template and `1.x` deprecation policy
+  respectively.
 
 ### Plugin API stability and beta status
 

@@ -4,6 +4,8 @@ All notable changes to MOON ANCHOR are documented here.
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-19
+
 ### Added
 - Reproducible same-toolchain Windows standalone executable builds:
   `tools/build_windows_exe.py` runs PyInstaller with fixed
@@ -20,6 +22,10 @@ All notable changes to MOON ANCHOR are documented here.
   documentation now distinguish same-toolchain reproducible Windows
   executable builds (verified in CI) from cross-toolchain rebuilds that may
   differ because bootloader and CPython binaries are toolchain inputs.
+- Version bumped to `1.8.0`; README, API, scope, framework,
+  compatibility, and landing page version references aligned with the stable
+  `1.8.0` minor release. `1.8.0` is a compatible minor release within the
+  `v1.0.0` distribution scope and authorization record.
 
 ## [1.7.1] - 2026-12-19
 
