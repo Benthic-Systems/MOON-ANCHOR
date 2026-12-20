@@ -4,6 +4,33 @@ All notable changes to MOON ANCHOR are documented here.
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-19
+
+### Added
+- Generated static catalog browser pages: `catalog page <catalog>
+  --output <page.html> [--title <title>]` and public
+  `render_catalog_page(catalog, *, title=None)` /
+  `write_catalog_page(catalog, output_path, *, title=None)` helpers write a
+  deterministic, self-contained, script-free HTML page with inline CSS, a
+  restrictive CSP meta tag, HTML-escaped catalog metadata, resolved bundle
+  links, checksums, and ready-to-run commands. Local or hosted `https://`
+  catalog JSON is supported; generating a page never downloads bundles,
+  includes no external resources or local filesystem paths, and never
+  overwrites existing output.
+- Plugin entry-point loading: `PLUGIN_ENTRY_POINT_GROUP`
+  (`moonanchor.plugins`) and `AdapterRegistry.load_plugin_entry_points(group=...)`
+  discover installed entry points through `importlib.metadata`, validate
+  groups/names/duplicates, call each `register(registry)` callable in sorted
+  name order, and roll back all registrations from that call if discovery,
+  loading, or registration fails. Loading is explicit opt-in and never
+  automatic; the example plugin now exposes `register(registry)`.
+
+### Changed
+- Version bumped to `1.3.0`; README, API, scope, framework, compatibility,
+  and landing page version references aligned with the stable `1.3.0`
+  release. `1.3.0` is a compatible minor release within the `v1.0.0`
+  distribution scope and authorization record.
+
 ## [1.2.0] - 2026-12-19
 
 ### Added
@@ -22,23 +49,6 @@ All notable changes to MOON ANCHOR are documented here.
   `ModCatalog` records `source_url`, `location`, and
   `is_remote`, and `verify_mod_catalog(...)` accepts
   `download=False`.
-- Generated static catalog browser pages: `catalog page <catalog>
-  --output <page.html> [--title <title>]` and public
-  `render_catalog_page(catalog, *, title=None)` /
-  `write_catalog_page(catalog, output_path, *, title=None)` helpers write a
-  deterministic, self-contained, script-free HTML page with inline CSS, a
-  restrictive CSP meta tag, HTML-escaped catalog metadata, resolved bundle
-  links, checksums, and ready-to-run commands. Local or hosted `https://`
-  catalog JSON is supported; generating a page never downloads bundles,
-  includes no external resources or local filesystem paths, and never
-  overwrites existing output.
-- Plugin entry-point loading: `PLUGIN_ENTRY_POINT_GROUP`
-  (`moonanchor.plugins`) and `AdapterRegistry.load_plugin_entry_points(group=...)`
-  discover installed entry points through `importlib.metadata`, validate
-  groups/names/duplicates, call each `register(registry)` callable in sorted
-  name order, and roll back all registrations from that call if discovery,
-  loading, or registration fails. Loading is explicit opt-in and never
-  automatic; the example plugin now exposes `register(registry)`.
 
 ### Changed
 - `catalog show` resolves hosted bundle download URLs and prints
