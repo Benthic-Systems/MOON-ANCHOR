@@ -2,15 +2,17 @@
 
 MOON ANCHOR is a local-first, declarative content modding framework for
 Fate/EXTRA Record and compatible Unreal Engine 4 titles. Mods are JSON
-descriptions of changes, not binaries or installers. The framework validates,
-builds, and installs them safely, and never executes mod content.
+descriptions of changes with optional size- and hash-pinned opaque payload files
+for whole-asset replacement; they are never code or installers. The framework
+validates, builds, and installs them safely, and never executes mod content.
 
 ## What's included
 
 - **`moonanchor` package** (Python stdlib only) with a unified CLI
 - Manifest validator, importer, and terminal preview
 - Record profile adapters for DataTable, `.locres`, and `Script.uep` (MCPK)
-- Deterministic build pipeline with staged artifacts and verification
+- Deterministic build pipeline with staged artifacts and verification,
+  including opaque whole-asset raw replacement from manifest 1.2.0 payloads
 - Resolved per-operation diagnostics and no-staging `preflight`
 - Versioned adapter/plugin API with explicit atomic entry-point loading,
   metadata-only `plugins list` discovery, and opt-in `--plugins` CLI loading
@@ -104,7 +106,11 @@ unsafe paths, links, reserved Windows names, duplicate keys, and unsupported
 versions.
 
 Version `1.1.0` is backward compatible and adds an `operations` array of
-declarative `ModOperation` entries. Built-in operations are provided:
+declarative `ModOperation` entries. Version `1.2.0` adds a `payloads` array
+of 1-32 bounded, hash-pinned opaque source payload declarations (safe
+manifest-relative paths, lowercase SHA-256, up to 64 MiB each and 128 MiB
+total) used by `raw.replace_asset`; build and preflight verify each payload
+file before use. Built-in operations are provided:
 
 - `datatable.set_cell` - typed scalar DataTable cell edits
 - `datatable.set_text` - FText cell replacement by history fields
@@ -124,11 +130,15 @@ declarative `ModOperation` entries. Built-in operations are provided:
   DataTable row lifecycle operations with prototype cloning
 - `locres.replace_string` / `locres.add_string` / `locres.remove_string` -
   localized string replacement, insertion, and removal by namespace and key
+- `raw.replace_asset` - whole uninterpreted asset bundle replacement from
+  manifest 1.2.0 verified payload files (exact bundle file set, no typed
+  structural/engine validation, whole-target conflicts)
 
 Operations targeting the same logical cell, struct field, map entry, row
-lifecycle location, or localization key are rejected before either is applied;
-different cells, struct fields, map entries, or keys on one target can be
-edited together. See [docs/mod-authors.md](docs/mod-authors.md) for the
+lifecycle location, localization key, or raw asset bundle are rejected before
+either is applied; different cells, struct fields, map entries, or keys on one
+target can be edited together, and raw replacement cannot share a target with
+typed operations. See [docs/mod-authors.md](docs/mod-authors.md) for the
 operation reference and conflict rules.
 
 ```powershell
@@ -148,10 +158,13 @@ Builds read pristine assets through the Record profile environment:
 | `MOONANCHOR_RECORD_PAK_KEY` | Pak key (optional) |
 | `MOONANCHOR_REPAK` | `repak` executable (optional) |
 
-The pipeline verifies each codec's no-op round trip, applies operations to an
-isolated copy, checks the re-decoded structure, and stages deterministic output
-plus `build.json` and `build-report.txt`. The report lists each operation as
-`[changed]` or `[unchanged]` with its resolved edit.
+The pipeline verifies each codec's no-op round trip, verifies declared
+manifest 1.2.0 payload files against their size and SHA-256 pins, applies
+operations to an isolated copy, checks the re-decoded structure, and stages
+deterministic output plus `build.json` and `build-report.txt`. The report
+lists each operation as `[changed]` or `[unchanged]` with its resolved edit.
+For `raw.replace_asset`, the report shows bundle file names and old/new byte
+sizes; replacement bytes are preserved verbatim but not structurally validated.
 
 Use `preflight` to run the same checks and print resolved changes and target
 states without writing build or stage artifacts (reading uncached assets may

@@ -25,14 +25,30 @@ modifying a game installation.
   schema fields.
 - Mod operations are data, not programs. Validation, inspection, preview, and
   build interpret known operation handlers only; mod packages never contain
-  scripts or executables that the framework runs. `.moonmod` bundles are
-  untrusted archives: end records are preflighted to bound member counts and
+  scripts or executables that the framework runs. Manifest format `1.2.0`
+  declares opaque raw-replacement payloads with bounded counts (1-32), safe
+  manifest-relative paths, lowercase SHA-256 digests, per-file (64 MiB) and
+  total (128 MiB) size caps, and no collision with `content` paths.
+  Manifest validation, `inspect`, and preview parse payload metadata only and
+  never read payload bytes. Build and preflight resolve payload paths inside
+  the manifest directory, reject linked/junction components and manifest
+  self-references, open bounded regular files, and require exact size and
+  SHA-256 matches before passing a read-only mapping to payload-aware handlers
+  (`apply_with_payloads`). Payload bytes are opaque data: never executed,
+  parsed, or rendered. `raw.replace_asset` requires the exact target bundle
+  file set, preserves bytes verbatim, and shares the whole-target conflict
+  location; typed/other codec operations on the same target are rejected. Raw
+  replacement deliberately skips typed structural and engine-version
+  validation, so authors and reviewers must treat replacement bytes as
+  untrusted and compatibility is unverified. `.moonmod` bundles are untrusted
+  archives: end records are preflighted to bound member counts and
   central-directory size before ZIP parsing, metadata schema, archive member
   set, duplicate/extra/missing entries, paths, sizes, checksums,
   manifest/content consistency, and profile/pak metadata are validated,
-  archive members are never extracted to caller-controlled paths, and the
-  contained pak is re-verified with `repak` before the normal no-overwrite
-  installer payload is created. Static mod catalogs (format versions 1 and 2)
+  manifest 1.2.0 source payloads are verified against both bundle metadata and
+  manifest pins, archive members are never extracted to caller-controlled
+  paths, and the contained pak is re-verified with `repak` before the normal
+  no-overwrite installer payload is created. Static mod catalogs (format versions 1 and 2)
   are also untrusted JSON: parsing bounds file size, rejects duplicate
   keys/unknown fields/unsafe paths, and validates optional display metadata
   (lengths, control characters, https-only homepage, unique tags); terminal

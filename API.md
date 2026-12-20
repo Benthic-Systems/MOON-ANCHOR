@@ -17,9 +17,10 @@ from moonanchor import LoadedMod, ContentRecord
 
 - `API_VERSION = 1` is the adapter contract version; plugins and handlers must
   declare `api_version = API_VERSION`.
-- Additive optional capabilities (such as `conflict_key` and
-  `describe_change`) stay within `API_VERSION = 1`; breaking protocol changes
-  require a version bump and compatibility tests.
+- Additive optional capabilities (such as `conflict_key`,
+  `describe_change`, and `OperationPayloadHandler.apply_with_payloads`) stay
+  within `API_VERSION = 1`; breaking protocol changes require a version bump
+  and compatibility tests.
 - Public package exports are `moonanchor.__all__`; Record adapter exports are
   `moonanchor.adapters.record.__all__`. Compatibility and robustness tests check
   that these exports resolve.
@@ -32,11 +33,16 @@ from moonanchor import LoadedMod, ContentRecord
 ## Core data model
 
 - `ContentRecord` - `source`, `title`, `description`.
-- `LoadedMod` - `format_version`, `id`, `content`.
+- `PayloadRecord` - one manifest 1.2.0 payload declaration: `path`,
+  `sha256`, `size` (metadata only; payload bytes are read and verified by
+  `build_mod`/`preflight_mod`).
+- `LoadedMod` - `format_version`, `id`, `content`, `operations`, and
+  `payloads` (tuple of `PayloadRecord`).
 
 ## Manifests
 
-- `read_validated_manifest(manifest)` - read and validate a manifest path.
+- `read_validated_manifest(manifest)` - read and validate a manifest path
+  (formats `1.0.0`, `1.1.0`, and `1.2.0`; 1.2.0 adds declared payloads).
 - `validate(manifest)` - return `(format_version, content_count)`.
 
 ## Import and preview
@@ -84,7 +90,10 @@ from moonanchor import LoadedMod, ContentRecord
 - `AssetCache`, `CacheError`.
 - `Codec`, `GameProfile`, `ModOperation`.
 - `OperationConflictHandler`, `OperationDiagnosticHandler`,
-  `OperationHandler`.
+  `OperationHandler`, `OperationPayloadHandler` (optional
+  `apply_with_payloads(value, operation, payloads)` capability; build and
+  preflight pass a read-only mapping of verified manifest payload paths to
+  bytes).
 - `AdapterRegistry`.
 - `PLUGIN_ENTRY_POINT_GROUP` - entry point group name for installed plugins
   (currently `moonanchor.plugins`).
@@ -113,11 +122,21 @@ Record adapter helpers (`moonanchor.adapters.record`) include
 `MOONANCHOR_RECORD_DIR` discovery, and `find_repak_executable(...)` for
 explicit, `MOONANCHOR_REPAK`, or `PATH` `repak` lookup.
 
+Record raw replacement exports (all in `moonanchor.adapters.record`) are
+`RawAssetCodec` (codec `record.raw`), `RawReplaceAssetHandler` (operation
+`raw.replace_asset`; manifest 1.2.0 `files` mapping), `RawAssetError`, and
+`RawAssetOperationError`. `RawReplaceAssetHandler` implements the optional
+`OperationPayloadHandler` capability and replaces whole uninterpreted bundles
+only from manifest-declared, size/SHA-256-verified payloads.
+
 Mod bundles (`moonanchor.adapters.record`) include
 `build_mod_bundle(staged, manifest_path, output_path, repak)`,
 `load_mod_bundle(path)`, `verify_mod_bundle(bundle, repak)`, `ModBundle`,
 `BundleSourceFile`, `BundleError`, `BUNDLE_FORMAT_VERSION`, `BUNDLE_PROFILE`,
-and `BUNDLE_SUFFIX` (`.moonmod`). Static catalogs (format version 2; version
+and `BUNDLE_SUFFIX` (`.moonmod`). Manifest 1.2.0 bundles also expose
+`ModBundle.source_payloads` (verified `source/payloads/...` provenance) and
+accept manifest payload files at most 64 MiB each / 128 MiB total; archive
+member cap is 160. Static catalogs (format version 2; version
 1 remains readable) are built, inspected, and verified with
 `build_mod_catalog(bundle_paths, output_path, metadata=None)`,
 `load_mod_catalog(path)`, `load_mod_catalog_url(url)`,

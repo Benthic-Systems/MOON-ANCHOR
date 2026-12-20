@@ -16,8 +16,9 @@ framework core plus an offline browser AP planner.
 - Record profile adapters: asset catalog/cache, DataTable, `.locres`, and
   `Script.uep` (MCPK) codecs with no-op round-trip verification.
 - Declarative Record operations for DataTable scalar/FText/struct/array/row
-  edits, reference-bearing map entries and arrays, and LocRes string updates,
-  with conflict and resolved-change diagnostics.
+  edits, reference-bearing map entries and arrays, LocRes string updates, and
+  opaque whole-bundle raw asset replacement from manifest 1.2.0 size- and
+  SHA-256-pinned payload files, with conflict and resolved-change diagnostics.
 - A deterministic declarative build pipeline (`format 1.1.0`) with staged
   artifacts, resolved diagnostics, `preflight`, and patch-pak packaging via
   optional `repak`.
@@ -29,8 +30,8 @@ framework core plus an offline browser AP planner.
 - Stdlib-only wheel/sdist releases with a `moonanchor` console script and
   tag-driven, checksummed GitHub Release artifacts.
 - Portable `.moonmod` mod bundles containing a verified patch pak and
-  declarative source provenance with strict archive, size, and checksum
-  validation.
+  declarative source provenance (including manifest 1.2.0 source payloads)
+  with strict archive, size, and checksum validation.
 - Static mod catalog generation (format versions 1 and 2), optional strict
   display metadata, `catalog list`/`show`/`install`/`download` UX, local
   verification with strict JSON, checksum, and metadata validation, hosted
@@ -50,7 +51,9 @@ framework core plus an offline browser AP planner.
 
 ## Boundaries
 
-- Mods are data only. Validation and inspection never execute mod content.
+- Mods are data only. Validation and inspection never execute mod content;
+  opaque raw replacement payloads are bounded, hash-pinned data files that are
+  never executed or rendered.
 - The core package stays stdlib-only. Optional adapters may invoke external
   tools.
 - No encryption keys, extracted game assets, decompiled scripts, or build
@@ -68,8 +71,8 @@ framework core plus an offline browser AP planner.
 ## Future work
 
 - A self-owned Unreal sample project and its content loader.
-- Further operation handlers (including high-risk opaque/raw asset
-  replacement and script/MCPK editing decisions) and conflict diagnostics.
+- Further operation handlers (including the script/MCPK editing trust and
+  compatibility decision) and conflict diagnostics.
 - Plugin API stability and community beta beyond entry-point loading,
   metadata-only discovery, CLI listing, and explicit CLI plugin loading.
 - Byte-for-byte reproducible standalone executable builds across

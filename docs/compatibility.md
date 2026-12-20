@@ -32,17 +32,24 @@ synthetic fixtures and tests are supported.
   script editing is not supported.
 - **Patch pak:** UE4.27 pak V11 with `../../../` mount point; patch paks are
   installed only as a new `Record/Content/Paks/<mod-id>_P.pak`.
-- **Manifests:** format `1.0.0` and `1.1.0`.
+- **Manifests:** formats `1.0.0`, `1.1.0`, and `1.2.0` (`1.2.0` adds
+  bounded, hash-pinned `payloads` declarations for opaque raw asset
+  replacement; 1-32 payloads, at most 64 MiB each and 128 MiB total, safe
+  relative paths confined to the manifest directory).
 - **Staged builds:** stage format version 2 (version 1 legacy stages remain
   readable but are rejected by packaging because changed state is unknown).
 - **Install records:** state format version 1, always bound to the canonical
   game root.
 - **Mod bundles:** `.moonmod` bundle format version 1, profile `record.pc`,
-  containing a verified V11 patch pak and validated source provenance. Enforced
-  limits (writer and loader): archive at most 256 MiB, pak payload at most
-  128 MiB, `bundle.json` at most 4 MiB, source manifest/content JSON at most
-  64 KiB each, 1-100 source content files, at most 128 archive members, and at
-  most 1 MiB central directory (checked before ZIP parsing).
+  containing a verified V11 patch pak and validated source provenance.
+  Enforced limits (writer and loader): archive at most 256 MiB, pak payload
+  at most 128 MiB, `bundle.json` at most 4 MiB, source manifest/content JSON
+  at most 64 KiB each, 1-100 source content files, 1-32 manifest 1.2.0 source
+  payload files (at most 64 MiB each and 128 MiB total), at most 160 archive
+  members, and at most 1 MiB central directory (checked before ZIP parsing).
+  Manifest 1.2.0 bundles store source payloads under
+  `source/payloads/<path>` and verify them against both bundle metadata and
+  manifest pins; payload-free bundle shapes remain readable.
 - **Mod catalogs:** static catalog JSON format versions 1 and 2 for profile
   `record.pc`; version 2 adds optional validated `display` metadata (`name`,
   `description`, `author`, `version`, `https://` `homepage`, unique
@@ -74,11 +81,17 @@ schemas, and conflict rules. In summary:
   tables; FName and soft-object references resolve only existing package names
   and translate across packages where the element type allows it.
 - LocRes `replace_string`, `add_string`, and `remove_string`.
+- Raw/opaque asset replacement: `raw.replace_asset` (codec `record.raw`)
+  replaces a whole uninterpreted asset bundle from manifest 1.2.0 hash-pinned
+  payload files. It requires the exact bundle file set, preserves bytes
+  verbatim, conflicts with all other edits on the same target, performs no
+  cross-package translation or typed/engine-version validation, and reports
+  bundle size changes. Payload files are verified for size and SHA-256 before
+  use; manifest `inspect`/`preview` never read payload bytes.
 - Complex maps (FText, structs, arrays, other opaque shapes), unsupported
-  array inner types (maps, nested arrays), raw/opaque asset replacement, and
-  MCPK/script editing remain unsupported; unedited opaque bytes are preserved.
-  Object-reference arrays and maps are package-local and rejected for
-  cross-package copies. See
+  array inner types (maps, nested arrays), and MCPK/script editing remain
+  unsupported; unedited opaque bytes are preserved. Object-reference arrays and
+  maps are package-local and rejected for cross-package copies. See
   [operation-expansion-design.md](operation-expansion-design.md).
 
 ## API and format stability
@@ -91,9 +104,10 @@ schemas, and conflict rules. In summary:
   `discover_plugin_entry_points` and `moonanchor plugins list` expose the same
   validated metadata without loading plugin code, and CLI `build`/`preflight`
   only load plugins when `--plugins` is passed.
-- Additive optional capabilities (for example `conflict_key` and
-  `describe_change`) stay within `API_VERSION = 1`; breaking protocol changes
-  require a version bump and compatibility tests.
+- Additive optional capabilities (for example `conflict_key`,
+  `describe_change`, and `apply_with_payloads` via
+  `OperationPayloadHandler`) stay within `API_VERSION = 1`; breaking protocol
+  changes require a version bump and compatibility tests.
 - Public package exports are `moonanchor.__all__`; Record adapter exports are
   `moonanchor.adapters.record.__all__` (see [API.md](../API.md)). Compatibility
   and robustness tests verify that these documented exports resolve and that
@@ -128,7 +142,8 @@ Stable under `API_VERSION = 1` for the `1.x` series:
   `PluginEntryPoint` fields (`name`, `group`, `value`,
   `distribution_name`, `distribution_version`) and the JSON top-level keys.
 - Documented public exports in `moonanchor.__all__`; additive optional
-  capabilities such as `conflict_key` and `describe_change` remain optional.
+  capabilities such as `conflict_key`, `describe_change`, and
+  `apply_with_payloads` remain optional.
 
 Within `1.x`, plugin-facing changes are additive or fix incorrect behavior;
 breaking changes to these contracts require a new `API_VERSION` and a
@@ -150,6 +165,11 @@ a reference package, not a published distribution.
   `1.0.0` authorization status is recorded in [SCOPE.md](../SCOPE.md).
 - Running-game detection is best-effort for processes the user can inspect
   and fails closed on unsupported platforms or enumeration failures.
+- `raw.replace_asset` treats replacement bytes as opaque: the framework
+  verifies declared payload size/SHA-256 pins, exact bundle file-set matching,
+  and byte-exact round trips, but does not validate UE asset structure, import/
+  export tables, engine version, or cross-package compatibility. Authors are
+  responsible for supplying bytes that match the target game build.
 - Catalog UX is implemented (`catalog list`/`show`/`page`/`download`/
   `install`, `catalog verify --skip-remote` or `--download`, hosted `https://`
   catalog URLs, v2 display metadata, explicit opt-in verified downloads, and

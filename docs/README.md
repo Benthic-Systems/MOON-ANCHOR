@@ -12,6 +12,6 @@ Use these guides for authoring, extending and reviewing the framework.
 - [Security](security.md). Explains security boundaries.
 - [Catalog hosting](catalog-hosting.md). Describes static catalog layouts and publishing.
 - [Record live acceptance runbook](acceptance-record.md). Covers the local in-game check.
-- [Operation expansion design](operation-expansion-design.md). Describes the array lifecycle and map scalar rules.
+- [Operation expansion design](operation-expansion-design.md). Describes array lifecycle, map, reference-collection, and opaque raw replacement rules.
 - [Framework](../FRAMEWORK.md). Describes the architecture and milestones.
 - [Python API](../API.md). Provides the package reference.

@@ -28,6 +28,43 @@ Format `1.1.0` adds an `operations` array to the `1.0.0` manifest fields:
 targets must be safe portable asset paths, and operation parameters must be
 plain finite JSON.
 
+Format `1.2.0` adds a `payloads` array to the `1.1.0` fields for opaque
+whole-asset replacement payload files. Each entry contains exactly `path`,
+`sha256`, and `size`:
+
+```json
+{
+  "format_version": "1.2.0",
+  "id": "raw-replacement-example",
+  "content": ["content/notes.json"],
+  "payloads": [
+    {
+      "path": "raw/DT_Example.uasset",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "size": 1234
+    }
+  ],
+  "operations": [
+    {
+      "op": "raw.replace_asset",
+      "target": "Record/Content/Example/DT_Example.uasset",
+      "params": {"files": {"DT_Example.uasset": "raw/DT_Example.uasset"}}
+    }
+  ]
+}
+```
+
+`payloads` contains 1 to 32 entries. Payload paths are portable relative paths
+resolved inside the manifest directory; traversal, absolute paths, links or
+junctions, reserved Windows names, and case-insensitive duplicates are
+rejected, as is a payload path that collides with a `content` path or resolves
+to the manifest file itself. `sha256` must be lowercase 64-character hex;
+`size` must be a nonnegative integer up to 64 MiB per payload and at most
+128 MiB total. Manifest validation, `inspect`, and preview check declarations
+only; `build` and `preflight` read declared payload files as bounded regular
+files and require exact size and SHA-256 matches before applying operations.
+Payload bytes are opaque data and are never executed, parsed, or rendered.
+
 ## Built-in operations
 
 ### `datatable.set_cell`
@@ -315,6 +352,45 @@ destination rows, missing source rows or prototypes, and malformed names
 }
 ```
 
+### `raw.replace_asset`
+
+Replaces one whole uninterpreted asset bundle with raw bytes from
+manifest-declared payloads (manifest format `1.2.0`). Parameters are only
+`files`, a JSON object with 1 to 64 entries mapping every bundle file path of
+the target asset to a declared payload path:
+
+```json
+{
+  "op": "raw.replace_asset",
+  "target": "Record/Content/Example/DT_Example.uasset",
+  "params": {
+    "files": {
+      "DT_Example.uasset": "raw/DT_Example.uasset",
+      "DT_Example.uexp": "raw/DT_Example.uexp"
+    }
+  }
+}
+```
+
+The supplied file set must exactly match the target bundle's files: partial
+replacement, extra bundle files, renames, additions, and removals are rejected.
+Each payload path must be declared in the manifest `payloads` array; missing,
+undeclared, size-mismatched, or digest-mismatched payloads fail the build.
+Replacement bytes are copied verbatim into a new immutable bundle; replacing
+every byte with identical bytes is a no-op returning the original value.
+`describe_change` reports the bundle file count, file names, and old and new
+total byte sizes.
+
+`raw.replace_asset` uses the `record.raw` opaque codec, which preserves the
+bundle file set and bytes without parsing UE assets, names, object indices, or
+engine versions. It deliberately bypasses typed structural validation and
+cross-package translation: authors must supply bytes compatible with the target
+game build, and the framework does not verify asset structure or compatibility.
+Raw replacement never merges with typed edits or a second raw replacement on
+the same target: the whole asset bundle is one conflict location, and mixing
+codecs on one target is rejected as a conflicting codec regardless of operation
+order. Operations on different targets remain independent.
+
 ### `locres.replace_string`
 
 Replaces the text of one entry in a UE4 `.locres` localization table.
@@ -398,6 +474,11 @@ resolved in manifest order: later cell operations may edit a row after
 `rename_row` changes an existing name. Duplicate destinations and missing rows
 or prototypes are rejected when operations are applied.
 
+`raw.replace_asset` uses the whole-target location `raw asset bundle`: two raw
+replacements of one target conflict before either is applied, and a raw
+replacement cannot share a target with typed DataTable/LocRes operations
+because each target accepts only one codec's operations in a build.
+
 Use one operation per edited cell, field, map key, or localization entry so
 the build and preflight reports and patch contents describe every change
 unambiguously.
@@ -422,8 +503,14 @@ Bundles are deterministic stored ZIP archives; treat them as untrusted input,
 validate them before sharing, and never include keys or extracted game assets.
 Writer and loader enforce these limits: archive at most 256 MiB, pak payload
 at most 128 MiB, `bundle.json` at most 4 MiB, source manifest/content JSON at
-most 64 KiB each, 1-100 source content files, at most 128 archive members, and
-at most 1 MiB central directory (checked before ZIP parsing).
+most 64 KiB each, 1-100 source content files, 1-32 manifest 1.2.0 source
+payload files (at most 64 MiB each and 128 MiB total), at most 160 archive
+members, and at most 1 MiB central directory (checked before ZIP parsing).
+Manifest 1.2.0 bundles additionally store their declared payload files under
+`source/payloads/<path>` and verify each against both its bundle metadata and
+manifest SHA-256/size pins; old bundle shapes remain readable with no payload
+list. Bundles for manifest 1.2.0 are accepted by static catalog build and
+verification.
 
 `preflight` runs the same manifest, conflict, asset-source, codec, edit, and
 structural checks as `build` without writing build or stage artifacts, then

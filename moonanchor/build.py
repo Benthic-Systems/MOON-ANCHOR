@@ -17,8 +17,10 @@ import math
 import os
 from pathlib import Path
 import re
+import stat
 import struct
 import tempfile
+from types import MappingProxyType
 from typing import Any
 
 from .conformance import ConformanceError, check_codec_roundtrip
@@ -32,7 +34,8 @@ from .contracts import (
     validate_mod_id,
 )
 from .importer import load_mod
-from .manifest import SUPPORTED_FORMAT_VERSIONS
+from .manifest import SUPPORTED_FORMAT_VERSIONS, payload_path
+from .model import PayloadRecord
 from .registry import AdapterRegistry
 from .terminal import terminal_text
 
@@ -50,6 +53,88 @@ _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
 
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def _load_manifest_payloads(
+    manifest_path: str | os.PathLike[str],
+    payloads: tuple[PayloadRecord, ...],
+) -> Mapping[str, bytes]:
+    """Read and verify every manifest-declared raw payload file."""
+    manifest = Path(manifest_path)
+    try:
+        resolved_manifest = manifest.resolve()
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise BuildError(f"cannot resolve manifest path: {exc}") from exc
+    root = resolved_manifest.parent
+    loaded: dict[str, bytes] = {}
+    for payload in payloads:
+        name = payload.path
+        expected_size = payload.size
+        expected_sha256 = payload.sha256
+        try:
+            source = payload_path(root, name)
+        except (ValueError, OSError, RuntimeError) as exc:
+            raise BuildError(
+                f"invalid manifest payload path {name!r}: {exc}"
+            ) from exc
+        try:
+            if source.resolve() == resolved_manifest:
+                raise BuildError(
+                    f"manifest payload path must not reference the manifest: {name!r}"
+                )
+            if source.is_symlink() or source.is_junction():
+                raise BuildError(
+                    f"manifest payload must not be a link: {name!r}"
+                )
+            info = source.stat()
+            if not stat.S_ISREG(info.st_mode):
+                raise BuildError(
+                    f"manifest payload must be a regular file: {name!r}"
+                )
+            if info.st_size != expected_size:
+                raise BuildError(
+                    f"manifest payload {name!r} size mismatch: expected "
+                    f"{expected_size}, got {info.st_size}"
+                )
+            flags = (
+                os.O_RDONLY
+                | getattr(os, "O_NONBLOCK", 0)
+                | getattr(os, "O_BINARY", 0)
+                | getattr(os, "O_NOFOLLOW", 0)
+            )
+            descriptor = os.open(source, flags)
+            try:
+                opened = os.fstat(descriptor)
+                if not stat.S_ISREG(opened.st_mode):
+                    raise BuildError(
+                        f"manifest payload must be a regular file: {name!r}"
+                    )
+                with os.fdopen(descriptor, "rb", closefd=False) as handle:
+                    data = handle.read(expected_size + 1)
+            finally:
+                try:
+                    os.close(descriptor)
+                except OSError:
+                    pass
+        except BuildError:
+            raise
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise BuildError(
+                f"cannot read manifest payload {name!r}: {exc}"
+            ) from exc
+        if len(data) != expected_size:
+            raise BuildError(
+                f"manifest payload {name!r} size mismatch: expected "
+                f"{expected_size}, read {len(data)}"
+            )
+        actual_sha256 = _sha256(data)
+        if actual_sha256 != expected_sha256:
+            raise BuildError(
+                f"manifest payload {name!r} SHA-256 mismatch: expected "
+                f"{expected_sha256}, got {actual_sha256}"
+            )
+        loaded[name] = data
+    return MappingProxyType(loaded)
 
 
 def _validate_install_paths(paths: list[str]) -> None:
@@ -341,6 +426,29 @@ def _operation_change_description(
     return description
 
 
+def _operation_payload_method(
+    handler,
+    operation: ModOperation,
+    index: int,
+    target: str,
+):
+    try:
+        method = getattr(handler, "apply_with_payloads", None)
+    except Exception as exc:
+        raise BuildError(
+            f"operation {index} handler {operation.op!r} cannot inspect its "
+            f"apply_with_payloads hook on target {target!r}: {exc}"
+        ) from exc
+    if method is None:
+        return None
+    if not callable(method):
+        raise BuildError(
+            f"operation {index} handler {operation.op!r} "
+            f"apply_with_payloads must be callable on target {target!r}"
+        )
+    return method
+
+
 def _output_file_path(target: str, bundle_path: str) -> str:
     directory, separator, _ = target.rpartition("/")
     combined = f"{directory}/{bundle_path}" if separator else bundle_path
@@ -430,6 +538,13 @@ def build_mod(
             target_operations[operation.target] = []
         target_operations[operation.target].append((index, operation))
 
+    try:
+        payloads = _load_manifest_payloads(manifest, mod.payloads)
+    except BuildError:
+        raise
+    except (ContractError, ValueError, OSError) as exc:
+        raise BuildError(f"cannot load manifest payloads: {exc}") from exc
+
     outputs: list[BuildOutput] = []
     diagnostics: dict[int, OperationDiagnostic] = {}
     staged_paths: list[str] = []
@@ -454,14 +569,27 @@ def build_mod(
         for index, operation in target_operations[target]:
             before = value
             try:
-                value = registry.apply_operation(value, operation)
+                handler = registry.validate_operation(operation)
+            except (ContractError, ValueError) as exc:
+                raise BuildError(
+                    f"operation {index} ({operation.op!r}) failed on target "
+                    f"{target!r}: {exc}"
+                ) from exc
+            payload_method = _operation_payload_method(
+                handler, operation, index, target
+            )
+            try:
+                if payload_method is None:
+                    value = handler.apply(value, operation)
+                else:
+                    value = payload_method(value, operation, payloads)
             except (ContractError, ValueError) as exc:
                 raise BuildError(
                     f"operation {index} ({operation.op!r}) failed on target "
                     f"{target!r}: {exc}"
                 ) from exc
             description = _operation_change_description(
-                registry.operation(operation.op),
+                handler,
                 operation,
                 before,
                 value,
