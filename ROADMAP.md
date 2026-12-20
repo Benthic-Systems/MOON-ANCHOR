@@ -1,6 +1,6 @@
 # MOON ANCHOR roadmap
 
-Status snapshot: 2026-12-20, latest stable release `v1.11.0`. The supported
+Status snapshot: 2026-12-20, latest stable release `v1.12.0`. The supported
 scope remains Fate/EXTRA Record on the documented demo layout
 (`docs/compatibility.md`). Items after the next milestone are candidates, not
 commitments.
@@ -18,7 +18,7 @@ commitments.
 
 ## Shipped
 
-- Public download and install roadmap complete through `v1.11.0`:
+- Public download and install roadmap complete through `v1.12.0`:
   stdlib-only wheel/sdist releases, checksummed GitHub Release assets,
   deterministic `.moonmod` bundles, static catalog and hosting support, and
   optional reproducible same-toolchain Windows standalone archives with a
@@ -32,7 +32,9 @@ commitments.
   backup/restore, `catalog` workflows, the `v1.10.0` guided terminal menu,
   and the `v1.11.0` desktop mod manager window (`moonanchor gui`; default
   no-argument standalone launch) with optional local-only startup splash
-  install/remove.
+  install/remove, plus the `v1.12.0` verified application self-updates and
+  backup-preserving mod updates from a selected `.moonmod` or optional
+  static catalog URL.
 - Live user-local Record acceptance checks recorded in
   `docs/acceptance-record.md`: the title-flow patch override and the
   2026-12-20 loose `Script.uep` startup probe with stock restore. Valid

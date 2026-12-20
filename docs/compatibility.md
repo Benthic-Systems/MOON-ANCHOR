@@ -143,7 +143,8 @@ schemas, and conflict rules. In summary:
   gates in [docs/releasing.md](releasing.md), including the user-local live
   Record acceptance check and distribution authorization, were completed for
   `1.0.0`. `1.1.0`, `1.2.0`, `1.3.0`, `1.4.0`, `1.5.0`, `1.6.0`,
-  `1.7.0`, `1.8.0`, `1.9.0`, `1.10.0`, and `1.11.0` are compatible minor releases
+  `1.7.0`, `1.8.0`, `1.9.0`, `1.10.0`, `1.11.0`, and `1.12.0` are compatible minor
+  releases
   within
   the same scope and authorization record (`1.5.0` adds FName/soft-object/
   object-reference map and array operations; `1.6.0` adds manifest 1.2.0
@@ -155,7 +156,8 @@ schemas, and conflict rules. In summary:
   Windows standalone archive and a stable `moonanchor-win64.zip` release
   alias; `1.10.0` adds the guided interactive player menu and optional
   local-only startup splash management; `1.11.0` adds the desktop mod manager
-  window and keeps the terminal menu); `1.4.1` and `1.7.1` are compatible
+  window and keeps the terminal menu; `1.12.0` adds verified application
+  self-updates and backup-preserving in-place mod updates); `1.4.1` and `1.7.1` are compatible
   patch releases with sample plugin packaging/documentation and the plugin
   author compatibility template and `1.x` deprecation policy respectively.
 
