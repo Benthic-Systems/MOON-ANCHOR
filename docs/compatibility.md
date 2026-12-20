@@ -29,7 +29,9 @@ synthetic fixtures and tests are supported.
   untouched opaque wire data is preserved verbatim.
 - **LocRes:** versions 2 and 3.
 - **MCPK / `Script.uep`:** container round-trip and opaque payload preservation;
-  script editing is not supported.
+  script editing is not supported (see
+  [mcpk-script-editing-decision.md](mcpk-script-editing-decision.md) for the
+  pending trust/compatibility decision proposal).
 - **Patch pak:** UE4.27 pak V11 with `../../../` mount point; patch paks are
   installed only as a new `Record/Content/Paks/<mod-id>_P.pak`.
 - **Manifests:** formats `1.0.0`, `1.1.0`, and `1.2.0` (`1.2.0` adds
