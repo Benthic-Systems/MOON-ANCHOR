@@ -175,6 +175,17 @@ python -B -m moonanchor preflight path\to\manifest.json
 python -B -m moonanchor build path\to\manifest.json --stage stage\my-mod
 ```
 
+By default the Record asset source exposes only catalogued pak assets and never
+the loose `Record/Content/Script.uep` file. Pass `--script-archive` to
+`build` or `preflight` (or call
+`profile.asset_source(include_script_archive=True)`) to explicitly expose
+`Record/Content/Script.uep` as a read-only single-file build target; reads are
+bounded regular-file reads that reject links, junctions, and files over 256
+MiB. Staged script-archive output is installed as a loose file through the
+normal `install <stage> --apply` path with backup and restore; patch-pak
+packaging rejects that target because pak override of the loose archive is not
+relied on.
+
 Installation and uninstallation are dry-run by default and keep backups and
 install records in a state directory outside the game root. Mutating operations
 serialize on a lock file in that state directory; read-only planning and
@@ -214,9 +225,11 @@ python -B -m moonanchor package stage\my-mod --output dist\my-mod.pak
 ```
 
 Packaging includes only changed staged targets under `Record/`, rejects
-`Record/Content/Paks/` replacements, packs as UE4.27 V11 with a `../../../`
-mount point, and verifies version, mount point, entry count, and exact
-path/SHA-256 set before publishing. The output must be a new `.pak` path.
+`Record/Content/Paks/` replacements and the loose
+`Record/Content/Script.uep` target (install staged script-archive output as a
+loose file), packs as UE4.27 V11 with a `../../../` mount point, and verifies
+version, mount point, entry count, and exact path/SHA-256 set before
+publishing. The output must be a new `.pak` path.
 
 A packaged patch pak can also be installed, verified, and uninstalled through
 the same transactional installer:

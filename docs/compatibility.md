@@ -31,7 +31,12 @@ synthetic fixtures and tests are supported.
 - **MCPK / `Script.uep`:** container round-trip and opaque payload preservation;
   script editing is not supported yet (see
   [mcpk-script-editing-decision.md](mcpk-script-editing-decision.md) for the
-  approved, still-gated decision).
+  approved, still-gated decision). Explicit
+  `RecordProfile.asset_source(include_script_archive=True)` or CLI
+  `--script-archive` exposes loose `Record/Content/Script.uep` as a
+  read-only build target; staged output installs as a loose file with
+  backup/restore, patch paks reject that target, and live in-game behavior is
+  unverified.
 - **Patch pak:** UE4.27 pak V11 with `../../../` mount point; patch paks are
   installed only as a new `Record/Content/Paks/<mod-id>_P.pak`.
 - **Manifests:** formats `1.0.0`, `1.1.0`, and `1.2.0` (`1.2.0` adds

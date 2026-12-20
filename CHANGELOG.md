@@ -4,6 +4,25 @@ All notable changes to MOON ANCHOR are documented here.
 
 ## [Unreleased]
 
+### Added
+- Explicit Script.uep target opt-in:
+  `RecordProfile.asset_source(include_script_archive=True)`,
+  `ScriptArchiveAssetSource`, `ScriptArchiveError`,
+  `SCRIPT_ARCHIVE_TARGET`, `MAX_SCRIPT_ARCHIVE_BYTES`, and the
+  `--script-archive` flag on `build`/`preflight` expose the loose
+  `Record/Content/Script.uep` file as a read-only single-file build target
+  with bounded (256 MiB), link/junction-rejecting regular-file reads; default
+  sources still exclude it.
+- Synthetic route tests covering opt-in source behavior, build/preflight/stage
+  of a Script.uep target, loose-file staged install with backup and uninstall
+  restore, CLI flag wiring, and patch-pak rejection.
+
+### Changed
+- Record patch-pak packaging now rejects the loose
+  `Record/Content/Script.uep` target; staged script-archive changes use the
+  generic loose-file installer path instead of relying on unverified patch-pak
+  override behavior.
+
 ## [1.6.0] - 2026-12-19
 
 ### Added

@@ -20,6 +20,14 @@ modifying a game installation.
   normal Python packaging trust (its build backend and installer run as code);
   the framework does not sign, sandbox, or audit third-party plugins, and
   `plugins list` gives metadata-only visibility before any explicit load.
+- The loose `Record/Content/Script.uep` file is not exposed as a build target
+  by default. Explicit `--script-archive` / `include_script_archive=True`
+  opt-in wraps the catalog source in `ScriptArchiveAssetSource`, which
+  rejects links/junctions and non-regular files, caps reads at 256 MiB, and
+  returns bytes as opaque data. Staged script-archive output uses the generic
+  loose-file installer (dry-run by default, backup/restore, game-closed
+  apply); Record patch-pak packaging rejects that target rather than relying
+  on unverified engine pak-override behavior.
 - Mod manifests and content are untrusted JSON. Parsing bounds file sizes,
   rejects duplicate keys, unsafe paths, links, reserved names, and unsupported
   schema fields.

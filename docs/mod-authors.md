@@ -541,6 +541,13 @@ Packaging and installation are separate steps. `install`, `uninstall`, and
 game root. Patch paks are placed only as a new
 `Record/Content/Paks/<mod-id>_P.pak` file and are never overwritten.
 
+The loose `Record/Content/Script.uep` target is excluded by default. Pass
+`--script-archive` to `build`/`preflight` to opt in to reading the loose
+`Script.uep` file as a read-only target; install its staged build with
+`install <stage> --apply` (loose file with backup/restore). Patch-pak
+packaging rejects the `Script.uep` target because engine pak-override
+behavior is unverified and not relied on.
+
 ### Bundles and static catalogs
 
 `bundle` produces a portable `.moonmod` archive; install it with

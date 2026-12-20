@@ -122,6 +122,17 @@ Record adapter helpers (`moonanchor.adapters.record`) include
 `MOONANCHOR_RECORD_DIR` discovery, and `find_repak_executable(...)` for
 explicit, `MOONANCHOR_REPAK`, or `PATH` `repak` lookup.
 
+Script archive route helpers (all in `moonanchor.adapters.record`) are
+`ScriptArchiveAssetSource(base, script_path, *, max_bytes=MAX_SCRIPT_ARCHIVE_BYTES)`,
+`ScriptArchiveError`, `SCRIPT_ARCHIVE_TARGET`, and
+`MAX_SCRIPT_ARCHIVE_BYTES`. `RecordProfile.asset_source(*,
+include_script_archive=False)` returns the normal catalog source unless
+`include_script_archive=True`, which wraps it to expose the loose
+`Record/Content/Script.uep` file as a bounded, link-safe, read-only
+single-file build target. Staged script-archive output uses the normal
+loose-file installer backup/restore path; patch-pak packaging rejects that
+target.
+
 Record raw replacement exports (all in `moonanchor.adapters.record`) are
 `RawAssetCodec` (codec `record.raw`), `RawReplaceAssetHandler` (operation
 `raw.replace_asset`; manifest 1.2.0 `files` mapping), `RawAssetError`, and
@@ -173,8 +184,8 @@ Run via the installed `moonanchor` console script or `python -m moonanchor
 - `validate <manifest>`
 - `inspect <manifest>`
 - `preview <manifest>`
-- `preflight <manifest> [--plugins]`
-- `build <manifest> --stage <dir> [--plugins]`
+- `preflight <manifest> [--plugins] [--script-archive]`
+- `build <manifest> --stage <dir> [--plugins] [--script-archive]`
 - `install <build-or-bundle> [--repak <exe>] [--sha256 <bundle-sha256>] [--game-root <dir>] [--state-dir <dir>] [--apply]`
 - `uninstall <mod-id> [--game-root <dir>] [--state-dir <dir>] [--apply]`
 - `verify-install <mod-id> [--game-root <dir>] [--state-dir <dir>]`
@@ -200,7 +211,9 @@ without importing plugin modules or executing plugin code. The explicit
 `--plugins` flag on `build`/`preflight` loads installed
 `moonanchor.plugins` entry points into the Record registry before running;
 without it the CLI never loads plugin code, and any load/registration failure
-aborts with atomic rollback.
+aborts with atomic rollback. The explicit `--script-archive` flag on
+`build`/`preflight` exposes the loose `Record/Content/Script.uep` file as
+a read-only build target.
 
 See `FRAMEWORK.md` for architecture and adapter details. See `docs/` for
 mod-author, adapter-author, and security documentation.

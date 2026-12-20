@@ -2,11 +2,12 @@
 
 Status: **Option B approved by the project owner on 2026-12-19** -
 container-level opaque entry replacement only, with payload size changes
-allowed and optional `raw_size`. This remains a design document: no typed
-MCPK operations, manifest fields, codecs, or install paths are implemented
-yet; the remaining approval gates below still block implementation. The
+allowed and optional `raw_size`. No typed MCPK operations, manifest fields, or
+MCPK codec changes are implemented yet; the remaining approval gates below
+still block them. The explicit loose-file `Script.uep` target/install route
+prototype is implemented separately and does not parse MCPK entries. The
 framework currently supports MCPK container round-trip only and keeps script
-editing explicitly unsupported until a release ships it.
+editing explicitly unsupported until a release ships typed operations.
 
 ## Decision summary
 
@@ -41,11 +42,16 @@ effective behavior until Option B passes the remaining gates and ships.
   asset bundle from manifest 1.2.0 verified payloads, but it does not parse
   MCPK and is not a typed script operation.
 - `Script.uep` is required for Record profile detection, but it is not part
-  of the default `repak`-backed asset catalog/source, so the built-in build
-  pipeline has no default way to target it. Record packaging and install use
-  verified patch paks under `Record/Content/Paks`; there is no loose-file
-  install/restore route for `Script.uep`, and whether a patch-pak entry would
-  override the loose `Script.uep` in the engine is unverified.
+  of the default `repak`-backed asset catalog/source. An explicit opt-in
+  (`RecordProfile.asset_source(include_script_archive=True)` /
+  `ScriptArchiveAssetSource` / CLI `--script-archive`) now exposes the loose
+  `Record/Content/Script.uep` file as a read-only single-file build target
+  with bounded, link-rejecting regular-file reads. Its staged output installs
+  as a loose file through the generic staged-build installer with backup and
+  restore; Record patch-pak packaging rejects that target because pak override
+  of the loose `Script.uep` in the engine is unverified and not relied on.
+  Only synthetic fixtures exercise this route so far; no live in-game
+  `Script.uep` modification has been performed.
 
 ## Trust and compatibility questions
 
@@ -143,15 +149,16 @@ Strict container validation for typed use:
   typed operations reject as ambiguous; tightening decode would be a separate
   compatibility decision.
 
-Compatibility and install prerequisite (blocking gate for Option B):
+Compatibility and install route (gate 2 complete for the loose-file path):
 
-Before any typed MCPK operation ships, the project must decide and demonstrate
-how `Script.uep` becomes a build target and reaches the game: for example an
-explicit profile/source opt-in to read it, a verified install payload path
-(loose-file backup/restore or a proven patch-pak override), and uninstall
-restoration. Synthetic tests must never touch a real game; verification in a
-live install is user-local and explicitly opt-in, with the game closed during
-apply/uninstall.
+The decided route is the explicit opt-in `ScriptArchiveAssetSource` /
+`RecordProfile.asset_source(include_script_archive=True)` / CLI
+`--script-archive` read-only target plus the generic staged-build loose-file
+installer with backup/restore. Patch-pak packaging rejects the
+`Record/Content/Script.uep` target because engine pak-override behavior is
+unverified and not relied on. Synthetic tests cover the route end to end;
+they never touch a real game. Live verification remains user-local and
+explicitly opt-in, with the game closed during apply/uninstall.
 
 - Pros: preserves untouched script entries byte-for-byte, avoids forcing
   whole-file replacement or external repacking, gives clear entry-level
@@ -178,9 +185,12 @@ Option B does not start implementation until all of these are recorded:
 1. **Complete (2026-12-19):** Project owner explicitly approved Option B and
    the semantics above, including allowed payload size changes and optional
    `raw_size`.
-2. The `Script.uep` target/install/restore route is decided and has
-   synthetic coverage; engine-level override behavior is explicitly marked
-   verified or unverified.
+2. **Complete (2026-12-19, prototype):** the `Script.uep` target route is
+   decided as the explicit loose-file opt-in source plus generic loose-file
+   staged install with backup/restore; synthetic coverage exists for
+   opt-in reads, build/preflight/stage, install/verify/uninstall restore, and
+   patch-pak rejection. Engine-level live behavior remains unverified, and
+   patch-pak override is not used.
 3. Container validation bounds (entry counts, archive sizes, duplicate
    handling) are fixed in the design and covered by synthetic, malformed, and
    mutation tests.
@@ -197,8 +207,5 @@ accepting unknown operation names or arbitrary params.
 
 ## Open questions for the project owner
 
-1. Which target/install route should be explored first for `Script.uep`:
-   loose-file install payload with backup/restore, or patch-pak override (or
-   neither)?
-2. Should entry selection additionally require a matching expected size or
+1. Should entry selection additionally require a matching expected size or
    digest to guard against stale hash pairs?
