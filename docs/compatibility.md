@@ -41,8 +41,11 @@ synthetic fixtures and tests are supported.
   `RecordProfile.asset_source(include_script_archive=True)` or CLI
   `--script-archive` exposes loose `Record/Content/Script.uep` as a
   read-only build target; staged output installs as a loose file with
-  backup/restore, patch paks reject that target, and live in-game behavior is
-  unverified.
+  backup/restore, and patch paks reject that target. A 2026-12-20 user-local
+  live probe confirmed the demo reads the loose file at startup (synthetic
+  entry replacement prevented startup; stock restore launched normally),
+  while valid payload/script compatibility remains unverified (see
+  [acceptance-record.md](acceptance-record.md)).
 - **Patch pak:** UE4.27 pak V11 with `../../../` mount point; patch paks are
   installed only as a new `Record/Content/Paks/<mod-id>_P.pak`.
 - **Manifests:** formats `1.0.0`, `1.1.0`, and `1.2.0` (`1.2.0` adds
@@ -200,8 +203,8 @@ distribution.
 
 - Live in-game load/override confirmation for the Record demo remains a
   user-local opt-in acceptance step and is not automated; the `1.0.0`
-  title-flow DataTable override check is recorded in
-  [docs/acceptance-record.md](acceptance-record.md).
+  title-flow DataTable override check and the 2026-12-20 loose `Script.uep`
+  probe are recorded in [docs/acceptance-record.md](acceptance-record.md).
 - Public release publishing remains gated by the repository variable
   `RELEASE_AUTHORIZED=true` and the protected `release` environment; the
   `1.0.0` authorization status is recorded in [SCOPE.md](../SCOPE.md).
@@ -217,8 +220,10 @@ distribution.
   stored-size/SHA-256 stale guards, and payload pins, preserves untouched
   entries, and never parses or executes script payloads, but does not validate
   compression, encryption, script syntax, bytecode, `raw_size` semantics, or
-  engine/script compatibility. Live in-game `Script.uep` behavior remains
-  unverified.
+  engine/script compatibility. A user-local live probe confirmed loose
+  `Script.uep` is read at startup and that synthetic entry replacement can
+  prevent startup; valid payload/script compatibility remains unverified (see
+  [acceptance-record.md](acceptance-record.md)).
 - Catalog UX is implemented (`catalog list`/`show`/`page`/`download`/
   `install`, `catalog verify --skip-remote` or `--download`, hosted `https://`
   catalog URLs, v2 display metadata, explicit opt-in verified downloads, and

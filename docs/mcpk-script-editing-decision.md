@@ -6,8 +6,10 @@ replacement only, with payload size changes allowed, optional `raw_size`, and
 required stale-selection guards. The operation edits only opaque stored bytes
 in one existing entry; script/bytecode parsing, compilation, or execution is
 not supported. The explicit loose-file `Script.uep` target/install route and
-the typed operation are covered by synthetic tests; live in-game behavior
-remains unverified until a user-local acceptance check.
+the typed operation are covered by synthetic tests; a user-local live probe
+on 2026-12-20 confirmed the demo reads the loose file at startup, while
+valid payload and script compatibility remain unverified (see
+[acceptance-record.md](acceptance-record.md)).
 
 ## Decision summary
 
@@ -54,8 +56,10 @@ effective behavior until Option B passes the remaining gates and ships.
   as a loose file through the generic staged-build installer with backup and
   restore; Record patch-pak packaging rejects that target because pak override
   of the loose `Script.uep` in the engine is unverified and not relied on.
-  Only synthetic fixtures exercise this route so far; no live in-game
-  `Script.uep` modification has been performed.
+  Synthetic fixtures cover this route, and a 2026-12-20 user-local live probe
+  confirmed the demo reads the loose file at startup (replacing 100 opaque
+  entries hung before the title screen; stock restore launched normally; see
+  [acceptance-record.md](acceptance-record.md)).
 
 ## Trust and compatibility questions
 
@@ -72,8 +76,9 @@ effective behavior until Option B passes the remaining gates and ships.
 3. **How would an edit reach the game?** A build target must be supplied by
    the asset source, staged, packaged, installed through an approved apply
    path, and restored on uninstall. For `Script.uep` the explicit opt-in
-   loose-file route is implemented and synthetically tested; live in-game
-   behavior remains unverified.
+   loose-file route is implemented, synthetically tested, and exercised in a
+   user-local live probe (see [acceptance-record.md](acceptance-record.md));
+   compatibility of valid payloads remains unverified.
 4. **How is an entry identified safely?** Only by `(dir_hash, name_hash)`
    pairs of unsigned 32-bit integers, guarded by a required
    `expected_stored_size` match and an optional `expected_sha256` match of
@@ -171,7 +176,10 @@ installer with backup/restore. Patch-pak packaging rejects the
 `Record/Content/Script.uep` target because engine pak-override behavior is
 unverified and not relied on. Synthetic tests cover the route end to end;
 they never touch a real game. Live verification remains user-local and
-explicitly opt-in, with the game closed during apply/uninstall.
+explicitly opt-in, with the game closed during apply/uninstall; a first live
+probe on 2026-12-20 confirmed the route reaches the game (see
+[acceptance-record.md](acceptance-record.md)), while valid payload
+compatibility remains unverified.
 
 - Pros: preserves untouched script entries byte-for-byte, avoids forcing
   whole-file replacement or external repacking, gives clear entry-level
@@ -202,8 +210,11 @@ Option B does not start implementation until all of these are recorded:
    decided as the explicit loose-file opt-in source plus generic loose-file
    staged install with backup/restore; synthetic coverage exists for
    opt-in reads, build/preflight/stage, install/verify/uninstall restore, and
-   patch-pak rejection. Engine-level live behavior remains unverified, and
-   patch-pak override is not used.
+   patch-pak rejection. Patch-pak override is not used. A follow-up
+   user-local live probe on 2026-12-20 confirmed the demo reads the loose
+   `Script.uep` at startup and that install/backup/restore work (see
+   [acceptance-record.md](acceptance-record.md)); valid payload compatibility
+   remains unverified.
 3. **Complete (2026-12-19):** typed bounds are fixed at 256 MiB per archive,
    4,096 directories, and 65,536 file records; ambiguous duplicate identifiers
    are rejected; stale selection is guarded by required
@@ -221,6 +232,23 @@ Option B does not start implementation until all of these are recorded:
 If any gate is unmet, the effective behavior remains Option A and the
 deferred note stands. Deferred items must never be enabled implicitly by
 accepting unknown operation names or arbitrary params.
+
+## Live acceptance probe (2026-12-20)
+
+A user-local probe on the Record demo installed a 100-operation
+`mcpk.replace_entry` manifest that replaced 100 of 803 opaque entries across
+all 81 directories with one synthetic 256-byte payload in the loose
+`Record/Content/Script.uep` through the staged loose-file installer. The
+game hung at startup before the title screen with no error dialog; after
+`uninstall --apply` restored the stock file (size and SHA-256 verified), the
+game reached the title screen normally. Details are recorded in
+[acceptance-record.md](acceptance-record.md).
+
+This confirms the route reaches a live, game-read file and that install,
+backup/restore, and clean uninstall work on a real installation. It does not
+validate script syntax, compression/encryption, payload or `raw_size`
+semantics, or compatibility of valid edited entries; those remain unverified,
+and the container and payloads remain untrusted opaque data.
 
 ## Resolved questions
 

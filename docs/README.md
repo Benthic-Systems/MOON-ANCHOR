@@ -15,6 +15,6 @@ Use these guides for authoring, extending and reviewing the framework.
 - [Catalog hosting](catalog-hosting.md). Describes static catalog layouts and publishing.
 - [Record live acceptance runbook](acceptance-record.md). Covers the local in-game check.
 - [Operation expansion design](operation-expansion-design.md). Describes array lifecycle, map, reference-collection, and opaque raw replacement rules.
-- [MCPK script editing decision](mcpk-script-editing-decision.md). Records the approved Option B decision, implemented `mcpk.replace_entry` rules, and remaining live-acceptance limits for `Script.uep` editing.
+- [MCPK script editing decision](mcpk-script-editing-decision.md). Records the approved Option B decision, implemented `mcpk.replace_entry` rules, 2026-12-20 live probe evidence, and remaining limits for `Script.uep` editing.
 - [Framework](../FRAMEWORK.md). Describes the architecture and milestones.
 - [Python API](../API.md). Provides the package reference.

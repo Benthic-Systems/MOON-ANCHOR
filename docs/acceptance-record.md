@@ -1,9 +1,10 @@
 # Record live acceptance runbook
 
-This runbook records the explicit user-local in-game check for a Record patch
-pak. Automated tests use synthetic fixtures only and never modify an installed
-game. Run these steps only on your own machine, with a game copy you are
-authorized to test, and keep the game closed while applying or uninstalling.
+This runbook records explicit user-local in-game checks for Record patches
+and probes. Automated tests use synthetic fixtures only and never modify an
+installed game. Run these steps only on your own machine, with a game copy you
+are authorized to test, and keep the game closed while applying or
+uninstalling.
 
 ## Preconditions
 
@@ -123,3 +124,48 @@ The live check confirms patch-pak loading, DataTable override, file/state
 verification, and clean uninstall in the retail demo. Distribution
 authorization is recorded in [SCOPE.md](../SCOPE.md) (confirmed for `v1.0.0`
 on 2026-12-19).
+
+## Completed Script.uep loose-file probe
+
+2026-12-20 - user-local Fate/EXTRA Record demo probe of the explicit loose
+`Record/Content/Script.uep` route and typed `mcpk.replace_entry` operation
+(see [mcpk-script-editing-decision.md](mcpk-script-editing-decision.md)):
+
+- Repository commit: `e7733f9` (moonanchor `1.9.0`); Python 3.14.8; no
+  `repak` step
+- Manifest id: `live-script-uep-probe` (format 1.2.0), 100
+  `mcpk.replace_entry` operations targeting `Record/Content/Script.uep`
+- Selection: 100 of 803 opaque file records across all 81 container
+  directories (one entry per directory plus the 19 largest remaining
+  entries); every operation declared `expected_stored_size` and
+  `expected_sha256`, with no `raw_size` override
+- Payload: one synthetic 256-byte opaque file, SHA-256
+  `cd551e4b26b828365076f09957b7e0127fbc72b4f5a65e0cfae28dc616d38f18`
+- Stock `Script.uep`: 3,364,931 bytes, SHA-256
+  `85b0b960848e4a50f898150e48ad009ea2b8ffbc95cc434941e8ef10a826e8f6`
+- Staged `Script.uep`: 2,271,243 bytes, SHA-256
+  `9b0c58467f2614dd3a37f98f652b1ebcc83a3079696e1a8f1fd16a909eece8ee`
+- Install dry-run reviewed and applied:
+  `Installed live-script-uep-probe: 1 file(s)`
+- `status live-script-uep-probe`: `Verified install live-script-uep-probe:
+  1 file(s); backups: 1 file(s), 3364931 bytes`
+- In-game result: the game hung at startup and never reached the title
+  screen (no credits, no error dialog); the user closed it manually
+- Uninstall: `Uninstalled live-script-uep-probe: 1 file(s)` after confirming
+  the game was closed
+- Restoration: `Record/Content/Script.uep` returned to 3,364,931 bytes with
+  the stock SHA-256; `list` reported 0 installed mods and the state directory
+  held only its lock plus the empty `blobs/` and `installs/` directories
+- Follow-up launch: the user confirmed the restored game reaches the title
+  screen normally
+- Reviewer/user confirmation: user reported the startup hang during the probe
+  and the normal title screen after restoration
+
+The probe confirms that the demo reads the loose `Record/Content/Script.uep`
+at startup: replacing opaque entries with synthetic bytes prevented startup,
+while stock restoration launched normally. The loose-file install,
+backup/restore, status verification, and clean uninstall therefore work on a
+real installation. It does not validate script syntax, compression or
+encryption, payload semantics, `raw_size` semantics, or compatibility of
+valid script edits; those remain unverified. The probe artifacts were
+temporary and were removed after restoration.

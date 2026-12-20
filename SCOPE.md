@@ -52,9 +52,12 @@ framework core plus an offline browser AP planner.
   Python 3.12 and 3.14, a compatibility/support matrix, and an API stability
   policy.
 - Synthetic fixture tests runnable without the game.
-- A completed user-local live Record acceptance check confirming new-pak
-  patch-pak loading, DataTable override, status verification, and clean
-  uninstall/restore; evidence is recorded in `docs/acceptance-record.md`.
+- Completed user-local live Record acceptance checks: a new-pak patch-pak
+  check confirming loading, DataTable override, status verification, and
+  clean uninstall/restore, and a loose `Script.uep` container probe where
+  synthetic entry replacement hung startup and stock restore launched
+  normally; evidence is recorded in `docs/acceptance-record.md` (valid
+  `Script.uep` payload compatibility remains unverified).
 
 ## Boundaries
 
@@ -81,8 +84,9 @@ framework core plus an offline browser AP planner.
 
 - A self-owned Unreal sample project and its content loader.
 - Further operation handlers and conflict diagnostics; script/bytecode-level
-  editing (MCPK Option C) remains rejected, and live in-game `Script.uep`
-  behavior remains unverified.
+  editing (MCPK Option C) remains rejected, and valid `Script.uep` payload
+  compatibility remains unverified after the 2026-12-20 loose-file startup
+  probe.
 - Plugin API stability and community beta beyond entry-point loading,
   metadata-only discovery, CLI listing, and explicit CLI plugin loading.
 - Byte-for-byte reproducible standalone executable builds across

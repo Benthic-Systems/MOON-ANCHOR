@@ -499,7 +499,10 @@ compatible minor releases under the same scope and record, and `v1.4.1` and
     stale guards, 256 MiB/4,096-directory/65,536-file bounds, duplicate
     rejection, opaque payload verification, entry-level conflicts, and
     diagnostics, plus synthetic route/handler/build/preflight/mutation tests
-    and docs; live in-game `Script.uep` behavior remains unverified.
+    and docs; a 2026-12-20 user-local live probe confirmed the demo reads the
+    loose `Script.uep` at startup and that stock restore works, while valid
+    payload/script compatibility remains unverified (see
+    `docs/acceptance-record.md`).
 24. **Plugin author compatibility kit** (done): added the copyable
     `examples/sample-plugin/tests/test_plugin_compatibility.py` template,
     public plugin API export/signature/field contract tests, an end-to-end CLI
@@ -567,9 +570,11 @@ compatible minor releases under the same scope and record, and `v1.4.1` and
    replacement (`mcpk.replace_entry`) with its explicit opt-in loose-file route
    are implemented and documented in `docs/operation-expansion-design.md` and
    `docs/mcpk-script-editing-decision.md`. Script/bytecode-level editing is
-   rejected, and live in-game `Script.uep` behavior remains unverified. The
-   self-owned Unreal sample project remains future work behind the existing
-   `ARCHITECTURE.md` notes.
+   rejected. A 2026-12-20 user-local live probe confirmed loose `Script.uep`
+   is read at startup and synthetic entry replacement prevents startup; valid
+   payload compatibility remains unverified (see
+   `docs/acceptance-record.md`). The self-owned Unreal sample project remains
+   future work behind the existing `ARCHITECTURE.md` notes.
 
 ## Non-goals for now
 
