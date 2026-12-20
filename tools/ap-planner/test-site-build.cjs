@@ -67,10 +67,16 @@ test('landing page is self-contained and declares site metadata', () => {
     assert.match(landing, /repak\.exe/);
     assert.match(landing, /href="https:\/\/github\.com\/Benthic-Systems\/MOON-ANCHOR\/blob\/main\/docs\/releasing\.md">Checksum steps/);
     assert.match(landing, /href="https:\/\/github\.com\/Benthic-Systems\/MOON-ANCHOR\/blob\/main\/README\.md#windows-players-no-python-required">Windows quick start/);
+    assert.equal((landing.match(/https:\/\/github\.com\/Benthic-Systems\/MOON-ANCHOR\/releases\/latest\/download\/moonanchor-win64\.zip/g) || []).length, 2, 'expected hero and step download links');
+    const steps = landing.slice(landing.indexOf('id="download"'), landing.indexOf('id="about"'));
+    assert.ok(steps.indexOf('Step 01') >= 0 && steps.indexOf('Step 01') < steps.indexOf('Step 02') && steps.indexOf('Step 02') < steps.indexOf('Step 03'), 'get-started steps must be ordered 01, 02, 03');
+    assert.match(steps, /Get <code>moonanchor-win64\.zip<\/code>/);
+    assert.match(steps, /Compare the SHA-256 with <code>SHA256SUMS-windows-exe<\/code>/);
+    assert.match(steps, /Run <code>moonanchor\.exe<\/code>/);
     assert.match(landing, /<meta name="twitter:image" content="https:\/\/benthic-systems\.github\.io\/MOON-ANCHOR\/og-image\.png">/);
     assert.match(landing, /<a class="skip-link" href="#main">/);
     assert.match(landing, /<main id="main">/);
-    assert.match(landing, /<a class="mark" href="#top"><img class="mark-icon" src="logo\.svg" alt="" width="28" height="28">MOON ANCHOR<\/a>/);
+    assert.match(landing, /<a class="mark" href="#top"><img class="mark-icon" src="logo\.svg" alt="" width="28" height="28"><span>MOON ANCHOR<\/span><\/a>/);
     assert.match(landing, /<img class="hero-mark" src="logo\.svg" alt="" width="156" height="156">/);
     assert.match(landing, /href="https:\/\/github\.com\/Benthic-Systems\/MOON-ANCHOR\/releases"/);
     assert.match(landing, /href="https:\/\/github\.com\/Benthic-Systems\/MOON-ANCHOR\/blob\/main\/docs\/README\.md"/);
