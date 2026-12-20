@@ -282,7 +282,8 @@ tagging remains gated by `RELEASE_AUTHORIZED=true` and the protected
 `release` environment; distribution authorization and the live Record
 acceptance check are recorded for `v1.0.0` in `SCOPE.md` and
 `docs/acceptance-record.md`, with `v1.1.0`, `v1.2.0`, `v1.3.0`, and `v1.4.0`
-shipped as compatible minor releases under the same scope and record.
+shipped as compatible minor releases under the same scope and record, and
+`v1.4.1` as a compatible patch release.
 
 ## Milestones
 
@@ -415,6 +416,11 @@ shipped as compatible minor releases under the same scope and record.
     discovery (validated, sorted, never importing plugin modules), CLI
     `plugins list [--group] [--json]`, and explicit `--plugins` loading for
     CLI `build`/`preflight` with atomic rollback on failure.
+20. **Plugin author beta polish** (done): added installable
+    `examples/sample-plugin/pyproject.toml` packaging with a
+    `moonanchor.plugins` entry point, end-to-end build/install/list/load
+    walkthrough docs, plugin API stability and community beta statements,
+    packaging metadata tests, and example-plugin CI builds.
 
 ## Roadmap to public download and install
 

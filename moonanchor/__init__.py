@@ -64,7 +64,7 @@ from .registry import (
     discover_plugin_entry_points,
 )
 
-__version__ = "1.4.0"
+__version__ = "1.4.1"
 
 __all__ = [
     "API_VERSION",

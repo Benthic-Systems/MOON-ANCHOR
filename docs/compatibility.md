@@ -96,7 +96,8 @@ schemas, and conflict rules. In summary:
   gates in [docs/releasing.md](releasing.md), including the user-local live
   Record acceptance check and distribution authorization, were completed for
   `1.0.0`. `1.1.0`, `1.2.0`, `1.3.0`, and `1.4.0` are compatible minor releases
-  within the same scope and authorization record.
+  within the same scope and authorization record; `1.4.1` is a compatible
+  patch release with sample plugin packaging and plugin beta documentation.
 
 ### Plugin API stability and beta status
 
