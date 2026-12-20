@@ -4,6 +4,8 @@ All notable changes to MOON ANCHOR are documented here.
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-20
+
 ### Added
 - Automatic and manual application updates: the desktop manager can check
   GitHub Releases on startup (configurable in the Updates dialog), show the new
@@ -24,6 +26,10 @@ All notable changes to MOON ANCHOR are documented here.
 ### Changed
 - Website landing page Get Started step 03 now describes opening the desktop
   mod manager window.
+- Version bumped to `1.12.0`; API, README, SCOPE, FRAMEWORK, roadmap,
+  compatibility matrix, and landing page version references aligned with the
+  stable `1.12.0` minor release within the `v1.0.0` distribution scope and
+  authorization record.
 
 ## [1.11.0] - 2026-12-20
 
