@@ -87,8 +87,8 @@ schemas, and conflict rules. In summary:
 - Package releases follow semantic versioning from `1.0.0`. The release
   gates in [docs/releasing.md](releasing.md), including the user-local live
   Record acceptance check and distribution authorization, were completed for
-  `1.0.0`. `1.1.0` is a compatible minor release within the same scope and
-  authorization record.
+  `1.0.0`. `1.1.0` and `1.2.0` are compatible minor releases within the same
+  scope and authorization record.
 
 ## Known limitations
 

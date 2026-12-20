@@ -4,6 +4,8 @@ All notable changes to MOON ANCHOR are documented here.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-19
+
 ### Added
 - Hosted catalogs: `catalog list`, `show`, `verify`,
   `download`, and `install` accept plain `https://...json`
@@ -25,6 +27,10 @@ All notable changes to MOON ANCHOR are documented here.
 - `catalog show` resolves hosted bundle download URLs and prints
   `catalog download` / `catalog install --download` commands;
   remote entries still require explicit opt-in and remain refused by default.
+- Version bumped to `1.2.0`; README, API, scope, framework, compatibility,
+  and landing page version references aligned with the stable `1.2.0`
+  release. `1.2.0` is a compatible minor release within the `v1.0.0`
+  distribution scope and authorization record.
 
 ## [1.1.0] - 2026-12-19
 
