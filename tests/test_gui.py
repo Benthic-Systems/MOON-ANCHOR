@@ -833,6 +833,7 @@ class TkWindowSmokeTests(unittest.TestCase):
                 self.root.after(20, inspect_and_cancel)
                 return
             dialog = dialogs[0]
+            dialog.update_idletasks()
             observed["title"] = dialog.title()
             buttons = []
             _walk(dialog, buttons, "TButton")
