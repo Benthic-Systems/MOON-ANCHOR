@@ -4,6 +4,8 @@ All notable changes to MOON ANCHOR are documented here.
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-19
+
 ### Added
 - Manifest format `1.2.0` with bounded, size- and SHA-256-pinned `payloads`
   declarations for opaque payload files (1-32 entries, safe manifest-relative
@@ -35,6 +37,10 @@ All notable changes to MOON ANCHOR are documented here.
 - Raised the `.moonmod` archive member limit from 128 to 160 to accommodate
   up to 100 content files and 32 source payload files alongside required
   members.
+- Version bumped to `1.6.0`; README, API, scope, framework, compatibility,
+  and landing page version references aligned with the stable `1.6.0` minor
+  release. `1.6.0` is a compatible minor release within the `v1.0.0`
+  distribution scope and authorization record.
 
 ## [1.5.0] - 2026-12-19
 
