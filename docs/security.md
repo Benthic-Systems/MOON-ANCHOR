@@ -28,6 +28,19 @@ modifying a game installation.
   loose-file installer (dry-run by default, backup/restore, game-closed
   apply); Record patch-pak packaging rejects that target rather than relying
   on unverified engine pak-override behavior.
+- Typed MCPK edits (`mcpk.replace_entry`, codec `record.mcpk`) are bounded
+  to the single-file `Record/Content/Script.uep` target and operate only on
+  opaque stored entry bytes from manifest-verified payloads; script payloads
+  are never parsed, decompiled, compiled, rendered, or executed. The handler
+  enforces 256 MiB archive, 4,096 directory, and 65,536 file-record limits,
+  rejects ambiguous duplicate identifiers, unsupported bundle shapes, malformed
+  offsets/tables, and over-limit payloads, and requires the selected entry's
+  stored size plus optional stored-payload SHA-256 to match before mutation.
+  Each entry uses conflict location `mcpk entry <dir_hash>:<name_hash>`;
+  edits never merge conflicts, and `record.mcpk` cannot mix with `record.raw`
+  or other codecs on one target. No script syntax, `raw_size` semantics,
+  engine version, or live in-game compatibility is validated; callers must
+  treat the container and its payloads as untrusted.
 - Mod manifests and content are untrusted JSON. Parsing bounds file sizes,
   rejects duplicate keys, unsafe paths, links, reserved names, and unsupported
   schema fields.
@@ -48,7 +61,11 @@ modifying a game installation.
   location; typed/other codec operations on the same target are rejected. Raw
   replacement deliberately skips typed structural and engine-version
   validation, so authors and reviewers must treat replacement bytes as
-  untrusted and compatibility is unverified. `.moonmod` bundles are untrusted
+  untrusted and compatibility is unverified. `mcpk.replace_entry` similarly
+  treats stored script entries as opaque bytes and never parses or executes
+  them; it verifies only MCPK container structure, typed bounds, selection
+  guards, and payload pins, not script format, compression/encryption, or
+  game compatibility. `.moonmod` bundles are untrusted
   archives: end records are preflighted to bound member counts and
   central-directory size before ZIP parsing, metadata schema, archive member
   set, duplicate/extra/missing entries, paths, sizes, checksums,

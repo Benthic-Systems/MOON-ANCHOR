@@ -3,7 +3,8 @@
 MOON ANCHOR is a local-first, declarative content modding framework for
 Fate/EXTRA Record and compatible Unreal Engine 4 titles. Mods are JSON
 descriptions of changes with optional size- and hash-pinned opaque payload files
-for whole-asset replacement; they are never code or installers. The framework
+for whole-asset replacement or single-entry MCPK container replacement; they are
+never code or installers. The framework
 validates, builds, and installs them safely, and never executes mod content.
 
 ## What's included
@@ -12,7 +13,8 @@ validates, builds, and installs them safely, and never executes mod content.
 - Manifest validator, importer, and terminal preview
 - Record profile adapters for DataTable, `.locres`, and `Script.uep` (MCPK)
 - Deterministic build pipeline with staged artifacts and verification,
-  including opaque whole-asset raw replacement from manifest 1.2.0 payloads
+  including opaque whole-asset raw replacement and strict typed MCPK entry
+  replacement from manifest 1.2.0 payloads
 - Resolved per-operation diagnostics and no-staging `preflight`
 - Versioned adapter/plugin API with explicit atomic entry-point loading,
   metadata-only `plugins list` discovery, and opt-in `--plugins` CLI loading
@@ -109,8 +111,8 @@ Version `1.1.0` is backward compatible and adds an `operations` array of
 declarative `ModOperation` entries. Version `1.2.0` adds a `payloads` array
 of 1-32 bounded, hash-pinned opaque source payload declarations (safe
 manifest-relative paths, lowercase SHA-256, up to 64 MiB each and 128 MiB
-total) used by `raw.replace_asset`; build and preflight verify each payload
-file before use. Built-in operations are provided:
+total) used by `raw.replace_asset` and `mcpk.replace_entry`; build and
+preflight verify each payload file before use. Built-in operations are provided:
 
 - `datatable.set_cell` - typed scalar DataTable cell edits
 - `datatable.set_text` - FText cell replacement by history fields
@@ -133,13 +135,19 @@ file before use. Built-in operations are provided:
 - `raw.replace_asset` - whole uninterpreted asset bundle replacement from
   manifest 1.2.0 verified payload files (exact bundle file set, no typed
   structural/engine validation, whole-target conflicts)
+- `mcpk.replace_entry` - replace one opaque stored entry inside the
+  `Record/Content/Script.uep` MCPK container by unique
+  `(dir_hash, name_hash)` selection with required stored-size and optional
+  SHA-256 stale-selection guards, optional `raw_size`, strict container
+  bounds, and no script parsing or execution
+
 
 Operations targeting the same logical cell, struct field, map entry, row
 lifecycle location, localization key, or raw asset bundle are rejected before
 either is applied; different cells, struct fields, map entries, or keys on one
-target can be edited together, and raw replacement cannot share a target with
-typed operations. See [docs/mod-authors.md](docs/mod-authors.md) for the
-operation reference and conflict rules.
+target can be edited together, and raw or MCPK replacement cannot share a
+target with typed operations. See [docs/mod-authors.md](docs/mod-authors.md)
+for the operation reference and conflict rules.
 
 ```powershell
 python -B -m moonanchor validate examples/datatable-patch/manifest.json
@@ -165,6 +173,9 @@ deterministic output plus `build.json` and `build-report.txt`. The report
 lists each operation as `[changed]` or `[unchanged]` with its resolved edit.
 For `raw.replace_asset`, the report shows bundle file names and old/new byte
 sizes; replacement bytes are preserved verbatim but not structurally validated.
+For `mcpk.replace_entry`, the report shows the entry hashes, affected entry
+count (always one), old/new stored sizes, whether `raw_size` changed, and the
+archive byte-size change; script or engine compatibility is not claimed.
 
 Use `preflight` to run the same checks and print resolved changes and target
 states without writing build or stage artifacts (reading uncached assets may

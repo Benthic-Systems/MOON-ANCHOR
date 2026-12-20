@@ -28,10 +28,16 @@ synthetic fixtures and tests are supported.
   compressed packages, or unsupported property/struct shapes are rejected while
   untouched opaque wire data is preserved verbatim.
 - **LocRes:** versions 2 and 3.
-- **MCPK / `Script.uep`:** container round-trip and opaque payload preservation;
-  script editing is not supported yet (see
-  [mcpk-script-editing-decision.md](mcpk-script-editing-decision.md) for the
-  approved, still-gated decision). Explicit
+- **MCPK / `Script.uep`:** container round-trip and opaque payload
+  preservation plus typed `mcpk.replace_entry` replacement of one existing
+  entry's opaque stored bytes from manifest 1.2.0 verified payloads (see
+  [mcpk-script-editing-decision.md](mcpk-script-editing-decision.md)).
+  Selection uses unique `(dir_hash, name_hash)` plus required
+  `expected_stored_size` and optional `expected_sha256`; optional
+  `raw_size` updates metadata; typed edits enforce at most 256 MiB per
+  archive, 4,096 directories, and 65,536 file records and reject ambiguous
+  duplicate identifiers. Script/bytecode parsing, compilation, and execution
+  are not supported, and payload compatibility is unverified. Explicit
   `RecordProfile.asset_source(include_script_archive=True)` or CLI
   `--script-archive` exposes loose `Record/Content/Script.uep` as a
   read-only build target; staged output installs as a loose file with
@@ -95,10 +101,21 @@ schemas, and conflict rules. In summary:
   cross-package translation or typed/engine-version validation, and reports
   bundle size changes. Payload files are verified for size and SHA-256 before
   use; manifest `inspect`/`preview` never read payload bytes.
+- MCPK container entry replacement: `mcpk.replace_entry` (codec
+  `record.mcpk`) replaces one opaque stored entry in the single-file
+  `Record/Content/Script.uep` bundle from a manifest 1.2.0 hash-pinned
+  payload. It selects a unique `(dir_hash, name_hash)` entry guarded by
+  `expected_stored_size` and optional `expected_sha256`, optionally updates
+  `raw_size`, preserves untouched payload bytes, rejects duplicate
+  identifiers and unsupported shapes, enforces archive/directory/file bounds,
+  conflicts with other edits to the same entry and with other codecs on the
+  same target, and performs no script parsing, execution, structural, or
+  engine-version validation.
 - Complex maps (FText, structs, arrays, other opaque shapes), unsupported
-  array inner types (maps, nested arrays), and MCPK/script editing remain
-  unsupported; unedited opaque bytes are preserved. Object-reference arrays and
-  maps are package-local and rejected for cross-package copies. See
+  array inner types (maps, nested arrays), and MCPK script/bytecode-level
+  editing remain unsupported; unedited opaque bytes are preserved.
+  Object-reference arrays and maps are package-local and rejected for
+  cross-package copies. See
   [operation-expansion-design.md](operation-expansion-design.md).
 
 ## API and format stability
@@ -178,6 +195,13 @@ a reference package, not a published distribution.
   and byte-exact round trips, but does not validate UE asset structure, import/
   export tables, engine version, or cross-package compatibility. Authors are
   responsible for supplying bytes that match the target game build.
+- `mcpk.replace_entry` treats stored MCPK payloads as opaque: the framework
+  verifies container structure, typed bounds, unique selection, optional
+  stored-size/SHA-256 stale guards, and payload pins, preserves untouched
+  entries, and never parses or executes script payloads, but does not validate
+  compression, encryption, script syntax, bytecode, `raw_size` semantics, or
+  engine/script compatibility. Live in-game `Script.uep` behavior remains
+  unverified.
 - Catalog UX is implemented (`catalog list`/`show`/`page`/`download`/
   `install`, `catalog verify --skip-remote` or `--download`, hosted `https://`
   catalog URLs, v2 display metadata, explicit opt-in verified downloads, and

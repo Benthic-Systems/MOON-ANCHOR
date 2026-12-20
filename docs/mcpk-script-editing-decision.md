@@ -1,19 +1,21 @@
 # MCPK / Script.uep editing trust and compatibility decision
 
-Status: **Option B approved by the project owner on 2026-12-19** -
-container-level opaque entry replacement only, with payload size changes
-allowed and optional `raw_size`. No typed MCPK operations, manifest fields, or
-MCPK codec changes are implemented yet; the remaining approval gates below
-still block them. The explicit loose-file `Script.uep` target/install route
-prototype is implemented separately and does not parse MCPK entries. The
-framework currently supports MCPK container round-trip only and keeps script
-editing explicitly unsupported until a release ships typed operations.
+Status: **Option B approved by the project owner on 2026-12-19 and
+implemented as `mcpk.replace_entry`** - container-level opaque entry
+replacement only, with payload size changes allowed, optional `raw_size`, and
+required stale-selection guards. The operation edits only opaque stored bytes
+in one existing entry; script/bytecode parsing, compilation, or execution is
+not supported. The explicit loose-file `Script.uep` target/install route and
+the typed operation are covered by synthetic tests; live in-game behavior
+remains unverified until a user-local acceptance check.
 
 ## Decision summary
 
 Approved: **Option B - container-level opaque entry replacement only**, with
 the strict validation, conflict, payload, and approval gates described below,
-including payload size changes with optional `raw_size`. **Option C -
+including payload size changes with optional `raw_size`, required
+`expected_stored_size`, optional `expected_sha256`, and explicit archive
+bounds. **Option C -
 script/bytecode editing** is rejected because it does not fit the current
 declarative, data-only safety model. **Option A - status quo** remains the
 effective behavior until Option B passes the remaining gates and ships.
@@ -21,8 +23,9 @@ effective behavior until Option B passes the remaining gates and ships.
 ## Current state
 
 - `McpkCodec` (codec id `record.mcpk`) decodes and re-encodes the
-  `Script.uep` MCPK container losslessly. It is used for no-op round-trip
-  verification; there are no MCPK operation handlers.
+  `Script.uep` MCPK container losslessly. `McpkReplaceEntryHandler`
+  (operation `mcpk.replace_entry`) is the only typed MCPK handler and edits
+  one opaque stored entry's bytes without parsing or executing script payloads.
 - The container has a 24-byte header (`MCPK` magic, two 32-bit tags,
   directory-table offset, file-table offset, data start), directory records
   (`dir_hash`, file-table byte offset, file count), file records
@@ -35,9 +38,10 @@ effective behavior until Option B passes the remaining gates and ships.
   semantics, and engine compatibility are outside the codec. `raw_size` is
   preserved as an unvalidated 32-bit value; `stored_size` equals the stored
   byte length.
-- The codec currently accepts and preserves duplicate `dir_hash` or
-  `name_hash` records (lookup returns the first match) and does not impose
-  explicit entry-count or total-archive caps beyond 32-bit field bounds.
+- The codec still accepts and preserves duplicate `dir_hash` or `name_hash`
+  records (lookup returns the first match), but typed operations reject
+  ambiguous duplicates and enforce explicit bounds of 256 MiB per archive,
+  4,096 directories, and 65,536 file records before mutation.
 - `raw.replace_asset` / `record.raw` can replace an entirely uninterpreted
   asset bundle from manifest 1.2.0 verified payloads, but it does not parse
   MCPK and is not a typed script operation.
@@ -67,11 +71,14 @@ effective behavior until Option B passes the remaining gates and ships.
    compatibility.
 3. **How would an edit reach the game?** A build target must be supplied by
    the asset source, staged, packaged, installed through an approved apply
-   path, and restored on uninstall. For `Script.uep` this route is not
-   currently demonstrated.
+   path, and restored on uninstall. For `Script.uep` the explicit opt-in
+   loose-file route is implemented and synthetically tested; live in-game
+   behavior remains unverified.
 4. **How is an entry identified safely?** Only by `(dir_hash, name_hash)`
-   pairs of unsigned 32-bit integers. Ambiguous duplicate identifiers must
-   fail closed for typed edits.
+   pairs of unsigned 32-bit integers, guarded by a required
+   `expected_stored_size` match and an optional `expected_sha256` match of
+   the existing stored payload. Ambiguous duplicate identifiers fail closed
+   for typed edits.
 5. **Secrets and decompiled content:** no encryption keys, extracted game
    assets, or decompiled scripts may be committed or embedded. Payload bytes
    remain opaque data.
@@ -89,7 +96,7 @@ install path, and no new compatibility promises.
 - Cons: authors cannot make targeted container-level changes even where a
   script payload is already prepared outside the framework.
 
-### Option B - container-level opaque entry replacement (approved; gated)
+### Option B - container-level opaque entry replacement (approved; implemented)
 
 Add one typed operation, tentatively `mcpk.replace_entry` (codec
 `record.mcpk`), that replaces the opaque stored payload of one existing
@@ -102,14 +109,18 @@ Approved semantics:
 - **Target:** exactly one bundle file named `Script.uep`; validated asset
   target. No other bundle members.
 - **Parameters:** required unsigned 32-bit `dir_hash` and `name_hash`,
-  required manifest-declared `payload` path, and optional unsigned 32-bit
-  `raw_size`. Omitting `raw_size` preserves the existing value; supplying
-  it updates the stored metadata. Inline payload bytes, base64, and
-  handler-side filesystem reads are rejected.
-- **Selection:** the pair must match exactly one existing file record. No
-  match, or multiple matches across/within directories (including duplicate
-  `dir_hash`/directory or duplicate `name_hash` in the selected directory),
-  is an error. Selection never guesses by first match.
+  required manifest-declared `payload` path, required unsigned 32-bit
+  `expected_stored_size`, and optional unsigned 32-bit `raw_size` and
+  optional lowercase 64-character `expected_sha256`. Omitting `raw_size`
+  preserves the existing value; supplying it updates the stored metadata.
+  Inline payload bytes, base64, and handler-side filesystem reads are
+  rejected.
+- **Selection and stale guard:** the pair must match exactly one existing file
+  record. No match, or duplicate identifiers (duplicate `dir_hash` directory
+  or duplicate `name_hash` within a directory), is an error. The selected
+  entry's stored byte length must equal `expected_stored_size`; when
+  `expected_sha256` is given, the SHA-256 of the existing stored bytes must
+  match it. Selection never guesses by first match or first duplicate.
 - **Mutation:** only the selected entry's stored bytes, `stored_size`, and
   optional `raw_size` change. Directory hashes, name hashes, entry count,
   directory count, header tags, archive ordering, and every untouched
@@ -119,13 +130,14 @@ Approved semantics:
   returning the original value.
 - **Limits:** inherited manifest 1.2.0 payload limits (1-32 files, 64 MiB
   per file, 128 MiB total, safe manifest-relative paths, lowercase SHA-256);
-  explicit bounds on directory/file counts and archive size must be chosen
-  and enforced before implementation.
-- **Payload transport:** implement `OperationPayloadHandler`
-  (`apply_with_payloads`); build and preflight verify each payload's bounded
-  regular-file read, exact size, and SHA-256 before applying. Direct
-  `apply()` calls without pipeline-verified payloads fail closed. Payload
-  bytes are data only and never parsed or rendered.
+  typed operations additionally enforce at most 256 MiB per archive, 4,096
+  directories, and 65,536 file records (`MAX_MCPK_ARCHIVE_BYTES`,
+  `MAX_MCPK_DIRECTORIES`, `MAX_MCPK_FILES`).
+- **Payload transport:** `McpkReplaceEntryHandler` implements
+  `OperationPayloadHandler` (`apply_with_payloads`); build and preflight
+  verify each payload's bounded regular-file read, exact size, and SHA-256
+  before applying. Direct `apply()` calls without pipeline-verified payloads
+  fail closed. Payload bytes are data only and never parsed or rendered.
 - **Conflict and codec rules:** use the existing conflicting-codec rejection
   so `record.mcpk` cannot mix with `record.raw` or any other codec on the
   same target. Conflict location is `mcpk entry <dir_hash>:<name_hash>`;
@@ -144,6 +156,7 @@ Strict container validation for typed use:
   data region, bounded 32-bit fields, and no trailing bytes.
 - For typed operations additionally reject ambiguous duplicate identifiers,
   unsupported bundle shapes, invalid/over-limit replacement payload sizes,
+  archives over 256 MiB, more than 4,096 directories or 65,536 file records,
   and any structural mismatch instead of attempting repair.
 - Keep `McpkCodec`'s existing round-trip acceptance of containers that
   typed operations reject as ambiguous; tightening decode would be a separate
@@ -191,12 +204,16 @@ Option B does not start implementation until all of these are recorded:
    opt-in reads, build/preflight/stage, install/verify/uninstall restore, and
    patch-pak rejection. Engine-level live behavior remains unverified, and
    patch-pak override is not used.
-3. Container validation bounds (entry counts, archive sizes, duplicate
-   handling) are fixed in the design and covered by synthetic, malformed, and
-   mutation tests.
-4. Docs are updated explicitly for the trust boundary: opaque payloads, no
-   script execution, no structural/engine-version validation, no conflict
-   merging, and unverified compatibility.
+3. **Complete (2026-12-19):** typed bounds are fixed at 256 MiB per archive,
+   4,096 directories, and 65,536 file records; ambiguous duplicate identifiers
+   are rejected; stale selection is guarded by required
+   `expected_stored_size` and optional `expected_sha256`. Synthetic,
+   malformed-archive, duplicate, bounds, manifest-mutation, and build/preflight
+   tests cover the rules.
+4. **Complete (2026-12-19):** docs record the trust boundary explicitly:
+   opaque payload bytes, no script parsing or execution, no structural or
+   engine-version validation, no conflict merging, and unverified in-game
+   compatibility.
 5. Release follows the normal gate (feature branch, PR, CI, merge, tag,
    protected release approval, verification) with user-local live acceptance
    where applicable.
@@ -205,7 +222,8 @@ If any gate is unmet, the effective behavior remains Option A and the
 deferred note stands. Deferred items must never be enabled implicitly by
 accepting unknown operation names or arbitrary params.
 
-## Open questions for the project owner
+## Resolved questions
 
-1. Should entry selection additionally require a matching expected size or
-   digest to guard against stale hash pairs?
+- **Stale-selection guard:** resolved by requiring
+  `expected_stored_size` and supporting optional `expected_sha256` on the
+  existing stored payload. No open design questions remain.

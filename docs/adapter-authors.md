@@ -196,7 +196,8 @@ Handlers without `conflict_key` remain valid `OperationHandler` implementations;
 only exact duplicate operations and target codec conflicts are checked for
 them. Structurally invalid or raising conflict keys are reported as build
 errors. The built-in `raw.replace_asset` handler returns the whole-target
-location `raw asset bundle`.
+location `raw asset bundle`, and the built-in `mcpk.replace_entry` handler
+returns `mcpk entry <dir_hash>:<name_hash>`.
 
 ## Payload-aware operations
 
@@ -212,8 +213,9 @@ def apply_with_payloads(self, value, operation, payloads):
 is read-only. The pipeline loads and verifies declarations from manifest format
 `1.2.0` before applying any operation, then calls `apply_with_payloads()`
 instead of `apply()` when the method is present. `apply()` must still exist to
-satisfy `OperationHandler`; built-in `RawReplaceAssetHandler.apply()` rejects
-direct calls that lack pipeline-verified payloads. Treat payloads as opaque
+satisfy `OperationHandler`; built-in `RawReplaceAssetHandler.apply()` and
+`McpkReplaceEntryHandler.apply()` reject direct calls that lack
+pipeline-verified payloads. Treat payloads as opaque
 data: never execute or render them, return errors for missing/undeclared
 payload names or unsupported shapes, and keep result values immutable.
 Non-callable `apply_with_payloads` attributes are reported as build errors.

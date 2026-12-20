@@ -140,6 +140,22 @@ Record raw replacement exports (all in `moonanchor.adapters.record`) are
 `OperationPayloadHandler` capability and replaces whole uninterpreted bundles
 only from manifest-declared, size/SHA-256-verified payloads.
 
+Record MCPK entry replacement exports (all in `moonanchor.adapters.record`)
+are `McpkCodec` (codec `record.mcpk`), `McpkArchive`, `McpkDirectory`,
+`McpkFile`, `McpkError`, `McpkReplaceEntryHandler` (operation
+`mcpk.replace_entry`), `McpkOperationError`, `MAX_MCPK_ARCHIVE_BYTES`
+(256 MiB), `MAX_MCPK_DIRECTORIES` (4,096), and `MAX_MCPK_FILES`
+(65,536). `McpkReplaceEntryHandler` implements the optional
+`OperationPayloadHandler`, `OperationConflictHandler`, and
+`OperationDiagnosticHandler` capabilities. It replaces one opaque stored
+entry in the single-file `Record/Content/Script.uep` bundle selected by
+unique `(dir_hash, name_hash)` plus required `expected_stored_size` and
+optional `expected_sha256` guards, with optional `raw_size`; payloads are
+manifest 1.2.0 declared, size/SHA-256 verified, and never parsed or executed.
+Typed edits enforce archive/directory/file bounds and reject ambiguous
+duplicate identifiers; `McpkCodec` itself remains round-trip compatible with
+duplicate-identifier containers.
+
 Mod bundles (`moonanchor.adapters.record`) include
 `build_mod_bundle(staged, manifest_path, output_path, repak)`,
 `load_mod_bundle(path)`, `verify_mod_bundle(bundle, repak)`, `ModBundle`,

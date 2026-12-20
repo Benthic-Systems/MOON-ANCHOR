@@ -33,7 +33,18 @@ from .datatable import (
     DataTableVector,
 )
 from .locres import LocResCodec, LocResEntry, LocResError, LocResFile, LocResNamespace, LocResString
-from .mcpk import McpkArchive, McpkCodec, McpkDirectory, McpkError, McpkFile
+from .mcpk import (
+    MAX_MCPK_ARCHIVE_BYTES,
+    MAX_MCPK_DIRECTORIES,
+    MAX_MCPK_FILES,
+    McpkArchive,
+    McpkCodec,
+    McpkDirectory,
+    McpkError,
+    McpkFile,
+    McpkOperationError,
+    McpkReplaceEntryHandler,
+)
 from .mod_catalog import (
     MOD_CATALOG_FORMAT_VERSION,
     ModCatalog,
@@ -159,6 +170,9 @@ __all__ = [
     "LocResRemoveStringHandler",
     "LocResReplaceStringHandler",
     "LocResString",
+    "MAX_MCPK_ARCHIVE_BYTES",
+    "MAX_MCPK_DIRECTORIES",
+    "MAX_MCPK_FILES",
     "MAX_SCRIPT_ARCHIVE_BYTES",
     "MOD_CATALOG_FORMAT_VERSION",
     "McpkArchive",
@@ -166,6 +180,8 @@ __all__ = [
     "McpkDirectory",
     "McpkError",
     "McpkFile",
+    "McpkOperationError",
+    "McpkReplaceEntryHandler",
     "ModBundle",
     "ModCatalog",
     "ModCatalogDisplay",
@@ -243,6 +259,7 @@ def record_registry(profile=None):
     registry.register_operation(LocResAddStringHandler())
     registry.register_operation(LocResRemoveStringHandler())
     registry.register_operation(RawReplaceAssetHandler())
+    registry.register_operation(McpkReplaceEntryHandler())
     if profile is not None:
         registry.register_profile(profile)
     return registry

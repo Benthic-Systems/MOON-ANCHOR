@@ -5,6 +5,25 @@ All notable changes to MOON ANCHOR are documented here.
 ## [Unreleased]
 
 ### Added
+- Typed `mcpk.replace_entry` operation (codec `record.mcpk`) for
+  container-level opaque entry replacement in the single-file
+  `Record/Content/Script.uep` bundle: requires unsigned 32-bit `dir_hash`,
+  `name_hash`, manifest-declared `payload`, and `expected_stored_size`;
+  supports optional lowercase SHA-256 `expected_sha256` stale guard and
+  optional `raw_size`; rejects duplicate identifiers, unsupported shapes,
+  invalid schemas, over-limit payloads, and malformed containers; enforces
+  256 MiB archive, 4,096 directory, and 65,536 file-record bounds
+  (`MAX_MCPK_ARCHIVE_BYTES`, `MAX_MCPK_DIRECTORIES`, `MAX_MCPK_FILES`);
+  preserves untouched payload bytes and deterministic layout; reports entry
+  hashes/sizes/raw_size state/archive delta; conflicts per
+  `mcpk entry <dir_hash>:<name_hash>` and across codecs; never parses or
+  executes script payloads. Exports `McpkReplaceEntryHandler` and
+  `McpkOperationError`.
+- Synthetic tests covering MCPK handler schema/protocols, payload guards,
+  stale selection, duplicate identifiers, bounds, malformed archives and
+  bundle shapes, layout-preserving same-size/resize/no-op edits, build and
+  preflight diagnostics, staging, conflict/codec-mixing failures, payload
+  integrity, and manifest mutations.
 - Explicit Script.uep target opt-in:
   `RecordProfile.asset_source(include_script_archive=True)`,
   `ScriptArchiveAssetSource`, `ScriptArchiveError`,
@@ -18,6 +37,9 @@ All notable changes to MOON ANCHOR are documented here.
   restore, CLI flag wiring, and patch-pak rejection.
 
 ### Changed
+- `McpkCodec` now requires the single bundle member to be named
+  `Script.uep`, matching the typed target contract; duplicate-identifier
+  container round-trip acceptance remains unchanged.
 - Record patch-pak packaging now rejects the loose
   `Record/Content/Script.uep` target; staged script-archive changes use the
   generic loose-file installer path instead of relying on unverified patch-pak
