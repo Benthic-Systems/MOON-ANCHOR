@@ -280,7 +280,10 @@ class GuiSessionTests(unittest.TestCase):
             return_value=self.splash_payload,
         ) as prepare:
             change = self.session.prepare_install_splash()
-        prepare.assert_called_once_with(self.splash_pak, "repak.exe")
+        prepare.assert_called_once()
+        called_path, called_repak = prepare.call_args.args
+        self.assertEqual(called_path.resolve(), self.splash_pak.resolve())
+        self.assertEqual(called_repak, "repak.exe")
         self.assertTrue(change.is_splash)
         self.assertEqual(change.display_name, gui_module.SPLASH_DISPLAY_NAME)
         self.assertEqual(change.confirm_label, "Install splash")
