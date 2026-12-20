@@ -41,6 +41,49 @@ A profile declares `profile_id` and `api_version` and implements
 `asset_source() -> AssetSource`. An asset source implements `list_assets()` and
 `read_asset(path)`.
 
+## Packaging plugins with entry points
+
+Installed third-party packages can advertise a plugin registration callable
+through the `moonanchor.plugins` entry point group
+(`PLUGIN_ENTRY_POINT_GROUP`):
+
+```toml
+[project]
+name = "moonanchor-sample-plugin"
+dependencies = ["moonanchor>=1.2,<2"]
+
+[project.entry-points."moonanchor.plugins"]
+sample = "sample_plugin:register"
+```
+
+The target must resolve to a callable `register(registry)` that registers
+adapters through the public `AdapterRegistry` methods, as demonstrated by
+`register(registry)` in the
+[example plugin](../examples/sample-plugin/sample_plugin.py). Load installed
+plugins explicitly:
+
+```python
+from moonanchor import AdapterRegistry, ContractError, PLUGIN_ENTRY_POINT_GROUP
+
+registry = AdapterRegistry()
+try:
+    loaded = registry.load_plugin_entry_points(PLUGIN_ENTRY_POINT_GROUP)
+except ContractError as exc:
+    print(f"plugin load failed: {exc}")
+```
+
+`load_plugin_entry_points(group=...)` discovers entry points through
+`importlib.metadata`, validates each entry point name, processes them in
+sorted name order, and calls each `register(registry)`. Registration is
+atomic: if discovery, loading, or registration fails for any entry point, all
+adapters added by that call are removed and `ContractError` names the failing
+entry point. Custom groups must be ASCII identifiers of at most 128 characters
+(letters, digits, dots, underscores, dashes). Calling this method is explicit
+opt-in execution of installed third-party code; the core never loads entry
+points automatically and still validates every adapter's `api_version`,
+identifiers, and required methods through `AdapterRegistry`. Plugins should
+not perform network access or game file changes during `register`.
+
 ## Codec conformance
 
 Every codec must prove a lossless no-op round trip before edits are trusted.

@@ -57,7 +57,7 @@ from .processes import (
     ensure_game_not_running,
     find_running_game_processes,
 )
-from .registry import AdapterRegistry
+from .registry import PLUGIN_ENTRY_POINT_GROUP, AdapterRegistry
 
 __version__ = "1.2.0"
 
@@ -93,6 +93,7 @@ __all__ = [
     "OperationDiagnostic",
     "OperationDiagnosticHandler",
     "OperationHandler",
+    "PLUGIN_ENTRY_POINT_GROUP",
     "PreflightResult",
     "PreflightTarget",
     "ProcessCheckError",

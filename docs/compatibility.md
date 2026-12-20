@@ -78,7 +78,10 @@ schemas, and conflict rules. In summary:
 ## API and format stability
 
 - Adapter contracts use `API_VERSION = 1`; plugins must declare
-  `api_version = API_VERSION`.
+  `api_version = API_VERSION`. Installed plugins can register through the
+  `moonanchor.plugins` entry point group with
+  `AdapterRegistry.load_plugin_entry_points`; loading is explicit, sorted,
+  validated, and atomic with rollback on failure.
 - Additive optional capabilities (for example `conflict_key` and
   `describe_change`) stay within `API_VERSION = 1`; breaking protocol changes
   require a version bump and compatibility tests.

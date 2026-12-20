@@ -86,6 +86,17 @@ from moonanchor import LoadedMod, ContentRecord
 - `OperationConflictHandler`, `OperationDiagnosticHandler`,
   `OperationHandler`.
 - `AdapterRegistry`.
+- `PLUGIN_ENTRY_POINT_GROUP` - entry point group name for installed plugins
+  (currently `moonanchor.plugins`).
+- `AdapterRegistry.load_plugin_entry_points(group=PLUGIN_ENTRY_POINT_GROUP)` -
+  discover installed entry points in *group* through
+  `importlib.metadata.entry_points`, sort them by name, and call each loaded
+  callable as `register(registry)` to register adapters. Fails with
+  `ContractError` on discovery errors, invalid entry point groups/names,
+  duplicate names, non-callable targets, or registration errors; any failure
+  rolls back all adapters registered by that call. Returns the loaded entry
+  point names in load order. Calling this method explicitly executes installed
+  third-party plugin code; the core never loads entry points automatically.
 - `ConformanceError`, `MemoryAssetSource`, `check_codec_roundtrip`.
 - `ContractError`.
 
