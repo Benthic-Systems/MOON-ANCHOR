@@ -136,7 +136,7 @@ class GuidedLauncherTests(unittest.TestCase):
         with (
             mock.patch.object(
                 launcher_module, "_resolve_repak", return_value="repak.exe"
-            ),
+            ) as resolve,
             mock.patch.object(
                 launcher_module,
                 "_prepare_bundle",
@@ -148,6 +148,7 @@ class GuidedLauncherTests(unittest.TestCase):
         ):
             code, out, _ = self.run_menu(answers)
         self.assertEqual(code, 0)
+        resolve.assert_called_once_with("fake-repak", {})
         prepare.assert_called_once_with(mod_file, "repak.exe")
         self.assertEqual(guard.call_count, 2)
         self.assertIn("Install plan: demo-mod", out)
@@ -458,6 +459,155 @@ class GuidedLauncherTests(unittest.TestCase):
             with self.assertRaises(SystemExit) as ctx:
                 cli_module.main([])
         self.assertEqual(ctx.exception.code, 2)
+
+    def test_remove_cancelled_and_game_running_leave_mod_intact(self):
+        Installer(self.root, self.state).apply_install(self.payload)
+        with mock.patch.object(
+            launcher_module,
+            "ensure_game_not_running",
+            side_effect=ValueError(
+                "Fate/EXTRA Record is running; close the game first"
+            ),
+        ):
+            code, out, _ = self.run_menu(["2", "1", "y", "0"])
+        self.assertEqual(code, 0)
+        self.assertIn("Could not remove mod:", out)
+        self.assertIn("close the game first", out)
+        self.assertTrue(self.installed_pak("demo-mod").exists())
+        self.assertTrue((self.state / "installs/demo-mod.json").exists())
+
+        with mock.patch.object(
+            launcher_module, "ensure_game_not_running"
+        ) as guard:
+            code, out, _ = self.run_menu(["2", "1", "n", "0"])
+        self.assertEqual(code, 0)
+        self.assertIn("Cancelled.", out)
+        guard.assert_not_called()
+        self.assertTrue(self.installed_pak("demo-mod").exists())
+
+    def test_manage_mods_rejects_non_ascii_and_huge_numbers(self):
+        Installer(self.root, self.state).apply_install(self.payload)
+        code, out, _ = self.run_menu(
+            ["2", "\u00b2", "2", "9" * 5000, "0", "0"]
+        )
+        self.assertEqual(code, 0)
+        self.assertGreaterEqual(
+            out.count("Please choose a listed number."), 2
+        )
+        self.assertTrue(self.installed_pak("demo-mod").exists())
+
+    def test_splash_override_cancel_and_verification_failure(self):
+        custom = self.base / "custom" / "local-splash.pak"
+        custom.parent.mkdir(parents=True)
+        custom.write_bytes(b"custom pak")
+        env = {launcher_module.SPLASH_PATCH_ENV: str(custom)}
+        with (
+            mock.patch.object(
+                launcher_module, "_resolve_repak", return_value="repak.exe"
+            ),
+            mock.patch.object(
+                launcher_module,
+                "_prepare_splash",
+                side_effect=ValueError("bad splash patch"),
+            ) as prepare,
+        ):
+            code, out, _ = self.run_menu(["5", "0"], env=env)
+        self.assertEqual(code, 0)
+        prepare.assert_called_once_with(custom, "repak.exe")
+        self.assertIn(
+            "Install MOON ANCHOR startup splash (optional local patch)",
+            out,
+        )
+        self.assertIn("Could not read local splash patch:", out)
+        self.assertIn("bad splash patch", out)
+
+        with (
+            mock.patch.object(
+                launcher_module, "_resolve_repak", return_value="repak.exe"
+            ),
+            mock.patch.object(
+                launcher_module,
+                "_prepare_splash",
+                return_value=self.splash_payload,
+            ),
+            mock.patch.object(
+                launcher_module, "ensure_game_not_running"
+            ) as guard,
+        ):
+            code, out, _ = self.run_menu(["5", "n", "0"], env=env)
+        self.assertEqual(code, 0)
+        self.assertIn("Optional local MOON ANCHOR splash:", out)
+        self.assertIn("Cancelled.", out)
+        guard.assert_not_called()
+        self.assertFalse(
+            self.installed_pak(launcher_module.SPLASH_MOD_ID).exists()
+        )
+
+    def test_prepare_wrappers_call_adapter_apis(self):
+        import moonanchor.adapters.record as record_adapter
+
+        bundle = SimpleNamespace(mod_id="demo-mod")
+        payload = SimpleNamespace(mod_id="demo-mod")
+        with (
+            mock.patch.object(
+                record_adapter, "load_mod_bundle", return_value=bundle
+            ) as load,
+            mock.patch.object(
+                record_adapter, "verify_mod_bundle", return_value=payload
+            ) as verify,
+        ):
+            result = launcher_module._prepare_bundle(
+                Path("demo.moonmod"), "repak.exe"
+            )
+        self.assertEqual(result, (bundle, payload))
+        load.assert_called_once_with(Path("demo.moonmod"))
+        verify.assert_called_once()
+        self.assertIs(verify.call_args.args[0], bundle)
+        self.assertIsInstance(
+            verify.call_args.args[1], record_adapter.RepakCli
+        )
+
+        verified = SimpleNamespace(mod_id=launcher_module.SPLASH_MOD_ID)
+        with (
+            mock.patch.object(
+                record_adapter, "verify_patch_pak", return_value=verified
+            ) as verify_pak,
+            mock.patch.object(
+                record_adapter,
+                "patch_pak_install_payload",
+                return_value=payload,
+            ) as payload_fn,
+        ):
+            result = launcher_module._prepare_splash(
+                Path("splash.pak"), "repak.exe"
+            )
+        self.assertIs(result, payload)
+        verify_pak.assert_called_once()
+        self.assertEqual(verify_pak.call_args.args[0], Path("splash.pak"))
+        self.assertIsInstance(
+            verify_pak.call_args.args[1], record_adapter.RepakCli
+        )
+        self.assertEqual(
+            verify_pak.call_args.kwargs["mod_id"],
+            launcher_module.SPLASH_MOD_ID,
+        )
+        payload_fn.assert_called_once_with(verified)
+
+    def test_resolve_repak_passes_injected_env(self):
+        import moonanchor.adapters.record as record_adapter
+
+        with mock.patch.object(
+            record_adapter,
+            "find_repak_executable",
+            return_value="resolved-repak.exe",
+        ) as finder:
+            resolved = launcher_module._resolve_repak(
+                "repak.exe", {"MOONANCHOR_REPAK": "env-repak.exe"}
+            )
+        self.assertEqual(resolved, "resolved-repak.exe")
+        finder.assert_called_once_with(
+            "repak.exe", env={"MOONANCHOR_REPAK": "env-repak.exe"}
+        )
 
 
 if __name__ == "__main__":

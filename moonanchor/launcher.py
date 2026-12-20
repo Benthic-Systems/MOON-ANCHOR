@@ -45,13 +45,23 @@ def _discover_game_root() -> Path:
     return discover_record_game_root()
 
 
-def _resolve_repak(repak_path: str | os.PathLike[str] | None) -> str:
+def _resolve_repak(
+    repak_path: str | os.PathLike[str] | None,
+    env: Mapping[str, str] | None = None,
+) -> str:
     from .adapters.record import find_repak_executable
 
     try:
-        return find_repak_executable(repak_path)
+        return find_repak_executable(repak_path, env=env)
     except RuntimeError as exc:
         raise ValueError(str(exc)) from exc
+
+
+def _is_file(path: Path) -> bool:
+    try:
+        return path.is_file()
+    except OSError:
+        return False
 
 
 def _prepare_bundle(path: Path, repak_path: str):
@@ -176,15 +186,11 @@ class _GuidedMenu:
             self._out("Cancelled.")
             return
         path = Path(cleaned).expanduser()
-        try:
-            exists = path.is_file()
-        except OSError:
-            exists = False
-        if not exists:
+        if not _is_file(path):
             self._out(f"Mod file not found: {terminal_text(str(path))}")
             return
         try:
-            repak = _resolve_repak(self._repak_path)
+            repak = _resolve_repak(self._repak_path, self._env)
             bundle, payload = _prepare_bundle(path, repak)
         except (ValueError, OSError, RuntimeError, RecursionError) as exc:
             self._out(f"Could not read mod file: {terminal_text(str(exc))}")
@@ -196,14 +202,14 @@ class _GuidedMenu:
         self._apply_install_payload(payload, what="mod")
 
     def _install_splash(self, patch_path: Path) -> None:
-        if not patch_path.is_file():
+        if not _is_file(patch_path):
             self._out(
                 "No local MOON ANCHOR splash patch is available. This "
                 "optional extra requires a locally built splash patch."
             )
             return
         try:
-            repak = _resolve_repak(self._repak_path)
+            repak = _resolve_repak(self._repak_path, self._env)
             payload = _prepare_splash(patch_path, repak)
         except (ValueError, OSError, RuntimeError, RecursionError) as exc:
             self._out(
@@ -260,10 +266,18 @@ class _GuidedMenu:
         ).strip()
         if answer == "0":
             return
-        if not answer.isdigit() or not 1 <= int(answer) <= len(records):
+        if (
+            not answer.isascii()
+            or not answer.isdigit()
+            or len(answer) > 9
+        ):
             self._out("Please choose a listed number.")
             return
-        record = records[int(answer) - 1]
+        index = int(answer)
+        if not 1 <= index <= len(records):
+            self._out("Please choose a listed number.")
+            return
+        record = records[index - 1]
         self._remove_mod(record.mod_id)
 
     def _check_setup(self, records) -> None:
@@ -275,7 +289,7 @@ class _GuidedMenu:
         )
         self._out(f"Installed mods: {len(records)}")
         if not records:
-            self._out("No mods are installed; the game files are untouched.")
+            self._out("No installed mods are recorded.")
             return
         for record in records:
             try:
@@ -333,7 +347,7 @@ class _GuidedMenu:
             splash_patch = local_splash_patch_path(
                 self._installer.state_root, env=self._env
             )
-            splash_available = splash_patch.is_file()
+            splash_available = _is_file(splash_patch)
             self._out("")
             self._out(f"Installed mods: {len(records)}")
             self._out("  1) Install a mod (.moonmod file)")
