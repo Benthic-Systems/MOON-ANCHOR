@@ -12,6 +12,8 @@ builds, and installs them safely, and never executes mod content.
 - Record profile adapters for DataTable, `.locres`, and `Script.uep` (MCPK)
 - Deterministic build pipeline with staged artifacts and verification
 - Resolved per-operation diagnostics and no-staging `preflight`
+- Versioned adapter/plugin API with explicit atomic entry-point loading,
+  metadata-only `plugins list` discovery, and opt-in `--plugins` CLI loading
 - Dry-run-first transactional installer with backup and byte-exact restore
 - Verified Record patch-pak packaging and installation via optional `repak`
 - Portable `.moonmod` bundles and static mod catalogs with offline discovery,
@@ -291,6 +293,31 @@ still require `--apply` after reviewing the dry-run plan. `catalog page`
 writes a deterministic, script-free static HTML catalog browser for local or
 hosted catalogs. See [docs/catalog-hosting.md](docs/catalog-hosting.md) for a
 GitHub Pages-compatible static layout.
+
+### Plugins
+
+Installed third-party packages can advertise adapters through the
+`moonanchor.plugins` entry point group. List installed entry points without
+importing plugin modules or executing plugin code:
+
+```powershell
+python -B -m moonanchor plugins list
+python -B -m moonanchor plugins list --group moonanchor.plugins --json
+```
+
+`build` and `preflight` load installed plugins into the Record registry only
+when `--plugins` is passed; loading is explicit, sorted, validated, and atomic
+with rollback on failure:
+
+```powershell
+python -B -m moonanchor preflight path\to\manifest.json --plugins
+python -B -m moonanchor build path\to\manifest.json --stage stage\my-mod --plugins
+```
+
+Python callers can use `discover_plugin_entry_points()` for metadata-only
+inspection and `AdapterRegistry.load_plugin_entry_points()` for explicit
+loading. See [docs/adapter-authors.md](docs/adapter-authors.md) for packaging
+and entry-point details.
 
 ### Optional Windows executable
 

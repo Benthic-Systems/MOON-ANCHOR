@@ -4,6 +4,18 @@ All notable changes to MOON ANCHOR are documented here.
 
 ## [Unreleased]
 
+### Added
+- Plugin discovery metadata API: exported `PluginEntryPoint` and
+  `discover_plugin_entry_points(group=PLUGIN_ENTRY_POINT_GROUP)` discover,
+  validate (group/name/duplicate/value metadata), and return installed entry
+  points sorted by name without importing plugin modules or executing plugin
+  code. `moonanchor plugins list [--group <group>] [--json]` prints the same
+  metadata from the CLI.
+- Explicit CLI plugin opt-in: `build` and `preflight` accept `--plugins` to
+  load installed `moonanchor.plugins` entry points into the Record registry
+  before running; without the flag the CLI never loads plugin code, and
+  discovery/load/registration failures abort with atomic rollback.
+
 ## [1.3.0] - 2026-12-19
 
 ### Added

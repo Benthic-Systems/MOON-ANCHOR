@@ -57,7 +57,12 @@ from .processes import (
     ensure_game_not_running,
     find_running_game_processes,
 )
-from .registry import PLUGIN_ENTRY_POINT_GROUP, AdapterRegistry
+from .registry import (
+    PLUGIN_ENTRY_POINT_GROUP,
+    AdapterRegistry,
+    PluginEntryPoint,
+    discover_plugin_entry_points,
+)
 
 __version__ = "1.3.0"
 
@@ -94,6 +99,7 @@ __all__ = [
     "OperationDiagnosticHandler",
     "OperationHandler",
     "PLUGIN_ENTRY_POINT_GROUP",
+    "PluginEntryPoint",
     "PreflightResult",
     "PreflightTarget",
     "ProcessCheckError",
@@ -107,6 +113,7 @@ __all__ = [
     "build_mod",
     "check_codec_roundtrip",
     "default_state_dir",
+    "discover_plugin_entry_points",
     "ensure_game_not_running",
     "find_running_game_processes",
     "load_mod",

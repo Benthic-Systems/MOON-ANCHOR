@@ -12,6 +12,7 @@ from .install import Installer
 from .paths import default_state_dir
 from .preview import main as preview_main
 from .processes import ensure_game_not_running
+from .registry import PLUGIN_ENTRY_POINT_GROUP
 from .terminal import terminal_text
 from .validate_cli import main as validate_main
 
@@ -37,12 +38,28 @@ def build_parser():
     )
     build.add_argument("manifest", type=Path)
     build.add_argument("--stage", type=Path, required=True)
+    build.add_argument(
+        "--plugins",
+        action="store_true",
+        help=(
+            "explicitly load installed moonanchor.plugins entry points "
+            "before building (executes installed plugin code)"
+        ),
+    )
 
     preflight = commands.add_parser(
         "preflight",
         help="validate and resolve a Record mod without staging build artifacts",
     )
     preflight.add_argument("manifest", type=Path)
+    preflight.add_argument(
+        "--plugins",
+        action="store_true",
+        help=(
+            "explicitly load installed moonanchor.plugins entry points "
+            "before preflighting (executes installed plugin code)"
+        ),
+    )
 
     install = commands.add_parser(
         "install",
@@ -171,6 +188,19 @@ def build_parser():
     )
     catalog_install.add_argument("--apply", action="store_true")
     _add_location_arguments(catalog_install)
+
+    plugins = commands.add_parser(
+        "plugins", help="inspect installed MOON ANCHOR plugin entry points"
+    )
+    plugins_commands = plugins.add_subparsers(
+        dest="plugins_command", required=True
+    )
+    plugins_list = plugins_commands.add_parser(
+        "list",
+        help="list installed plugin entry points without loading plugin code",
+    )
+    plugins_list.add_argument("--group", default=PLUGIN_ENTRY_POINT_GROUP)
+    plugins_list.add_argument("--json", action="store_true")
     return parser
 
 
@@ -233,12 +263,21 @@ def _render_uninstall_plan(plan) -> str:
     return "\n".join(lines)
 
 
+def _build_registry(args):
+    from .adapters.record import record_registry
+
+    registry = record_registry()
+    if getattr(args, "plugins", False):
+        registry.load_plugin_entry_points()
+    return registry
+
+
 def _run_build(args) -> int:
-    from .adapters.record import RecordProfile, record_registry
+    from .adapters.record import RecordProfile
 
     profile = RecordProfile.from_environment()
     source = profile.asset_source()
-    registry = record_registry()
+    registry = _build_registry(args)
     result = build_mod(args.manifest, source, registry)
     stage_build(result, args.stage)
     print(result.report(), end="")
@@ -246,11 +285,11 @@ def _run_build(args) -> int:
 
 
 def _run_preflight(args) -> int:
-    from .adapters.record import RecordProfile, record_registry
+    from .adapters.record import RecordProfile
 
     profile = RecordProfile.from_environment()
     source = profile.asset_source()
-    registry = record_registry()
+    registry = _build_registry(args)
     result = preflight_mod(args.manifest, source, registry)
     print(result.report(), end="")
     print(
@@ -783,6 +822,50 @@ def _run_catalog(args) -> int:
     )
 
 
+def _run_plugins_list(args) -> int:
+    from .registry import discover_plugin_entry_points
+
+    entries = discover_plugin_entry_points(args.group)
+    if args.json:
+        document = {
+            "entry_points": [entry.to_dict() for entry in entries],
+            "group": args.group,
+        }
+        print(
+            json.dumps(
+                document,
+                indent=2,
+                sort_keys=True,
+                ensure_ascii=False,
+            )
+        )
+        return 0
+    print(f"Plugin group: {terminal_text(args.group)}")
+    print(f"Installed entry points: {len(entries)}")
+    for entry in entries:
+        distribution = ""
+        if entry.distribution_name is not None:
+            distribution = f" ({terminal_text(entry.distribution_name)}"
+            if entry.distribution_version is not None:
+                distribution += (
+                    f" {terminal_text(entry.distribution_version)}"
+                )
+            distribution += ")"
+        print(
+            f"  {terminal_text(entry.name)}: "
+            f"{terminal_text(entry.value)}{distribution}"
+        )
+    return 0
+
+
+def _run_plugins(args) -> int:
+    if args.plugins_command == "list":
+        return _run_plugins_list(args)
+    raise AssertionError(
+        f"unhandled plugins command: {args.plugins_command}"
+    )
+
+
 def main(argv=None):
     args = build_parser().parse_args(argv)
     if args.command == "validate":
@@ -814,6 +897,8 @@ def main(argv=None):
             return _run_bundle(args)
         if args.command == "catalog":
             return _run_catalog(args)
+        if args.command == "plugins":
+            return _run_plugins(args)
     except (ValueError, OSError, RecursionError) as exc:
         return _fail(exc)
     raise AssertionError(f"unhandled command: {args.command}")
