@@ -4,6 +4,8 @@ All notable changes to MOON ANCHOR are documented here.
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-19
+
 ### Added
 - Plugin discovery metadata API: exported `PluginEntryPoint` and
   `discover_plugin_entry_points(group=PLUGIN_ENTRY_POINT_GROUP)` discover,
@@ -15,6 +17,12 @@ All notable changes to MOON ANCHOR are documented here.
   load installed `moonanchor.plugins` entry points into the Record registry
   before running; without the flag the CLI never loads plugin code, and
   discovery/load/registration failures abort with atomic rollback.
+
+### Changed
+- Version bumped to `1.4.0`; README, API, scope, framework, compatibility,
+  and landing page version references aligned with the stable `1.4.0`
+  release. `1.4.0` is a compatible minor release within the `v1.0.0`
+  distribution scope and authorization record.
 
 ## [1.3.0] - 2026-12-19
 
