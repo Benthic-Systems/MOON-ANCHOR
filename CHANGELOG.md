@@ -4,6 +4,8 @@ All notable changes to MOON ANCHOR are documented here.
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-19
+
 ### Added
 - Installable reference plugin: `examples/sample-plugin/pyproject.toml` builds
   the `moonanchor-sample-plugin` 0.1.0 wheel with the
@@ -19,6 +21,10 @@ All notable changes to MOON ANCHOR are documented here.
   installed distribution from it for metadata-only listing, no-import
   discovery, and explicit entry-point loading; CI package builds now also
   build the example plugin.
+- Version bumped to `1.4.1`; README, API, scope, framework,
+  compatibility, and landing page version references aligned with the stable
+  `1.4.1` patch release. `1.4.1` is a compatible patch release within
+  the `v1.0.0` distribution scope and authorization record.
 
 ## [1.4.0] - 2026-12-19
 
