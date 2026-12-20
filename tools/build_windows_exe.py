@@ -305,6 +305,41 @@ def build_windows_exe(
     return archive_path, checksum_path
 
 
+def _remove_build_outputs(*paths: Path) -> None:
+    for path in paths:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _reproducibility_mismatches(
+    archive: Path,
+    checksum: Path,
+    second_archive: Path,
+    second_checksum: Path,
+) -> list[str]:
+    mismatches: list[str] = []
+    if archive.name != second_archive.name:
+        mismatches.append(
+            f"archive name {archive.name!r} != {second_archive.name!r}"
+        )
+    first_digest = _sha256_file(archive)
+    second_digest = _sha256_file(second_archive)
+    if first_digest != second_digest:
+        mismatches.append(
+            f"archive SHA-256 {first_digest} != {second_digest}"
+        )
+    first_checksum = checksum.read_bytes()
+    second_checksum_bytes = second_checksum.read_bytes()
+    if first_checksum != second_checksum_bytes:
+        mismatches.append(
+            "checksum file "
+            f"{first_checksum!r} != {second_checksum_bytes!r}"
+        )
+    return mismatches
+
+
 def verify_reproducible_windows_exe(
     output_dir: str | os.PathLike[str],
     *,
@@ -312,28 +347,24 @@ def verify_reproducible_windows_exe(
 ) -> tuple[Path, Path]:
     """Build twice and require byte-identical archive and checksum files."""
     archive, checksum = build_windows_exe(output_dir, python=python)
-    with tempfile.TemporaryDirectory(
-        prefix="moonanchor-exe-repro-"
-    ) as temp:
-        second_archive, second_checksum = build_windows_exe(
-            Path(temp) / "output", python=python
-        )
-        first_digest = _sha256_file(archive)
-        second_digest = _sha256_file(second_archive)
-        reproducible = (
-            archive.name == second_archive.name
-            and first_digest == second_digest
-            and checksum.read_bytes() == second_checksum.read_bytes()
-        )
-    if not reproducible:
-        for path in (archive, checksum):
-            try:
-                path.unlink(missing_ok=True)
-            except OSError:
-                pass
+    try:
+        with tempfile.TemporaryDirectory(
+            prefix="moonanchor-exe-repro-"
+        ) as temp:
+            second_archive, second_checksum = build_windows_exe(
+                Path(temp) / "output", python=python
+            )
+            mismatches = _reproducibility_mismatches(
+                archive, checksum, second_archive, second_checksum
+            )
+    except BaseException:
+        _remove_build_outputs(archive, checksum)
+        raise
+    if mismatches:
+        _remove_build_outputs(archive, checksum)
         raise WindowsExeError(
             "Windows executable build is not reproducible: "
-            f"{first_digest} != {second_digest}"
+            + "; ".join(mismatches)
         )
     return archive, checksum
 

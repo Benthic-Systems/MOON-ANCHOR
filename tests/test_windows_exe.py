@@ -209,6 +209,25 @@ class WindowsExeBuildTests(unittest.TestCase):
         self.assertEqual(env["MOONANCHOR_REPRO_TEST"], "1")
         self.assertEqual(env["PYTHONHASHSEED"], "0")
         self.assertEqual(env["SOURCE_DATE_EPOCH"], "1766188800")
+        with mock.patch.dict(
+            os.environ,
+            {
+                "PYTHONHASHSEED": "random",
+                "SOURCE_DATE_EPOCH": "1",
+                "MOONANCHOR_REPRO_TEST": "1",
+            },
+            clear=False,
+        ):
+            overridden = self.build_tool._reproducible_build_environment(
+                "1766188800"
+            )
+            self.assertEqual(overridden["PYTHONHASHSEED"], "0")
+            self.assertEqual(
+                overridden["SOURCE_DATE_EPOCH"], "1766188800"
+            )
+            self.assertEqual(overridden["MOONANCHOR_REPRO_TEST"], "1")
+            self.assertEqual(os.environ["PYTHONHASHSEED"], "random")
+            self.assertEqual(os.environ["SOURCE_DATE_EPOCH"], "1")
 
     def test_build_runs_pyinstaller_with_reproducible_environment(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -306,6 +325,98 @@ class WindowsExeBuildTests(unittest.TestCase):
                 (base / "bad" / "moonanchor-1.0.0-win64.zip").exists()
             )
             self.assertFalse((base / "bad" / "SHA256SUMS").exists())
+
+    def test_verify_reproducible_reports_the_differing_artifact(self):
+        def builder_for(first, second):
+            calls = iter((first, second))
+
+            def builder(output_dir, *, python=None):
+                out = Path(output_dir)
+                out.mkdir(parents=True, exist_ok=True)
+                archive_name, archive_bytes, checksum_bytes = next(calls)
+                archive = out / archive_name
+                checksum = out / "SHA256SUMS"
+                archive.write_bytes(archive_bytes)
+                checksum.write_bytes(checksum_bytes)
+                return archive, checksum
+
+            return builder
+
+        cases = (
+            (
+                "checksum-only",
+                ("moonanchor-1.0.0-win64.zip", b"archive", b"sum-1"),
+                ("moonanchor-1.0.0-win64.zip", b"archive", b"sum-2"),
+                "checksum file",
+            ),
+            (
+                "archive-name",
+                ("moonanchor-1.0.0-win64.zip", b"archive", b"sum"),
+                ("moonanchor-1.0.0-win64-other.zip", b"archive", b"sum"),
+                "archive name",
+            ),
+            (
+                "archive-bytes",
+                ("moonanchor-1.0.0-win64.zip", b"archive-1", b"sum"),
+                ("moonanchor-1.0.0-win64.zip", b"archive-2", b"sum"),
+                "archive SHA-256",
+            ),
+        )
+        for label, first, second, pattern in cases:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as temp:
+                base = Path(temp)
+                with mock.patch.object(
+                    self.build_tool,
+                    "build_windows_exe",
+                    side_effect=builder_for(first, second),
+                ):
+                    with self.assertRaisesRegex(
+                        self.build_tool.WindowsExeError, pattern
+                    ) as caught:
+                        self.build_tool.verify_reproducible_windows_exe(
+                            base / "out"
+                        )
+                message = str(caught.exception)
+                if label == "checksum-only":
+                    self.assertNotIn("archive SHA-256", message)
+                self.assertFalse((base / "out" / first[0]).exists())
+                self.assertFalse((base / "out" / "SHA256SUMS").exists())
+
+    def test_verify_reproducible_cleans_up_when_second_build_fails(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            calls = 0
+
+            def builder(output_dir, *, python=None):
+                nonlocal calls
+                calls += 1
+                if calls == 2:
+                    raise self.build_tool.WindowsExeError(
+                        "second build failed"
+                    )
+                out = Path(output_dir)
+                out.mkdir(parents=True, exist_ok=True)
+                archive = out / "moonanchor-1.0.0-win64.zip"
+                checksum = out / "SHA256SUMS"
+                archive.write_bytes(b"archive")
+                checksum.write_bytes(b"sum")
+                return archive, checksum
+
+            with mock.patch.object(
+                self.build_tool,
+                "build_windows_exe",
+                side_effect=builder,
+            ):
+                with self.assertRaisesRegex(
+                    self.build_tool.WindowsExeError, "second build failed"
+                ):
+                    self.build_tool.verify_reproducible_windows_exe(
+                        base / "out"
+                    )
+            self.assertFalse(
+                (base / "out" / "moonanchor-1.0.0-win64.zip").exists()
+            )
+            self.assertFalse((base / "out" / "SHA256SUMS").exists())
 
     def test_entry_script_runs_cli_directly(self):
         result = subprocess.run(
