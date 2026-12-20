@@ -370,7 +370,9 @@ python -B -m moonanchor plugins list --json
 The plugin API is in community beta; see
 [docs/compatibility.md](docs/compatibility.md#plugin-api-stability-and-beta-status)
 for the stability contract and [docs/adapter-authors.md](docs/adapter-authors.md)
-for packaging, the walkthrough, and entry-point details.
+for packaging, the walkthrough, and entry-point details. The sample plugin
+includes a copyable author compatibility test template at
+[`examples/sample-plugin/tests/test_plugin_compatibility.py`](examples/sample-plugin/tests/test_plugin_compatibility.py).
 
 ### Optional Windows executable
 

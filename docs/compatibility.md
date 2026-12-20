@@ -174,12 +174,22 @@ Stable under `API_VERSION = 1` for the `1.x` series:
 
 Within `1.x`, plugin-facing changes are additive or fix incorrect behavior;
 breaking changes to these contracts require a new `API_VERSION` and a
-documented migration. Plugin packages should declare a bounded dependency
+documented migration. Deprecated plugin-facing API or behavior is announced
+in `CHANGELOG.md` and the author guides, remains supported for at least one
+subsequent minor release, and is removed only with a new `API_VERSION` and
+migration guidance; optional capabilities never become required within
+`API_VERSION = 1`. Plugin packages should declare a bounded dependency
 such as `moonanchor>=1.4.0,<2` and run their compatibility tests against each
-minor release. Not yet provided: a plugin index or marketplace, automatic
-loading without opt-in, code signing or verification, process sandboxing, or
-PyPI publishing; the installable sample plugin in `examples/sample-plugin` is
-a reference package, not a published distribution.
+minor release using the copyable
+[`examples/sample-plugin/tests/test_plugin_compatibility.py`](../examples/sample-plugin/tests/test_plugin_compatibility.py)
+template. The repository compatibility suite covers public protocols and
+exports, registration and metadata validation, atomic rollback, every optional
+capability combination, installed distribution metadata, and an end-to-end CLI
+`build --plugins` run against installed plugin metadata. Not yet provided: a
+plugin index or marketplace, automatic loading without opt-in, code signing or
+verification, process sandboxing, or PyPI publishing; the installable sample
+plugin in `examples/sample-plugin` is a reference package, not a published
+distribution.
 
 ## Known limitations
 

@@ -67,3 +67,19 @@ The plugin API is in community beta; see
 [docs/compatibility.md](../../docs/compatibility.md#plugin-api-stability-and-beta-status)
 and the complete [adapter author guide](../../docs/adapter-authors.md) for the
 packaging, compatibility checklist, and API stability details.
+
+## Compatibility tests
+
+Copyable author-side compatibility tests live in
+[`tests/test_plugin_compatibility.py`](tests/test_plugin_compatibility.py).
+Run the reference copy from the repository root:
+
+```powershell
+python -B examples\sample-plugin\tests\test_plugin_compatibility.py
+```
+
+The file uses only documented public `moonanchor` imports and covers the
+`register(registry)` entry point, adapter protocols and `API_VERSION`, codec
+round-trip conformance, and a synthetic preflight/build. Copy it into your
+plugin repository, replace `sample_plugin` and the synthetic target/bundle,
+and run it against each MOON ANCHOR minor release in CI.

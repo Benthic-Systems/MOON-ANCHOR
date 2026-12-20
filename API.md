@@ -21,9 +21,16 @@ from moonanchor import LoadedMod, ContentRecord
   `describe_change`, and `OperationPayloadHandler.apply_with_payloads`) stay
   within `API_VERSION = 1`; breaking protocol changes require a version bump
   and compatibility tests.
+- Plugin-facing changes within `API_VERSION = 1` and the `1.x` series are
+  additive or fix incorrect behavior. Deprecated public API, plugin contracts,
+  or behavior are announced in `CHANGELOG.md` and the relevant author guide,
+  continue to work for at least one subsequent minor release, and are removed
+  only with a new `API_VERSION`/major version and documented migration.
+  Optional capabilities never become required within `API_VERSION = 1`.
 - Public package exports are `moonanchor.__all__`; Record adapter exports are
   `moonanchor.adapters.record.__all__`. Compatibility and robustness tests check
-  that these exports resolve.
+  that these exports resolve and lock the documented plugin entry-point API
+  signatures and metadata fields.
 - Package releases follow semantic versioning from `1.0.0`. Breaking
   changes to public package exports or the adapter contract require a major
   version bump; additive compatible capabilities may ship in minor releases.
@@ -116,6 +123,11 @@ from moonanchor import LoadedMod, ContentRecord
   third-party plugin code; the core never loads entry points automatically.
 - `ConformanceError`, `MemoryAssetSource`, `check_codec_roundtrip`.
 - `ContractError`.
+
+The copyable plugin compatibility test template at
+`examples/sample-plugin/tests/test_plugin_compatibility.py` demonstrates
+protocol, registration, codec round-trip, and synthetic build/preflight checks
+against these public imports.
 
 Record adapter helpers (`moonanchor.adapters.record`) include
 `discover_record_game_root(...)` / `find_record_game_roots(...)` for Steam and

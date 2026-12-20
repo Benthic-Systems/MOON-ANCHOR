@@ -12,6 +12,10 @@ library.
 - Within `API_VERSION = 1`, compatible additions are optional capabilities
   that existing adapters do not need to implement. Breaking protocol changes
   require a new `API_VERSION` and a documented migration.
+- Deprecated plugin-facing API or behavior is announced in `CHANGELOG.md`
+  and this guide, stays functional for at least one subsequent minor release,
+  and is removed only with a new `API_VERSION` and documented migration.
+  Optional capabilities never become required within `API_VERSION = 1`.
 - `OperationHandler` requires `op`, `codec_id`, `api_version`, `validate()`,
   and `apply()`.
 - `OperationConflictHandler` is an optional capability adding
@@ -173,6 +177,28 @@ and pipeline end to end in Python with `AdapterRegistry.load_plugin_entry_points
 Remove the example package from the environment with
 `python -m pip uninstall moonanchor-sample-plugin`.
 
+### Plugin compatibility tests
+
+Copy the author-side compatibility test template from
+[`examples/sample-plugin/tests/test_plugin_compatibility.py`](../examples/sample-plugin/tests/test_plugin_compatibility.py)
+into your plugin repository and adapt the synthetic target and bundle. Run the
+reference copy from a repository checkout:
+
+```powershell
+python -B examples\sample-plugin\tests\test_plugin_compatibility.py
+```
+
+The template uses only documented public imports and checks the
+`register(registry)` entry point, adapter `api_version` and runtime protocol
+conformance, optional capability detection, codec lossless round trips with
+`check_codec_roundtrip()`, and a synthetic manifest through `preflight_mod()`
+and `build_mod()`. Run your adapted tests against every MOON ANCHOR minor
+release in CI. The repository's own
+[`tests/test_plugin_compatibility.py`](../tests/test_plugin_compatibility.py)
+adds installed distribution metadata, explicit CLI `--plugins` loading and
+rollback, public plugin API contract checks, and an end-to-end CLI build using
+the installed sample plugin.
+
 ## Codec conformance
 
 Every codec must prove a lossless no-op round trip before edits are trusted.
@@ -281,8 +307,9 @@ When contributing an adapter, verify this checklist:
 
 The built-in compatibility tests cover every optional-capability combination,
 version mismatches, incomplete or non-callable adapters, invalid identifiers,
-duplicate registration, public runtime protocols, and end-to-end
-build/preflight with the example plugin.
+duplicate registration, public runtime protocols, the copyable compatibility
+template, installed entry point metadata, and end-to-end build/preflight with
+the example plugin.
 
 ## Security rules
 

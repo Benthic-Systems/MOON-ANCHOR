@@ -301,9 +301,11 @@ and stand-in roots and never modify an installed game.
   additive within `API_VERSION = 1`, while breaking protocol changes require a
   version bump;
 - a runnable synthetic third-party plugin example
-  ([examples/sample-plugin](examples/sample-plugin)) and compatibility tests
-  covering public protocols, registration failures, and every optional
-  capability combination;
+  ([examples/sample-plugin](examples/sample-plugin)), a copyable author
+  compatibility test template, and compatibility tests covering public
+  protocols and API contract signatures, registration failures, every optional
+  capability combination, installed entry point metadata, and an end-to-end
+  CLI `build --plugins` run;
 - synthetic fixture harness and unit tests runnable without the game;
 - opt-in integration tests enabled by a local environment variable pointing at
   the user's own game install;
@@ -497,6 +499,12 @@ the same scope and record, and `v1.4.1` as a compatible patch release.
     rejection, opaque payload verification, entry-level conflicts, and
     diagnostics, plus synthetic route/handler/build/preflight/mutation tests
     and docs; live in-game `Script.uep` behavior remains unverified.
+24. **Plugin author compatibility kit** (done): added the copyable
+    `examples/sample-plugin/tests/test_plugin_compatibility.py` template,
+    public plugin API export/signature/field contract tests, an end-to-end CLI
+    `build --plugins` test against installed sample plugin distribution
+    metadata, and the plugin `1.x` deprecation policy across `API.md`,
+    compatibility/author docs, and the sample plugin README.
 
 ## Roadmap to public download and install
 
