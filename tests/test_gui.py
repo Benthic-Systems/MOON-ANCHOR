@@ -858,6 +858,8 @@ class TkWindowSmokeTests(unittest.TestCase):
             result["value"] = self.window._show_plan_dialog(change)
             self.root.quit()
 
+        self.root.deiconify()
+        self.root.update_idletasks()
         self.root.after(20, inspect_and_cancel)
         self.root.after(50, open_dialog)
         self.root.after(5000, self.root.quit)
