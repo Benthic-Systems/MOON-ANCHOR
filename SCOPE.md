@@ -12,7 +12,8 @@ framework core plus an offline browser AP planner.
   `AdapterRegistry`, metadata-only `moonanchor.plugins` entry point discovery
   and CLI listing, explicit atomic plugin loading (API and CLI `--plugins`)
   with rollback on failure, and an installable sample plugin package with
-  plugin beta/API stability documentation.
+  plugin beta/API stability documentation and a copyable plugin author
+  compatibility test template.
 - Record profile adapters: asset catalog/cache, DataTable, `.locres`, and
   `Script.uep` (MCPK) codecs with no-op round-trip verification, plus an
   explicit opt-in loose-file `Script.uep` source/install route and typed

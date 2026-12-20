@@ -1,5 +1,7 @@
 from contextlib import redirect_stderr, redirect_stdout
+import dataclasses
 import importlib.util
+import inspect
 import io
 import json
 import os
@@ -15,6 +17,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import moonanchor
 from moonanchor import (
     API_VERSION,
     AdapterRegistry,
@@ -34,6 +37,7 @@ from moonanchor import (
     build_mod,
     check_codec_roundtrip,
     discover_plugin_entry_points,
+    load_staged_build,
     preflight_mod,
 )
 from moonanchor import cli as cli_module
@@ -401,6 +405,100 @@ class SamplePluginPackagingTests(unittest.TestCase):
             },
         )
 
+
+    def test_cli_build_with_explicit_plugins_uses_installed_sample_plugin(self):
+        site = self.write_installed_distribution()
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        base = Path(temp.name)
+        manifest = write_mod(
+            base / "mod",
+            [
+                {
+                    "op": self.example.SAMPLE_OPERATION,
+                    "target": self.example.TARGET,
+                    "params": {"title": "Plugin CLI title"},
+                }
+            ],
+            mod_id="plugin-cli-build",
+        )
+
+        target = self.example.TARGET
+        bundle = self.example.sample_bundle()
+
+        class FakeProfile:
+            def asset_source(self):
+                return MemoryAssetSource({target: bundle})
+
+        stage = base / "stage"
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with (
+            mock.patch.object(
+                sys, "path", [str(site), str(EXAMPLE_DIR), *sys.path]
+            ),
+            mock.patch.object(
+                RecordProfile,
+                "from_environment",
+                return_value=FakeProfile(),
+            ),
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            code = cli_module.main(
+                [
+                    "build",
+                    str(manifest),
+                    "--stage",
+                    str(stage),
+                    "--plugins",
+                ]
+            )
+        self.assertEqual(code, 0, stderr.getvalue())
+        output = stdout.getvalue()
+        self.assertIn(
+            "sample.set_title -> Sample/Example.sample [changed]", output
+        )
+        self.assertIn(
+            "title 'Original title' -> 'Plugin CLI title'", output
+        )
+        staged = load_staged_build(stage)
+        decoded = self.example.SampleCodec().decode(
+            AssetBundle(
+                {
+                    item.path.rsplit("/", 1)[-1]: item.data
+                    for item in staged.files
+                }
+            )
+        )
+        self.assertEqual(decoded["meta"]["title"], "Plugin CLI title")
+
+        no_plugin_stage = base / "stage-no-plugins"
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with (
+            mock.patch.object(
+                sys, "path", [str(site), str(EXAMPLE_DIR), *sys.path]
+            ),
+            mock.patch.object(
+                RecordProfile,
+                "from_environment",
+                return_value=FakeProfile(),
+            ),
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            code = cli_module.main(
+                [
+                    "build",
+                    str(manifest),
+                    "--stage",
+                    str(no_plugin_stage),
+                ]
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("unknown operation", stderr.getvalue())
+        self.assertFalse(no_plugin_stage.exists())
 
 class OptionalCapabilityMatrixTests(unittest.TestCase):
     def setUp(self):
@@ -1218,6 +1316,89 @@ class PluginCliTests(unittest.TestCase):
         preflight.assert_called_once()
         self.assertIn("MOON ANCHOR preflight report", stdout)
         self.assertIn("Preflight only", stdout)
+
+
+class PluginAuthorTemplateTests(unittest.TestCase):
+    def test_sample_plugin_compatibility_template_runs(self):
+        completed = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                str(EXAMPLE_DIR / "tests" / "test_plugin_compatibility.py"),
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=60,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+
+
+class PluginApiStabilityContractTests(unittest.TestCase):
+    def test_documented_plugin_exports_are_public(self):
+        for name in (
+            "API_VERSION",
+            "AdapterRegistry",
+            "Codec",
+            "ContractError",
+            "GameProfile",
+            "OperationConflictHandler",
+            "OperationDiagnosticHandler",
+            "OperationHandler",
+            "OperationPayloadHandler",
+            "PLUGIN_ENTRY_POINT_GROUP",
+            "PluginEntryPoint",
+            "check_codec_roundtrip",
+            "discover_plugin_entry_points",
+        ):
+            with self.subTest(name=name):
+                self.assertIn(name, moonanchor.__all__)
+                self.assertTrue(hasattr(moonanchor, name))
+        self.assertEqual(PLUGIN_ENTRY_POINT_GROUP, "moonanchor.plugins")
+
+    def test_plugin_entry_point_api_signatures_and_fields_are_stable(self):
+        registry_params = list(
+            inspect.signature(AdapterRegistry).parameters.values()
+        )
+        self.assertEqual([item.name for item in registry_params], ["api_version"])
+        self.assertEqual(registry_params[0].default, API_VERSION)
+        self.assertEqual(
+            registry_params[0].kind, inspect.Parameter.POSITIONAL_OR_KEYWORD
+        )
+
+        for function in (
+            AdapterRegistry.load_plugin_entry_points,
+            discover_plugin_entry_points,
+        ):
+            with self.subTest(function=function.__qualname__):
+                params = list(inspect.signature(function).parameters.values())
+                expected = (
+                    ["self", "group"]
+                    if function is AdapterRegistry.load_plugin_entry_points
+                    else ["group"]
+                )
+                self.assertEqual([item.name for item in params], expected)
+                self.assertEqual(params[-1].default, PLUGIN_ENTRY_POINT_GROUP)
+                self.assertEqual(
+                    params[-1].kind, inspect.Parameter.POSITIONAL_OR_KEYWORD
+                )
+
+        self.assertEqual(
+            [field.name for field in dataclasses.fields(PluginEntryPoint)],
+            [
+                "name",
+                "group",
+                "value",
+                "distribution_name",
+                "distribution_version",
+            ],
+        )
+        self.assertTrue(dataclasses.is_dataclass(PluginEntryPoint))
+        self.assertEqual(
+            list(inspect.signature(PluginEntryPoint.to_dict).parameters),
+            ["self"],
+        )
 
 
 if __name__ == "__main__":

@@ -4,6 +4,27 @@ All notable changes to MOON ANCHOR are documented here.
 
 ## [Unreleased]
 
+### Added
+- Plugin author compatibility test template at
+  `examples/sample-plugin/tests/test_plugin_compatibility.py` using only
+  documented public `moonanchor` imports: `register(registry)` entry-point
+  coverage, adapter `api_version` and runtime protocol checks, optional
+  capability detection, codec round-trip conformance, and a synthetic
+  preflight/build. The repository suite runs the template on every CI matrix
+  entry and adds public plugin API export/signature/field contract tests plus
+  an end-to-end CLI `build --plugins` run against installed plugin
+  distribution metadata (and verifies `build` without `--plugins` rejects the
+  plugin operation).
+
+### Changed
+- Documented the plugin `1.x` deprecation and compatibility policy in
+  `API.md`, `docs/compatibility.md`, and `docs/adapter-authors.md`:
+  plugin-facing changes stay additive or fix incorrect behavior, optional
+  capabilities never become required within `API_VERSION = 1`, deprecated API
+  or behavior is announced in `CHANGELOG.md` and author guides, stays
+  functional for at least one subsequent minor release, and is removed only
+  with a new `API_VERSION` and documented migration.
+
 ## [1.7.0] - 2026-12-19
 
 ### Added
