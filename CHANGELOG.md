@@ -4,6 +4,8 @@ All notable changes to MOON ANCHOR are documented here.
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-19
+
 ### Added
 - Typed `mcpk.replace_entry` operation (codec `record.mcpk`) for
   container-level opaque entry replacement in the single-file
@@ -44,6 +46,10 @@ All notable changes to MOON ANCHOR are documented here.
   `Record/Content/Script.uep` target; staged script-archive changes use the
   generic loose-file installer path instead of relying on unverified patch-pak
   override behavior.
+- Version bumped to `1.7.0`; README, API, scope, framework, compatibility,
+  and landing page version references aligned with the stable `1.7.0` minor
+  release. `1.7.0` is a compatible minor release within the `v1.0.0`
+  distribution scope and authorization record.
 
 ## [1.6.0] - 2026-12-19
 
