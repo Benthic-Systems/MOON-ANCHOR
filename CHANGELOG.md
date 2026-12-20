@@ -4,6 +4,12 @@ All notable changes to MOON ANCHOR are documented here.
 
 ## [Unreleased]
 
+### Added
+- Public roadmap `ROADMAP.md` covering the shipped `v1.10.0` status, the next
+  Fate/EXTRA Record full-release validation milestone, optional future work,
+  and out-of-scope items; aligned README, FRAMEWORK, SCOPE, compatibility,
+  documentation index, and contributing references.
+
 ## [1.10.0] - 2026-12-20
 
 ### Added

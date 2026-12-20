@@ -88,13 +88,20 @@ framework core plus an offline browser AP planner.
 
 ## Future work
 
+Current priorities and candidates are tracked in [ROADMAP.md](ROADMAP.md).
+
+- Compatibility validation against the Fate/EXTRA Record full release
+  (currently scheduled for 2027-01-28) when it is available; support stays on
+  the documented demo layout until re-verified.
+- Optional PyPI trusted publishing for the wheel and sdist.
 - A self-owned Unreal sample project and its content loader.
 - Further operation handlers and conflict diagnostics; script/bytecode-level
   editing (MCPK Option C) remains rejected, and valid `Script.uep` payload
   compatibility remains unverified after the 2026-12-20 loose-file startup
   probe.
-- Plugin API stability and community beta beyond entry-point loading,
-  metadata-only discovery, CLI listing, and explicit CLI plugin loading.
+- Plugin API stability work and a broader community beta on top of the current
+  plugin beta (entry-point loading, metadata-only discovery, CLI listing, and
+  explicit CLI plugin loading).
 - Byte-for-byte reproducible standalone executable builds across
   toolchains; same-toolchain rebuilds are reproducible and CI-verified via
   `--verify-reproducible`, and the release checksum pins each artifact.

@@ -524,62 +524,67 @@ compatible minor releases under the same scope and record, and `v1.4.1` and
 
 ## Roadmap to public download and install
 
-### Decision gates
+### Decision gates (complete through `v1.10.0`)
 
 1. **Distribution authorization:** resolved for `v1.0.0` on 2026-12-19 and
-   recorded in `SCOPE.md`; the live Record acceptance check passed
+   recorded in `SCOPE.md`; the live Record acceptance checks passed
    (`docs/acceptance-record.md`). Publishing stays gated by
    `RELEASE_AUTHORIZED=true` and the protected `release` environment.
-2. **End-user runtime:** default chosen as installing the stdlib-only Python
-   package (wheel via `pip`/`pipx`, Python 3.12+); an optional standalone
-   Windows executable archive with reproducible same-toolchain builds is built
-   and reproducibility-checked in CI from the same package and remains
-   secondary to the wheel.
-3. **`repak` strategy:** flag/environment/PATH discovery is implemented with
-   actionable errors. Decide later whether players install `repak` themselves
-   or whether a narrower verification path is added. Core remains stdlib-only
-   and `repak` stays optional.
+2. **End-user runtime:** the stdlib-only Python wheel via `pip`/`pipx` remains
+   the primary runtime (Python 3.12+); the optional standalone Windows
+   executable archive with reproducible same-toolchain builds is built and
+   reproducibility-checked in CI from the same package.
+3. **`repak` strategy:** flag/environment/PATH discovery with actionable
+   errors; the Windows standalone archive bundles pinned `repak`, while
+   wheel/source installs keep `repak` optional and the core stdlib-only.
 4. **Mod delivery format:** chosen for the repository scope as deterministic
    `.moonmod` bundles containing a prebuilt verified patch pak, strict
    metadata/checksums, validated source manifest/content provenance, and
    supported profile/pak metadata; declarative manifests stay the authoring
    source. Static catalog generation, v2 display metadata, hosted catalog
-   URLs, explicit opt-in verified downloads, discovery/install UX, and a
-   GitHub Pages-compatible hosting guide, and generated static catalog
-   browser pages are implemented.
+   URLs, explicit opt-in verified downloads, discovery/install UX, generated
+   static catalog browser pages, and a GitHub Pages-compatible hosting guide
+   are implemented.
 5. **1.0 scope:** supported runtime/format matrix is published in
    `docs/compatibility.md`; multi-mod behavior is documented (separate patch
    paks, installer overlap detection), while higher-risk operations remain
    explicit future decisions.
 
-### Next steps
+### Completed milestones
 
-1. **Live Record acceptance check** (complete 2026-12-19): installed the
-   prepared single-cell title-flow patch, confirmed the visible result
-   in-game, and uninstalled with verified restoration
-   (`docs/acceptance-record.md`). Automated tests use synthetic fixtures and
-   never modify an installed game.
-2. **Final 1.0 release** (ready): followed the release-candidate/1.0 gate in
-   `docs/releasing.md`, kept CI/compatibility docs current, and published
-   through the gated release workflow after distribution authorization was
-   recorded. Catalog UX, hosted catalog URLs, explicit opt-in verified
-   downloads, generated static catalog browser pages, and a static
-   hosting guide are complete.
-3. **Documentation and public API reconciliation:** keep the mod-author,
-   adapter-author, security, compatibility, and release guides aligned with
-   released behavior; the earlier documentation audit (PR #35) is complete.
-4. **Optional content track (independent of the release path):** array element
-   lifecycle operations, Byte map scalars, FName/soft-object/object-reference
-   maps, soft-object/object-reference arrays, opaque/raw whole-asset replacement
-   (manifest 1.2.0 pinned payloads), and the approved container-level MCPK entry
-   replacement (`mcpk.replace_entry`) with its explicit opt-in loose-file route
-   are implemented and documented in `docs/operation-expansion-design.md` and
-   `docs/mcpk-script-editing-decision.md`. Script/bytecode-level editing is
-   rejected. A 2026-12-20 user-local live probe confirmed loose `Script.uep`
-   is read at startup and synthetic entry replacement prevents startup; valid
-   payload compatibility remains unverified (see
-   `docs/acceptance-record.md`). The self-owned Unreal sample project remains
-   future work behind the existing `ARCHITECTURE.md` notes.
+- **Live Record acceptance checks** (2026-12-19 and 2026-12-20): installed the
+  prepared single-cell title-flow patch, confirmed the visible result in-game,
+  and uninstalled with verified restoration; separately verified loose
+  `Script.uep` is read at startup while synthetic entry replacement prevents
+  startup, then restored stock (`docs/acceptance-record.md`). Automated tests
+  use synthetic fixtures and never modify an installed game.
+- **Public releases through `v1.10.0`:** `v1.0.0`, compatible minor releases
+  `v1.1.0`-`v1.10.0`, and patch releases followed the release-candidate gate
+  in `docs/releasing.md` with CI/compatibility docs current, checksummed
+  GitHub Release artifacts, and gated publishing. Catalog UX, hosted catalog
+  URLs, explicit opt-in verified downloads, generated static catalog browser
+  pages, and static hosting guidance are complete.
+- **Documentation and public API reconciliation:** mod-author, adapter-author,
+  security, compatibility, and release guides kept aligned with released
+  behavior; the earlier documentation audit (PR #35) is complete.
+- **Optional content track:** array element lifecycle operations, Byte map
+  scalars, FName/soft-object/object-reference maps, soft-object/object-
+  reference arrays, opaque/raw whole-asset replacement (manifest 1.2.0 pinned
+  payloads), and the approved container-level MCPK entry replacement
+  (`mcpk.replace_entry`) with its explicit opt-in loose-file route are
+  implemented and documented in `docs/operation-expansion-design.md` and
+  `docs/mcpk-script-editing-decision.md`. Script/bytecode-level editing is
+  rejected, and valid `Script.uep` payload compatibility remains unverified
+  after the 2026-12-20 probe (see `docs/acceptance-record.md`).
+- **Guided player menu, reproducible Windows builds, and local-only splash:**
+  `v1.8.0` added reproducible same-toolchain standalone builds, `v1.9.0`
+  added the pinned bundled `repak` and stable archive alias, and `v1.10.0`
+  added `moonanchor menu` with optional local-only splash management (no
+  splash assets bundled). The self-owned Unreal sample project remains future
+  work behind `ARCHITECTURE.md`.
+
+Current priorities, the full-release validation milestone, and optional future
+work are tracked in [ROADMAP.md](ROADMAP.md).
 
 ## Non-goals for now
 
