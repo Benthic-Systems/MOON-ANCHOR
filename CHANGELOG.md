@@ -4,6 +4,8 @@ All notable changes to MOON ANCHOR are documented here.
 
 ## [Unreleased]
 
+## [1.12.1] - 2026-12-20
+
 ### Added
 - Beginner website guides: "Install mods for Fate/EXTRA Record" (download,
   checksum, desktop manager walkthrough, install/update/remove, Updates
@@ -15,6 +17,12 @@ All notable changes to MOON ANCHOR are documented here.
 ### Fixed
 - Plan, report, and Updates dialogs reserve their action rows before
   expandable content so buttons keep their full height and labels.
+
+### Changed
+- Version bumped to `1.12.1`; API, README, SCOPE, FRAMEWORK, roadmap,
+  compatibility matrix, and landing page version references aligned with the
+  `1.12.1` patch release within the `v1.0.0` distribution scope and
+  authorization record.
 
 ## [1.12.0] - 2026-12-20
 

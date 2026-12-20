@@ -157,9 +157,11 @@ schemas, and conflict rules. In summary:
   alias; `1.10.0` adds the guided interactive player menu and optional
   local-only startup splash management; `1.11.0` adds the desktop mod manager
   window and keeps the terminal menu; `1.12.0` adds verified application
-  self-updates and backup-preserving in-place mod updates); `1.4.1` and `1.7.1` are compatible
-  patch releases with sample plugin packaging/documentation and the plugin
-  author compatibility template and `1.x` deprecation policy respectively.
+  self-updates and backup-preserving in-place mod updates); `1.4.1` and
+  `1.7.1` are compatible patch releases with sample plugin
+  packaging/documentation and the plugin author compatibility template and
+  `1.x` deprecation policy respectively; `1.12.1` is a compatible patch
+  release with the dialog button layout fix and beginner website guides.
 
 ### Plugin API stability and beta status
 
