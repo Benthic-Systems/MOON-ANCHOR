@@ -182,7 +182,7 @@ python -B -m moonanchor inspect my-first-mod\manifest.json</code></pre>
 python -B -m moonanchor bundle stage\my-first-mod --manifest my-first-mod\manifest.json --output dist\my-first-mod.moonmod --repak C:\Path\To\repak.exe</code></pre>
 <div class="callout"><p><strong>Which file do players use?</strong> Share the <code>.moonmod</code> file. The <code>.pak</code> is the raw patch inside it. The bundle also records the verified source manifest and content for reproducibility. Omit <code>--repak</code> if <code>repak</code> is already on your PATH or you are using the standalone archive with its bundled copy.</p></div>
 <p>You can preview the install plan without touching the game:</p>
-<pre><code>python -B -m moonanchor install dist\my-first-mod.moonmod</code></pre>
+<pre><code>python -B -m moonanchor install dist\my-first-mod.moonmod --repak C:\Path\To\repak.exe</code></pre>
 </section>
 <section class="section" id="test">
 <h2>6. Test it like a player</h2>
@@ -190,9 +190,10 @@ python -B -m moonanchor bundle stage\my-first-mod --manifest my-first-mod\manife
 <li>Close Fate/EXTRA Record.</li>
 <li>Install in the desktop manager (or run the command below with <code>--apply</code>):</li>
 </ol>
-<pre><code>python -B -m moonanchor install dist\my-first-mod.moonmod --apply
+<pre><code>python -B -m moonanchor install dist\my-first-mod.moonmod --apply --repak C:\Path\To\repak.exe
 python -B -m moonanchor verify-install my-first-mod
 python -B -m moonanchor status</code></pre>
+<p>Omit <code>--repak C:\Path\To\repak.exe</code> from any command if <code>repak</code> is already on your PATH or you are using the standalone archive with its bundled copy.</p>
 <figure>
 <img src="images/install-plan.png" alt="Example install plan dialog showing exact files, size, and SHA-256 before installation." width="780" height="600">
 <figcaption>Your players see the same reviewable plan before anything is installed. Test your own bundle through that path.</figcaption>
@@ -211,8 +212,9 @@ python -B -m moonanchor status</code></pre>
 <li><strong>Keep the mod id stable</strong> across versions. That is how the manager recognises a newer file as an update for the same mod.</li>
 <li><strong>Optional catalog:</strong> bundle your release and build a static catalog so players can check for updates from the Updates dialog:</li>
 </ul>
-<pre><code>python -B -m moonanchor catalog build dist\*.moonmod --output dist\catalog.json
+<pre><code>python -B -m moonanchor catalog build dist\my-first-mod.moonmod --output dist\catalog.json
 python -B -m moonanchor catalog verify dist\catalog.json</code></pre>
+<p>Pass additional bundle paths separated by spaces to include more mods in the catalog.</p>
 <ul>
 <li><strong>After the full game releases</strong>, re-test before claiming full-game support. The demo layout is what is documented and verified today.</li>
 </ul>
@@ -230,7 +232,7 @@ python -B -m moonanchor catalog verify dist\catalog.json</code></pre>
 <details><summary>Payload SHA-256 or size mismatch</summary>
 <p>Recompute <code>Get-FileHash -Algorithm SHA256</code> and <code>(Get-Item file).Length</code> after every edit to the raw files, and update both values in the manifest if you change the payload. Hashes must be lowercase 64-character hex.</p></details>
 <details><summary>"mod is already installed"</summary>
-<p>Use <code>python -B -m moonanchor update-mod dist\my-first-mod.moonmod --apply</code> (after closing the game) or the manager's <strong>Update selected...</strong> action instead of <code>install --apply</code>.</p></details>
+<p>Use <code>python -B -m moonanchor update-mod dist\my-first-mod.moonmod --apply --repak C:\Path\To\repak.exe</code> (after closing the game; omit <code>--repak</code> if it is on PATH) or the manager's <strong>Update selected...</strong> action instead of <code>install --apply</code>.</p></details>
 <details><summary>The change compiled but does not appear in game</summary>
 <p>Check that the target path and operation match the asset the game actually loads, verify the staged report says <code>[changed]</code>, and confirm the right mod id was installed. For raw replacements the bytes are copied directly, so an invalid edit can break an asset; remove the mod to restore the original.</p></details>
 </section>
