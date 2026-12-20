@@ -5,7 +5,13 @@ All notable changes to MOON ANCHOR are documented here.
 ## [Unreleased]
 
 ### Added
-- Static site polish: bundled `favicon.svg` for the landing page and planner,
+- MOON ANCHOR brand emblem (`tools/ap-planner/logo.svg`): an isometric
+  hexagon chamber inspired by the requested reference, rendered in the warm
+  inverse-Moon-Cell palette (crimson `#ff4d5e`, amber `#e8c27a`, ivory
+  `#efeae0` on near-black). Used as the site favicon, navigation mark, landing
+  hero mark, and planner header mark, plus a 1200x630 `og-image.png` social
+  card wired into Open Graph/Twitter metadata.
+- Static site polish: bundled favicon for the landing page and planner,
   canonical/Open Graph/Twitter metadata, a restrictive Content-Security-Policy
   that blocks external resources on the landing page, a skip link, a navigation
   brand mark, and footer Documentation/Releases links.

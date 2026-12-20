@@ -434,10 +434,12 @@ published from `main`. To build the same output locally:
 node tools/ap-planner/build-site.cjs
 ```
 
-This writes to `dist/AP-PLANNER/` (including the bundled favicon) and a
-self-contained landing page with canonical/Open Graph metadata and a
-restrictive Content-Security-Policy at `dist/index.html` (`dist/` is
-gitignored).
+This writes to `dist/AP-PLANNER/` (including the bundled logo/favicon) and a
+self-contained landing page with canonical/Open Graph/Twitter metadata, a
+1200x630 `og-image.png` social card, and a restrictive
+Content-Security-Policy at `dist/index.html` (`dist/` is gitignored). The
+brand emblem (`tools/ap-planner/logo.svg`) uses the warm inverse-Moon-Cell
+palette: crimson, amber/gold, and ivory on near-black.
 
 ## Repository layout
 

@@ -21,7 +21,8 @@ main{max-width:1160px;margin:auto;padding:clamp(18px,4vw,48px)}
 h1,h2,p{margin:0}
 .stamp,.tag{font-family:var(--font-mono);font-weight:500;letter-spacing:.1em;text-transform:uppercase}
 header{margin-bottom:20px}
-.hero{padding:16px 0 18px;border-bottom:1px solid var(--border)}
+.hero{display:flex;align-items:center;gap:18px;padding:16px 0 18px;border-bottom:1px solid var(--border)}
+.hero-mark{width:72px;height:72px;flex:none;display:block}
 .stamp{color:var(--accent);font-size:.75rem}
 h1{font:600 clamp(2.6rem,7vw,5.4rem)/1.05 var(--font-heading);letter-spacing:-.01em;margin:8px 0 12px}
 h1 svg{flex:none}
@@ -112,7 +113,7 @@ footer{border-top:1px solid var(--border);margin-top:25px;padding-top:12px;color
 [hidden]{display:none!important}
 @media(min-width:741px){.layout>.panel:first-child{position:sticky;top:16px;max-height:calc(100vh - 32px);overflow:auto}.panel-actions{position:sticky;bottom:-1px;z-index:1}}
 @media(max-width:740px){.layout{grid-template-columns:1fr}.actions button{flex:1}}
-@media(max-width:430px){h1{font-size:2.35rem}}
+@media(max-width:430px){h1{font-size:2.35rem}.hero-mark{width:52px;height:52px}}
 @media(pointer:coarse){.card-add{min-height:44px;min-width:104px}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
 @media(prefers-contrast:more){:root{--border:#6a6a76;--muted:#d9d5cf}}
@@ -120,8 +121,8 @@ footer{border-top:1px solid var(--border);margin-top:25px;padding-top:12px;color
 </head>
 <body><main>
 <header>
-<div class="hero"><div class="stamp">MOON ANCHOR</div><h1>AP Planner</h1><p class="sub">Plan command card combinations using your AP per turn.</p></div>
-</div></header>
+<div class="hero"><img class="hero-mark" src="logo.svg" alt="" width="72" height="72"><div><div class="stamp">MOON ANCHOR</div><h1>AP Planner</h1><p class="sub">Plan command card combinations using your AP per turn.</p></div></div>
+</header>
 <section class="assumptions" aria-label="Planning assumptions">
 <p><strong>Planning assumptions.</strong> Nonempty subsets of your card slots within the AP budget per turn, the optional card cap, and the bundled command/category limits.</p>
 <details><summary>How this works</summary>

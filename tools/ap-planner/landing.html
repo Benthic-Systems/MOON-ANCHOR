@@ -13,9 +13,14 @@
 <meta property="og:title" content="MOON ANCHOR — Fate/EXTRA Record Tools">
 <meta property="og:description" content="Community tools for Fate/EXTRA Record: an offline AP Planner and a local-first modding framework.">
 <meta property="og:url" content="https://benthic-systems.github.io/MOON-ANCHOR/">
-<meta name="twitter:card" content="summary">
+<meta property="og:image" content="https://benthic-systems.github.io/MOON-ANCHOR/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="MOON ANCHOR emblem and title">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="MOON ANCHOR — Fate/EXTRA Record Tools">
 <meta name="twitter:description" content="Community tools for Fate/EXTRA Record: an offline AP Planner and a local-first modding framework.">
+<meta name="twitter:image" content="https://benthic-systems.github.io/MOON-ANCHOR/og-image.png">
 <title>MOON ANCHOR — Fate/EXTRA Record Tools</title>
 <style>
 @font-face{font-family:'Chakra Petch';font-style:normal;font-weight:600;font-display:swap;src:url('AP-PLANNER/fonts/chakra-petch-600-latin.woff2') format('woff2')}
@@ -34,15 +39,17 @@ a:focus-visible{outline:2px solid var(--accent);outline-offset:5px}
 .skip-link:focus{left:16px;top:12px}
 .site-header{border-bottom:1px solid var(--border)}
 .nav{display:flex;align-items:center;justify-content:space-between;gap:24px;min-height:76px}
-.mark{font:600 1.05rem/1 var(--heading);letter-spacing:.08em}
+.mark{display:inline-flex;align-items:center;gap:9px;font:600 1.05rem/1 var(--heading);letter-spacing:.08em}
 .mark:hover{color:var(--accent)}
+.mark-icon{width:28px;height:28px;display:block}
 .nav-links{display:flex;gap:clamp(12px,3vw,32px);align-items:center;font-size:.9rem;color:var(--muted)}
 .nav-links a:hover,.inline-link:hover{color:var(--accent)}
 .nav-links .nav-action{color:var(--text);border:1px solid var(--border);padding:8px 12px;border-radius:3px}
 .nav-links .nav-action:hover{border-color:var(--accent)}
 .hero{padding:clamp(78px,11vw,146px) 0 90px;position:relative}
 .hero::after{content:'';position:absolute;bottom:0;left:0;width:100%;height:1px;background:var(--border)}
-.hero-layout{display:grid;grid-template-columns:1fr;align-items:center}
+.hero-layout{display:grid;grid-template-columns:auto 1fr;gap:clamp(24px,4vw,52px);align-items:center}
+.hero-mark{width:clamp(112px,15vw,156px);height:auto;display:block}
 .stamp,.eyebrow,.small-label{font:500 .75rem/1.5 var(--mono);letter-spacing:.13em;text-transform:uppercase}
 .stamp,.eyebrow{color:var(--accent)}
 .hero h1{font:600 clamp(2.6rem,5.4vw,4.8rem)/.99 var(--heading);letter-spacing:-.055em;margin:18px 0 24px;white-space:nowrap}
@@ -78,7 +85,7 @@ section.content-section{padding:76px 0}
 .note-grid .caveat{font-size:.88rem;color:var(--value)}
 .footer{padding:28px 0 42px;border-top:1px solid var(--border);display:flex;gap:16px;justify-content:space-between;flex-wrap:wrap;font-size:.83rem;color:var(--muted)}
 .footer a:hover{color:var(--accent)}
-@media(max-width:780px){.hero-layout{grid-template-columns:1fr;gap:10px}.tool-grid,.note-grid{grid-template-columns:1fr}.section-header{display:block}.section-header p{margin-top:12px}}
+@media(max-width:780px){.hero-layout{grid-template-columns:1fr;gap:22px}.hero-mark{width:96px}.tool-grid,.note-grid{grid-template-columns:1fr}.section-header{display:block}.section-header p{margin-top:12px}}
 @media(max-width:550px){.wrap{width:min(100% - 32px,1160px)}.nav{min-height:68px}.mark{font-size:.95rem}.nav-links{gap:13px}.nav-links .about-link{display:none}.nav-links .nav-action{padding:7px 9px}.hero{padding:70px 0 56px}.hero h1{font-size:clamp(1.7rem,8vw,3rem)}section.content-section{padding:55px 0}.panel{padding:22px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 @media(prefers-contrast:more){:root{--border:#777580;--muted:#d8d4d0}}
@@ -87,11 +94,11 @@ section.content-section{padding:76px 0}
 <body id="top">
 <a class="skip-link" href="#main">Skip to main content</a>
 <header class="site-header"><nav class="wrap nav" aria-label="Main navigation">
-<a class="mark" href="#top">MOON ANCHOR</a>
+<a class="mark" href="#top"><img class="mark-icon" src="logo.svg" alt="" width="28" height="28">MOON ANCHOR</a>
 <div class="nav-links"><a class="about-link" href="#about">About</a><a href="#tools">Tools</a><a class="nav-action" href="https://github.com/Benthic-Systems/MOON-ANCHOR">GitHub ↗</a></div>
 </nav></header>
 <main id="main">
-<section class="hero"><div class="wrap hero-layout"><div>
+<section class="hero"><div class="wrap hero-layout"><img class="hero-mark" src="logo.svg" alt="" width="156" height="156"><div>
 <div class="stamp">FATE/EXTRA RECORD / COMMUNITY TOOLS</div>
 <h1>MOON ANCHOR</h1>
 <p class="lead">Tools for the world of Fate/EXTRA Record. Plan command card combinations in your browser and explore a local-first modding framework.</p>

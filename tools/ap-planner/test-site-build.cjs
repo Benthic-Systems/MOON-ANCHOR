@@ -11,6 +11,7 @@ const test = require('node:test');
 
 const sourceDir = __dirname;
 const buildScript = path.join(sourceDir, 'build-site.cjs');
+const logoSvg = path.join(sourceDir, 'logo.svg');
 
 function buildToTemp() {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'moon-anchor-site-'));
@@ -26,6 +27,14 @@ function sha256(filePath) {
   return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
 }
 
+test('brand logo uses the warm inverse-Moon-Cell palette', () => {
+  const svg = fs.readFileSync(logoSvg, 'utf8');
+  assert.match(svg, /<svg\b[^>]*xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
+  for (const color of ['#07070a', '#efeae0', '#ff4d5e', '#e8c27a']) {
+    assert.ok(svg.includes(color), 'logo should use brand color ' + color);
+  }
+});
+
 test('landing page is self-contained and declares site metadata', () => {
   const outDir = buildToTemp();
   try {
@@ -36,10 +45,15 @@ test('landing page is self-contained and declares site metadata', () => {
     assert.match(landing, /<link rel="icon" type="image\/svg\+xml" href="favicon\.svg">/);
     assert.match(landing, /<meta property="og:title" content="MOON ANCHOR/);
     assert.match(landing, /<meta property="og:url" content="https:\/\/benthic-systems\.github\.io\/MOON-ANCHOR\/">/);
-    assert.match(landing, /<meta name="twitter:card" content="summary">/);
+    assert.match(landing, /<meta property="og:image" content="https:\/\/benthic-systems\.github\.io\/MOON-ANCHOR\/og-image\.png">/);
+    assert.match(landing, /<meta property="og:image:width" content="1200">/);
+    assert.match(landing, /<meta property="og:image:height" content="630">/);
+    assert.match(landing, /<meta name="twitter:card" content="summary_large_image">/);
+    assert.match(landing, /<meta name="twitter:image" content="https:\/\/benthic-systems\.github\.io\/MOON-ANCHOR\/og-image\.png">/);
     assert.match(landing, /<a class="skip-link" href="#main">/);
     assert.match(landing, /<main id="main">/);
-    assert.match(landing, /<a class="mark" href="#top">MOON ANCHOR<\/a>/);
+    assert.match(landing, /<a class="mark" href="#top"><img class="mark-icon" src="logo\.svg" alt="" width="28" height="28">MOON ANCHOR<\/a>/);
+    assert.match(landing, /<img class="hero-mark" src="logo\.svg" alt="" width="156" height="156">/);
     assert.match(landing, /href="https:\/\/github\.com\/Benthic-Systems\/MOON-ANCHOR\/releases"/);
     assert.match(landing, /href="https:\/\/github\.com\/Benthic-Systems\/MOON-ANCHOR\/blob\/main\/docs\/README\.md"/);
 
@@ -53,24 +67,33 @@ test('landing page is self-contained and declares site metadata', () => {
       assert.doesNotMatch(tag, /\b(?:href|src)\s*=\s*["'](?:https?:)?\/\//i, 'external resource: ' + tag);
     }
 
-    const favicon = path.join(outDir, 'favicon.svg');
-    assert.ok(fs.statSync(favicon).isFile(), 'favicon must be copied to the site root');
-    assert.match(fs.readFileSync(favicon, 'utf8'), /<svg\b[^>]*xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
+    for (const name of ['logo.svg', 'favicon.svg']) {
+      const copied = path.join(outDir, name);
+      assert.ok(fs.statSync(copied).isFile(), 'expected ' + name + ' in site output');
+      assert.equal(sha256(copied), sha256(logoSvg), name + ' should match the brand logo source');
+    }
+    const socialCard = path.join(outDir, 'og-image.png');
+    assert.ok(fs.statSync(socialCard).isFile(), 'expected og-image.png in site output');
+    assert.equal(sha256(socialCard), sha256(path.join(sourceDir, 'og-image.png')));
+    assert.deepEqual([...fs.readFileSync(socialCard).subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 'social card must be a PNG');
   } finally {
     fs.rmSync(outDir, { recursive: true, force: true });
   }
 });
 
-test('planner output bundles the favicon and keeps its CSP', () => {
+test('planner output bundles the brand mark and keeps its CSP', () => {
   const outDir = buildToTemp();
   try {
     const plannerDir = path.join(outDir, 'AP-PLANNER');
     const html = fs.readFileSync(path.join(plannerDir, 'index.html'), 'utf8');
     assert.match(html, /<link rel="icon" type="image\/svg\+xml" href="favicon\.svg">/);
+    assert.match(html, /<img class="hero-mark" src="logo\.svg" alt="" width="72" height="72">/);
     assert.match(html, /<meta http-equiv="Content-Security-Policy" content="default-src 'none';/);
-    const favicon = path.join(plannerDir, 'favicon.svg');
-    assert.ok(fs.statSync(favicon).isFile(), 'favicon must be copied next to the planner page');
-    assert.equal(sha256(favicon), sha256(path.join(sourceDir, 'favicon.svg')));
+    for (const name of ['logo.svg', 'favicon.svg']) {
+      const copied = path.join(plannerDir, name);
+      assert.ok(fs.statSync(copied).isFile(), 'expected ' + name + ' next to the planner page');
+      assert.equal(sha256(copied), sha256(logoSvg));
+    }
   } finally {
     fs.rmSync(outDir, { recursive: true, force: true });
   }
@@ -87,9 +110,12 @@ test('site build output is deterministic across output directories', () => {
     assert.ok(dataName, 'missing hashed card data file');
     for (const relative of [
       'index.html',
+      'logo.svg',
       'favicon.svg',
+      'og-image.png',
       path.join('AP-PLANNER', 'index.html'),
       path.join('AP-PLANNER', dataName),
+      path.join('AP-PLANNER', 'logo.svg'),
       path.join('AP-PLANNER', 'favicon.svg'),
     ]) {
       assert.equal(sha256(path.join(first, relative)), sha256(path.join(second, relative)), 'non-deterministic output: ' + relative);

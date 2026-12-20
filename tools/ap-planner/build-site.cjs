@@ -19,7 +19,8 @@ const FONTS_SOURCE = path.join(SOURCE_DIR, 'fonts');
 const IMAGES_SOURCE = path.join(SOURCE_DIR, 'images');
 const ICONS_SCRIPT = path.join(SOURCE_DIR, 'card-icons.js');
 const LANDING_SOURCE = path.join(SOURCE_DIR, 'landing.html');
-const FAVICON_SOURCE = path.join(SOURCE_DIR, 'favicon.svg');
+const LOGO_SOURCE = path.join(SOURCE_DIR, 'logo.svg');
+const OG_IMAGE_SOURCE = path.join(SOURCE_DIR, 'og-image.png');
 
 function fail(message) {
   console.error(`build-site: ${message}`);
@@ -201,7 +202,8 @@ function main() {
   assertDir(FONTS_SOURCE, 'fonts directory');
   assertDir(IMAGES_SOURCE, 'images directory');
   assertFile(ICONS_SCRIPT, 'card icons script');
-  assertFile(FAVICON_SOURCE, 'favicon source');
+  assertFile(LOGO_SOURCE, 'logo source');
+  assertFile(OG_IMAGE_SOURCE, 'social card source');
   fs.mkdirSync(plannerDir, { recursive: true });
 
   const htmlOut = path.join(plannerDir, HTML_NAME);
@@ -212,8 +214,11 @@ function main() {
   fs.cpSync(FONTS_SOURCE, path.join(plannerDir, 'fonts'), { recursive: true });
   fs.cpSync(IMAGES_SOURCE, path.join(plannerDir, 'images'), { recursive: true });
   fs.copyFileSync(ICONS_SCRIPT, path.join(plannerDir, 'card-icons.js'));
-  fs.copyFileSync(FAVICON_SOURCE, path.join(outDir, 'favicon.svg'));
-  fs.copyFileSync(FAVICON_SOURCE, path.join(plannerDir, 'favicon.svg'));
+  for (const name of ['logo.svg', 'favicon.svg']) {
+    fs.copyFileSync(LOGO_SOURCE, path.join(outDir, name));
+    fs.copyFileSync(LOGO_SOURCE, path.join(plannerDir, name));
+  }
+  fs.copyFileSync(OG_IMAGE_SOURCE, path.join(outDir, 'og-image.png'));
   fs.writeFileSync(htmlOut, builtHtml);
   fs.writeFileSync(dataOut, data);
   fs.writeFileSync(landingOut, landingHtml);
@@ -225,8 +230,11 @@ function main() {
   }
   assertFile(dataOut, 'copied data file');
   assertFile(path.join(plannerDir, 'card-icons.js'), 'copied card icons script');
-  assertFile(path.join(outDir, 'favicon.svg'), 'copied favicon');
-  assertFile(path.join(plannerDir, 'favicon.svg'), 'copied planner favicon');
+  for (const name of ['logo.svg', 'favicon.svg']) {
+    assertFile(path.join(outDir, name), 'copied ' + name);
+    assertFile(path.join(plannerDir, name), 'copied planner ' + name);
+  }
+  assertFile(path.join(outDir, 'og-image.png'), 'copied social card');
 
   const removed = removeStaleDataFiles(plannerDir, dataName, previousData);
 
