@@ -49,8 +49,10 @@ jobs:
       - name: Run Python tests
         run: python -B -m unittest discover -s tests
 
-      - name: Run planner tests
-        run: node tools/ap-planner/test-card-ledger-v2.cjs
+      - name: Run site and planner tests
+        run: |
+          node tools/ap-planner/test-site-build.cjs
+          node tools/ap-planner/test-card-ledger-v2.cjs
 
       - name: Build distributions
         run: |

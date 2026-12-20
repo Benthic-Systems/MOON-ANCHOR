@@ -17,7 +17,7 @@ The live check runbook and evidence template live in
    (confirmed for `v1.0.0` on 2026-12-19). Until authorization is recorded,
    the release workflow is repository-ready only and no public release tag
    should be pushed.
-2. **Verification:** the full Python suite and AP planner tests pass, and the
+2. **Verification:** the full Python suite and site/planner tests pass, and the
    live Record acceptance check status is recorded. Automated tests use
    synthetic fixtures and never modify an installed game.
 3. **Clean repository:** no encryption keys, extracted game assets, decompiled
@@ -44,6 +44,7 @@ the workflow artifacts, but does not create a GitHub Release.
 
    ```powershell
    python -B -m unittest discover -s tests
+   node tools/ap-planner/test-site-build.cjs
    node tools/ap-planner/test-card-ledger-v2.cjs
    python -B tools/release_notes.py v<version>
    ```
@@ -59,7 +60,7 @@ the workflow artifacts, but does not create a GitHub Release.
 The `Release` workflow in `.github/workflows/release.yml` then:
 
 - verifies the tag matches `v` + `moonanchor.__version__`;
-- runs the Python and planner test suites;
+- runs the Python and site/planner test suites;
 - builds an sdist and a pure-Python wheel with `python -m build` in an
   isolated environment;
 - runs `tools/verify_wheel.py dist`, which installs the wheel into a fresh

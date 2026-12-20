@@ -4,6 +4,26 @@ All notable changes to MOON ANCHOR are documented here.
 
 ## [Unreleased]
 
+### Added
+- Static site polish: bundled `favicon.svg` for the landing page and planner,
+  canonical/Open Graph/Twitter metadata, a restrictive Content-Security-Policy
+  that blocks external resources on the landing page, a skip link, a navigation
+  brand mark, and footer Documentation/Releases links.
+- Node site-build tests (`tools/ap-planner/test-site-build.cjs`) covering
+  landing-page metadata/self-containment, favicon bundling, and deterministic
+  site output; wired into the Tests, Release, and Pages workflows.
+- Repository hygiene tests (`tests/test_repository_hygiene.py`) validating
+  relative Markdown links, pinned GitHub Actions SHAs, Dependabot config, and
+  homepage/history version references.
+- `.github/dependabot.yml` for grouped monthly updates of pinned GitHub
+  Actions.
+
+### Changed
+- GitHub Pages workflow actions are pinned to full commit SHAs, matching the
+  other workflows.
+- README, documentation index, contributing guide, release guide, and PR
+  template mention the site tests and additional documentation links.
+
 ## [1.8.0] - 2026-12-19
 
 ### Added

@@ -407,9 +407,10 @@ locally in a browser. No server, accounts, network, or external libraries are
 needed. Demo card data is bundled in
 [tools/ap-planner/card-data.js](tools/ap-planner/card-data.js).
 
-Run the planner tests:
+Run the site build and planner tests:
 
 ```powershell
+node tools/ap-planner/test-site-build.cjs
 node tools/ap-planner/test-card-ledger-v2.cjs
 ```
 
@@ -425,16 +426,18 @@ data provenance. Planned improvements are tracked in
 
 ### AP planner site
 
-The planner is published as a static site at
-<https://benthic-systems.github.io/MOON-ANCHOR/AP-PLANNER/> from `main`. To
-build the same output locally:
+The project site at <https://benthic-systems.github.io/MOON-ANCHOR/> and the
+planner at <https://benthic-systems.github.io/MOON-ANCHOR/AP-PLANNER/> are
+published from `main`. To build the same output locally:
 
 ```powershell
 node tools/ap-planner/build-site.cjs
 ```
 
-This writes to `dist/AP-PLANNER/` and a landing page at `dist/index.html`
-(`dist/` is gitignored).
+This writes to `dist/AP-PLANNER/` (including the bundled favicon) and a
+self-contained landing page with canonical/Open Graph metadata and a
+restrictive Content-Security-Policy at `dist/index.html` (`dist/` is
+gitignored).
 
 ## Repository layout
 

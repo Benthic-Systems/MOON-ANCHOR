@@ -620,9 +620,9 @@ test('build-site.cjs emits a landing page and the planner under AP-PLANNER',()=>
 		assert.equal(result.status,0,'build-site.cjs failed: '+(result.stderr||result.stdout));
 		const expectedDataName='card-data.'+crypto.createHash('sha256').update(dataScript).digest('hex').slice(0,10)+'.js';
 		assert.notEqual(expectedDataName,'card-data.js','data file name must be content-hashed');
-		assert.deepEqual(fs.readdirSync(tempDir).sort(),['AP-PLANNER','index.html']);
+		assert.deepEqual(fs.readdirSync(tempDir).sort(),['AP-PLANNER','favicon.svg','index.html']);
 		const plannerDir=path.join(tempDir,'AP-PLANNER');
-		assert.deepEqual(fs.readdirSync(plannerDir).sort(),[expectedDataName,'card-icons.js','fonts','images','index.html']);
+		assert.deepEqual(fs.readdirSync(plannerDir).sort(),[expectedDataName,'card-icons.js','favicon.svg','fonts','images','index.html']);
 		const imageFiles=fs.readdirSync(path.join(plannerDir,'images')).sort();
 		assert.deepEqual(imageFiles,fs.readdirSync(path.join(__dirname,'images')).sort());
 		assert.ok(fs.existsSync(path.join(plannerDir,'card-icons.js')),'expected the card icons script');
@@ -636,7 +636,7 @@ test('build-site.cjs emits a landing page and the planner under AP-PLANNER',()=>
 		assert.match(landing,/location\.hash/,'landing page must forward the URL fragment to the planner');
 		assert.match(landing,/AP-PLANNER\/fonts\/chakra-petch-600-latin\.woff2/,'landing page must use bundled planner fonts');
 		assert.doesNotMatch(landing,/<script\b[^>]*\bsrc\s*=/i,'landing page must not load external scripts');
-		assert.doesNotMatch(landing,/<link\b[^>]*\bhref\s*=\s*["'](?:https?:)?\/\//i,'landing page must not load external styles or assets');
+		assert.doesNotMatch(landing,/<link\b(?![^>]*\brel\s*=\s*["']canonical["'])[^>]*\bhref\s*=\s*["'](?:https?:)?\/\//i,'landing page must not load external styles or assets');
 		const builtHtml=fs.readFileSync(path.join(plannerDir,'index.html'),'utf8');
 		const builtData=fs.readFileSync(path.join(plannerDir,expectedDataName),'utf8');
 		assert.equal(builtData,dataScript);
