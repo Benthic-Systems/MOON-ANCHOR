@@ -33,10 +33,9 @@ commitments.
   (`moonanchor menu` and no-argument standalone executable launch) with
   optional local-only startup splash install/remove.
 - Live user-local Record acceptance checks recorded in
-  `docs/acceptance-record.md`: title-flow patch override, local-only splash
-  confirmation, and the 2026-12-20 loose `Script.uep` startup probe with stock
-  restore. Valid `Script.uep` payload/script compatibility remains
-  unverified.
+  `docs/acceptance-record.md`: the title-flow patch override and the
+  2026-12-20 loose `Script.uep` startup probe with stock restore. Valid
+  `Script.uep` payload/script compatibility remains unverified.
 - Offline browser AP planner with bundled demo data; planner-specific ideas
   remain in `tools/ap-planner/ROADMAP.md`.
 
@@ -51,8 +50,9 @@ validation above:
   and clearer conflict diagnostics; valid `Script.uep` payload compatibility
   may be probed cautiously, while script/bytecode parsing/execution (MCPK
   Option C) stays rejected.
-- **Plugin API:** stability work and a community beta beyond entry-point
-  loading, metadata-only discovery, CLI listing, and explicit CLI loading.
+- **Plugin API:** further stability work and a broader community beta on top
+  of the current plugin beta (entry-point loading, metadata-only discovery,
+  CLI listing, explicit CLI loading, and the compatibility kit).
 - **Builds:** byte-for-byte reproducible standalone executable builds across
   toolchains; same-toolchain rebuilds are already CI-verified and pinned by
   release checksums.

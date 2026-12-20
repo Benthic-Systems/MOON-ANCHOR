@@ -99,8 +99,9 @@ Current priorities and candidates are tracked in [ROADMAP.md](ROADMAP.md).
   editing (MCPK Option C) remains rejected, and valid `Script.uep` payload
   compatibility remains unverified after the 2026-12-20 loose-file startup
   probe.
-- Plugin API stability and community beta beyond entry-point loading,
-  metadata-only discovery, CLI listing, and explicit CLI plugin loading.
+- Plugin API stability work and a broader community beta on top of the current
+  plugin beta (entry-point loading, metadata-only discovery, CLI listing, and
+  explicit CLI plugin loading).
 - Byte-for-byte reproducible standalone executable builds across
   toolchains; same-toolchain rebuilds are reproducible and CI-verified via
   `--verify-reproducible`, and the release checksum pins each artifact.

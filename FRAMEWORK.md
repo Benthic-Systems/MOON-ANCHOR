@@ -554,11 +554,10 @@ compatible minor releases under the same scope and record, and `v1.4.1` and
 
 - **Live Record acceptance checks** (2026-12-19 and 2026-12-20): installed the
   prepared single-cell title-flow patch, confirmed the visible result in-game,
-  and uninstalled with verified restoration; confirmed the local-only splash
-  patch; and verified loose `Script.uep` is read at startup while synthetic
-  entry replacement prevents startup, then restored stock
-  (`docs/acceptance-record.md`). Automated tests use synthetic fixtures and
-  never modify an installed game.
+  and uninstalled with verified restoration; separately verified loose
+  `Script.uep` is read at startup while synthetic entry replacement prevents
+  startup, then restored stock (`docs/acceptance-record.md`). Automated tests
+  use synthetic fixtures and never modify an installed game.
 - **Public releases through `v1.10.0`:** `v1.0.0`, compatible minor releases
   `v1.1.0`-`v1.10.0`, and patch releases followed the release-candidate gate
   in `docs/releasing.md` with CI/compatibility docs current, checksummed
