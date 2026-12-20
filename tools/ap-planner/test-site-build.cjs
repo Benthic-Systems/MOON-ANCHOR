@@ -60,8 +60,13 @@ test('landing page is self-contained and declares site metadata', () => {
     assert.match(landing, /class="button" href="AP-PLANNER\/">Open AP Planner<\/a>/);
     assert.match(landing, /id="download"/);
     assert.equal((landing.match(/class="step-card"/g) || []).length, 3, 'expected three get-started steps');
+    assert.match(landing, /<span class="small-label">Step 01<\/span>[\s\S]*?<h3>Download<\/h3>/);
+    assert.match(landing, /<span class="small-label">Step 02<\/span>[\s\S]*?<h3>Verify &amp; unzip<\/h3>/);
+    assert.match(landing, /<span class="small-label">Step 03<\/span>[\s\S]*?<h3>Run &amp; restore<\/h3>/);
     assert.match(landing, /SHA256SUMS-windows-exe/);
     assert.match(landing, /repak\.exe/);
+    assert.match(landing, /href="https:\/\/github\.com\/Benthic-Systems\/MOON-ANCHOR\/blob\/main\/docs\/releasing\.md">Checksum steps/);
+    assert.match(landing, /href="https:\/\/github\.com\/Benthic-Systems\/MOON-ANCHOR\/blob\/main\/README\.md#windows-players-no-python-required">Windows quick start/);
     assert.match(landing, /<meta name="twitter:image" content="https:\/\/benthic-systems\.github\.io\/MOON-ANCHOR\/og-image\.png">/);
     assert.match(landing, /<a class="skip-link" href="#main">/);
     assert.match(landing, /<main id="main">/);

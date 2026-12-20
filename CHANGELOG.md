@@ -4,14 +4,16 @@ All notable changes to MOON ANCHOR are documented here.
 
 ## [Unreleased]
 
-## [1.9.0] - 2026-12-20
-
 ### Added
 - Website player downloads: landing-page hero "Download for Windows" button
   (direct stable `moonanchor-win64.zip` asset link), "Open AP Planner" action,
   and a three-step Get Started section covering download, checksum
   verification, bundled repak, dry-run review, and restore; README links the
   direct download.
+
+## [1.9.0] - 2026-12-20
+
+### Added
 - Player distribution for Windows: `tools/fetch_repak.py` fetches the pinned
   `repak` v0.2.3 release (exact size and SHA-256 verified, expected executable,
   license, and readme members only), and

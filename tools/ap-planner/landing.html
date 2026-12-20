@@ -39,7 +39,7 @@ a:focus-visible{outline:2px solid var(--accent);outline-offset:5px}
 .skip-link:focus{left:16px;top:12px}
 .site-header{border-bottom:1px solid var(--border)}
 .nav{display:flex;align-items:center;justify-content:space-between;gap:24px;min-height:76px}
-.mark{display:inline-flex;align-items:center;gap:9px;font:600 1.05rem/1 var(--heading);letter-spacing:.08em}
+.mark{display:inline-flex;align-items:center;gap:9px;font:600 1.05rem/1 var(--heading);letter-spacing:.08em;white-space:nowrap}
 .mark:hover{color:var(--accent)}
 .mark-icon{width:28px;height:28px;display:block}
 .nav-links{display:flex;gap:clamp(12px,3vw,32px);align-items:center;font-size:.9rem;color:var(--muted)}
@@ -101,6 +101,7 @@ section.content-section{padding:76px 0}
 .footer a:hover{color:var(--accent)}
 @media(max-width:780px){.hero-layout{grid-template-columns:1fr;gap:22px}.hero-mark{width:96px}.tool-grid,.note-grid,.step-grid{grid-template-columns:1fr}.section-header{display:block}.section-header p{margin-top:12px}}
 @media(max-width:550px){.wrap{width:min(100% - 32px,1160px)}.nav{min-height:68px;gap:12px}.mark{font-size:.85rem;gap:7px}.mark-icon{width:24px;height:24px}.nav-links{gap:10px}.nav-links .about-link{display:none}.nav-links .nav-action{padding:7px 9px;white-space:nowrap}.hero{padding:70px 0 56px}.hero h1{font-size:clamp(1.7rem,8vw,3rem)}section.content-section{padding:55px 0}.panel{padding:22px}}
+@media(max-width:380px){.nav-links .tools-link{display:none}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 @media(prefers-contrast:more){:root{--border:#777580;--muted:#d8d4d0}}
 </style>
@@ -109,7 +110,7 @@ section.content-section{padding:76px 0}
 <a class="skip-link" href="#main">Skip to main content</a>
 <header class="site-header"><nav class="wrap nav" aria-label="Main navigation">
 <a class="mark" href="#top"><img class="mark-icon" src="logo.svg" alt="" width="28" height="28">MOON ANCHOR</a>
-<div class="nav-links"><a class="about-link" href="#about">About</a><a href="#tools">Tools</a><a href="#download">Download</a><a class="nav-action" href="https://github.com/Benthic-Systems/MOON-ANCHOR">GitHub ↗</a></div>
+<div class="nav-links"><a class="about-link" href="#about">About</a><a class="tools-link" href="#tools">Tools</a><a href="#download">Download</a><a class="nav-action" href="https://github.com/Benthic-Systems/MOON-ANCHOR">GitHub ↗</a></div>
 </nav></header>
 <main id="main">
 <section class="hero"><div class="wrap hero-layout"><img class="hero-mark" src="logo.svg" alt="" width="156" height="156"><div>
@@ -140,7 +141,7 @@ section.content-section{padding:76px 0}
 <article class="step-card"><div class="card-top"><span class="small-label">Step 02</span><span class="card-index">02</span></div><h3>Verify &amp; unzip</h3><p>Compare the SHA-256 with <code>SHA256SUMS-windows-exe</code>, then extract the folder. It includes <code>repak.exe</code> and <code>QUICKSTART.txt</code>.</p>
 <a class="inline-link" href="https://github.com/Benthic-Systems/MOON-ANCHOR/blob/main/docs/releasing.md">Checksum steps <span aria-hidden="true">↗</span></a></article>
 <article class="step-card"><div class="card-top"><span class="small-label">Step 03</span><span class="card-index">03</span></div><h3>Run &amp; restore</h3><p>Run <code>moonanchor.exe</code> for dry-run plans and review them before <code>--apply</code>. Close the game before applying or uninstalling, and restore with backups anytime.</p>
-<a class="inline-link" href="https://github.com/Benthic-Systems/MOON-ANCHOR/blob/main/README.md#quick-start">Quick start guide <span aria-hidden="true">↗</span></a></article>
+<a class="inline-link" href="https://github.com/Benthic-Systems/MOON-ANCHOR/blob/main/README.md#windows-players-no-python-required">Windows quick start <span aria-hidden="true">↗</span></a></article>
 </div></div></section>
 <section class="content-section note-section" id="about"><div class="wrap note-grid">
 <div><div class="eyebrow">03 / ABOUT THE PROJECT</div><h2>About MOON ANCHOR</h2></div>
