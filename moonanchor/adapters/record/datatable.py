@@ -28,10 +28,35 @@ _MAX_COLLECTION_ENTRIES = 10_000_000
 _NATIVE_STRUCTS = frozenset(
     {"Vector", "Rotator", "Quat", "LinearColor", "Color"}
 )
-# Opaque map bodies are only safe to copy across packages when their element
-# types cannot contain FName indices or package-local object references.
+# Opaque map bodies are only safe to copy verbatim across packages when their
+# element types cannot contain FName indices or package-local object references.
 _MAP_CROSS_PACKAGE_SAFE_TYPES = frozenset(
-    {"IntProperty", "FloatProperty", "BoolProperty", "StrProperty"}
+    {
+        "IntProperty",
+        "FloatProperty",
+        "BoolProperty",
+        "ByteProperty",
+        "StrProperty",
+    }
+)
+# Map element types interpreted by the map operations and cross-package
+# translation. Other map element shapes (FText, structs, arrays, ...) remain
+# opaque.
+_MAP_SCALAR_TYPES = frozenset(
+    {
+        "BoolProperty",
+        "ByteProperty",
+        "EnumProperty",
+        "FloatProperty",
+        "IntProperty",
+        "NameProperty",
+        "ObjectProperty",
+        "SoftObjectProperty",
+        "StrProperty",
+    }
+)
+_MAP_FNAME_TYPES = frozenset(
+    {"EnumProperty", "NameProperty", "SoftObjectProperty"}
 )
 _KNOWN_TYPES = frozenset(
     {
@@ -153,6 +178,7 @@ class _PropertyWire:
     snapshot: tuple[object, ...]
     source_digest: bytes = field(default=b"", repr=False, compare=False)
     array_struct: _ArrayStructWire | None = None
+    package: _Package | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -433,6 +459,8 @@ class _Package:
         self.bulk_field_pos = 0
         self.bulk_offset = 0
         self.none_wire: _FNameWire | None = None
+        self.import_count = 0
+        self.export_count = 0
         self._parse_header_and_tables()
 
     def _parse_header_and_tables(self) -> None:
@@ -477,6 +505,8 @@ class _Package:
         export_offset = reader.i32()
         import_count = reader.i32()
         import_offset = reader.i32()
+        self.export_count = export_count
+        self.import_count = import_count
         if export_count != 1:
             raise DataTableError(
                 "DataTable packages with more or fewer than one export are not supported"
@@ -837,6 +867,133 @@ def _encode_soft_object(pkg: _Package, value: object) -> bytes:
     )
 
 
+def _read_map_scalar_value(
+    pkg: _Package, reader: _Reader, type_name: str, label: str
+) -> object:
+    if type_name == "IntProperty":
+        return reader.i32()
+    if type_name == "FloatProperty":
+        return reader.f32()
+    if type_name == "BoolProperty":
+        return reader.bool_byte()
+    if type_name == "ByteProperty":
+        return reader.u8()
+    if type_name == "StrProperty":
+        return _read_fstring(reader)
+    if type_name in ("EnumProperty", "NameProperty"):
+        return pkg.read_fname(reader).display
+    if type_name == "SoftObjectProperty":
+        return _decode_soft_object(pkg, reader)
+    if type_name == "ObjectProperty":
+        return reader.i32()
+    raise DataTableError(
+        f"unsupported MapProperty element type {type_name!r} for {label}"
+    )
+
+
+def _write_map_scalar_value(
+    pkg: _Package, value: object, type_name: str, label: str
+) -> bytes:
+    if type_name == "IntProperty":
+        return struct.pack("<i", _check_int32(value, label))
+    if type_name == "FloatProperty":
+        number = _check_float(value, label)
+        try:
+            return struct.pack("<f", number)
+        except (OverflowError, struct.error) as exc:
+            raise DataTableError(
+                f"{label} must fit in a finite 32-bit float"
+            ) from exc
+    if type_name == "BoolProperty":
+        if not isinstance(value, bool):
+            raise DataTableError(f"{label} must be a boolean")
+        return bytes([1 if value else 0])
+    if type_name == "ByteProperty":
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or not 0 <= value <= 255
+        ):
+            raise DataTableError(f"{label} must be an unsigned byte")
+        return bytes([value])
+    if type_name == "StrProperty":
+        return _write_fstring(value, label)
+    if type_name in ("EnumProperty", "NameProperty"):
+        return pkg.fname_bytes(value, label)
+    if type_name == "SoftObjectProperty":
+        return _encode_soft_object(pkg, value)
+    if type_name == "ObjectProperty":
+        return struct.pack("<i", _check_int32(value, label))
+    raise DataTableError(
+        f"unsupported MapProperty element type {type_name!r} for {label}"
+    )
+
+
+def _translate_map_body(
+    pkg: _Package,
+    prop: DataTableProperty,
+    wire: _PropertyWire | None,
+    data: bytes,
+) -> bytes:
+    key_type = prop.key_type
+    value_type = prop.value_type
+    if not isinstance(key_type, str) or not isinstance(value_type, str):
+        raise DataTableError("MapProperty requires key_type and value_type")
+    if (
+        key_type not in _MAP_SCALAR_TYPES
+        or value_type not in _MAP_SCALAR_TYPES
+    ):
+        raise DataTableError(
+            "cannot copy an opaque MapProperty between packages whose key/value "
+            "types may contain package-local names or object indices"
+        )
+    if key_type == "ObjectProperty" or value_type == "ObjectProperty":
+        raise DataTableError(
+            "cannot copy an ObjectProperty map between packages: object "
+            "indices are package-local"
+        )
+    if (
+        key_type in _MAP_CROSS_PACKAGE_SAFE_TYPES
+        and value_type in _MAP_CROSS_PACKAGE_SAFE_TYPES
+    ):
+        return data
+    source = wire.package if wire is not None else None
+    if not isinstance(source, _Package):
+        raise DataTableError(
+            "cannot translate FName-backed MapProperty entries without the "
+            "source package name map"
+        )
+    reader = _Reader(data)
+    count = reader.i32()
+    if count < 0 or count > _MAX_COLLECTION_ENTRIES:
+        raise DataTableError("invalid MapProperty entry count")
+    chunks = [struct.pack("<i", count)]
+    for _ in range(count):
+        key_start = reader.pos
+        key_value = _read_map_scalar_value(
+            source, reader, key_type, "map key"
+        )
+        key_raw = data[key_start : reader.pos]
+        if key_type in _MAP_FNAME_TYPES:
+            key_raw = _write_map_scalar_value(
+                pkg, key_value, key_type, "map key"
+            )
+        value_start = reader.pos
+        value_value = _read_map_scalar_value(
+            source, reader, value_type, "map value"
+        )
+        value_raw = data[value_start : reader.pos]
+        if value_type in _MAP_FNAME_TYPES:
+            value_raw = _write_map_scalar_value(
+                pkg, value_value, value_type, "map value"
+            )
+        chunks.append(key_raw)
+        chunks.append(value_raw)
+    if reader.pos != len(data):
+        raise DataTableError("MapProperty body has trailing bytes")
+    return b"".join(chunks)
+
+
 def _array_element_reader(pkg: _Package, reader: _Reader, inner_type: str) -> object:
     if inner_type == "IntProperty":
         return reader.i32()
@@ -1035,6 +1192,7 @@ def _decode_property(pkg: _Package, reader: _Reader) -> DataTableProperty | None
         snapshot=_property_state(prop),
         source_digest=pkg.digest,
         array_struct=array_struct,
+        package=pkg,
     )
     return DataTableProperty(
         name=prop.name,
@@ -1245,6 +1403,8 @@ def _encode_body(
             raise DataTableError("MapProperty value must be a DataTableOpaque body")
         if not isinstance(value.data, bytes):
             raise DataTableError("opaque property data must be bytes")
+        if wire is not None and wire.source_digest != pkg.digest:
+            return _translate_map_body(pkg, prop, wire, value.data)
         return value.data
     raise DataTableError(f"unsupported DataTable property type: {kind!r}")
 
@@ -1304,14 +1464,24 @@ def _check_cross_package_property(prop: DataTableProperty) -> None:
             "cannot copy ObjectProperty arrays between packages: "
             "object indices are package-local"
         )
-    if prop.type == "MapProperty" and (
-        prop.key_type not in _MAP_CROSS_PACKAGE_SAFE_TYPES
-        or prop.value_type not in _MAP_CROSS_PACKAGE_SAFE_TYPES
-    ):
-        raise DataTableError(
-            "cannot copy an opaque MapProperty between packages whose key/value "
-            "types may contain package-local names or object indices"
-        )
+    if prop.type == "MapProperty":
+        if (
+            prop.key_type not in _MAP_SCALAR_TYPES
+            or prop.value_type not in _MAP_SCALAR_TYPES
+        ):
+            raise DataTableError(
+                "cannot copy an opaque MapProperty between packages whose "
+                "key/value types may contain package-local names or object "
+                "indices"
+            )
+        if (
+            prop.key_type == "ObjectProperty"
+            or prop.value_type == "ObjectProperty"
+        ):
+            raise DataTableError(
+                "cannot copy an ObjectProperty map between packages: object "
+                "indices are package-local"
+            )
 
 
 def _nested_properties(prop: DataTableProperty) -> tuple[DataTableProperty, ...]:

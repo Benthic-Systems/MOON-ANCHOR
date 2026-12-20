@@ -362,7 +362,9 @@ class ArrayLifecycleHandlerTests(unittest.TestCase):
                     handler.apply(
                         self.table, ModOperation(op_name, TARGET, params)
                     )
-        unsupported = self.codec.decode(fixture_bundle())
+        unsupported = self.codec.decode(
+            custom_bundle([array_prop("Numbers", "MapProperty", [])])
+        )
         with self.assertRaisesRegex(
             DataTableOperationError, "ArrayProperty inner type"
         ):
@@ -373,7 +375,7 @@ class ArrayLifecycleHandlerTests(unittest.TestCase):
                     TARGET,
                     {
                         "row": "Alpha",
-                        "property": "ObjectRefs",
+                        "property": "Numbers",
                         "index": 0,
                     },
                 ),

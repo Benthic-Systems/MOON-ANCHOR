@@ -75,8 +75,8 @@ The initial Record adapter package lives in `moonanchor/adapters/record/`:
 - `DataTableCodec` decodes and re-encodes UE4.27 DataTable `.uasset` +
   `.uexp` bundles, preserving wire details for byte-exact no-op round trips and
   reserializing edited values with updated export sizes/offsets; map bodies
-  stay opaque in the codec model, with self-contained scalar maps editable
-  through their dedicated handlers;
+  stay opaque in the codec model, with scalar, FName-backed, soft-object, and
+  object-reference maps editable through their dedicated handlers;
 - `DataTableSetCellHandler` (`datatable.set_cell`) applies typed scalar cell
   edits (`Int`, `Float`, `Bool`, `Str`, `Name`, `Enum`, and `Byte` properties)
   immutably while preserving wire metadata for untouched fields;
@@ -93,14 +93,21 @@ The initial Record adapter package lives in `moonanchor/adapters/record/`:
   without adding or removing fields and rejecting missing or ambiguous fields;
 - `DataTableSetArrayHandler` (`datatable.set_array`) replaces one
   `ArrayProperty` cell from a JSON list, resizing it and supporting scalar,
-  FText (preserving element flags by index), native-struct, and tagged-struct
-  elements (with recursive tagged-struct object schemas);
+  FName/soft-object/object-reference, FText (preserving element flags by
+  index), native-struct, and tagged-struct elements (with recursive
+  tagged-struct object schemas); `SoftObjectProperty` elements use
+  `asset_path`/`sub_path` objects and `ObjectProperty` elements use validated
+  package-local object indices;
 - `DataTableSetMapEntryHandler` (`datatable.set_map_entry`) sets or appends
-  one entry in a self-contained scalar `MapProperty` (`Bool`, `Float`, `Int`,
-  or `Str` keys/values), preserving entry order, while
-  `DataTableRemoveMapEntryHandler` (`datatable.remove_map_entry`) removes one
-  existing entry; FName/object-reference and complex maps remain opaque and
-  malformed or duplicate-key map bodies are rejected;
+  one entry in a supported `MapProperty` (`Bool`, `Byte`, `Float`, `Int`,
+  `Str`, FName-backed `Name`/`Enum`/`SoftObject`, or package-local
+  `ObjectProperty` keys/values), preserving entry order and untouched entry
+  wire bytes, while `DataTableRemoveMapEntryHandler`
+  (`datatable.remove_map_entry`) removes one existing entry; FName/soft-object
+  references resolve only existing package names and translate across packages
+  where allowed, object-reference indices are range-checked and package-local,
+  complex maps remain opaque, and malformed or duplicate-key map bodies are
+  rejected;
 - `DataTableAddRowHandler` (`datatable.add_row`) appends a new row cloned from
   an existing prototype row, preserving copied properties and wire metadata;
   `DataTableRemoveRowHandler` (`datatable.remove_row`) removes one existing
@@ -421,6 +428,14 @@ shipped as compatible minor releases under the same scope and record, and
     `moonanchor.plugins` entry point, end-to-end build/install/list/load
     walkthrough docs, plugin API stability and community beta statements,
     packaging metadata tests, and example-plugin CI builds.
+21. **Reference-bearing collections** (done): extended array operations to
+    `SoftObjectProperty` and package-local `ObjectProperty` elements, and map
+    operations to FName-backed (`NameProperty`, `EnumProperty`,
+    `SoftObjectProperty`) and `ObjectProperty` keys/values with existing-name
+    resolution, import/export range checks, untouched-entry wire preservation,
+    cross-package FName/soft-object translation (and rejection of package-local
+    object references), synthetic validation/conflict/build tests, and
+    design/authoring/compatibility/security documentation.
 
 ## Roadmap to public download and install
 
@@ -468,12 +483,13 @@ shipped as compatible minor releases under the same scope and record, and
    adapter-author, security, compatibility, and release guides aligned with
    released behavior; the earlier documentation audit (PR #35) is complete.
 4. **Optional content track (independent of the release path):** array element
-   lifecycle operations and Byte map scalars are implemented and documented in
-   `docs/operation-expansion-design.md`; broader higher-risk operations
-   (opaque/raw asset replacement, MCPK/script editing, FName/object-reference
-   maps and soft/object arrays) still need explicit format, safety, and
-   compatibility decisions. The self-owned Unreal sample project remains future
-   work behind the existing `ARCHITECTURE.md` notes.
+   lifecycle operations, Byte map scalars, FName/soft-object/object-reference
+   maps, and soft-object/object-reference arrays are implemented and documented
+   in `docs/operation-expansion-design.md`; the remaining higher-risk
+   operations (opaque/raw asset replacement and MCPK/script editing) still need
+   explicit format, safety, and compatibility decisions. The self-owned Unreal
+   sample project remains future work behind the existing `ARCHITECTURE.md`
+   notes.
 
 ## Non-goals for now
 

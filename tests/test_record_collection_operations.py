@@ -26,12 +26,14 @@ from moonanchor.adapters.record import (
     DataTableSetArrayHandler,
     DataTableSetMapEntryHandler,
     DataTableSetStructFieldHandler,
+    DataTableSoftObject,
     DataTableStruct,
     DataTableText,
     DataTableVector,
     record_registry,
 )
 from tests.test_pipeline import TARGET, fixture_bundle, write_mod
+from tests import test_record_datatable as tdt
 from tests.test_record_datatable import (
     array_struct_prop,
     build_fixture,
@@ -102,6 +104,13 @@ def map_scalar_bytes(type_name, value):
         return bytes([value])
     if type_name == "StrProperty":
         return fstring(value)
+    if type_name in ("EnumProperty", "NameProperty"):
+        return fname(value)
+    if type_name == "SoftObjectProperty":
+        asset_path, sub_path = value
+        return fname(asset_path) + fstring(sub_path)
+    if type_name == "ObjectProperty":
+        return struct.pack("<i", value)
     raise AssertionError(f"unsupported test map scalar type {type_name!r}")
 
 
@@ -135,6 +144,13 @@ def read_test_fstring(body, pos):
     return raw[:-2].decode("utf-16-le"), pos + units * 2
 
 
+def read_test_fname(body, pos):
+    index, number = struct.unpack_from("<II", body, pos)
+    name = tdt.NAMES[index]
+    display = name if number == 0 else f"{name}_{number - 1}"
+    return display, pos + 8
+
+
 def read_test_map_scalar(body, pos, type_name):
     if type_name == "IntProperty":
         return struct.unpack_from("<i", body, pos)[0], pos + 4
@@ -146,6 +162,14 @@ def read_test_map_scalar(body, pos, type_name):
         return body[pos], pos + 1
     if type_name == "StrProperty":
         return read_test_fstring(body, pos)
+    if type_name in ("EnumProperty", "NameProperty"):
+        return read_test_fname(body, pos)
+    if type_name == "SoftObjectProperty":
+        asset_path, pos = read_test_fname(body, pos)
+        sub_path, pos = read_test_fstring(body, pos)
+        return DataTableSoftObject(asset_path, sub_path), pos
+    if type_name == "ObjectProperty":
+        return struct.unpack_from("<i", body, pos)[0], pos + 4
     raise AssertionError(f"unsupported test map scalar type {type_name!r}")
 
 
@@ -545,34 +569,16 @@ class DataTableSetArrayHandlerTests(unittest.TestCase):
             )
 
     def test_empty_array_cannot_bypass_unsupported_inner_types(self):
-        table = self.codec.decode(fixture_bundle())
-        with self.assertRaises(DataTableOperationError) as ctx:
-            self.handler.apply(
-                table,
-                operation(
-                    {
-                        "row": "Alpha",
-                        "property": "ObjectRefs",
-                        "value": [],
-                    }
-                ),
-            )
-        self.assertIn(
-            "does not support ArrayProperty inner type 'ObjectProperty'",
-            str(ctx.exception),
-        )
         bundle = custom_bundle(
             [
-                array_prop("Level", "SoftObjectProperty", []),
-                array_prop("Rate", "ArrayProperty", []),
-                array_prop("Title", "MapProperty", []),
+                array_prop("Level", "ArrayProperty", []),
+                array_prop("Rate", "MapProperty", []),
             ]
         )
         custom_table = self.codec.decode(bundle)
         for prop_name, inner_type in (
-            ("Level", "SoftObjectProperty"),
-            ("Rate", "ArrayProperty"),
-            ("Title", "MapProperty"),
+            ("Level", "ArrayProperty"),
+            ("Rate", "MapProperty"),
         ):
             with self.subTest(property=prop_name):
                 with self.assertRaises(DataTableOperationError) as ctx:
@@ -602,8 +608,8 @@ class DataTableSetArrayHandlerTests(unittest.TestCase):
                     struct_body(
                         array_prop(
                             "Numbers",
-                            "ObjectProperty",
-                            [struct.pack("<i", -2)],
+                            "MapProperty",
+                            [],
                         )
                     ),
                 )
@@ -623,7 +629,7 @@ class DataTableSetArrayHandlerTests(unittest.TestCase):
         with self.assertRaises(DataTableOperationError) as ctx:
             field_handler.apply(nested_table, op)
         self.assertIn(
-            "does not support ArrayProperty inner type 'ObjectProperty'",
+            "does not support ArrayProperty inner type 'MapProperty'",
             str(ctx.exception),
         )
 
@@ -852,9 +858,18 @@ class DataTableSetArrayHandlerTests(unittest.TestCase):
                 {
                     "row": "Alpha",
                     "property": "ObjectRefs",
-                    "value": [1],
+                    "value": [True],
                 },
-                "does not support ArrayProperty inner type 'ObjectProperty'",
+                "signed 32-bit package-local object index",
+            ),
+            (
+                self.table,
+                {
+                    "row": "Alpha",
+                    "property": "ObjectRefs",
+                    "value": [2],
+                },
+                "outside the package import/export table range",
             ),
             (
                 self.table,
@@ -1455,14 +1470,14 @@ class DataTableMapHandlerTests(unittest.TestCase):
                     "value": "B",
                 },
                 MAP_SET_OP,
-                "only supports MapProperty cells",
+                "well-formed MapProperty body",
             ),
             (
                 self.remove_handler,
                 default_table,
                 {"row": "Alpha", "property": "RefMap", "key": 1},
                 MAP_REMOVE_OP,
-                "only supports MapProperty cells",
+                "well-formed MapProperty body",
             ),
             (
                 self.set_handler,

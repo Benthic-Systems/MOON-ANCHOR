@@ -112,12 +112,14 @@ declarative `ModOperation` entries. Built-in operations are provided:
   struct cells
 - `datatable.set_struct_field` - scalar, FText, native-struct, or array fields
   inside tagged structs by field path
-- `datatable.set_array` - scalar, FText, native-struct, or tagged-struct array
-  cell replacement
+- `datatable.set_array` - scalar, FName/reference, FText, native-struct, or
+  tagged-struct array cell replacement (including soft-object and object
+  reference elements)
 - `datatable.insert_array_element` / `datatable.remove_array_element` /
   `datatable.move_array_element` - array element lifecycle edits
-- `datatable.set_map_entry` / `datatable.remove_map_entry` - self-contained
-  scalar key/value `MapProperty` entry edits (Bool, Byte, Float, Int, Str)
+- `datatable.set_map_entry` / `datatable.remove_map_entry` - scalar,
+  FName-backed, soft-object, and object-reference `MapProperty` entry edits
+  (Bool, Byte, Float, Int, Str, Name, Enum, SoftObject, Object)
 - `datatable.add_row` / `datatable.remove_row` / `datatable.rename_row` -
   DataTable row lifecycle operations with prototype cloning
 - `locres.replace_string` / `locres.add_string` / `locres.remove_string` -
