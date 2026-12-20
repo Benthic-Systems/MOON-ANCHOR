@@ -27,11 +27,12 @@ validates, builds, and installs them safely, and never executes mod content.
 
 ## Status
 
-Stable (`v1.9.0`). The user-local live Record acceptance check passed (see
-[docs/acceptance-record.md](docs/acceptance-record.md)), and distribution
-authorization status is recorded in [SCOPE.md](SCOPE.md). Live in-game
-load/override confirmation remains an explicit user-local opt-in check; an
-Unreal sample project is still future work.
+Stable (`v1.9.0`). The user-local live Record acceptance checks passed: the
+title-flow DataTable patch-pak override and the loose `Script.uep` startup
+probe (see [docs/acceptance-record.md](docs/acceptance-record.md)). Valid
+`Script.uep` payload/script compatibility remains unverified. Distribution
+authorization status is recorded in [SCOPE.md](SCOPE.md); an Unreal sample
+project is still future work.
 
 ## Requirements
 

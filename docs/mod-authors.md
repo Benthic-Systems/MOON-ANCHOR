@@ -450,9 +450,11 @@ operations on the same entry conflict before either is applied. `record.mcpk`
 cannot share one target with `record.raw` or any other codec. The loose
 staged `Record/Content/Script.uep` output installs through
 `install <stage> --apply` as a backed-up loose file; patch-pak packaging
-rejects that target. Engine-level behavior, script/bytecode validity,
-compression/encryption, and `raw_size` semantics are outside the framework
-and live in-game compatibility is unverified.
+rejects that target. Script/bytecode validity, compression/encryption, and
+`raw_size` semantics are outside the framework; a 2026-12-20 user-local
+probe confirmed the demo reads the loose file at startup, while valid
+payload/script compatibility remains unverified (see
+[acceptance-record.md](acceptance-record.md)).
 
 ### `locres.replace_string`
 

@@ -5,6 +5,11 @@ All notable changes to MOON ANCHOR are documented here.
 ## [Unreleased]
 
 ### Added
+- Recorded the 2026-12-20 user-local live `Script.uep` loose-file probe in
+  `docs/acceptance-record.md`: replacing 100 opaque MCPK entries via
+  `mcpk.replace_entry` hung the demo before the title screen, and stock
+  restoration launched normally; valid payload/script compatibility remains
+  unverified.
 - Website player downloads: landing-page hero "Download for Windows" button
   (direct stable `moonanchor-win64.zip` asset link), "Open AP Planner" action,
   and a three-step Get Started section covering download, checksum
