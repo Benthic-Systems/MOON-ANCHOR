@@ -457,6 +457,13 @@ python -B -m moonanchor catalog verify dist\catalog.json
 python -B -m moonanchor catalog verify dist\catalog.json --skip-remote
 python -B -m moonanchor catalog install dist\catalog.json my-mod
 python -B -m moonanchor catalog install dist\catalog.json my-mod --apply
+
+# Hosted catalog URLs are explicit opt-in network access
+python -B -m moonanchor catalog list https://example.test/mods/catalog.json
+python -B -m moonanchor catalog show https://example.test/mods/catalog.json my-mod
+python -B -m moonanchor catalog verify https://example.test/mods/catalog.json --download
+python -B -m moonanchor catalog download https://example.test/mods/catalog.json my-mod --output my-mod.moonmod
+python -B -m moonanchor catalog install https://example.test/mods/catalog.json my-mod --download
 ```
 
 Bundles listed by `catalog build` must live under the catalog output directory;
@@ -480,15 +487,23 @@ commands. `catalog install` verifies the selected local entry's size,
 checksum, bundle metadata, and `repak` pak before reusing the normal dry-run
 and `--apply` installer. `catalog verify` checks referenced local bundle
 files, sizes, checksums, and metadata; it fails on `https://` entries unless
-`--skip-remote` is passed, which verifies local entries and reports skipped
-remote entries.
+`--skip-remote` is passed (verifies local entries and reports skipped remote
+entries) or `--download` is passed (explicitly downloads and verifies remote
+entries).
 
-The core stays offline: remote entries cannot be downloaded or verified by the
-CLI. `catalog show` prints the URL, expected size/SHA-256, and a ready-to-run
-`install <file> --sha256 <digest>` command for after manual download;
-`catalog install` refuses remote entries. A catalog is discovery metadata
-only, not a trust grant: installing any downloaded bundle still runs full
-bundle validation and `repak` verification. See
+A catalog can also be loaded from a plain `https://...json` URL with
+`catalog list`, `show`, `verify`, `download`, or `install`; relative
+entry paths resolve against that URL. Network access stays off by default:
+remote entries are refused unless `--download` is explicit. `catalog show`
+prints the resolved URL, expected size/SHA-256, and ready-to-run download and
+install commands for after manual download. `catalog download` fetches one
+remote entry to a new `--output` path, verifies HTTPS transport, expected
+size and SHA-256, and full bundle metadata before publishing, and never
+overwrites an existing file. `catalog verify --download` and
+`catalog install --download` use temporary downloaded copies; installs
+remain dry-run until `--apply`. A catalog is discovery metadata only, not a
+trust grant: installing any downloaded bundle still runs full bundle
+validation and `repak` verification. See
 [catalog-hosting.md](catalog-hosting.md) for a GitHub Pages-compatible static
 layout.
 

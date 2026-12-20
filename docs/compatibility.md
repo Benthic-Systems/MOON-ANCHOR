@@ -48,8 +48,12 @@ synthetic fixtures and tests are supported.
   `description`, `author`, `version`, `https://` `homepage`, unique
   `tags`). Deterministic sorted entries, at most 4 MiB / 1000 entries, strict
   schema/duplicate/path validation, and local bundle verification of size,
-  checksum, and metadata. Bundles in catalogs must match the verified
-  `.moonmod` format above.
+  checksum, and metadata. Catalogs may be local files or plain
+  `https://...json` URLs; relative entry paths in a hosted catalog resolve
+  against the catalog URL. Remote bundle downloads are explicit opt-in via
+  `catalog download`, `catalog verify --download`, or
+  `catalog install --download`; offline defaults remain. Bundles in catalogs
+  must match the verified `.moonmod` format above.
 
 ## Operation support
 
@@ -97,12 +101,15 @@ schemas, and conflict rules. In summary:
   `1.0.0` authorization status is recorded in [SCOPE.md](../SCOPE.md).
 - Running-game detection is best-effort for processes the user can inspect
   and fails closed on unsupported platforms or enumeration failures.
-- Offline catalog UX is implemented (`catalog list`/`show`/`install`,
-  `catalog verify --skip-remote`, and v2 display metadata), with a GitHub
-  Pages-compatible layout documented in
-  [docs/catalog-hosting.md](catalog-hosting.md). Hosted catalog browser pages
-  and automatic bundle downloading are not implemented; the core never fetches
-  remote entries.
+- Catalog UX is implemented (`catalog list`/`show`/`install`/`download`,
+  `catalog verify --skip-remote` or `--download`, hosted `https://`
+  catalog URLs, v2 display metadata, and explicit opt-in verified downloads),
+  with a GitHub Pages-compatible layout documented in
+  [docs/catalog-hosting.md](catalog-hosting.md). Remote fetches are never
+  automatic (they require an `https://` catalog URL or `--download`), use
+  stdlib HTTPS/TLS verification, and write downloads only to caller-selected
+  paths without overwriting. Generated hosted catalog browser web pages are
+  not implemented.
 - The optional Windows executable wrapper is a CI-built archive only; the
   Python package wheel is the primary supported runtime, and PyInstaller's
   compiled bootloader output may not be bit-for-bit reproducible across

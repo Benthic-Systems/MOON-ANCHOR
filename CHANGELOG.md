@@ -4,6 +4,28 @@ All notable changes to MOON ANCHOR are documented here.
 
 ## [Unreleased]
 
+### Added
+- Hosted catalogs: `catalog list`, `show`, `verify`,
+  `download`, and `install` accept plain `https://...json`
+  catalog URLs in addition to local files; relative entry paths in a hosted
+  catalog resolve against the catalog URL.
+- Explicit opt-in verified downloads: `catalog download <catalog> <mod-id>
+  --output <file>`, `catalog verify --download`, and
+  `catalog install --download` fetch `https://` bundles with
+  bounded size, size/SHA-256 checks, safe https-only redirects, full bundle
+  validation, and no-overwrite output.
+- Public catalog helpers `load_mod_catalog_url(url)`,
+  `resolve_catalog_bundle_url(catalog, entry)`, and
+  `download_catalog_bundle(catalog, mod_id, output_path)`;
+  `ModCatalog` records `source_url`, `location`, and
+  `is_remote`, and `verify_mod_catalog(...)` accepts
+  `download=False`.
+
+### Changed
+- `catalog show` resolves hosted bundle download URLs and prints
+  `catalog download` / `catalog install --download` commands;
+  remote entries still require explicit opt-in and remain refused by default.
+
 ## [1.1.0] - 2026-12-19
 
 ### Added

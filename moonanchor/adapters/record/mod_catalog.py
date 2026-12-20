@@ -11,13 +11,19 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 import hashlib
+import http.client
+import io
 import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import ssl
 import stat
+import tempfile
 import unicodedata
-from urllib.parse import urlsplit
+from urllib import error as urlerror
+from urllib import request as urlrequest
+from urllib.parse import urljoin, urlsplit
 
 from ...contracts import is_platform_root_system_link, validate_mod_id
 from ...manifest import SUPPORTED_FORMAT_VERSIONS
@@ -40,6 +46,9 @@ _SUPPORTED_CATALOG_FORMAT_VERSIONS = (1, 2)
 _MAX_CATALOG_BYTES = 4 * 1024 * 1024
 _MAX_ENTRIES = 1000
 _MAX_URL_LENGTH = 2048
+_MAX_BUNDLE_BYTES = 256 * 1024 * 1024
+_DOWNLOAD_TIMEOUT = 60.0
+_DOWNLOAD_CHUNK_SIZE = 64 * 1024
 _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
 _RELATIVE_SEGMENT_RE = re.compile(r"[A-Za-z0-9._-]+\Z")
 _RESERVED_NAME_RE = re.compile(
@@ -266,12 +275,31 @@ class ModCatalogEntry:
 
 @dataclass(frozen=True)
 class ModCatalog:
-    """A loaded, schema-validated static mod catalog."""
+    """A loaded, schema-validated static mod catalog.
 
-    path: Path
+    `path` is set for a local catalog file; `source_url` is set when the
+    catalog itself was loaded from an https URL. Relative entry paths in a
+    remote catalog resolve against `source_url`.
+    """
+
+    path: Path | None
     format_version: int
     profile: str
     entries: tuple[ModCatalogEntry, ...]
+    source_url: str | None = None
+
+    @property
+    def location(self) -> str:
+        """Display the catalog path or source URL."""
+        if self.source_url is not None:
+            return self.source_url
+        if self.path is None:
+            return "(unknown)"
+        return str(self.path)
+
+    @property
+    def is_remote(self) -> bool:
+        return self.source_url is not None
 
     def to_json_object(self) -> dict[str, object]:
         return {
@@ -351,6 +379,32 @@ def _reject_constant(value: str) -> object:
     raise ModCatalogError(f"unsupported JSON constant: {value}")
 
 
+def _decode_json_object(raw: bytes, label: str) -> dict[str, object]:
+    try:
+        decoded = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ModCatalogError(f"{label} JSON is not valid UTF-8") from exc
+    try:
+        value = json.loads(
+            decoded,
+            object_pairs_hook=_reject_duplicate_keys,
+            parse_constant=_reject_constant,
+        )
+    except ModCatalogError:
+        raise
+    except RecursionError as exc:
+        raise ModCatalogError(f"{label} JSON nesting is too deep") from exc
+    except json.JSONDecodeError as exc:
+        raise ModCatalogError(
+            f"{label} JSON is malformed: {exc.msg}"
+        ) from exc
+    except ValueError as exc:
+        raise ModCatalogError(f"{label} JSON is invalid: {exc}") from exc
+    if not isinstance(value, dict):
+        raise ModCatalogError(f"{label} JSON must be an object")
+    return value
+
+
 def _read_json_object(path: Path, label: str) -> dict[str, object]:
     _assert_no_link_components(path, label)
     if _is_link(path):
@@ -386,29 +440,7 @@ def _read_json_object(path: Path, label: str) -> dict[str, object]:
         raise ModCatalogError(f"cannot read {label} {path}: {exc}") from exc
     if len(raw) > _MAX_CATALOG_BYTES:
         raise ModCatalogError(f"{label} JSON exceeds 4 MiB")
-    try:
-        decoded = raw.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise ModCatalogError(f"{label} JSON is not valid UTF-8") from exc
-    try:
-        value = json.loads(
-            decoded,
-            object_pairs_hook=_reject_duplicate_keys,
-            parse_constant=_reject_constant,
-        )
-    except ModCatalogError:
-        raise
-    except RecursionError as exc:
-        raise ModCatalogError(f"{label} JSON nesting is too deep") from exc
-    except json.JSONDecodeError as exc:
-        raise ModCatalogError(
-            f"{label} JSON is malformed: {exc.msg}"
-        ) from exc
-    except ValueError as exc:
-        raise ModCatalogError(f"{label} JSON is invalid: {exc}") from exc
-    if not isinstance(value, dict):
-        raise ModCatalogError(f"{label} JSON must be an object")
-    return value
+    return _decode_json_object(raw, label)
 
 
 def _validate_sha256(value: object, label: str) -> str:
@@ -423,24 +455,60 @@ def _validate_size(value: object, label: str, *, positive: bool = False) -> int:
     return value
 
 
+def _validate_https_url(
+    value: object, label: str, *, suffix: str | None = None
+) -> str:
+    if not isinstance(value, str) or not value or len(value) > _MAX_URL_LENGTH:
+        raise ModCatalogError(
+            f"{label} must be a non-empty https URL"
+        )
+    if (
+        value != value.strip()
+        or "\\" in value
+        or any(
+            ord(char) <= 0x20
+            or ord(char) == 0x7F
+            or char in "\"<>^`{|}"
+            for char in value
+        )
+    ):
+        raise ModCatalogError(f"{label} contains unsafe characters")
+    try:
+        parsed = urlsplit(value)
+        parsed.port
+    except ValueError as exc:
+        raise ModCatalogError(f"{label} is not a valid https URL") from exc
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.fragment
+    ):
+        raise ModCatalogError(
+            f"{label} must be a plain https URL without credentials or a "
+            "fragment"
+        )
+    if suffix is not None and not parsed.path.lower().endswith(suffix):
+        raise ModCatalogError(f"{label} must end with {suffix}")
+    return value
+
+
+def _validate_catalog_url(value: object) -> str:
+    return _validate_https_url(
+        value, "catalog URL", suffix=".json"
+    )
+
+
 def _validate_bundle_url(value: object) -> str:
     if not isinstance(value, str) or not value or len(value) > _MAX_URL_LENGTH:
         raise ModCatalogError("bundle path must be a non-empty string")
     if "\x00" in value or "\\" in value or value != value.strip():
         raise ModCatalogError("bundle path contains unsafe characters")
     if value.startswith("https://"):
-        parsed = urlsplit(value)
-        if (
-            parsed.scheme != "https"
-            or not parsed.netloc
-            or parsed.username is not None
-            or parsed.password is not None
-            or parsed.fragment
-        ):
-            raise ModCatalogError("bundle URL must be a plain https URL")
-        if not parsed.path.lower().endswith(BUNDLE_SUFFIX):
-            raise ModCatalogError("bundle URL must end with .moonmod")
-        return value
+        return _validate_https_url(
+            value, "bundle URL", suffix=BUNDLE_SUFFIX
+        )
     if "://" in value or value.startswith("/") or ":" in value.split("/", 1)[0]:
         raise ModCatalogError("bundle path must be relative or https")
     path = PurePosixPath(value)
@@ -541,6 +609,10 @@ def _parse_entry(
     bundle_size = _validate_size(
         bundle["size"], f"{label} bundle size", positive=True
     )
+    if bundle_size > _MAX_BUNDLE_BYTES:
+        raise ModCatalogError(
+            f"{label} bundle size exceeds {_MAX_BUNDLE_BYTES} bytes"
+        )
     pak = _require_exact_keys(
         entry["pak"],
         {"sha256", "size", "version", "mount_point"},
@@ -661,6 +733,209 @@ def load_mod_catalog(path: str | os.PathLike[str]) -> ModCatalog:
         format_version=version,
         profile=profile,
         entries=entries,
+    )
+
+
+class _HttpsOnlyRedirectHandler(urlrequest.HTTPRedirectHandler):
+    """Reject redirects that leave plain https URLs."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        try:
+            target = urljoin(req.full_url, newurl)
+        except ValueError as exc:
+            raise ModCatalogError(
+                "download redirect URL is invalid"
+            ) from exc
+        target = _validate_https_url(target, "download redirect URL")
+        return super().redirect_request(
+            req, fp, code, msg, headers, target
+        )
+
+
+def _build_https_opener() -> urlrequest.OpenerDirector:
+    return urlrequest.build_opener(
+        _HttpsOnlyRedirectHandler(),
+        urlrequest.HTTPSHandler(context=ssl.create_default_context()),
+    )
+
+
+def _open_https(url: str, timeout: float):
+    request = urlrequest.Request(
+        url,
+        headers={
+            "Accept": "*/*",
+            "Accept-Encoding": "identity",
+            "User-Agent": "moonanchor-catalog",
+        },
+        method="GET",
+    )
+    return _build_https_opener().open(request, timeout=timeout)
+
+
+def _response_header(response, name: str) -> str | None:
+    headers = getattr(response, "headers", None)
+    if headers is None:
+        return None
+    getter = getattr(headers, "get", None)
+    if not callable(getter):
+        return None
+    value = getter(name)
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ModCatalogError(f"download response has invalid {name}")
+    return value
+
+
+def _download_stream(
+    url: str,
+    handle,
+    *,
+    maximum: int,
+    expected_size: int | None,
+    label: str,
+) -> tuple[str, int]:
+    """Stream *url* into *handle* with strict HTTP, size, and hash checks."""
+    digest = hashlib.sha256()
+    total = 0
+    declared_size: int | None = None
+    response = None
+    try:
+        response = _open_https(url, _DOWNLOAD_TIMEOUT)
+        status = getattr(response, "status", None)
+        if status is None:
+            getcode = getattr(response, "getcode", None)
+            status = getcode() if callable(getcode) else None
+        if status != 200:
+            raise ModCatalogError(
+                f"{label} download failed with HTTP status {status}: {url}"
+            )
+        final_url = url
+        geturl = getattr(response, "geturl", None)
+        if callable(geturl):
+            final_url = geturl()
+        if final_url != url:
+            _validate_https_url(final_url, f"{label} download URL")
+        encoding = _response_header(response, "Content-Encoding")
+        if encoding is not None and encoding.strip().lower() not in (
+            "",
+            "identity",
+        ):
+            raise ModCatalogError(
+                f"{label} download uses unsupported Content-Encoding: {url}"
+            )
+        declared_raw = _response_header(response, "Content-Length")
+        if declared_raw is not None:
+            text = declared_raw.strip()
+            if not text.isdigit():
+                raise ModCatalogError(
+                    f"{label} download has invalid Content-Length: {url}"
+                )
+            declared_size = int(text)
+            if declared_size > maximum:
+                if expected_size is not None:
+                    raise ModCatalogError(
+                        f"{label} download size mismatch for {url}: "
+                        f"expected {expected_size} bytes, server declared "
+                        f"{declared_size}"
+                    )
+                raise ModCatalogError(
+                    f"{label} download exceeds {maximum} bytes: {url}"
+                )
+            if (
+                expected_size is not None
+                and declared_size != expected_size
+            ):
+                raise ModCatalogError(
+                    f"{label} download size mismatch for {url}: "
+                    f"expected {expected_size} bytes, server declared "
+                    f"{declared_size}"
+                )
+        while True:
+            chunk = response.read(_DOWNLOAD_CHUNK_SIZE)
+            if not chunk:
+                break
+            if not isinstance(chunk, (bytes, bytearray)):
+                raise ModCatalogError(
+                    f"{label} download returned invalid data: {url}"
+                )
+            total += len(chunk)
+            if total > maximum:
+                if expected_size is not None:
+                    raise ModCatalogError(
+                        f"{label} download size mismatch for {url}: "
+                        f"expected {expected_size} bytes, server sent more"
+                    )
+                raise ModCatalogError(
+                    f"{label} download exceeds {maximum} bytes: {url}"
+                )
+            digest.update(chunk)
+            try:
+                handle.write(chunk)
+            except OSError as exc:
+                raise ModCatalogError(
+                    f"cannot write {label} download: {exc}"
+                ) from exc
+    except ModCatalogError:
+        raise
+    except urlerror.HTTPError as exc:
+        try:
+            exc.close()
+        except OSError:
+            pass
+        raise ModCatalogError(
+            f"failed to download {label} {url}: HTTP {exc.code}"
+        ) from exc
+    except (
+        urlerror.URLError,
+        OSError,
+        TimeoutError,
+        http.client.HTTPException,
+        ValueError,
+    ) as exc:
+        raise ModCatalogError(
+            f"failed to download {label} {url}: {exc}"
+        ) from exc
+    finally:
+        if response is not None:
+            close = getattr(response, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except OSError:
+                    pass
+    if expected_size is not None and total != expected_size:
+        raise ModCatalogError(
+            f"{label} download size mismatch for {url}: "
+            f"expected {expected_size} bytes, got {total}"
+        )
+    if declared_size is not None and total != declared_size:
+        raise ModCatalogError(
+            f"{label} download was truncated or changed: {url} "
+            f"declared {declared_size} bytes, got {total}"
+        )
+    return digest.hexdigest(), total
+
+
+def load_mod_catalog_url(url: str) -> ModCatalog:
+    """Fetch and strictly validate a static catalog from an https URL."""
+    catalog_url = _validate_catalog_url(url)
+    buffer = io.BytesIO()
+    _download_stream(
+        catalog_url,
+        buffer,
+        maximum=_MAX_CATALOG_BYTES,
+        expected_size=None,
+        label="catalog",
+    )
+    value = _decode_json_object(buffer.getvalue(), "mod catalog")
+    version, profile, entries = _parse_catalog_object(value)
+    return ModCatalog(
+        path=None,
+        format_version=version,
+        profile=profile,
+        entries=entries,
+        source_url=catalog_url,
     )
 
 
@@ -891,6 +1166,49 @@ def build_mod_catalog(
     return catalog
 
 
+def _entry_remote_url(
+    catalog: ModCatalog, entry: ModCatalogEntry
+) -> str | None:
+    if entry.url.startswith("https://"):
+        return entry.url
+    if catalog.source_url is not None:
+        try:
+            resolved = urljoin(catalog.source_url, entry.url)
+        except ValueError as exc:
+            raise ModCatalogError(
+                f"cannot resolve remote bundle URL: {entry.url}"
+            ) from exc
+        return _validate_bundle_url(resolved)
+    return None
+
+
+def resolve_catalog_bundle_url(
+    catalog: ModCatalog, entry: ModCatalogEntry
+) -> str | None:
+    """Resolve an entry to an https download URL, or None if local."""
+    if not isinstance(catalog, ModCatalog):
+        raise ModCatalogError("catalog must be a ModCatalog")
+    if not isinstance(entry, ModCatalogEntry):
+        raise ModCatalogError("catalog entry must be a ModCatalogEntry")
+    if entry not in catalog.entries:
+        raise ModCatalogError("catalog entry does not belong to catalog")
+    return _entry_remote_url(catalog, entry)
+
+
+def _local_bundle_root(
+    catalog: ModCatalog,
+    bundle_dir: str | os.PathLike[str] | None,
+) -> Path:
+    if bundle_dir is not None:
+        return Path(bundle_dir)
+    if catalog.path is None:
+        raise ModCatalogError(
+            "remote catalog has no local bundle directory; use catalog "
+            "download"
+        )
+    return catalog.path.parent
+
+
 def _resolve_local_bundle(root: Path, entry: ModCatalogEntry) -> Path:
     if entry.is_remote:
         raise ModCatalogError(
@@ -923,8 +1241,62 @@ def resolve_catalog_bundle_path(
         raise ModCatalogError("catalog entry must be a ModCatalogEntry")
     if entry not in catalog.entries:
         raise ModCatalogError("catalog entry does not belong to catalog")
-    root = Path(catalog.path.parent if bundle_dir is None else bundle_dir)
+    url = _entry_remote_url(catalog, entry)
+    if url is not None:
+        raise ModCatalogError(
+            f"cannot resolve local bundle path for remote catalog entry: {url}"
+        )
+    root = _local_bundle_root(catalog, bundle_dir)
     return _resolve_local_bundle(root, entry)
+
+
+def _verify_bundle_metadata(
+    bundle: ModBundle, entry: ModCatalogEntry, label: str
+) -> None:
+    if bundle.mod_id != entry.mod_id:
+        raise ModCatalogError(
+            f"bundle mod_id mismatch for {label}: "
+            f"expected {entry.mod_id!r}, got {bundle.mod_id!r}"
+        )
+    checks = (
+        ("profile", bundle.profile, entry.profile),
+        (
+            "bundle_format_version",
+            BUNDLE_FORMAT_VERSION,
+            entry.bundle_format_version,
+        ),
+        (
+            "manifest_format_version",
+            bundle.manifest_format_version,
+            entry.manifest_format_version,
+        ),
+        ("bundle_sha256", bundle.archive_sha256, entry.bundle_sha256),
+        ("bundle_size", bundle.archive_size, entry.bundle_size),
+        ("pak_sha256", bundle.pak_sha256, entry.pak_sha256),
+        ("pak_size", bundle.pak_size, entry.pak_size),
+        ("pak_version", bundle.pak_version, entry.pak_version),
+        ("mount_point", bundle.mount_point, entry.mount_point),
+        (
+            "source_manifest_sha256",
+            bundle.source_manifest_sha256,
+            entry.source_manifest_sha256,
+        ),
+        (
+            "source_manifest_size",
+            bundle.source_manifest_size,
+            entry.source_manifest_size,
+        ),
+        (
+            "source_file_count",
+            len(bundle.source_files),
+            entry.source_file_count,
+        ),
+    )
+    for field, actual, expected in checks:
+        if actual != expected:
+            raise ModCatalogError(
+                f"catalog metadata mismatch for {label}: {field}"
+            )
 
 
 def _verify_local_entry(root: Path, entry: ModCatalogEntry) -> ModCatalogEntry:
@@ -956,30 +1328,7 @@ def _verify_local_entry(root: Path, entry: ModCatalogEntry) -> ModCatalogEntry:
         raise ModCatalogError(
             f"catalog bundle {entry.url} failed validation: {exc}"
         ) from exc
-    actual = _entry_from_bundle(bundle, bundle_path, root)
-    if actual.mod_id != entry.mod_id:
-        raise ModCatalogError(
-            f"bundle mod_id mismatch for {entry.url}: "
-            f"expected {entry.mod_id!r}, got {actual.mod_id!r}"
-        )
-    for field in (
-        "profile",
-        "bundle_format_version",
-        "manifest_format_version",
-        "bundle_sha256",
-        "bundle_size",
-        "pak_sha256",
-        "pak_size",
-        "pak_version",
-        "mount_point",
-        "source_manifest_sha256",
-        "source_manifest_size",
-        "source_file_count",
-    ):
-        if getattr(actual, field) != getattr(entry, field):
-            raise ModCatalogError(
-                f"catalog metadata mismatch for {entry.url}: {field}"
-            )
+    _verify_bundle_metadata(bundle, entry, entry.url)
     return entry
 
 
@@ -992,8 +1341,161 @@ def verify_mod_catalog_entry(
     if not isinstance(catalog, ModCatalog):
         raise ModCatalogError("catalog must be a ModCatalog")
     entry = catalog.entry(mod_id)
-    root = Path(catalog.path.parent if bundle_dir is None else bundle_dir)
+    url = _entry_remote_url(catalog, entry)
+    if url is not None:
+        raise ModCatalogError(
+            f"cannot verify remote catalog entry locally: {url}"
+        )
+    root = _local_bundle_root(catalog, bundle_dir)
     return _verify_local_entry(root, entry)
+
+
+def _publish_download(temp_path: Path, destination: Path) -> None:
+    try:
+        os.link(temp_path, destination)
+        return
+    except FileExistsError as exc:
+        raise ModCatalogError(
+            f"download output already exists: {destination}"
+        ) from exc
+    except OSError:
+        pass
+    descriptor: int | None = None
+    try:
+        descriptor = os.open(
+            destination,
+            os.O_WRONLY
+            | os.O_CREAT
+            | os.O_EXCL
+            | getattr(os, "O_BINARY", 0),
+            0o644,
+        )
+        with os.fdopen(descriptor, "wb") as target:
+            descriptor = None
+            with temp_path.open("rb") as source:
+                while True:
+                    chunk = source.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    target.write(chunk)
+            target.flush()
+            os.fsync(target.fileno())
+    except FileExistsError as exc:
+        raise ModCatalogError(
+            f"download output already exists: {destination}"
+        ) from exc
+    except OSError as exc:
+        if descriptor is not None:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+        try:
+            destination.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise ModCatalogError(
+            f"cannot write download output {destination}: {exc}"
+        ) from exc
+    except BaseException:
+        if descriptor is not None:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+        try:
+            destination.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def download_catalog_bundle(
+    catalog: ModCatalog,
+    mod_id: str,
+    output_path: str | os.PathLike[str],
+) -> Path:
+    """Download and fully verify one remote catalog bundle into a new file."""
+    if not isinstance(catalog, ModCatalog):
+        raise ModCatalogError("catalog must be a ModCatalog")
+    entry = catalog.entry(mod_id)
+    url = resolve_catalog_bundle_url(catalog, entry)
+    if url is None:
+        raise ModCatalogError(
+            f"catalog entry is local and cannot be downloaded: "
+            f"{entry.mod_id!r}"
+        )
+    if not isinstance(output_path, (str, os.PathLike)):
+        raise ModCatalogError("download output must be a path")
+    destination = Path(output_path)
+    try:
+        _assert_no_link_components(destination, "download output")
+        if destination.suffix.casefold() != BUNDLE_SUFFIX:
+            raise ModCatalogError(
+                f"download output must end with {BUNDLE_SUFFIX}: "
+                f"{destination}"
+            )
+        parent = destination.parent
+        if not parent.is_dir():
+            raise ModCatalogError(
+                f"download output directory does not exist: {parent}"
+            )
+        if destination.exists() or destination.is_symlink():
+            raise ModCatalogError(
+                f"download output already exists: {destination}"
+            )
+    except OSError as exc:
+        raise ModCatalogError(
+            f"cannot inspect download output: {exc}"
+        ) from exc
+    if entry.bundle_size > _MAX_BUNDLE_BYTES:
+        raise ModCatalogError(
+            f"catalog bundle size exceeds {_MAX_BUNDLE_BYTES} bytes"
+        )
+    try:
+        descriptor, temp_name = tempfile.mkstemp(
+            prefix=".moonanchor-download-",
+            suffix=".part",
+            dir=os.fspath(parent),
+        )
+    except OSError as exc:
+        raise ModCatalogError(
+            f"cannot create download temporary file: {exc}"
+        ) from exc
+    temp_path = Path(temp_name)
+    try:
+        try:
+            with os.fdopen(descriptor, "wb") as handle:
+                digest, size = _download_stream(
+                    url,
+                    handle,
+                    maximum=entry.bundle_size,
+                    expected_size=entry.bundle_size,
+                    label="bundle",
+                )
+        except OSError as exc:
+            raise ModCatalogError(
+                f"cannot write bundle download: {exc}"
+            ) from exc
+        if digest != entry.bundle_sha256 or size != entry.bundle_size:
+            raise ModCatalogError(
+                f"bundle checksum mismatch for {url}: "
+                f"expected {entry.bundle_sha256}, got {digest}"
+            )
+        try:
+            bundle = load_mod_bundle(temp_path)
+        except BundleError as exc:
+            raise ModCatalogError(
+                f"catalog bundle {url} failed validation: {exc}"
+            ) from exc
+        _verify_bundle_metadata(bundle, entry, url)
+        _publish_download(temp_path, destination)
+    finally:
+        try:
+            temp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return destination
 
 
 def verify_mod_catalog(
@@ -1001,26 +1503,54 @@ def verify_mod_catalog(
     bundle_dir: str | os.PathLike[str] | None = None,
     *,
     skip_remote: bool = False,
+    download: bool = False,
 ) -> tuple[ModCatalogEntry, ...]:
-    """Verify local catalog bundles, checksums, sizes and metadata.
+    """Verify catalog bundles, checksums, sizes and metadata.
 
-    Remote https:// entries cannot be verified without downloading them.
-    They raise ModCatalogError by default; pass skip_remote=True to verify
-    local entries while skipping remote entries.
+    Remote entries cannot be verified without downloading them. They raise
+    ModCatalogError by default; pass skip_remote=True to verify local entries
+    while skipping remote entries, or download=True to explicitly fetch and
+    verify remote entries from their https URLs.
     """
     if not isinstance(catalog, ModCatalog):
         raise ModCatalogError("catalog must be a ModCatalog")
     if not isinstance(skip_remote, bool):
         raise ModCatalogError("skip_remote must be a boolean")
-    root = Path(catalog.path.parent if bundle_dir is None else bundle_dir)
+    if not isinstance(download, bool):
+        raise ModCatalogError("download must be a boolean")
+    if skip_remote and download:
+        raise ModCatalogError(
+            "skip_remote and download cannot be combined"
+        )
     verified: list[ModCatalogEntry] = []
+    if download:
+        with tempfile.TemporaryDirectory(
+            prefix="moonanchor-catalog-verify-"
+        ) as temp:
+            temp_dir = Path(temp)
+            for entry in catalog.entries:
+                url = _entry_remote_url(catalog, entry)
+                if url is None:
+                    root = _local_bundle_root(catalog, bundle_dir)
+                    verified.append(_verify_local_entry(root, entry))
+                else:
+                    destination = (
+                        temp_dir / f"{entry.mod_id}{BUNDLE_SUFFIX}"
+                    )
+                    download_catalog_bundle(
+                        catalog, entry.mod_id, destination
+                    )
+                    verified.append(entry)
+        return tuple(verified)
     for entry in catalog.entries:
-        if entry.is_remote:
+        url = _entry_remote_url(catalog, entry)
+        if url is not None:
             if skip_remote:
                 continue
             raise ModCatalogError(
-                f"cannot verify remote catalog entry locally: {entry.url}"
+                f"cannot verify remote catalog entry locally: {url}"
             )
+        root = _local_bundle_root(catalog, bundle_dir)
         verified.append(_verify_local_entry(root, entry))
     return tuple(verified)
 
@@ -1032,9 +1562,12 @@ __all__ = [
     "ModCatalogEntry",
     "ModCatalogError",
     "build_mod_catalog",
+    "download_catalog_bundle",
     "load_catalog_metadata",
     "load_mod_catalog",
+    "load_mod_catalog_url",
     "resolve_catalog_bundle_path",
+    "resolve_catalog_bundle_url",
     "verify_mod_catalog",
     "verify_mod_catalog_entry",
 ]

@@ -339,7 +339,8 @@ release under the same scope and record.
    and supported profile/pak validation; author `bundle` CLI and player
    `install <bundle>` flow reusing the verified patch-pak installer; documented
    multi-mod behavior. Static catalog generation/verification was added in
-   Milestone 11; catalog hosting remains optional future work.
+   Milestone 11; hosted catalog URLs and explicit downloads were added in
+   Milestone 16.
 9. **Hardening and 1.0 readiness** (done): added deterministic mutation/fuzz
    robustness
    tests for DataTable/LocRes/MCPK codecs, manifest containers, and `.moonmod`
@@ -356,8 +357,9 @@ release under the same scope and record.
     verification with required artifact types, and a live Record acceptance
     runbook/evidence template in `docs/acceptance-record.md`.
 
-11. **Static mod catalog** (done for repository scope; hosting remains
-    optional): added deterministic static catalog JSON format version 1,
+11. **Static mod catalog** (done for repository scope; hosted catalogs and
+    downloads added in Milestone 16): added deterministic static catalog JSON
+    format version 1,
     `catalog build` / `catalog verify` CLI commands, strict schema/size/path
     validation, local bundle checksum and metadata verification, catalog
     exports, and optional `install <bundle> --sha256` pinning.
@@ -382,8 +384,14 @@ release under the same scope and record.
     optional strict display metadata via `--metadata` (version 1 remains
     readable), `catalog list`/`show`/`install` CLI commands,
     `catalog verify --skip-remote`, offline manual-download guidance for
-    remote entries, and a GitHub Pages-compatible hosting guide. Remote
-    downloads and hosted catalog browser pages remain out of scope.
+    remote entries, and a GitHub Pages-compatible hosting guide.
+16. **Hosted catalogs and downloads** (done): `catalog list`/`show`/
+    `verify`/`install` accept `https://...json` catalog URLs with relative
+    bundle URL resolution; `catalog download`, `catalog verify --download`,
+    and `catalog install --download` provide explicit opt-in verified HTTPS
+    downloads with safe redirects, bounded size, size/SHA-256 checks, full
+    bundle metadata validation, and no-overwrite output; offline defaults are
+    unchanged. Generated hosted catalog browser pages remain future work.
 
 ## Roadmap to public download and install
 
@@ -405,10 +413,10 @@ release under the same scope and record.
    `.moonmod` bundles containing a prebuilt verified patch pak, strict
    metadata/checksums, validated source manifest/content provenance, and
    supported profile/pak metadata; declarative manifests stay the authoring
-   source. Static catalog generation, v2 display metadata, offline
-   discovery/install UX, and a GitHub Pages-compatible hosting guide are
-   implemented; automatic downloads and hosted catalog browser pages remain
-   optional later work.
+   source. Static catalog generation, v2 display metadata, hosted catalog
+   URLs, explicit opt-in verified downloads, discovery/install UX, and a
+   GitHub Pages-compatible hosting guide are implemented; generated hosted
+   catalog browser pages remain optional later work.
 5. **1.0 scope:** supported runtime/format matrix is published in
    `docs/compatibility.md`; multi-mod behavior is documented (separate patch
    paks, installer overlap detection), while higher-risk operations remain
@@ -424,8 +432,9 @@ release under the same scope and record.
 2. **Final 1.0 release** (ready): followed the release-candidate/1.0 gate in
    `docs/releasing.md`, kept CI/compatibility docs current, and published
    through the gated release workflow after distribution authorization was
-   recorded. Offline catalog UX and a static hosting guide are complete;
-   automatic downloads and hosted catalog browser pages remain optional.
+   recorded. Catalog UX, hosted catalog URLs, explicit opt-in verified
+   downloads, and a static hosting guide are complete; generated hosted
+   catalog browser pages remain optional.
 3. **Documentation and public API reconciliation:** keep the mod-author,
    adapter-author, security, compatibility, and release guides aligned with
    released behavior; the earlier documentation audit (PR #35) is complete.
