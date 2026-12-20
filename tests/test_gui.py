@@ -1,0 +1,568 @@
+import hashlib
+from pathlib import Path
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from moonanchor import InstallPayload, InstallPayloadFile
+from moonanchor import gui as gui_module
+from moonanchor.install import Installer
+
+
+def sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+class GuiSessionTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name)
+        self.root = self.base / "game"
+        self.root.mkdir()
+        self.state = self.base / "state"
+        self.data = b"gui mod data"
+        self.payload = InstallPayload(
+            "demo-mod",
+            (
+                InstallPayloadFile(
+                    path="Record/Content/Paks/demo-mod_P.pak",
+                    data=self.data,
+                    sha256=sha256(self.data),
+                    size=len(self.data),
+                ),
+            ),
+            allow_replace=False,
+        )
+        self.bundle = SimpleNamespace(
+            mod_id="demo-mod",
+            path=self.base / "demo.moonmod",
+            archive_sha256=sha256(b"bundle data"),
+            archive_size=123,
+        )
+        self.mod_file = self.base / "demo mod.moonmod"
+        self.mod_file.write_bytes(b"bundle bytes")
+        splash = b"splash data"
+        self.splash_payload = InstallPayload(
+            gui_module.SPLASH_MOD_ID,
+            (
+                InstallPayloadFile(
+                    path=(
+                        "Record/Content/Paks/"
+                        f"{gui_module.SPLASH_MOD_ID}_P.pak"
+                    ),
+                    data=splash,
+                    sha256=sha256(splash),
+                    size=len(splash),
+                ),
+            ),
+            allow_replace=False,
+        )
+        self.splash_pak = (
+            self.base
+            / "extras"
+            / gui_module.SPLASH_MOD_ID
+            / f"{gui_module.SPLASH_MOD_ID}.pak"
+        )
+        self.opened = []
+        self.session = gui_module.ModManagerSession(
+            Installer(self.root, self.state),
+            repak_path="fake-repak",
+            env={},
+            opener=self.opener,
+        )
+
+    def opener(self, url):
+        self.opened.append(url)
+        return True
+
+    def installed_pak(self, mod_id):
+        return self.root / "Record/Content/Paks" / f"{mod_id}_P.pak"
+
+    def test_format_helpers_and_empty_snapshot(self):
+        self.assertEqual(gui_module.format_size(512), "512 bytes")
+        self.assertEqual(gui_module.format_size(403410), "394.0 KB")
+        self.assertEqual(gui_module.format_size(8299488), "7.9 MB")
+        self.assertEqual(gui_module.display_name_for("demo-mod"), "demo-mod")
+        self.assertEqual(
+            gui_module.display_name_for(gui_module.SPLASH_MOD_ID),
+            gui_module.SPLASH_DISPLAY_NAME,
+        )
+        snapshot = self.session.snapshot()
+        self.assertEqual(snapshot.game_root, self.root.resolve())
+        self.assertEqual(snapshot.mods, ())
+        self.assertFalse(snapshot.splash_installed)
+        self.assertFalse(snapshot.splash_available)
+
+    def test_prepare_install_shows_exact_plan_then_applies_and_removes(self):
+        with mock.patch.object(
+            gui_module, "_resolve_repak", return_value="repak.exe"
+        ) as resolve, mock.patch.object(
+            gui_module,
+            "_prepare_bundle",
+            return_value=(self.bundle, self.payload),
+        ) as prepare:
+            change = self.session.prepare_install_mod(
+                f' "{self.mod_file}" '
+            )
+        resolve.assert_called_once_with("fake-repak", {})
+        prepare.assert_called_once_with(self.mod_file, "repak.exe")
+        self.assertEqual(change.action, "install")
+        self.assertEqual(change.mod_id, "demo-mod")
+        self.assertEqual(change.confirm_label, "Install mod")
+        self.assertEqual(change.title, "Install plan: demo-mod")
+        plan_text = "\n".join(change.plan_lines)
+        self.assertIn("mod id: demo-mod", plan_text)
+        self.assertIn(f"mod file: {self.mod_file}", plan_text)
+        self.assertIn(
+            f"mod file sha256: {self.bundle.archive_sha256}", plan_text
+        )
+        self.assertIn("mod file size: 123 bytes", plan_text)
+        self.assertIn(
+            "create: Record/Content/Paks/demo-mod_P.pak", plan_text
+        )
+        self.assertIn(f"size: {len(self.data)} bytes", plan_text)
+        self.assertIn(f"sha256: {sha256(self.data)}", plan_text)
+        self.assertFalse(self.state.exists())
+        self.assertFalse(self.installed_pak("demo-mod").exists())
+
+        with mock.patch.object(
+            gui_module, "ensure_game_not_running"
+        ) as guard:
+            record = self.session.apply_change(change)
+        guard.assert_called_once_with(self.root.resolve())
+        self.assertEqual(record.mod_id, "demo-mod")
+        self.assertTrue(self.installed_pak("demo-mod").is_file())
+
+        snapshot = self.session.snapshot()
+        self.assertEqual(len(snapshot.mods), 1)
+        summary = snapshot.mods[0]
+        self.assertEqual(summary.mod_id, "demo-mod")
+        self.assertEqual(summary.file_count, 1)
+        self.assertEqual(summary.size, len(self.data))
+        self.assertEqual(summary.backup_count, 0)
+
+        change = self.session.prepare_remove("demo-mod")
+        self.assertEqual(change.action, "remove")
+        self.assertEqual(change.confirm_label, "Remove mod")
+        text = "\n".join(change.plan_lines)
+        self.assertIn("Uninstall plan", change.title)
+        self.assertIn("remove: Record/Content/Paks/demo-mod_P.pak", text)
+        self.assertIn(f"installed sha256: {sha256(self.data)}", text)
+        with mock.patch.object(
+            gui_module, "ensure_game_not_running"
+        ) as guard:
+            record = self.session.apply_change(change)
+        self.assertEqual(record.mod_id, "demo-mod")
+        self.assertFalse(self.installed_pak("demo-mod").exists())
+        self.assertEqual(self.session.snapshot().mods, ())
+
+    def test_install_blocked_when_game_running_leaves_files_untouched(self):
+        with mock.patch.object(
+            gui_module, "_resolve_repak", return_value="repak.exe"
+        ), mock.patch.object(
+            gui_module,
+            "_prepare_bundle",
+            return_value=(self.bundle, self.payload),
+        ):
+            change = self.session.prepare_install_mod(str(self.mod_file))
+        with mock.patch.object(
+            gui_module,
+            "ensure_game_not_running",
+            side_effect=ValueError(
+                "Fate/EXTRA Record is running; close the game first"
+            ),
+        ) as guard:
+            with self.assertRaises(gui_module.ManagerError) as ctx:
+                self.session.apply_change(change)
+        guard.assert_called_once()
+        self.assertIn("Could not install:", str(ctx.exception))
+        self.assertIn("close the game first", str(ctx.exception))
+        self.assertFalse(self.installed_pak("demo-mod").exists())
+        self.assertFalse(self.state.exists())
+
+    def test_prepare_install_errors_are_friendly(self):
+        with self.assertRaisesRegex(
+            gui_module.ManagerError, "Choose a .moonmod"
+        ):
+            self.session.prepare_install_mod("  ")
+        with self.assertRaisesRegex(
+            gui_module.ManagerError, "Mod file not found"
+        ):
+            self.session.prepare_install_mod(
+                str(self.base / "missing.moonmod")
+            )
+        with mock.patch.object(
+            gui_module, "_resolve_repak", return_value="repak.exe"
+        ), mock.patch.object(
+            gui_module,
+            "_prepare_bundle",
+            side_effect=ValueError("bad bundle"),
+        ):
+            with self.assertRaisesRegex(
+                gui_module.ManagerError, "Could not read mod file: bad bundle"
+            ):
+                self.session.prepare_install_mod(str(self.mod_file))
+        with mock.patch.object(
+            gui_module, "_resolve_repak", return_value="repak.exe"
+        ), mock.patch.object(
+            gui_module,
+            "_prepare_bundle",
+            return_value=(self.bundle, self.payload),
+        ), mock.patch.object(
+            Installer,
+            "plan_install",
+            side_effect=ValueError("bad plan"),
+        ):
+            with self.assertRaisesRegex(
+                gui_module.ManagerError, "Could not prepare install: bad plan"
+            ):
+                self.session.prepare_install_mod(str(self.mod_file))
+
+    def test_rejected_apply_payload_and_missing_mod_remove(self):
+        with mock.patch.object(
+            gui_module, "_resolve_repak", return_value="repak.exe"
+        ), mock.patch.object(
+            gui_module,
+            "_prepare_bundle",
+            return_value=(self.bundle, self.payload),
+        ):
+            change = self.session.prepare_install_mod(str(self.mod_file))
+        broken = gui_module.PreparedChange(
+            **{**change.__dict__, "payload": None}
+        )
+        with mock.patch.object(gui_module, "ensure_game_not_running"):
+            with self.assertRaisesRegex(
+                gui_module.ManagerError, "Install request is incomplete"
+            ):
+                self.session.apply_change(broken)
+        with self.assertRaisesRegex(
+            gui_module.ManagerError, "Could not plan removal"
+        ):
+            self.session.prepare_remove("missing-mod")
+
+    def test_check_setup_reports_ok_and_failed(self):
+        Installer(self.root, self.state).apply_install(self.payload)
+        rows = self.session.check_setup()
+        self.assertEqual(len(rows), 1)
+        self.assertTrue(rows[0].ok)
+        self.assertEqual(rows[0].mod_id, "demo-mod")
+        self.assertEqual(rows[0].file_count, 1)
+        self.assertIn("Files match", rows[0].detail)
+        self.installed_pak("demo-mod").write_bytes(b"tampered")
+        rows = self.session.check_setup()
+        self.assertEqual(len(rows), 1)
+        self.assertFalse(rows[0].ok)
+        self.assertIn("hash mismatch", rows[0].detail)
+        self.assertFalse(self.session.check_setup() is None)
+
+    def test_splash_install_plan_and_remove(self):
+        with self.assertRaisesRegex(
+            gui_module.ManagerError, "No local MOON ANCHOR splash patch"
+        ):
+            self.session.prepare_install_splash()
+        self.splash_pak.parent.mkdir(parents=True)
+        self.splash_pak.write_bytes(b"local splash pak")
+        snapshot = self.session.snapshot()
+        self.assertTrue(snapshot.splash_available)
+        self.assertFalse(snapshot.splash_installed)
+
+        with mock.patch.object(
+            gui_module, "_resolve_repak", return_value="repak.exe"
+        ), mock.patch.object(
+            gui_module,
+            "_prepare_splash",
+            return_value=self.splash_payload,
+        ) as prepare:
+            change = self.session.prepare_install_splash()
+        prepare.assert_called_once()
+        called_path, called_repak = prepare.call_args.args
+        self.assertEqual(called_path.resolve(), self.splash_pak.resolve())
+        self.assertEqual(called_repak, "repak.exe")
+        self.assertTrue(change.is_splash)
+        self.assertEqual(change.display_name, gui_module.SPLASH_DISPLAY_NAME)
+        self.assertEqual(change.confirm_label, "Install splash")
+        text = "\n".join(change.plan_lines)
+        self.assertIn(f"mod id: {gui_module.SPLASH_MOD_ID}", text)
+        self.assertIn(
+            f"local patch: {self.splash_pak.resolve()}", text
+        )
+        self.assertTrue(
+            any("local-only extra" in note for note in change.notes)
+        )
+        with mock.patch.object(gui_module, "ensure_game_not_running"):
+            self.session.apply_change(change)
+        snapshot = self.session.snapshot()
+        self.assertTrue(snapshot.splash_installed)
+        self.assertEqual(
+            snapshot.mods[0].display_name, gui_module.SPLASH_DISPLAY_NAME
+        )
+        remove = self.session.prepare_remove(gui_module.SPLASH_MOD_ID)
+        self.assertEqual(remove.confirm_label, "Remove splash")
+        self.assertTrue(remove.is_splash)
+        self.assertIn("Uninstall plan: MOON ANCHOR", remove.title)
+        with mock.patch.object(gui_module, "ensure_game_not_running"):
+            self.session.apply_change(remove)
+        self.assertFalse(
+            self.installed_pak(gui_module.SPLASH_MOD_ID).exists()
+        )
+        self.assertFalse(self.session.snapshot().splash_installed)
+
+    def test_open_planner_only_when_called_and_reports_failures(self):
+        self.assertEqual(self.opened, [])
+        self.session.open_planner()
+        self.assertEqual(self.opened, [gui_module.AP_PLANNER_URL])
+
+        def failing(url):
+            raise RuntimeError("no browser")
+
+        session = gui_module.ModManagerSession(
+            Installer(self.root, self.state),
+            repak_path="fake-repak",
+            env={},
+            opener=failing,
+        )
+        with self.assertRaises(gui_module.ManagerError) as ctx:
+            session.open_planner()
+        self.assertIn("Could not open a browser", str(ctx.exception))
+        self.assertIn(gui_module.AP_PLANNER_URL, str(ctx.exception))
+
+        session = gui_module.ModManagerSession(
+            Installer(self.root, self.state),
+            repak_path="fake-repak",
+            env={},
+            opener=lambda url: False,
+        )
+        with self.assertRaisesRegex(
+            gui_module.ManagerError, "No browser was opened"
+        ):
+            session.open_planner()
+
+    def test_run_gui_without_tk_raises_unavailable(self):
+        with mock.patch.object(gui_module, "tk", None), mock.patch.object(
+            gui_module, "ttk", None
+        ), mock.patch.object(gui_module, "messagebox", None):
+            with self.assertRaises(gui_module.GuiUnavailableError):
+                gui_module.run_gui(
+                    game_root=self.root, state_dir=self.state, env={}
+                )
+
+
+def _tk_root_or_none():
+    if gui_module.tk is None:
+        return None
+    try:
+        root = gui_module.tk.Tk()
+    except Exception:
+        return None
+    root.withdraw()
+    return root
+
+
+class TkWindowSmokeTests(unittest.TestCase):
+    def setUp(self):
+        self.root = _tk_root_or_none()
+        if self.root is None:
+            self.skipTest("Tk display is not available")
+        self.addCleanup(self._destroy_root)
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name)
+        self.game_root = self.base / "game"
+        self.game_root.mkdir()
+        self.state = self.base / "state"
+        self.data = b"tk mod data"
+        self.payload = InstallPayload(
+            "demo-mod",
+            (
+                InstallPayloadFile(
+                    path="Record/Content/Paks/demo-mod_P.pak",
+                    data=self.data,
+                    sha256=sha256(self.data),
+                    size=len(self.data),
+                ),
+            ),
+            allow_replace=False,
+        )
+        self.bundle = SimpleNamespace(
+            mod_id="demo-mod",
+            path=self.base / "demo.moonmod",
+            archive_sha256=sha256(b"bundle bytes"),
+            archive_size=123,
+        )
+        self.mod_file = self.base / "demo mod.moonmod"
+        self.mod_file.write_bytes(b"bundle bytes")
+        self.opened = []
+        self.session = gui_module.ModManagerSession(
+            Installer(self.game_root, self.state),
+            repak_path="fake-repak",
+            env={},
+            opener=self.opener,
+        )
+        self.window = gui_module.ModManagerWindow(self.root, self.session)
+        self.root.update_idletasks()
+
+    def _destroy_root(self):
+        try:
+            self.root.destroy()
+        except Exception:
+            pass
+
+    def opener(self, url):
+        self.opened.append(url)
+        return True
+
+    def test_empty_state_and_splash_action_visibility(self):
+        self.assertEqual(self.window._tree.get_children(), ())
+        self.assertEqual(self.window._empty_label.winfo_manager(), "place")
+        self.assertEqual(self.window._splash_button.winfo_manager(), "")
+        self.assertTrue(self.window._remove_button.instate(["disabled"]))
+        splash_pak = (
+            self.base
+            / "extras"
+            / gui_module.SPLASH_MOD_ID
+            / f"{gui_module.SPLASH_MOD_ID}.pak"
+        )
+        splash_pak.parent.mkdir(parents=True)
+        splash_pak.write_bytes(b"local splash")
+        self.assertTrue(self.window.refresh())
+        self.assertEqual(self.window._splash_button.winfo_manager(), "pack")
+        self.assertEqual(
+            str(self.window._splash_button.cget("text")),
+            "Install startup splash...",
+        )
+        self.window.open_planner()
+        self.assertEqual(self.opened, [gui_module.AP_PLANNER_URL])
+        self.assertIn("Opened AP Planner", self.window._status_var.get())
+
+    def test_install_remove_cancel_and_setup_report(self):
+        with mock.patch.object(
+            gui_module.filedialog,
+            "askopenfilename",
+            return_value=str(self.mod_file),
+        ), mock.patch.object(
+            gui_module, "_resolve_repak", return_value="repak.exe"
+        ), mock.patch.object(
+            gui_module,
+            "_prepare_bundle",
+            return_value=(self.bundle, self.payload),
+        ), mock.patch.object(
+            gui_module, "ensure_game_not_running"
+        ), mock.patch.object(
+            self.window, "_show_plan_dialog", return_value=True
+        ):
+            self.window.install_mod()
+        self.assertEqual(
+            self.window._tree.get_children(), ("demo-mod",)
+        )
+        self.assertIn(
+            "Installed demo-mod (1 file(s)).",
+            self.window._status_var.get(),
+        )
+        self.assertTrue(self.window._remove_button.instate(["disabled"]))
+        self.window._tree.selection_set("demo-mod")
+        self.window._update_actions()
+        self.assertFalse(self.window._remove_button.instate(["disabled"]))
+
+        reports = []
+        self.window._show_report = (
+            lambda title, heading, body: reports.append((title, heading, body))
+        )
+        self.window.check_setup()
+        self.assertEqual(len(reports), 1)
+        self.assertIn("[ok] demo-mod", reports[0][2])
+        self.assertIn("Setup check passed", self.window._status_var.get())
+
+        self.window._tree.selection_set("demo-mod")
+        self.window._update_actions()
+        with mock.patch.object(
+            gui_module, "ensure_game_not_running"
+        ), mock.patch.object(
+            self.window, "_show_plan_dialog", return_value=False
+        ):
+            self.window.remove_selected()
+        self.assertEqual(
+            self.window._tree.get_children(), ("demo-mod",)
+        )
+        self.assertIn("Cancelled", self.window._status_var.get())
+        with mock.patch.object(
+            gui_module, "ensure_game_not_running"
+        ), mock.patch.object(
+            self.window, "_show_plan_dialog", return_value=True
+        ):
+            self.window.remove_selected()
+        self.assertEqual(self.window._tree.get_children(), ())
+        self.assertIn(
+            "Removed demo-mod (1 file(s)).",
+            self.window._status_var.get(),
+        )
+
+    def test_plan_dialog_buttons_and_cancel(self):
+        with mock.patch.object(
+            gui_module, "_resolve_repak", return_value="repak.exe"
+        ), mock.patch.object(
+            gui_module,
+            "_prepare_bundle",
+            return_value=(self.bundle, self.payload),
+        ):
+            change = self.session.prepare_install_mod(str(self.mod_file))
+        observed = {}
+        result = {}
+
+        def inspect_and_cancel():
+            dialogs = [
+                child
+                for child in self.root.winfo_children()
+                if isinstance(child, gui_module.tk.Toplevel)
+            ]
+            if not dialogs:
+                self.root.after(20, inspect_and_cancel)
+                return
+            dialog = dialogs[0]
+            observed["title"] = dialog.title()
+            buttons = []
+            _walk(dialog, buttons, "TButton")
+            observed["labels"] = sorted(
+                str(button.cget("text")) for button in buttons
+            )
+            text_widgets = []
+            _walk(dialog, text_widgets, "Text")
+            observed["body"] = text_widgets[0].get("1.0", "end")
+            cancel = next(
+                button
+                for button in buttons
+                if str(button.cget("text")) == "Cancel"
+            )
+            cancel.invoke()
+
+        def open_dialog():
+            result["value"] = self.window._show_plan_dialog(change)
+            self.root.quit()
+
+        self.root.after(20, inspect_and_cancel)
+        self.root.after(50, open_dialog)
+        self.root.after(5000, self.root.quit)
+        self.root.mainloop()
+        self.assertIn("value", result)
+        self.assertFalse(result["value"])
+        self.assertIn("Confirm mod install", observed.get("title", ""))
+        self.assertIn("Install mod", observed.get("labels", []))
+        self.assertIn("Cancel", observed.get("labels", []))
+        self.assertIn("demo-mod", observed.get("body", ""))
+        self.assertIn("demo-mod_P.pak", observed.get("body", ""))
+
+
+def _walk(widget, found, class_name):
+    for child in widget.winfo_children():
+        if child.winfo_class() == class_name:
+            found.append(child)
+        _walk(child, found, class_name)
+
+
+if __name__ == "__main__":
+    unittest.main()

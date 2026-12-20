@@ -446,9 +446,91 @@ class GuidedLauncherTests(unittest.TestCase):
                 sys, "argv", ["moonanchor.exe"]
             ),
         ):
-            code = cli_module.main()
+            from moonanchor import gui as gui_module
+
+            with mock.patch.object(
+                gui_module, "run_gui", return_value=0
+            ) as run_gui:
+                code = cli_module.main()
+        self.assertEqual(code, 0)
+        run_gui.assert_called_once_with(hide_console_if_owned=True)
+        run.assert_not_called()
+
+        with (
+            mock.patch.object(
+                cli_module, "_is_frozen", return_value=True
+            ),
+            mock.patch.object(
+                launcher_module, "run_launcher", return_value=0
+            ) as run,
+            mock.patch.object(
+                sys, "argv", ["moonanchor.exe"]
+            ),
+        ):
+            from moonanchor import gui as gui_module
+
+            with mock.patch.object(
+                gui_module,
+                "run_gui",
+                side_effect=gui_module.GuiUnavailableError("no Tk"),
+            ):
+                code = cli_module.main()
         self.assertEqual(code, 0)
         run.assert_called_once_with(pause_on_exit=True)
+
+        from moonanchor import gui as gui_module
+
+        with (
+            mock.patch.object(
+                cli_module, "_is_frozen", return_value=False
+            ),
+            mock.patch.object(
+                gui_module, "run_gui", return_value=0
+            ) as run_gui,
+        ):
+            code = cli_module.main(
+                [
+                    "gui",
+                    "--game-root",
+                    str(self.root),
+                    "--state-dir",
+                    str(self.state),
+                    "--repak",
+                    "repak.exe",
+                ]
+            )
+        self.assertEqual(code, 0)
+        run_gui.assert_called_once_with(
+            game_root=self.root,
+            state_dir=self.state,
+            repak_path=Path("repak.exe"),
+            hide_console_if_owned=False,
+        )
+
+        with (
+            mock.patch.object(
+                cli_module, "_is_frozen", return_value=True
+            ),
+            mock.patch.object(
+                gui_module,
+                "run_gui",
+                side_effect=gui_module.GuiUnavailableError("no Tk"),
+            ),
+        ):
+            err = io.StringIO()
+            with redirect_stderr(err):
+                code = cli_module.main(
+                    [
+                        "gui",
+                        "--game-root",
+                        str(self.root),
+                        "--state-dir",
+                        str(self.state),
+                    ]
+                )
+        self.assertEqual(code, 1)
+        self.assertIn("terminal menu", err.getvalue())
+        self.assertIn("no Tk", err.getvalue())
 
         with (
             mock.patch.object(

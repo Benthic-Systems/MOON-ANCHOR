@@ -30,6 +30,8 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 ENTRY_SCRIPT = ROOT / "tools" / "windows_exe_entry.py"
 _QUICKSTART_SOURCE = ROOT / "tools" / "windows_quickstart.txt"
+_ASSETS_SOURCE_DIR = ROOT / "moonanchor" / "assets"
+_ASSET_FILES = ("logo.png", "logo-64.png")
 _REPAK_BUNDLE_FILES = (
     "repak.exe",
     "LICENSE-APACHE",
@@ -246,6 +248,12 @@ def build_windows_exe(
         raise WindowsExeError(
             f"missing Windows quickstart file: {_QUICKSTART_SOURCE}"
         )
+    for asset_name in _ASSET_FILES:
+        asset_path = _ASSETS_SOURCE_DIR / asset_name
+        if not asset_path.is_file() or asset_path.is_symlink():
+            raise WindowsExeError(
+                f"missing UI asset file: {asset_path}"
+            )
     repak_sources = (
         _repak_bundle_sources(repak_dir) if repak_dir is not None else None
     )
@@ -287,9 +295,9 @@ def build_windows_exe(
             str(ROOT),
             "--collect-submodules",
             "moonanchor",
+            "--add-data",
+            f"{_ASSETS_SOURCE_DIR}{os.pathsep}moonanchor/assets",
             "--noupx",
-            "--exclude-module",
-            "tkinter",
             str(ENTRY_SCRIPT),
         ]
         try:

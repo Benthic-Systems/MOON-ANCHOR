@@ -516,11 +516,13 @@ compatible minor releases under the same scope and record, and `v1.4.1` and
     release workflows, kept sorted fixed-metadata ZIP output, added unit
     coverage for epoch resolution/environment/mismatch cleanup, and documented
     same-toolchain reproducibility and cross-toolchain limits.
-26. **Guided player menu** (done): added `moonanchor menu` (also opened when
-    the frozen Windows executable is launched with no arguments) with explicit
-    confirmations, dry-run plans, backup/restore, setup checks, explicit
-    AP Planner launch, and an optional local-only splash patch install/remove
-    action when a local patch is present; no splash assets are bundled.
+26. **Player interfaces** (done): added a desktop mod manager window
+    (`moonanchor gui`, opened by the frozen Windows executable with no
+    arguments) and the terminal `moonanchor menu` (kept as a fallback), with
+    explicit confirmations, reviewable dry-run plans, backup/restore, setup
+    checks, explicit AP Planner launch, and an optional local-only splash patch
+    install/remove action when a local patch is present; no splash assets are
+    bundled.
 
 ## Roadmap to public download and install
 
@@ -576,12 +578,13 @@ compatible minor releases under the same scope and record, and `v1.4.1` and
   `docs/mcpk-script-editing-decision.md`. Script/bytecode-level editing is
   rejected, and valid `Script.uep` payload compatibility remains unverified
   after the 2026-12-20 probe (see `docs/acceptance-record.md`).
-- **Guided player menu, reproducible Windows builds, and local-only splash:**
+- **Player interfaces, reproducible Windows builds, and local-only splash:**
   `v1.8.0` added reproducible same-toolchain standalone builds, `v1.9.0`
-  added the pinned bundled `repak` and stable archive alias, and `v1.10.0`
+  added the pinned bundled `repak` and stable archive alias, `v1.10.0`
   added `moonanchor menu` with optional local-only splash management (no
-  splash assets bundled). The self-owned Unreal sample project remains future
-  work behind `ARCHITECTURE.md`.
+  splash assets bundled), and the desktop mod manager window extends those
+  same operations. The self-owned Unreal sample project remains future work
+  behind `ARCHITECTURE.md`.
 
 Current priorities, the full-release validation milestone, and optional future
 work are tracked in [ROADMAP.md](ROADMAP.md).

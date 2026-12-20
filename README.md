@@ -18,9 +18,10 @@ validates, builds, and installs them safely, and never executes mod content.
 - Resolved per-operation diagnostics and no-staging `preflight`
 - Versioned adapter/plugin API with explicit atomic entry-point loading,
   metadata-only `plugins list` discovery, and opt-in `--plugins` CLI loading
-- Guided interactive player menu (`menu`; also opens when `moonanchor.exe`
-  is double-clicked): install `.moonmod` bundles, remove mods, check setup,
-  open the AP Planner, and manage an optional local startup splash patch
+- Desktop mod manager window (`gui`; opens when `moonanchor.exe` is
+  double-clicked) and terminal guided menu (`menu`): install `.moonmod`
+  bundles, remove mods, check setup, open the AP Planner, and manage an
+  optional local startup splash patch
 - Dry-run-first transactional installer with backup and byte-exact restore
 - Verified Record patch-pak packaging and installation via optional `repak`
 - Portable `.moonmod` bundles and static mod catalogs with offline discovery,
@@ -59,15 +60,18 @@ archive includes the pinned `repak.exe` tool with its licenses and
 also links the AP Planner, which runs directly in a browser with no
 installation.
 
-Double-clicking `moonanchor.exe` (or running `moonanchor.exe menu`) opens the
-guided player menu. It installs `.moonmod` mod files, lists or removes
-installed mods with backup restore, checks game setup, and opens the AP
-Planner in your browser only when you choose it. Every install or removal shows
-a dry-run plan first and asks for confirmation; game files change only after
-you confirm with the game closed. When a locally built optional splash patch
-is present, the menu also offers to install or remove the MOON ANCHOR startup
-splash. The splash patch is a local-only extra: the framework does not bundle
-or distribute it, and no game files are changed automatically.
+Double-clicking `moonanchor.exe` opens the desktop mod manager window
+(`moonanchor.exe gui` does the same from a terminal). It shows installed
+mods and backups, installs `.moonmod` mod files, removes mods with backup
+restore, checks game setup, and opens the AP Planner in your browser only when
+you choose it. Every install or removal shows a reviewable plan first and asks
+for confirmation; game files change only after you confirm with the game
+closed. When a locally built optional splash patch is present, the window also
+offers to install or remove the MOON ANCHOR startup splash. The splash patch
+is a local-only extra: the framework does not bundle or distribute it, and no
+game files are changed automatically. `moonanchor.exe menu` (or
+`python -B -m moonanchor menu`) opens the terminal menu with the same
+operations.
 
 From the extracted folder, you can also run individual commands in PowerShell:
 
@@ -256,11 +260,12 @@ standalone executable, or the `repak` on `PATH`:
 | Variable | Purpose |
 | --- | --- |
 | `MOONANCHOR_STATE_DIR` | Override the default per-user install-state directory |
-| `MOONANCHOR_SPLASH_PATCH` | Override the optional local splash patch pak used by the guided menu |
+| `MOONANCHOR_SPLASH_PATCH` | Override the optional local splash patch pak used by the player interfaces |
 | `MOONANCHOR_RECORD_DIR` | Explicit Record game root (also used by builds) |
 | `MOONANCHOR_REPAK` | Override the `repak` executable (including bundled repak) |
 
 ```powershell
+python -B -m moonanchor gui
 python -B -m moonanchor menu
 python -B -m moonanchor install stage\my-mod
 python -B -m moonanchor install stage\my-mod --apply

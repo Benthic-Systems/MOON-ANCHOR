@@ -4,13 +4,20 @@ MOON ANCHOR for Windows
 This folder contains moonanchor.exe, the bundled repak.exe tool, and their
 licenses. Python is not required.
 
-Guided player menu:
-  Double-click moonanchor.exe (or run: moonanchor.exe menu) to install
-  .moonmod mod files, list or remove installed mods, check your game setup,
-  and open the AP Planner in a browser. Every change shows a plan first and
-  asks for confirmation; close Fate/EXTRA Record before applying.
-  When a locally built optional splash patch is present, the menu can also
-  add or remove the MOON ANCHOR startup splash.
+Desktop mod manager:
+  Double-click moonanchor.exe (or run: moonanchor.exe gui) to open the
+  desktop mod manager window. It shows installed mods and backups, installs
+  .moonmod mod files, removes mods with backup restore, checks your game
+  setup, and opens the AP Planner in a browser only when you choose it.
+  Every change shows a reviewable plan first and asks for confirmation;
+  close Fate/EXTRA Record before applying. When a locally built optional
+  splash patch is present, the window can also add or remove the MOON ANCHOR
+  startup splash.
+
+Terminal menu:
+  Run: moonanchor.exe menu
+  The same operations are available in the terminal if the desktop window
+  cannot start.
 
 AP Planner (no installation):
   https://benthic-systems.github.io/MOON-ANCHOR/AP-PLANNER/

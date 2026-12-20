@@ -109,10 +109,17 @@ def build_parser():
 
     menu = commands.add_parser(
         "menu",
-        help="open the guided interactive menu for installing and managing mods",
+        help="open the guided terminal menu for installing and managing mods",
     )
     _add_location_arguments(menu)
     menu.add_argument("--repak", type=Path, default=None)
+
+    gui = commands.add_parser(
+        "gui",
+        help="open the desktop mod manager window",
+    )
+    _add_location_arguments(gui)
+    gui.add_argument("--repak", type=Path, default=None)
 
     package = commands.add_parser(
         "package", help="package a staged build into a verified Record patch pak"
@@ -908,13 +915,37 @@ def _run_menu(args) -> int:
     )
 
 
+def _run_gui(args) -> int:
+    from .gui import GuiUnavailableError, run_gui
+
+    try:
+        return run_gui(
+            game_root=args.game_root,
+            state_dir=args.state_dir,
+            repak_path=args.repak,
+            hide_console_if_owned=_is_frozen(),
+        )
+    except GuiUnavailableError as exc:
+        print(f"moonanchor {__version__}: {exc}.", file=sys.stderr)
+        print(
+            "Run 'moonanchor menu' for the terminal menu instead.",
+            file=sys.stderr,
+        )
+        return 1
+
+
 def main(argv=None):
     if argv is None:
         argv = list(sys.argv[1:])
         if not argv and _is_frozen():
-            from .launcher import run_launcher
+            from .gui import GuiUnavailableError, run_gui
 
-            return run_launcher(pause_on_exit=True)
+            try:
+                return run_gui(hide_console_if_owned=True)
+            except GuiUnavailableError:
+                from .launcher import run_launcher
+
+                return run_launcher(pause_on_exit=True)
     args = build_parser().parse_args(argv)
     if args.command == "validate":
         return validate_main([str(args.manifest)])
@@ -925,6 +956,8 @@ def main(argv=None):
     try:
         if args.command == "menu":
             return _run_menu(args)
+        if args.command == "gui":
+            return _run_gui(args)
         if args.command == "build":
             return _run_build(args)
         if args.command == "preflight":
