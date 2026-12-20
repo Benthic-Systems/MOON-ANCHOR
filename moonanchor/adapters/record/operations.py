@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import math
 import struct
 
@@ -17,9 +17,11 @@ from .datatable import (
     DataTableQuat,
     DataTableRotator,
     DataTableRow,
+    DataTableSoftObject,
     DataTableStruct,
     DataTableText,
     DataTableVector,
+    _fname_display as _datatable_fname_display,
     _Reader as _DataTableReader,
     _read_fstring as _read_datatable_fstring,
     _write_fstring as _write_datatable_fstring,
@@ -204,10 +206,17 @@ _MAP_SCALAR_TYPES = frozenset(
     {
         "BoolProperty",
         "ByteProperty",
+        "EnumProperty",
         "FloatProperty",
         "IntProperty",
+        "NameProperty",
+        "ObjectProperty",
+        "SoftObjectProperty",
         "StrProperty",
     }
+)
+_FNAME_MAP_TYPES = frozenset(
+    {"EnumProperty", "NameProperty", "SoftObjectProperty"}
 )
 _SUPPORTED_ARRAY_ELEMENT_TYPES = frozenset(
     {
@@ -217,6 +226,8 @@ _SUPPORTED_ARRAY_ELEMENT_TYPES = frozenset(
         "ByteProperty",
         "EnumProperty",
         "NameProperty",
+        "ObjectProperty",
+        "SoftObjectProperty",
         "StrProperty",
         "TextProperty",
         "StructProperty",
@@ -329,6 +340,125 @@ def _array_struct_type(
             if isinstance(item, cls):
                 return type_name
     return None
+
+
+def _property_package(prop: DataTableProperty) -> object | None:
+    wire = prop._wire
+    return wire.package if wire is not None else None
+
+
+def _validate_text_string(
+    value: object, label: str, *, op_name: str, allow_empty: bool
+) -> str:
+    if not isinstance(value, str):
+        raise DataTableOperationError(f"{op_name} {label} must be a string")
+    if not allow_empty and not value:
+        raise DataTableOperationError(
+            f"{op_name} {label} must be a non-empty string"
+        )
+    if "\x00" in value:
+        raise DataTableOperationError(
+            f"{op_name} {label} must not contain NUL characters"
+        )
+    if _contains_surrogate(value):
+        raise DataTableOperationError(
+            f"{op_name} {label} must not contain surrogate characters"
+        )
+    return value
+
+
+def _parse_soft_object_spec(
+    value: object, *, op_name: str, label: str
+) -> tuple[str, str]:
+    if not isinstance(value, Mapping):
+        raise DataTableOperationError(
+            f"{op_name} {label} must be an object with asset_path and "
+            "optional sub_path"
+        )
+    allowed = {"asset_path", "sub_path"}
+    unknown = sorted(str(key) for key in value if key not in allowed)
+    if unknown:
+        raise DataTableOperationError(
+            f"{op_name} {label} has unknown field(s): " + ", ".join(unknown)
+        )
+    if "asset_path" not in value:
+        raise DataTableOperationError(
+            f"{op_name} {label} is missing field(s): asset_path"
+        )
+    asset_path = _validate_text_string(
+        value["asset_path"],
+        f"{label} asset_path",
+        op_name=op_name,
+        allow_empty=False,
+    )
+    sub_path = _validate_text_string(
+        value.get("sub_path", ""),
+        f"{label} sub_path",
+        op_name=op_name,
+        allow_empty=True,
+    )
+    return asset_path, sub_path
+
+
+def _resolve_fname_reference(
+    pkg: object | None, value: str, label: str, *, op_name: str
+) -> tuple[int, int, str]:
+    if pkg is None:
+        raise DataTableOperationError(
+            f"{op_name} requires a decoded package name map to edit {label}"
+        )
+    try:
+        index, number = pkg.resolve_fname(value, label)
+    except DataTableError as exc:
+        raise DataTableOperationError(
+            f"{op_name} {label} is invalid: {exc}"
+        ) from exc
+    display = _datatable_fname_display(pkg.names[index], number)
+    return index, number, display
+
+
+def _validate_object_index(
+    pkg: object | None, number: int, label: str, *, op_name: str
+) -> int:
+    if pkg is not None:
+        import_count = getattr(pkg, "import_count", None)
+        export_count = getattr(pkg, "export_count", None)
+        if isinstance(import_count, int) and isinstance(export_count, int):
+            if not (-import_count <= number <= export_count):
+                raise DataTableOperationError(
+                    f"{op_name} {label} {number} is outside the package "
+                    f"import/export table range "
+                    f"{-import_count}..{export_count}"
+                )
+    return number
+
+
+def _coerce_object_reference(
+    value: object, *, op_name: str, label: str, pkg: object | None = None
+) -> int:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or not -(2**31) <= value < 2**31
+    ):
+        raise DataTableOperationError(
+            f"{op_name} {label} must be a signed 32-bit package-local "
+            "object index"
+        )
+    return _validate_object_index(pkg, value, label, op_name=op_name)
+
+
+def _coerce_soft_object(
+    value: object, *, op_name: str, label: str, pkg: object | None = None
+) -> DataTableSoftObject:
+    asset_path, sub_path = _parse_soft_object_spec(
+        value, op_name=op_name, label=label
+    )
+    if pkg is not None:
+        _, _, asset_path = _resolve_fname_reference(
+            pkg, asset_path, f"{label} asset_path", op_name=op_name
+        )
+    return DataTableSoftObject(asset_path, sub_path)
 
 
 def _coerce_array_scalar(
@@ -513,6 +643,7 @@ def _coerce_array_property(
             )
         return tuple(result)
     result = []
+    pkg = _property_package(prop)
     for index, item in enumerate(value):
         old_item = old_values[index] if index < len(old_values) else None
         label = f"array element {index}"
@@ -525,6 +656,18 @@ def _coerce_array_property(
             )
             result.append(
                 _text_from_spec(spec, old_flags, op_name=op_name)
+            )
+        elif inner_type == "SoftObjectProperty":
+            result.append(
+                _coerce_soft_object(
+                    item, op_name=op_name, label=label, pkg=pkg
+                )
+            )
+        elif inner_type == "ObjectProperty":
+            result.append(
+                _coerce_object_reference(
+                    item, op_name=op_name, label=label, pkg=pkg
+                )
             )
         else:
             result.append(
@@ -560,6 +703,13 @@ def _coerce_property_value(
     return _coerce_scalar(prop, value, op_name=op_name)
 
 
+@dataclass(frozen=True)
+class _MapScalar:
+    value: object
+    identity: object
+    raw: bytes
+
+
 def _validate_map_scalar(
     value: object, label: str, *, op_name: str
 ) -> None:
@@ -578,8 +728,11 @@ def _validate_map_scalar(
                 f"{op_name} {label} must not contain surrogate characters"
             )
         return
+    if isinstance(value, Mapping):
+        _parse_soft_object_spec(value, op_name=op_name, label=label)
+        return
     raise DataTableOperationError(
-        f"{op_name} {label} must be a scalar value"
+        f"{op_name} {label} must be a scalar value or soft object descriptor"
     )
 
 
@@ -589,8 +742,9 @@ def _coerce_map_scalar(
     label: str,
     *,
     op_name: str,
+    pkg: object | None = None,
     exact_int_float: bool = False,
-) -> object:
+) -> _MapScalar:
     if type_name == "IntProperty":
         if (
             isinstance(value, bool)
@@ -600,7 +754,7 @@ def _coerce_map_scalar(
             raise DataTableOperationError(
                 f"{op_name} {label} must be a signed 32-bit integer"
             )
-        return value
+        return _MapScalar(value, value, struct.pack("<i", value))
     if type_name == "FloatProperty":
         canonical = _finite_float32(value, f"{op_name} {label}")
         if (
@@ -613,13 +767,14 @@ def _coerce_map_scalar(
                 f"{op_name} {label} integer must be exactly representable "
                 "as a 32-bit float key"
             )
-        return canonical
+        raw = struct.pack("<f", canonical)
+        return _MapScalar(canonical, canonical, raw)
     if type_name == "BoolProperty":
         if not isinstance(value, bool):
             raise DataTableOperationError(
                 f"{op_name} {label} must be a boolean"
             )
-        return value
+        return _MapScalar(value, value, bytes([1 if value else 0]))
     if type_name == "ByteProperty":
         if (
             isinstance(value, bool)
@@ -629,7 +784,7 @@ def _coerce_map_scalar(
             raise DataTableOperationError(
                 f"{op_name} {label} must be an unsigned byte"
             )
-        return value
+        return _MapScalar(value, value, bytes([value]))
     if type_name == "StrProperty":
         if not isinstance(value, str):
             raise DataTableOperationError(
@@ -643,120 +798,145 @@ def _coerce_map_scalar(
             raise DataTableOperationError(
                 f"{op_name} {label} must not contain surrogate characters"
             )
-        return value
-    raise DataTableOperationError(
-        f"{op_name} does not support MapProperty element type {type_name!r}"
-    )
-
-
-def _read_map_scalar(
-    reader: _DataTableReader,
-    type_name: str,
-    label: str,
-    *,
-    op_name: str,
-) -> object:
-    if type_name == "IntProperty":
-        return reader.i32()
-    if type_name == "FloatProperty":
-        value = reader.f32()
-        if not math.isfinite(value):
-            raise DataTableOperationError(
-                f"{op_name} cannot edit a MapProperty containing non-finite "
-                f"{label}"
-            )
-        return value
-    if type_name == "BoolProperty":
-        return reader.bool_byte()
-    if type_name == "ByteProperty":
-        return reader.u8()
-    if type_name == "StrProperty":
-        return _read_datatable_fstring(reader)
-    raise DataTableOperationError(
-        f"{op_name} does not support MapProperty element type {type_name!r}"
-    )
-
-
-def _write_map_scalar(
-    value: object, type_name: str, label: str, *, op_name: str
-) -> bytes:
-    if type_name == "IntProperty":
-        if (
-            isinstance(value, bool)
-            or not isinstance(value, int)
-            or not -(2**31) <= value < 2**31
-        ):
-            raise DataTableOperationError(
-                f"{op_name} map key/value must be signed 32-bit integers"
-            )
-        return struct.pack("<i", value)
-    if type_name == "FloatProperty":
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise DataTableOperationError(
-                f"{op_name} map key/value must be finite numbers"
-            )
-        number = float(value)
-        if not math.isfinite(number):
-            raise DataTableOperationError(
-                f"{op_name} map key/value must be finite numbers"
-            )
         try:
-            return struct.pack("<f", number)
-        except (OverflowError, struct.error) as exc:
-            raise DataTableOperationError(
-                f"{op_name} map key/value must fit in a finite 32-bit float"
-            ) from exc
-    if type_name == "BoolProperty":
-        if not isinstance(value, bool):
-            raise DataTableOperationError(
-                f"{op_name} map key/value must be booleans"
-            )
-        return bytes([1 if value else 0])
-    if type_name == "ByteProperty":
-        if (
-            isinstance(value, bool)
-            or not isinstance(value, int)
-            or not 0 <= value <= 255
-        ):
-            raise DataTableOperationError(
-                f"{op_name} map key/value must be unsigned bytes"
-            )
-        return bytes([value])
-    if type_name == "StrProperty":
-        try:
-            return _write_datatable_fstring(value, label)
+            raw = _write_datatable_fstring(value, label)
         except (DataTableError, UnicodeEncodeError) as exc:
             raise DataTableOperationError(
                 f"{op_name} {label} is invalid: {exc}"
             ) from exc
+        return _MapScalar(value, value, raw)
+    if type_name in ("EnumProperty", "NameProperty"):
+        if not isinstance(value, str) or not value or "\x00" in value:
+            raise DataTableOperationError(
+                f"{op_name} {label} must be a non-empty string without NUL "
+                "characters"
+            )
+        if _contains_surrogate(value):
+            raise DataTableOperationError(
+                f"{op_name} {label} must not contain surrogate characters"
+            )
+        index, number, display = _resolve_fname_reference(
+            pkg, value, label, op_name=op_name
+        )
+        raw = struct.pack("<II", index, number)
+        return _MapScalar(display, (index, number), raw)
+    if type_name == "SoftObjectProperty":
+        asset_path, sub_path = _parse_soft_object_spec(
+            value, op_name=op_name, label=label
+        )
+        index, number, display = _resolve_fname_reference(
+            pkg, asset_path, f"{label} asset_path", op_name=op_name
+        )
+        try:
+            raw = struct.pack("<II", index, number) + _write_datatable_fstring(
+                sub_path, label
+            )
+        except (DataTableError, UnicodeEncodeError) as exc:
+            raise DataTableOperationError(
+                f"{op_name} {label} is invalid: {exc}"
+            ) from exc
+        return _MapScalar(
+            DataTableSoftObject(display, sub_path),
+            (index, number, sub_path),
+            raw,
+        )
+    if type_name == "ObjectProperty":
+        number = _coerce_object_reference(
+            value, op_name=op_name, label=label, pkg=pkg
+        )
+        return _MapScalar(number, number, struct.pack("<i", number))
     raise DataTableOperationError(
         f"{op_name} does not support MapProperty element type {type_name!r}"
     )
 
 
-def _map_key_equal(left: object, right: object) -> bool:
-    if isinstance(left, bool) or isinstance(right, bool):
-        return type(left) is type(right) and left == right
-    if isinstance(left, (int, float)) and isinstance(
-        right, (int, float)
-    ):
-        return left == right
-    return type(left) is type(right) and left == right
-
-
-def _map_value_equal(
-    left: object, right: object, type_name: str
-) -> bool:
-    if type_name == "FloatProperty":
-        return struct.pack("<f", float(left)) == struct.pack(
-            "<f", float(right)
+def _decode_map_scalar(
+    reader: _DataTableReader,
+    type_name: str,
+    pkg: object | None,
+    label: str,
+    *,
+    op_name: str,
+) -> _MapScalar:
+    if type_name in _FNAME_MAP_TYPES and pkg is None:
+        raise DataTableOperationError(
+            f"{op_name} requires a decoded package name map to edit "
+            f"{type_name} map entries"
         )
-    return type(left) is type(right) and left == right
+    start = reader.pos
+    try:
+        if type_name == "IntProperty":
+            value: object = reader.i32()
+            identity: object = value
+        elif type_name == "FloatProperty":
+            value = reader.f32()
+            if not math.isfinite(value):
+                raise DataTableOperationError(
+                    f"{op_name} cannot edit a MapProperty containing "
+                    f"non-finite {label}"
+                )
+            identity = value
+        elif type_name == "BoolProperty":
+            value = reader.bool_byte()
+            identity = value
+        elif type_name == "ByteProperty":
+            value = reader.u8()
+            identity = value
+        elif type_name == "StrProperty":
+            value = _read_datatable_fstring(reader)
+            identity = value
+        elif type_name in ("EnumProperty", "NameProperty"):
+            wire = pkg.read_fname(reader)
+            value = wire.display
+            identity = (wire.index, wire.number)
+        elif type_name == "SoftObjectProperty":
+            wire = pkg.read_fname(reader)
+            sub_path = _read_datatable_fstring(reader)
+            value = DataTableSoftObject(wire.display, sub_path)
+            identity = (wire.index, wire.number, sub_path)
+        elif type_name == "ObjectProperty":
+            value = reader.i32()
+            _validate_object_index(pkg, value, label, op_name=op_name)
+            identity = value
+        else:
+            raise DataTableOperationError(
+                f"{op_name} does not support MapProperty element type "
+                f"{type_name!r}"
+            )
+    except DataTableOperationError:
+        raise
+    except DataTableError as exc:
+        raise DataTableOperationError(
+            f"{op_name} requires a well-formed MapProperty body: {exc}"
+        ) from exc
+    raw = reader.data[start : reader.pos]
+    return _MapScalar(value, identity, raw)
+
+
+def _map_scalar_equal(
+    left: _MapScalar,
+    right: _MapScalar,
+    type_name: str,
+    *,
+    as_key: bool,
+) -> bool:
+    if type_name in _FNAME_MAP_TYPES:
+        return left.identity == right.identity
+    if type_name == "FloatProperty":
+        if as_key:
+            return left.value == right.value
+        return struct.pack("<f", float(left.value)) == struct.pack(
+            "<f", float(right.value)
+        )
+    return (
+        type(left.value) is type(right.value)
+        and left.value == right.value
+    )
 
 
 def _decode_map_entries(
     prop: DataTableProperty, *, op_name: str
-) -> list[tuple[object, object, bytes, bytes]]:
+) -> list[tuple[_MapScalar, _MapScalar]]:
     key_type = prop.key_type
     value_type = prop.value_type
     if (
@@ -766,9 +946,11 @@ def _decode_map_entries(
         or value_type not in _MAP_SCALAR_TYPES
     ):
         raise DataTableOperationError(
-            f"{op_name} only supports MapProperty cells with "
-            "BoolProperty, FloatProperty, IntProperty, or StrProperty keys "
-            f"and values; got key {key_type!r} and value {value_type!r}"
+            f"{op_name} only supports MapProperty cells with BoolProperty, "
+            "ByteProperty, EnumProperty, FloatProperty, IntProperty, "
+            "NameProperty, ObjectProperty, SoftObjectProperty, or "
+            "StrProperty keys and values; got key "
+            f"{key_type!r} and value {value_type!r}"
         )
     if not isinstance(prop.value, DataTableOpaque) or not isinstance(
         prop.value.data, bytes
@@ -776,6 +958,7 @@ def _decode_map_entries(
         raise DataTableOperationError(
             f"{op_name} requires a decoded opaque MapProperty body"
         )
+    pkg = _property_package(prop)
     body = prop.value.data
     reader = _DataTableReader(body)
     try:
@@ -785,32 +968,30 @@ def _decode_map_entries(
                 f"{op_name} requires a well-formed MapProperty body (invalid "
                 "entry count)"
             )
-        entries: list[tuple[object, object, bytes, bytes]] = []
+        entries: list[tuple[_MapScalar, _MapScalar]] = []
         seen_keys: set[object] = set()
         for index in range(count):
-            key_start = reader.pos
-            key = _read_map_scalar(
+            key = _decode_map_scalar(
                 reader,
                 key_type,
+                pkg,
                 f"map entry {index} key",
                 op_name=op_name,
             )
-            key_raw = body[key_start : reader.pos]
-            value_start = reader.pos
-            value = _read_map_scalar(
+            value = _decode_map_scalar(
                 reader,
                 value_type,
+                pkg,
                 f"map entry {index} value",
                 op_name=op_name,
             )
-            value_raw = body[value_start : reader.pos]
-            if key in seen_keys:
+            if key.identity in seen_keys:
                 raise DataTableOperationError(
                     f"{op_name} cannot edit a MapProperty body with duplicate "
                     "keys"
                 )
-            seen_keys.add(key)
-            entries.append((key, value, key_raw, value_raw))
+            seen_keys.add(key.identity)
+            entries.append((key, value))
         if reader.pos != len(body):
             raise DataTableOperationError(
                 f"{op_name} requires a well-formed MapProperty body "
@@ -845,6 +1026,12 @@ def _encode_map_entries(
     return b"".join(chunks)
 
 
+def _describe_map_key(key: object) -> str:
+    if isinstance(key, Mapping):
+        return repr(dict(key))
+    return repr(key)
+
+
 def _map_key_descriptor(key: object) -> str:
     if isinstance(key, bool):
         return f"bool {key!r}"
@@ -868,6 +1055,11 @@ def _map_key_descriptor(key: object) -> str:
         if canonical.is_integer():
             return f"number {int(canonical)}"
         return f"number {canonical!r}"
+    if isinstance(key, Mapping):
+        return (
+            f"soft object {key.get('asset_path')!r} "
+            f"{key.get('sub_path', '')!r}"
+        )
     return f"string {key!r}"
 
 
@@ -1859,6 +2051,20 @@ def _coerce_array_element(
     if inner_type == "TextProperty":
         spec = _parse_text_value(value, op_name=op_name)
         return _text_from_spec(spec, 0, op_name=op_name)
+    if inner_type == "SoftObjectProperty":
+        return _coerce_soft_object(
+            value,
+            op_name=op_name,
+            label=label,
+            pkg=_property_package(prop),
+        )
+    if inner_type == "ObjectProperty":
+        return _coerce_object_reference(
+            value,
+            op_name=op_name,
+            label=label,
+            pkg=_property_package(prop),
+        )
     return _coerce_array_scalar(
         inner_type, value, label=label, op_name=op_name
     )
@@ -2223,13 +2429,15 @@ class DataTableMoveArrayElementHandler:
 
 
 class DataTableSetMapEntryHandler:
-    """Set or add one entry in a scalar ``MapProperty`` DataTable cell.
+    """Set or add one entry in a supported ``MapProperty`` DataTable cell.
 
-    Supported maps have self-contained scalar key and value types:
-    ``BoolProperty``, ``ByteProperty``, ``FloatProperty``,
-    ``IntProperty``, and ``StrProperty``. Maps containing FName indices,
-    package-local object references, structs, arrays, or other complex types
-    remain opaque and are rejected. Existing key order is preserved; new keys
+    Supported maps have self-contained scalar key and value types
+    (``BoolProperty``, ``ByteProperty``, ``FloatProperty``,
+    ``IntProperty``, ``StrProperty``), FName-backed types
+    (``EnumProperty``, ``NameProperty``, ``SoftObjectProperty``), or
+    package-local ``ObjectProperty`` indices. Maps containing FText,
+    structs, arrays, or other complex types remain opaque and are rejected.
+    Existing key order and untouched entry wire bytes are preserved; new keys
     are appended.
     """
 
@@ -2310,11 +2518,13 @@ class DataTableSetMapEntryHandler:
         )
         key_type = str(prop.key_type)
         value_type = str(prop.value_type)
+        pkg = _property_package(prop)
         new_key = _coerce_map_scalar(
             key,
             key_type,
             "map key",
             op_name=DataTableSetMapEntryHandler.op,
+            pkg=pkg,
             exact_int_float=True,
         )
         new_value = _coerce_map_scalar(
@@ -2322,42 +2532,26 @@ class DataTableSetMapEntryHandler:
             value_type,
             "map value",
             op_name=DataTableSetMapEntryHandler.op,
+            pkg=pkg,
         )
         found = None
-        for index, (existing_key, existing_value, _, _) in enumerate(entries):
-            if _map_key_equal(new_key, existing_key):
-                if _map_value_equal(
-                    existing_value, new_value, value_type
+        for index, (existing_key, existing_value) in enumerate(entries):
+            if _map_scalar_equal(
+                new_key, existing_key, key_type, as_key=True
+            ):
+                if _map_scalar_equal(
+                    new_value, existing_value, value_type, as_key=False
                 ):
                     return value
                 found = index
                 break
-        new_value_raw = _write_map_scalar(
-            new_value,
-            value_type,
-            "map value",
-            op_name=DataTableSetMapEntryHandler.op,
-        )
         if found is None:
-            new_key_raw = _write_map_scalar(
-                new_key,
-                key_type,
-                "map key",
-                op_name=DataTableSetMapEntryHandler.op,
-            )
-            entries.append(
-                (new_key, new_value, new_key_raw, new_value_raw)
-            )
+            entries.append((new_key, new_value))
         else:
-            old_key, _, old_key_raw, _ = entries[found]
-            entries[found] = (
-                old_key,
-                new_value,
-                old_key_raw,
-                new_value_raw,
-            )
+            old_key, _ = entries[found]
+            entries[found] = (old_key, new_value)
         body = _encode_map_entries(
-            [(item[2], item[3]) for item in entries],
+            [(item[0].raw, item[1].raw) for item in entries],
             op_name=DataTableSetMapEntryHandler.op,
         )
         updated_prop = replace(prop, value=DataTableOpaque(body))
@@ -2393,37 +2587,44 @@ class DataTableSetMapEntryHandler:
             key_type,
             "map key",
             op_name=DataTableSetMapEntryHandler.op,
+            pkg=_property_package(old_prop),
             exact_int_float=True,
         )
         old_value = next(
             (
-                value
-                for existing_key, value, _, _ in old_entries
-                if _map_key_equal(coerced_key, existing_key)
+                entry[1].value
+                for entry in old_entries
+                if _map_scalar_equal(
+                    coerced_key, entry[0], key_type, as_key=True
+                )
             ),
             None,
         )
         new_value = next(
             (
-                value
-                for existing_key, value, _, _ in new_entries
-                if _map_key_equal(coerced_key, existing_key)
+                entry[1].value
+                for entry in new_entries
+                if _map_scalar_equal(
+                    coerced_key, entry[0], key_type, as_key=True
+                )
             ),
             None,
         )
         return (
             f"row {row_name!r} property {prop_name!r} array_index "
-            f"{array_index} map key {key!r}: "
+            f"{array_index} map key {_describe_map_key(key)}: "
             f"{old_value!r} -> {new_value!r}"
         )
 
 
 class DataTableRemoveMapEntryHandler:
-    """Remove one entry from a scalar ``MapProperty`` DataTable cell.
+    """Remove one entry from a supported ``MapProperty`` DataTable cell.
 
-    Supported maps and conflict rules match ``datatable.set_map_entry``.
-    Missing keys, duplicate keys in malformed maps, and unsupported element
-    types are rejected. The remaining map entries keep their original order.
+    Supported maps, value schemas, FName resolution rules, and conflict rules
+    match ``datatable.set_map_entry``. Missing keys, duplicate keys in
+    malformed maps, out-of-range object indices, and unsupported element types
+    are rejected. The remaining map entries keep their original order and wire
+    bytes.
     """
 
     op = "datatable.remove_map_entry"
@@ -2501,12 +2702,15 @@ class DataTableRemoveMapEntryHandler:
             key_type,
             "map key",
             op_name=DataTableRemoveMapEntryHandler.op,
+            pkg=_property_package(prop),
             exact_int_float=True,
         )
         matches = [
             index
-            for index, (existing_key, _, _, _) in enumerate(entries)
-            if _map_key_equal(target_key, existing_key)
+            for index, (existing_key, _) in enumerate(entries)
+            if _map_scalar_equal(
+                target_key, existing_key, key_type, as_key=True
+            )
         ]
         if not matches:
             raise DataTableOperationError(
@@ -2520,7 +2724,7 @@ class DataTableRemoveMapEntryHandler:
             )
         del entries[matches[0]]
         body = _encode_map_entries(
-            [(item[2], item[3]) for item in entries],
+            [(item[0].raw, item[1].raw) for item in entries],
             op_name=DataTableRemoveMapEntryHandler.op,
         )
         updated_prop = replace(prop, value=DataTableOpaque(body))
@@ -2556,27 +2760,32 @@ class DataTableRemoveMapEntryHandler:
             key_type,
             "map key",
             op_name=DataTableRemoveMapEntryHandler.op,
+            pkg=_property_package(old_prop),
             exact_int_float=True,
         )
         old_value = next(
             (
-                value
-                for existing_key, value, _, _ in old_entries
-                if _map_key_equal(coerced_key, existing_key)
+                entry[1].value
+                for entry in old_entries
+                if _map_scalar_equal(
+                    coerced_key, entry[0], key_type, as_key=True
+                )
             ),
             None,
         )
         new_value = next(
             (
-                value
-                for existing_key, value, _, _ in new_entries
-                if _map_key_equal(coerced_key, existing_key)
+                entry[1].value
+                for entry in new_entries
+                if _map_scalar_equal(
+                    coerced_key, entry[0], key_type, as_key=True
+                )
             ),
             None,
         )
         return (
             f"row {row_name!r} property {prop_name!r} array_index "
-            f"{array_index} map key {key!r}: "
+            f"{array_index} map key {_describe_map_key(key)}: "
             f"{old_value!r} -> {new_value!r}"
         )
 

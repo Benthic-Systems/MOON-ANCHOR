@@ -60,9 +60,15 @@ modifying a game installation.
   writes only to a new caller-selected path without following links or
   overwriting existing files. Generating a page from an `https://` catalog URL
   reads only the bounded catalog JSON and never downloads bundles.
-- Map operations interpret only self-contained scalar key/value bodies
-  (`Bool`, `Float`, `Int`, `Str`) and reject FName, object-reference, and
-  complex map types; unedited opaque bytes are preserved verbatim.
+- Map operations interpret self-contained scalar key/value bodies
+  (`Bool`, `Byte`, `Float`, `Int`, `Str`), FName-backed types
+  (`Name`, `Enum`, `SoftObject`), and package-local `ObjectProperty` indices
+  with import/export-table range checks. FName and soft-object references
+  resolve only in the package's existing name map; the codec never adds names.
+  Untouched map entry wire bytes stay verbatim, cross-package copies reject
+  package-local object references, missing destination names fail closed, and
+  FText/struct/array/complex map types remain opaque and rejected; unedited
+  opaque bytes are preserved verbatim.
 - Game assets and external tools are untrusted inputs. Adapters validate
   paths, check regular files, bound collection/string sizes, reject unsafe
   links or escapes, and verify hashes before trusting decoded data or packaged

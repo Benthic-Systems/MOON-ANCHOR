@@ -4,6 +4,25 @@ All notable changes to MOON ANCHOR are documented here.
 
 ## [Unreleased]
 
+### Added
+- FName-backed, soft-object, and package-local object-reference map entries
+  (`NameProperty`, `EnumProperty`, `SoftObjectProperty`, `ObjectProperty`)
+  for `datatable.set_map_entry` and `datatable.remove_map_entry`, with
+  existing-name resolution, canonical `Name_N` suffix support, object-index
+  import/export range checks, untouched-entry wire preservation, and
+  duplicate/malformed body rejection.
+- `SoftObjectProperty` and `ObjectProperty` array elements for
+  `datatable.set_array`, `datatable.insert_array_element`,
+  `datatable.remove_array_element`, and `datatable.move_array_element`,
+  with validated soft-object objects and package-local object indices.
+- Cross-package translation of FName/soft-object map and array references
+  using the destination package name map (missing names rejected);
+  self-contained scalar map bodies including `ByteProperty` copy verbatim,
+  while package-local object-reference maps and arrays are rejected.
+- Design, authoring, compatibility, and security documentation for the new
+  map and array reference rules, plus synthetic round-trip, validation,
+  conflict, build/preflight, and cross-package tests.
+
 ## [1.4.1] - 2026-12-19
 
 ### Added

@@ -65,14 +65,20 @@ schemas, and conflict rules. In summary:
 - DataTable scalar cells (`Int`, `Float`, `Bool`, `Str`, `Name`, `Enum`,
   `Byte`), FText histories (`none`, `base`, `string_table`, `raw`), native
   structs (`Vector`, `Rotator`, `Quat`, `LinearColor`, `Color`), tagged struct
-  field paths, arrays of supported scalar/FText/native/tagged-struct elements
-  with replace/insert/remove/move, self-contained scalar map entries
-  (`Bool`, `Byte`, `Float`, `Int`, `Str`), and row add/remove/rename.
+  field paths, arrays of supported scalar/FText/reference/native/tagged-struct
+  elements with replace/insert/remove/move (including `SoftObjectProperty`
+  and `ObjectProperty` elements), scalar/FName-backed/soft-object/
+  object-reference map entries (`Bool`, `Byte`, `Float`, `Int`, `Str`,
+  `Name`, `Enum`, `SoftObject`, `Object`), and row add/remove/rename.
+  Package-local object references are range-checked against import/export
+  tables; FName and soft-object references resolve only existing package names
+  and translate across packages where the element type allows it.
 - LocRes `replace_string`, `add_string`, and `remove_string`.
-- Opaque/complex maps (FName/object references, structs, arrays), unsupported
-  array inner types (object/soft-object references, maps, nested arrays),
-  raw/opaque asset replacement, and MCPK/script editing remain unsupported;
-  unedited opaque bytes are preserved. See
+- Complex maps (FText, structs, arrays, other opaque shapes), unsupported
+  array inner types (maps, nested arrays), raw/opaque asset replacement, and
+  MCPK/script editing remain unsupported; unedited opaque bytes are preserved.
+  Object-reference arrays and maps are package-local and rejected for
+  cross-package copies. See
   [operation-expansion-design.md](operation-expansion-design.md).
 
 ## API and format stability

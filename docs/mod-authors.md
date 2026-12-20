@@ -124,9 +124,10 @@ The final field may be a scalar (using the same typed values as
 `datatable.set_cell`), an FText field (using the `datatable.set_text` value
 object schema), a native struct field (using the `datatable.set_struct`
 value object schema), or an array field (using the `datatable.set_array`
-value schema for the whole array). Maps, object references, soft object
-references, and whole tagged structs inside a struct are not editable with
-this operation.
+value schema for the whole array, including its soft-object and
+object-reference elements). Map fields, scalar object references and soft
+object references, and whole tagged structs inside a struct are not editable
+with this operation.
 
 ```json
 {
@@ -158,14 +159,23 @@ type:
 | `EnumProperty`, `NameProperty` | Non-empty string without NUL |
 | `StrProperty` | String without NUL |
 | `TextProperty` | FText object using the `datatable.set_text` value schema; omitted flags preserve the existing element's flags at that index, or `0` for new positions |
+| `SoftObjectProperty` | Object with required non-empty `asset_path` and optional `sub_path` string (default `""`); both without NUL or surrogate code points |
+| `ObjectProperty` | Signed 32-bit package-local object index (`0` null, negative imports, positive exports) within the package import/export table range |
 | `StructProperty` (native) | Object using the matching `datatable.set_struct` schema |
-| `StructProperty` (tagged) | Object keyed by every field name of the element struct, with values using these same scalar/FText/struct/array/tagged-struct rules recursively |
+| `StructProperty` (tagged) | Object keyed by every field name of the element struct, with values using these same scalar/FText/array/reference/tagged-struct rules recursively |
 
 Tagged struct array elements cannot add, remove, or reorder fields. A
 non-empty tagged-struct array whose existing elements are all absent cannot
-infer its fields and is rejected. Arrays whose inner type is an object
-reference, soft object reference, map, or another array are rejected; their
-cells stay untouched.
+infer its fields and is rejected. Arrays whose inner type is a map or another
+array are rejected; their cells stay untouched. Soft-object asset paths and
+FName array values (`EnumProperty`/`NameProperty`) must resolve in the
+package's existing FName map when encoded (an existing name or canonical
+`Name_N` suffix); the codec never adds new names. Object-reference elements
+are package-local `FPackageIndex` values validated against the package import
+and export tables: `0` is null, negative `-n-1` references import `n`, and
+positive `n+1` references export `n`. Arrays of `ObjectProperty` cannot
+be copied across packages; FName and soft-object arrays translate names into
+the destination package name map when copied.
 
 ```json
 {
@@ -192,16 +202,18 @@ optional `array_index` (default `0`), and:
 | `datatable.move_array_element` | `from_index`, `to_index` | Move the element at `from_index` to end at `to_index`; both refer to the original array |
 
 Supported element types and value schemas match `datatable.set_array`:
-scalar/FText/native-struct/tagged-struct arrays. New `TextProperty` elements
-use default flags `0` unless the value object supplies `flags`. Tagged-struct
-inserts need an existing element template; inserting into an empty
-tagged-struct array is rejected because fields cannot be inferred. Indexes must
-be nonnegative signed 32-bit integers, insert requires
-`0 <= index <= length`, remove/move require existing elements, and out-of-range,
-`None`, unsupported-inner-type, and oversized-array edits are rejected. A
-no-op move (`from_index == to_index`) leaves the target unchanged. All
-array-cell operations share the cell-level conflict location, so two edits to
-the same array cell in one build conflict before either is applied.
+scalar, FName/reference, FText, native-struct, and tagged-struct arrays,
+including the soft-object and object-reference schemas above. New
+`TextProperty` elements use default flags `0` unless the value object
+supplies `flags`. Tagged-struct inserts need an existing element template;
+inserting into an empty tagged-struct array is rejected because fields cannot
+be inferred. Indexes must be nonnegative signed 32-bit integers, insert
+requires `0 <= index <= length`, remove/move require existing elements, and
+out-of-range, `None`, unsupported-inner-type, invalid reference, and
+oversized-array edits are rejected. A no-op move (`from_index == to_index`)
+leaves the target unchanged. All array-cell operations share the cell-level
+conflict location, so two edits to the same array cell in one build conflict
+before either is applied.
 
 ```json
 {
@@ -219,15 +231,31 @@ the same array cell in one build conflict before either is applied.
 ### `datatable.set_map_entry` and `datatable.remove_map_entry`
 
 Edit one entry in a decoded `MapProperty` DataTable cell whose key and value
-types are both self-contained scalars: `BoolProperty`, `ByteProperty`,
-`FloatProperty`, `IntProperty`, or `StrProperty`. Keys and values follow
-those scalar types (int32 integers, unsigned bytes 0-255, finite float32
-numbers, booleans, and strings without NUL or surrogate code points). For
-`FloatProperty` maps, integer keys must be exactly representable as 32-bit
-floats; distinct int32 keys keep distinct conflict locations. Maps using
-FName-backed types (`NameProperty`, `EnumProperty`, FText string-table ids,
-soft objects) or object references, structs, arrays, or other complex types
-stay opaque and are rejected.
+types are each supported. Any combination of the following key and value
+types is allowed:
+
+| Map element type | Key/value schema |
+| --- | --- |
+| `BoolProperty` | Boolean |
+| `ByteProperty` | Integer from 0 to 255 |
+| `FloatProperty` | Finite number canonicalized to float32; integer keys must be exactly representable as float32 and distinct int32 keys keep distinct conflict locations |
+| `IntProperty` | Signed 32-bit integer |
+| `StrProperty` | String without NUL or surrogate code points |
+| `EnumProperty`, `NameProperty` | Non-empty FName display string without NUL or surrogate code points |
+| `SoftObjectProperty` | Object with required non-empty `asset_path` and optional `sub_path` string (default `""`); both without NUL or surrogate code points |
+| `ObjectProperty` | Signed 32-bit package-local object index (`0` null, negative imports, positive exports) within the package import/export table range |
+
+FName-backed values (`EnumProperty`, `NameProperty`, and soft-object
+`asset_path`) resolve only in the package's existing name map (an existing
+name or canonical `Name_N` suffix); the codec never adds new names. Numeric
+suffixes resolve to the same FName identity (for example `ItemA_2` matches
+`ItemA` instance number `3`). Untouched entries keep their original key and
+value wire bytes verbatim, including original FName index/number pairs. Maps
+with FText, struct, array, or other complex element types stay opaque and are
+rejected for editing. Maps containing `ObjectProperty` entries cannot be
+copied across packages because object indices are package-local; maps with
+FName/soft-object entries translate names into the destination package name
+map when copied, and a missing destination name is rejected.
 
 | Operation | Required parameters | Meaning |
 | --- | --- | --- |
@@ -236,7 +264,8 @@ stay opaque and are rejected.
 
 Existing entry order is preserved, new keys are appended, and a set whose
 value is unchanged is a no-op. Missing or duplicate keys, malformed map
-bodies, non-finite floats, and unsupported map types are rejected.
+bodies, non-finite floats, missing package names, out-of-range object
+indices, and unsupported map types are rejected.
 
 ```json
 {
