@@ -23,9 +23,20 @@ modifying a game installation.
   keys/unknown fields/unsafe paths, and validates optional display metadata
   (lengths, control characters, https-only homepage, unique tags); terminal
   output sanitizes display text. Verification checks local bundle sizes,
-  checksums, and metadata without granting trust or downloading remote URLs;
-  remote entries fail verification unless `--skip-remote` is explicit.
-  `catalog install` verifies the selected entry and refuses remote entries.
+  checksums, and metadata without granting trust or using the network by
+  default; remote entries fail verification unless `--skip-remote` is
+  explicit or `--download` opts in to fetching them. A catalog argument may
+  be a plain `https://...json` URL or `--download` may be passed for
+  remote entries; network access is never automatic. Catalog and bundle
+  downloads require HTTPS (default TLS verification, HTTPS-only redirects, no
+  credentials or fragments, URL length and control-character limits), cap
+  catalog JSON at 4 MiB and bundle downloads at the catalog entry's positive
+  expected size (at most 256 MiB), reject unsupported Content-Encoding, check
+  Content-Length, enforce exact size and SHA-256, validate the full bundle
+  structure and metadata against the entry before publishing, and never
+  overwrite existing files. `catalog install` verifies the selected local
+  entry or downloads a remote entry to a temporary directory when
+  `--download` is explicit, then reuses the pinned bundle installer;
   `install <bundle> --sha256` and `catalog install` pin expected bundle
   archive hashes before installation.
 - Map operations interpret only self-contained scalar key/value bodies
@@ -57,7 +68,8 @@ by default. `install` accepts a staged build directory or a validated
 `.moonmod` bundle; bundle loading verifies archive structure, hashes, and
 manifest/content consistency, and bundle installation re-verifies the
 contained pak with `repak`. `catalog install` reuses that flow for a
-verified local catalog entry and never downloads remote entries. Mutating
+verified local catalog entry or an explicitly downloaded remote entry; it
+never downloads unless `--download` is passed. Mutating
 operations require `--apply`, serialize through a state-directory lock, create
 records without overwriting, snapshot immutable inputs, verify hashes, roll
 back on failure, and keep backup blobs in a state directory outside the game

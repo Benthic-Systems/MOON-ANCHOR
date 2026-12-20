@@ -101,14 +101,24 @@ Mod bundles (`moonanchor.adapters.record`) include
 and `BUNDLE_SUFFIX` (`.moonmod`). Static catalogs (format version 2; version
 1 remains readable) are built, inspected, and verified with
 `build_mod_catalog(bundle_paths, output_path, metadata=None)`,
-`load_mod_catalog(path)`, `load_catalog_metadata(path)`,
-`verify_mod_catalog(catalog, bundle_dir=None, *, skip_remote=False)`,
+`load_mod_catalog(path)`, `load_mod_catalog_url(url)`,
+`load_catalog_metadata(path)`,
+`verify_mod_catalog(catalog, bundle_dir=None, *, skip_remote=False, download=False)`,
 `verify_mod_catalog_entry(catalog, mod_id, bundle_dir=None)`,
 `resolve_catalog_bundle_path(catalog, entry, bundle_dir=None)`,
+`resolve_catalog_bundle_url(catalog, entry)`,
+`download_catalog_bundle(catalog, mod_id, output_path)`,
 `ModCatalog`, `ModCatalogDisplay`, `ModCatalogEntry`, `ModCatalogError`, and
 `MOD_CATALOG_FORMAT_VERSION` (all in `moonanchor.adapters.record`).
 Optional display metadata is supplied as a `{mod_id: ModCatalogDisplay}`
-mapping or loaded from strict sidecar JSON keyed by mod id.
+mapping or loaded from strict sidecar JSON keyed by mod id. `load_mod_catalog_url`
+fetches a bounded `https://...json` catalog and stores its `source_url` (also
+exposed as `location` and `is_remote` on `ModCatalog`); relative entry paths in
+a hosted catalog resolve against that URL through `resolve_catalog_bundle_url`.
+`download_catalog_bundle` explicitly fetches a remote entry to a new
+`.moonmod` path using HTTPS-only redirects, expected size/SHA-256 checks, and
+full bundle metadata validation without overwriting existing files; network
+access is never automatic and the package remains stdlib-only.
 
 ## CLI
 
@@ -129,10 +139,11 @@ Run via the installed `moonanchor` console script or `python -m moonanchor
 - `package <build> --output <pak> [--repak <exe>]`
 - `bundle <build> --manifest <manifest> --output <bundle> [--repak <exe>]`
 - `catalog build <bundles...> --output <catalog.json> [--metadata <metadata.json>]`
-- `catalog verify <catalog.json> [--bundle-dir <dir>] [--skip-remote]`
-- `catalog list <catalog.json> [--json]`
-- `catalog show <catalog.json> <mod-id>`
-- `catalog install <catalog.json> <mod-id> [--repak <exe>] [--game-root <dir>] [--state-dir <dir>] [--apply]`
+- `catalog verify <catalog.json-or-https-url> [--bundle-dir <dir>] [--skip-remote | --download]`
+- `catalog list <catalog.json-or-https-url> [--json]`
+- `catalog show <catalog.json-or-https-url> <mod-id>`
+- `catalog download <catalog.json-or-https-url> <mod-id> --output <file.moonmod>`
+- `catalog install <catalog.json-or-https-url> <mod-id> [--download] [--repak <exe>] [--game-root <dir>] [--state-dir <dir>] [--apply]`
 
 `--game-root`, `--state-dir`, and `--repak` fall back to automatic
 detection, per-user defaults, and `PATH` discovery respectively. Applying

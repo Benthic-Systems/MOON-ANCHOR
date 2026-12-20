@@ -1,8 +1,10 @@
 # Hosting static mod catalogs
 
 MOON ANCHOR catalogs are static JSON discovery metadata for `.moonmod`
-bundles. They can be hosted on GitHub Pages or any other static HTTPS host;
-the CLI never uploads, downloads, or modifies hosted content.
+bundles. They can be hosted on GitHub Pages or any other static HTTPS host.
+The CLI never uploads or modifies hosted content, and it stays offline by
+default: network access happens only when you explicitly pass an
+`https://...json` catalog URL or use `--download`.
 
 A catalog is not a trust grant. Installing a bundle still runs full bundle
 validation and verifies the contained patch pak with `repak`; pass
@@ -23,10 +25,13 @@ site/
 ```
 
 `catalog build` writes relative bundle paths such as
-`bundles/my-mod.moonmod`. If the catalog is hosted with absolute
-`https://` URLs instead, edit each entry's `bundle.path` to a plain
-`https://` URL ending in `.moonmod`; the strict loader rejects credentials,
-fragments, and non-HTTPS schemes.
+`bundles/my-mod.moonmod`. When a player loads the catalog from
+`https://<host>/catalog/catalog.json`, relative entries resolve against that
+catalog URL (for example
+`https://<host>/catalog/bundles/my-mod.moonmod`). If the catalog is hosted
+with absolute `https://` URLs instead, edit each entry's `bundle.path` to a
+plain `https://` URL ending in `.moonmod`; the strict loader rejects
+credentials, fragments, unsafe characters, and non-HTTPS schemes.
 
 ## Authoring workflow
 
@@ -81,30 +86,56 @@ python -B -m moonanchor catalog install C:\mods\catalog\catalog.json my-mod --ap
 bundle metadata, and `repak` pak before reusing the normal dry-run and
 `--apply` installer. Close the game before `--apply`.
 
-### Hosted catalog with `https://` URLs
+### Hosted catalog with `https://` catalog URLs
 
-The core stays offline and has no downloader:
+Point the CLI at the hosted catalog URL. Listing and showing only read the
+catalog JSON; bundle downloads require an explicit `--download`:
 
 ```powershell
-python -B -m moonanchor catalog list C:\mods\catalog.json
-python -B -m moonanchor catalog show C:\mods\catalog.json my-mod
-python -B -m moonanchor catalog verify C:\mods\catalog.json --skip-remote
+python -B -m moonanchor catalog list https://example.test/mods/catalog/catalog.json
+python -B -m moonanchor catalog show https://example.test/mods/catalog/catalog.json my-mod
+python -B -m moonanchor catalog verify https://example.test/mods/catalog/catalog.json --skip-remote
+python -B -m moonanchor catalog verify https://example.test/mods/catalog/catalog.json --download
+python -B -m moonanchor catalog download https://example.test/mods/catalog/catalog.json my-mod --output C:\mods\my-mod.moonmod
+python -B -m moonanchor catalog install https://example.test/mods/catalog/catalog.json my-mod --download
+python -B -m moonanchor catalog install https://example.test/mods/catalog/catalog.json my-mod --download --apply
 ```
 
-`catalog show` prints the bundle URL, expected size, expected SHA-256, and a
-copy-ready install command. Download the bundle in a browser, verify its
-SHA-256 independently, then install the local file with the pinned digest:
+Local catalog files may also list absolute `https://` bundle URLs and use the
+same `--download` flows. Relative entries in a local catalog stay local unless
+they are verified or installed as local files.
+
+### What downloads verify
+
+- Only plain `https://` URLs are accepted; TLS certificates are verified with
+  the platform trust store, redirects must stay `https://`, and URLs cannot
+  contain credentials, fragments, whitespace, or unsafe characters.
+- Catalog JSON is capped at 4 MiB; downloads honor the catalog entry's
+  expected size (at most 256 MiB), reject unsupported `Content-Encoding` or
+  invalid/oversized `Content-Length`, and enforce the exact size and SHA-256.
+- Before publishing the downloaded file, the CLI runs full `.moonmod` bundle
+  validation and checks that bundle metadata matches the catalog entry.
+- `catalog download --output` writes a new file and refuses to overwrite an
+  existing path; partial downloads are cleaned up on failure.
+- `catalog verify --download` and `catalog install --download` download into a
+  temporary directory that is removed after the command. `--skip-remote` and
+  `--download` cannot be combined on `catalog verify`.
+- `catalog install --download` still prints the dry-run plan unless `--apply`
+  is passed, and applying still refuses while the game is running.
+
+Without `--download`, remote entries are refused by `catalog verify` and
+`catalog install`. `catalog show` prints the resolved download URL, expected
+size/SHA-256, and ready-to-run download/install commands. For a manual
+download, verify the file with `Get-FileHash -Algorithm SHA256` and install it
+with the pinned digest:
 
 ```powershell
-Get-FileHash -Algorithm SHA256 C:\mods\my-mod.moonmod
 python -B -m moonanchor install C:\mods\my-mod.moonmod --sha256 <digest>
 python -B -m moonanchor install C:\mods\my-mod.moonmod --sha256 <digest> --apply
 ```
 
-`catalog verify` fails on `https://` entries by default; `--skip-remote`
-verifies local entries and reports how many remote entries were skipped.
-`catalog install` refuses remote entries and repeats the manual-download
-guidance.
+`catalog verify --skip-remote` still verifies local entries and reports how
+many remote entries were skipped.
 
 ## GitHub Pages notes
 
@@ -113,12 +144,12 @@ guidance.
   AP planner build only; copy catalog files into that Pages artifact or use a
   separate Pages source if you want them on the same site.
 - GitHub Pages serves files over HTTPS, which matches the catalog's allowed
-  `https://` bundle URLs.
+  `https://` catalog and bundle URLs.
 - Do not commit bundles, keys, extracted game assets, or decompiled scripts to
   the MOON ANCHOR repository. Host bundles in a separate static site, release
   assets, or another location allowed by the repository content policy.
-- Do not add analytics or external scripts to a hosted catalog page; catalogs
-  are static JSON and need no executable content.
+- Do not add analytics or executable scripts to a hosted catalog page;
+  catalogs are static JSON and need no executable content.
 
 ## Publishing checklist
 
@@ -130,7 +161,9 @@ guidance.
       sizes, and SHA-256 digests.
 - [ ] Replace bundle files only with new content and rebuild the catalog;
       never leave an old catalog pointing at changed bundles.
-- [ ] Publish bundles and `catalog.json` together, then download from the
-      public URL and verify checksums as a player would.
+- [ ] Publish bundles and `catalog.json` together, then verify the hosted
+      catalog from the public URL with `catalog list`, `catalog verify
+      --download`, and `catalog show` as a player would.
 - [ ] Remember that catalogs are untrusted discovery metadata: users should
-      install with `--sha256` and review the dry-run plan before `--apply`.
+      review the dry-run plan before `--apply`, and downloads are verified
+      against the catalog's size and SHA-256 plus full bundle validation.

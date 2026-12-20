@@ -8,6 +8,8 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+from urllib import error as urlerror
+from urllib import request as urlrequest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -23,12 +25,16 @@ from moonanchor.adapters.record import (
     RepakCli,
     build_mod_bundle,
     build_mod_catalog,
+    download_catalog_bundle,
     load_catalog_metadata,
     load_mod_catalog,
+    load_mod_catalog_url,
     resolve_catalog_bundle_path,
+    resolve_catalog_bundle_url,
     verify_mod_catalog,
     verify_mod_catalog_entry,
 )
+from moonanchor.adapters.record import mod_catalog as mod_catalog_module
 from tests.test_record_bundle import FakeRepak, write_manifest, write_stage
 
 
@@ -734,6 +740,692 @@ class CatalogUxTests(unittest.TestCase):
         )
         self.assertEqual(code, 1)
         self.assertIn("metadata mismatch", stderr)
+
+
+class FakeHttpResponse:
+    def __init__(
+        self,
+        body=b"",
+        *,
+        status=200,
+        headers=None,
+        chunks=None,
+        final_url=None,
+        read_error=None,
+    ):
+        if chunks is None:
+            chunks = [body] if body else []
+        self.chunks = list(chunks)
+        self.status = status
+        self.headers = {} if headers is None else dict(headers)
+        self.final_url = final_url
+        self.read_error = read_error
+        self.closed = False
+
+    def read(self, size=-1):
+        if self.read_error is not None:
+            raise self.read_error
+        if not self.chunks:
+            return b""
+        return self.chunks.pop(0)
+
+    def geturl(self):
+        return self.final_url
+
+    def close(self):
+        self.closed = True
+
+
+class HostedCatalogTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name)
+        self.dist = self.base / "dist"
+        self.bundles_dir = self.dist / "bundles"
+        self.bundles_dir.mkdir(parents=True)
+        built_a, self.staged_a, self.sha_a = build_bundle(
+            self.base, mod_id="alpha-mod"
+        )
+        built_b, self.staged_b, self.sha_b = build_bundle(
+            self.base, mod_id="beta-mod", pak_bytes=b"other pak bytes"
+        )
+        self.bundle_a = self.bundles_dir / "alpha-mod.moonmod"
+        self.bundle_b = self.bundles_dir / "beta-mod.moonmod"
+        built_a.replace(self.bundle_a)
+        built_b.replace(self.bundle_b)
+        self.catalog_path = self.dist / "catalog.json"
+        build_mod_catalog([self.bundle_a, self.bundle_b], self.catalog_path)
+        self.catalog_bytes = self.catalog_path.read_bytes()
+        self.catalog_url = "https://example.test/site/catalog.json"
+        self.url_a = "https://example.test/site/bundles/alpha-mod.moonmod"
+        self.url_b = "https://example.test/site/bundles/beta-mod.moonmod"
+
+    def network(self, responses):
+        opened = []
+
+        def fake_open(url, timeout):
+            opened.append(url)
+            if url not in responses:
+                raise AssertionError(f"unexpected URL: {url}")
+            value = responses[url]
+            if isinstance(value, list):
+                value = value.pop(0)
+            if isinstance(value, BaseException):
+                raise value
+            if isinstance(value, bytes):
+                value = FakeHttpResponse(value, final_url=url)
+            if isinstance(value, FakeHttpResponse) and value.final_url is None:
+                value.final_url = url
+            return value
+
+        return (
+            mock.patch.object(
+                mod_catalog_module,
+                "_open_https",
+                side_effect=fake_open,
+            ),
+            opened,
+        )
+
+    def load_remote_catalog(self, responses=None):
+        mapping = {self.catalog_url: self.catalog_bytes}
+        if responses:
+            mapping.update(responses)
+        patcher, opened = self.network(mapping)
+        with patcher:
+            catalog = load_mod_catalog_url(self.catalog_url)
+        return catalog, opened
+
+    def make_game(self):
+        game = self.base / "game"
+        (game / "Record/Content/Paks").mkdir(parents=True)
+        (game / "Record/Content/Paks/Record-WindowsNoEditor.pak").write_bytes(
+            b"base"
+        )
+        exe = game / "Record/Binaries/Win64/Record-Win64-Shipping.exe"
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b"exe")
+        (game / "Record/Content/Script.uep").write_bytes(b"uep")
+        return game
+
+    def run_cli(self, args, *, env=None, mock_repak=False):
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        patches = []
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            if env is not None:
+                patches.append(mock.patch.dict("os.environ", env, clear=True))
+            if mock_repak:
+                info = PakInfo(RECORD_PAK_MOUNT_POINT, RECORD_PAK_VERSION, 1)
+                patches.append(
+                    mock.patch.object(RepakCli, "pak_info", return_value=info)
+                )
+                patches.append(
+                    mock.patch.object(
+                        RepakCli,
+                        "hash_list",
+                        return_value={self.staged_a: self.sha_a},
+                    )
+                )
+                patches.append(
+                    mock.patch.object(cli_module, "ensure_game_not_running")
+                )
+            for patch in patches:
+                patch.start()
+            try:
+                code = cli_module.main(args)
+            finally:
+                for patch in reversed(patches):
+                    patch.stop()
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_load_remote_catalog_resolves_relative_urls(self):
+        catalog, opened = self.load_remote_catalog()
+        self.assertEqual(opened, [self.catalog_url])
+        self.assertIsNone(catalog.path)
+        self.assertEqual(catalog.source_url, self.catalog_url)
+        self.assertEqual(catalog.location, self.catalog_url)
+        self.assertTrue(catalog.is_remote)
+        self.assertEqual(catalog.format_version, 2)
+        self.assertEqual(
+            [entry.mod_id for entry in catalog.entries],
+            ["alpha-mod", "beta-mod"],
+        )
+        self.assertEqual(
+            resolve_catalog_bundle_url(catalog, catalog.entries[0]),
+            self.url_a,
+        )
+        self.assertEqual(
+            resolve_catalog_bundle_url(catalog, catalog.entries[1]),
+            self.url_b,
+        )
+        local = load_mod_catalog(self.catalog_path)
+        self.assertFalse(local.is_remote)
+        self.assertEqual(local.location, str(self.catalog_path))
+        self.assertIsNone(
+            resolve_catalog_bundle_url(local, local.entries[0])
+        )
+        foreign = json.loads(self.catalog_bytes)
+        foreign["entries"][0]["mod_id"] = "aaa-foreign"
+        foreign_path = self.dist / "foreign.json"
+        foreign_path.write_text(json.dumps(foreign), encoding="utf-8")
+        foreign_catalog = load_mod_catalog(foreign_path)
+        with self.assertRaisesRegex(ModCatalogError, "does not belong"):
+            resolve_catalog_bundle_url(local, foreign_catalog.entries[0])
+        with self.assertRaisesRegex(ModCatalogError, "remote catalog entry"):
+            resolve_catalog_bundle_path(catalog, catalog.entries[0])
+        with self.assertRaisesRegex(ModCatalogError, "remote catalog entry"):
+            verify_mod_catalog_entry(catalog, "alpha-mod")
+
+    def test_remote_catalog_url_validation_and_response_errors(self):
+        invalid_urls = [
+            "http://example.test/site/catalog.json",
+            "https://user:pass@example.test/site/catalog.json",
+            "https://example.test/site/catalog.json#fragment",
+            "https://example.test/site/catalog.txt",
+            "https://example.test/site/catalog.json?bad=`x`",
+            "https://example.test/ /catalog.json",
+            "ftp://example.test/catalog.json",
+            "not-a-url",
+        ]
+        patcher, opened = self.network({})
+        with patcher:
+            for url in invalid_urls:
+                with self.subTest(url=url):
+                    with self.assertRaises(ModCatalogError):
+                        load_mod_catalog_url(url)
+        self.assertEqual(opened, [])
+
+        cases = [
+            (
+                FakeHttpResponse(b"not json", final_url=self.catalog_url),
+                "malformed",
+            ),
+            (
+                FakeHttpResponse(b"[]", final_url=self.catalog_url),
+                "must be an object",
+            ),
+            (
+                FakeHttpResponse(
+                    status=404,
+                    headers={"Content-Length": "0"},
+                    final_url=self.catalog_url,
+                ),
+                "HTTP status 404",
+            ),
+            (
+                urlerror.HTTPError(self.catalog_url, 404, "Not Found", {}, None),
+                "HTTP 404",
+            ),
+            (
+                FakeHttpResponse(
+                    b"x",
+                    headers={"Content-Encoding": "gzip"},
+                    final_url=self.catalog_url,
+                ),
+                "Content-Encoding",
+            ),
+            (
+                FakeHttpResponse(
+                    self.catalog_bytes,
+                    headers={"Content-Length": "1"},
+                    final_url=self.catalog_url,
+                ),
+                "truncated or changed",
+            ),
+            (
+                FakeHttpResponse(
+                    headers={"Content-Length": "not-a-number"},
+                    final_url=self.catalog_url,
+                ),
+                "invalid Content-Length",
+            ),
+            (
+                FakeHttpResponse(
+                    self.catalog_bytes,
+                    final_url="http://example.test/site/catalog.json",
+                ),
+                "plain https",
+            ),
+            (
+                FakeHttpResponse(
+                    self.catalog_bytes,
+                    read_error=OSError("connection reset"),
+                    final_url=self.catalog_url,
+                ),
+                "failed to download",
+            ),
+        ]
+        for response, pattern in cases:
+            with self.subTest(pattern=pattern):
+                patcher, opened = self.network({self.catalog_url: response})
+                with patcher, self.assertRaisesRegex(ModCatalogError, pattern):
+                    load_mod_catalog_url(self.catalog_url)
+                if isinstance(response, FakeHttpResponse):
+                    self.assertTrue(response.closed)
+
+        with mock.patch.object(mod_catalog_module, "_MAX_CATALOG_BYTES", 10):
+            patcher, opened = self.network({self.catalog_url: self.catalog_bytes})
+            with patcher, self.assertRaisesRegex(ModCatalogError, "exceeds 10"):
+                load_mod_catalog_url(self.catalog_url)
+
+        bad = json.loads(self.catalog_bytes)
+        bad["entries"][0]["bundle"]["path"] = "../escape.moonmod"
+        patcher, _ = self.network({self.catalog_url: json.dumps(bad).encode()})
+        with patcher, self.assertRaises(ModCatalogError):
+            load_mod_catalog_url(self.catalog_url)
+
+    def test_https_redirect_handler_is_strict(self):
+        handler = mod_catalog_module._HttpsOnlyRedirectHandler()
+        request = urlrequest.Request(self.url_a)
+        with self.assertRaisesRegex(ModCatalogError, "plain https"):
+            handler.redirect_request(
+                request,
+                None,
+                302,
+                "Found",
+                {},
+                "http://example.test/site/bundles/alpha-mod.moonmod",
+            )
+        redirected = handler.redirect_request(
+            request,
+            None,
+            302,
+            "Found",
+            {},
+            "/site/bundles/alpha-mod.moonmod",
+        )
+        self.assertEqual(redirected.full_url, self.url_a)
+
+    def test_download_bundle_verifies_and_refuses_bad_outputs(self):
+        catalog, _ = self.load_remote_catalog()
+        output = self.base / "downloads" / "alpha-mod.moonmod"
+        output.parent.mkdir()
+        patcher, opened = self.network({self.url_a: self.bundle_a.read_bytes()})
+        with patcher:
+            result = download_catalog_bundle(
+                catalog, "alpha-mod", output
+            )
+        self.assertEqual(result, output)
+        self.assertEqual(output.read_bytes(), self.bundle_a.read_bytes())
+        self.assertEqual(opened, [self.url_a])
+        self.assertEqual(
+            [item.name for item in output.parent.iterdir()],
+            ["alpha-mod.moonmod"],
+        )
+
+        patcher, opened = self.network({})
+        with patcher:
+            with self.assertRaisesRegex(ModCatalogError, "already exists"):
+                download_catalog_bundle(catalog, "alpha-mod", output)
+            with self.assertRaisesRegex(ModCatalogError, "end with .moonmod"):
+                download_catalog_bundle(
+                    catalog, "alpha-mod", self.base / "bad.zip"
+                )
+            with self.assertRaisesRegex(ModCatalogError, "does not exist"):
+                download_catalog_bundle(
+                    catalog,
+                    "alpha-mod",
+                    self.base / "missing" / "alpha-mod.moonmod",
+                )
+        self.assertEqual(opened, [])
+
+        local = load_mod_catalog(self.catalog_path)
+        patcher, opened = self.network({})
+        with patcher, self.assertRaisesRegex(ModCatalogError, "local"):
+            download_catalog_bundle(local, "alpha-mod", output)
+        self.assertEqual(opened, [])
+
+        absolute = self.dist / "remote-catalog.json"
+        data = json.loads(self.catalog_bytes)
+        data["entries"][0]["bundle"]["path"] = self.url_a
+        absolute.write_text(json.dumps(data), encoding="utf-8")
+        local_with_remote = load_mod_catalog(absolute)
+        output2 = self.base / "absolute.moonmod"
+        patcher, opened = self.network({self.url_a: self.bundle_a.read_bytes()})
+        with patcher:
+            download_catalog_bundle(local_with_remote, "alpha-mod", output2)
+        self.assertEqual(output2.read_bytes(), self.bundle_a.read_bytes())
+
+        fallback = self.base / "fallback.moonmod"
+        patcher, opened = self.network({self.url_a: self.bundle_a.read_bytes()})
+        with patcher, mock.patch.object(
+            mod_catalog_module.os, "link", side_effect=OSError("no links")
+        ):
+            result = download_catalog_bundle(
+                local_with_remote, "alpha-mod", fallback
+            )
+        self.assertEqual(result, fallback)
+        self.assertEqual(fallback.read_bytes(), self.bundle_a.read_bytes())
+
+    def test_download_bundle_rejects_size_hash_metadata_and_http_failures(self):
+        catalog, _ = self.load_remote_catalog()
+        output = self.base / "alpha-mod.moonmod"
+        body = self.bundle_a.read_bytes()
+        digest = hashlib.sha256(body).hexdigest()
+        self.assertEqual(digest, catalog.entries[0].bundle_sha256)
+
+        def assert_fails(response, pattern):
+            patcher, opened = self.network({self.url_a: response})
+            with patcher, self.assertRaisesRegex(ModCatalogError, pattern):
+                download_catalog_bundle(catalog, "alpha-mod", output)
+            self.assertFalse(output.exists())
+            leftovers = [
+                item
+                for item in self.base.iterdir()
+                if item.name.startswith(".moonanchor-download-")
+            ]
+            self.assertEqual(leftovers, [])
+            if isinstance(response, FakeHttpResponse):
+                self.assertTrue(response.closed)
+
+        assert_fails(body[:-1], "size mismatch")
+        assert_fails(
+            FakeHttpResponse(
+                chunks=[body, b"x"],
+                headers={"Content-Length": str(len(body))},
+            ),
+            "size mismatch",
+        )
+        assert_fails(
+            body[:-1] + bytes([body[-1] ^ 1]),
+            "checksum mismatch",
+        )
+        assert_fails(
+            FakeHttpResponse(body, status=503),
+            "HTTP status 503",
+        )
+        assert_fails(
+            urlerror.HTTPError(self.url_a, 500, "Server Error", {}, None),
+            "HTTP 500",
+        )
+        assert_fails(
+            FakeHttpResponse(
+                body, headers={"Content-Length": str(len(body) + 1)}
+            ),
+            "size mismatch",
+        )
+        assert_fails(
+            FakeHttpResponse(body, headers={"Content-Encoding": "br"}),
+            "Content-Encoding",
+        )
+        assert_fails(
+            FakeHttpResponse(body, read_error=OSError("reset")),
+            "failed to download",
+        )
+
+        other_bundle, _, _ = build_bundle(
+            self.base / "other", mod_id="other-mod", pak_bytes=b"other"
+        )
+        other_bytes = other_bundle.read_bytes()
+        mismatched = json.loads(self.catalog_bytes)
+        mismatched["entries"][0]["bundle"]["path"] = self.url_a
+        mismatched["entries"][0]["bundle"]["sha256"] = hashlib.sha256(
+            other_bytes
+        ).hexdigest()
+        mismatched["entries"][0]["bundle"]["size"] = len(other_bytes)
+        mismatched["catalog_format_version"] = 2
+        mismatch_path = self.dist / "mismatch.json"
+        mismatch_path.write_text(json.dumps(mismatched), encoding="utf-8")
+        mismatch_catalog = load_mod_catalog(mismatch_path)
+        patcher, _ = self.network({self.url_a: other_bytes})
+        with patcher, self.assertRaisesRegex(ModCatalogError, "mod_id mismatch"):
+            download_catalog_bundle(mismatch_catalog, "alpha-mod", output)
+        self.assertFalse(output.exists())
+
+    def test_verify_download_and_skip_remote_behavior(self):
+        catalog, _ = self.load_remote_catalog()
+        with self.assertRaisesRegex(ModCatalogError, "cannot be combined"):
+            verify_mod_catalog(catalog, skip_remote=True, download=True)
+        patcher, opened = self.network({})
+        with patcher, self.assertRaisesRegex(ModCatalogError, "remote catalog"):
+            verify_mod_catalog(catalog)
+        self.assertEqual(opened, [])
+        self.assertEqual(verify_mod_catalog(catalog, skip_remote=True), ())
+
+        patcher, opened = self.network(
+            {
+                self.url_a: self.bundle_a.read_bytes(),
+                self.url_b: self.bundle_b.read_bytes(),
+            }
+        )
+        with patcher:
+            verified = verify_mod_catalog(catalog, download=True)
+        self.assertEqual([entry.mod_id for entry in verified], ["alpha-mod", "beta-mod"])
+        self.assertEqual(opened, [self.url_a, self.url_b])
+
+        local = load_mod_catalog(self.catalog_path)
+        data = json.loads(json.dumps(local.to_json_object()))
+        data["entries"][1]["bundle"]["path"] = self.url_b
+        mixed_path = self.dist / "mixed.json"
+        mixed_path.write_text(json.dumps(data), encoding="utf-8")
+        mixed = load_mod_catalog(mixed_path)
+        with self.assertRaisesRegex(ModCatalogError, "cannot be combined"):
+            verify_mod_catalog(mixed, skip_remote=True, download=True)
+        patcher, opened = self.network({self.url_b: self.bundle_b.read_bytes()})
+        with patcher:
+            verified = verify_mod_catalog(mixed, download=True)
+        self.assertEqual(len(verified), 2)
+        self.assertEqual(opened, [self.url_b])
+
+        data = json.loads(self.catalog_bytes)
+        data["entries"][0]["bundle"]["size"] = 256 * 1024 * 1024 + 1
+        huge_path = self.dist / "huge.json"
+        huge_path.write_text(json.dumps(data), encoding="utf-8")
+        with self.assertRaisesRegex(ModCatalogError, "bundle size exceeds"):
+            load_mod_catalog(huge_path)
+
+    def test_cli_hosted_catalog_list_show_and_verify(self):
+        patcher, opened = self.network(
+            {self.catalog_url: self.catalog_bytes}
+        )
+        with patcher:
+            code, stdout, stderr = self.run_cli(
+                ["catalog", "list", self.catalog_url]
+            )
+            self.assertEqual(code, 0, stderr)
+            self.assertIn(f"Catalog: {self.catalog_url}", stdout)
+            self.assertIn("Entries: 2 (local: 0, remote: 2)", stdout)
+            self.assertIn("alpha-mod: (no display name)", stdout)
+            self.assertIn("source=remote", stdout)
+
+            code, stdout, stderr = self.run_cli(
+                ["catalog", "list", self.catalog_url, "--json"]
+            )
+            self.assertEqual(code, 0, stderr)
+            self.assertEqual(
+                json.loads(stdout),
+                json.loads(self.catalog_bytes.decode("utf-8")),
+            )
+
+            code, stdout, stderr = self.run_cli(
+                ["catalog", "show", self.catalog_url, "alpha-mod"]
+            )
+            self.assertEqual(code, 0, stderr)
+            self.assertIn("Bundle kind: remote", stdout)
+            self.assertIn(f"Download URL: {self.url_a}", stdout)
+            self.assertIn(
+                f'catalog download "{self.catalog_url}" "alpha-mod" '
+                '--output "alpha-mod.moonmod"',
+                stdout,
+            )
+            self.assertIn(f'install "alpha-mod.moonmod" --sha256', stdout)
+
+            code, stdout, stderr = self.run_cli(
+                ["catalog", "verify", self.catalog_url]
+            )
+            self.assertEqual(code, 1)
+            self.assertIn("remote catalog entry", stderr)
+
+            code, stdout, stderr = self.run_cli(
+                ["catalog", "verify", self.catalog_url, "--skip-remote"]
+            )
+            self.assertEqual(code, 0, stderr)
+            self.assertIn("0 local bundle(s)", stdout)
+            self.assertIn("skipped 2 remote entries", stdout)
+
+            code, stdout, stderr = self.run_cli(
+                ["catalog", "list", "http://example.test/catalog.json"]
+            )
+            self.assertEqual(code, 1)
+            self.assertIn("local path or https:// URL", stderr)
+            code, stdout, stderr = self.run_cli(
+                ["catalog", "list", "ftp://example.test/catalog.json"]
+            )
+            self.assertEqual(code, 1)
+            self.assertIn("local path or https:// URL", stderr)
+        self.assertEqual(
+            opened,
+            [self.catalog_url] * 5,
+        )
+
+        patcher, opened = self.network(
+            {
+                self.catalog_url: self.catalog_bytes,
+                self.url_a: self.bundle_a.read_bytes(),
+                self.url_b: self.bundle_b.read_bytes(),
+            }
+        )
+        with patcher:
+            code, stdout, stderr = self.run_cli(
+                ["catalog", "verify", self.catalog_url, "--download"]
+            )
+        self.assertEqual(code, 0, stderr)
+        self.assertIn("2 bundle(s)", stdout)
+        self.assertIn("alpha-mod", stdout)
+        self.assertIn("beta-mod", stdout)
+        self.assertEqual(opened, [self.catalog_url, self.url_a, self.url_b])
+
+    def test_cli_catalog_download_and_install_download(self):
+        output = self.base / "downloads" / "alpha-mod.moonmod"
+        output.parent.mkdir()
+        patcher, opened = self.network(
+            {self.catalog_url: self.catalog_bytes, self.url_a: self.bundle_a.read_bytes()}
+        )
+        with patcher:
+            code, stdout, stderr = self.run_cli(
+                [
+                    "catalog",
+                    "download",
+                    self.catalog_url,
+                    "alpha-mod",
+                    "--output",
+                    str(output),
+                ]
+            )
+            self.assertEqual(code, 0, stderr)
+            self.assertIn("Downloaded alpha-mod:", stdout)
+            self.assertIn(
+                f"sha256={hashlib.sha256(self.bundle_a.read_bytes()).hexdigest()}",
+                stdout,
+            )
+            self.assertEqual(output.read_bytes(), self.bundle_a.read_bytes())
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "catalog",
+                    "download",
+                    self.catalog_url,
+                    "alpha-mod",
+                    "--output",
+                    str(output),
+                ]
+            )
+            self.assertEqual(code, 1)
+            self.assertIn("already exists", stderr)
+            code, stdout, stderr = self.run_cli(
+                [
+                    "catalog",
+                    "download",
+                    str(self.catalog_path),
+                    "alpha-mod",
+                    "--output",
+                    str(self.base / "local.moonmod"),
+                ]
+            )
+            self.assertEqual(code, 1)
+            self.assertIn("local", stderr)
+        self.assertEqual(
+            opened, [self.catalog_url, self.url_a, self.catalog_url]
+        )
+
+        game = self.make_game()
+        env = {
+            "MOONANCHOR_RECORD_DIR": str(game),
+            "MOONANCHOR_STATE_DIR": str(self.base / "state"),
+            "MOONANCHOR_REPAK": "fake-repak.exe",
+        }
+        patcher, opened = self.network(
+            {self.catalog_url: self.catalog_bytes, self.url_a: self.bundle_a.read_bytes()}
+        )
+        with patcher:
+            code, stdout, stderr = self.run_cli(
+                ["catalog", "install", self.catalog_url, "alpha-mod", "--download"],
+                env=env,
+                mock_repak=True,
+            )
+            self.assertEqual(code, 0, stderr)
+            self.assertIn("Downloaded alpha-mod:", stdout)
+            self.assertIn("Install plan: alpha-mod", stdout)
+            self.assertIn("Dry run:", stdout)
+            self.assertFalse(
+                (game / "Record/Content/Paks/alpha-mod_P.pak").exists()
+            )
+
+            code, stdout, stderr = self.run_cli(
+                ["catalog", "install", self.catalog_url, "alpha-mod"],
+                env=env,
+                mock_repak=True,
+            )
+            self.assertEqual(code, 1)
+            self.assertIn("--download", stderr)
+        self.assertEqual(
+            opened,
+            [
+                self.catalog_url,
+                self.url_a,
+                self.catalog_url,
+            ],
+        )
+
+        patcher, opened = self.network(
+            {self.catalog_url: self.catalog_bytes, self.url_a: self.bundle_a.read_bytes()}
+        )
+        with patcher:
+            code, stdout, stderr = self.run_cli(
+                [
+                    "catalog",
+                    "install",
+                    self.catalog_url,
+                    "alpha-mod",
+                    "--download",
+                    "--apply",
+                ],
+                env=env,
+                mock_repak=True,
+            )
+            self.assertEqual(code, 0, stderr)
+            self.assertTrue(
+                (game / "Record/Content/Paks/alpha-mod_P.pak").is_file()
+            )
+
+        patcher, opened = self.network({})
+        with patcher:
+            code, stdout, stderr = self.run_cli(
+                [
+                    "catalog",
+                    "install",
+                    str(self.catalog_path),
+                    "alpha-mod",
+                    "--download",
+                ],
+                env=env,
+                mock_repak=True,
+            )
+            self.assertEqual(code, 1)
+            self.assertIn("only applies to remote", stderr)
+        self.assertEqual(opened, [])
 
 
 if __name__ == "__main__":
