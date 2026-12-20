@@ -19,6 +19,16 @@ const FONTS_SOURCE = path.join(SOURCE_DIR, 'fonts');
 const IMAGES_SOURCE = path.join(SOURCE_DIR, 'images');
 const ICONS_SCRIPT = path.join(SOURCE_DIR, 'card-icons.js');
 const LANDING_SOURCE = path.join(SOURCE_DIR, 'landing.html');
+const GUIDES_SOURCE = path.join(SOURCE_DIR, 'guides');
+const GUIDES_DIR = 'guides';
+const GUIDE_FILES = [
+  'guide.css',
+  'install-mods.html',
+  'make-mods.html',
+  'images/main-window.png',
+  'images/install-plan.png',
+  'images/updates-dialog.png',
+];
 const LOGO_SOURCE = path.join(SOURCE_DIR, 'logo.svg');
 const OG_IMAGE_SOURCE = path.join(SOURCE_DIR, 'og-image.png');
 
@@ -204,6 +214,10 @@ function main() {
   assertFile(ICONS_SCRIPT, 'card icons script');
   assertFile(LOGO_SOURCE, 'logo source');
   assertFile(OG_IMAGE_SOURCE, 'social card source');
+  assertDir(GUIDES_SOURCE, 'guides directory');
+  for (const relative of GUIDE_FILES) {
+    assertFile(path.join(GUIDES_SOURCE, relative), 'guide source ' + relative);
+  }
   fs.mkdirSync(plannerDir, { recursive: true });
 
   const htmlOut = path.join(plannerDir, HTML_NAME);
@@ -222,6 +236,18 @@ function main() {
   fs.writeFileSync(htmlOut, builtHtml);
   fs.writeFileSync(dataOut, data);
   fs.writeFileSync(landingOut, landingHtml);
+
+  const guidesOut = path.join(outDir, GUIDES_DIR);
+  if (isSamePath(guidesOut, GUIDES_SOURCE) || isInside(GUIDES_SOURCE, guidesOut)) {
+    fail('refusing to overwrite guide source directory: ' + guidesOut);
+  }
+  if (fs.existsSync(guidesOut) && fs.lstatSync(guidesOut).isSymbolicLink()) {
+    fail('refusing to write into a symlinked guides output directory: ' + guidesOut);
+  }
+  fs.cpSync(GUIDES_SOURCE, guidesOut, { recursive: true });
+  for (const relative of GUIDE_FILES) {
+    assertFile(path.join(guidesOut, relative), 'copied guide file ' + relative);
+  }
 
   // Verify the copied output, not just the source.
   const copiedHtml = fs.readFileSync(htmlOut, 'utf8');

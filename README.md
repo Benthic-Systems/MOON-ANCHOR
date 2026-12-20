@@ -103,6 +103,11 @@ Review the dry-run plan before passing `--apply`, and close Fate/EXTRA Record
 before applying or uninstalling. Backups and install records stay in your
 per-user state directory, and uninstall restores the original files.
 
+New to modding? The project site has beginner guides:
+[Install mods](https://benthic-systems.github.io/MOON-ANCHOR/guides/install-mods.html)
+and
+[Make your first mod](https://benthic-systems.github.io/MOON-ANCHOR/guides/make-mods.html).
+
 ### Python package (wheel or source)
 
 Release builds produce a stdlib-only wheel that exposes the `moonanchor`

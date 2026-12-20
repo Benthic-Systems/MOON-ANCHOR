@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#07070a">
+<meta name="description" content="Beginner guide: make, validate, build, bundle, and test your first MOON ANCHOR mod for Fate/EXTRA Record.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<link rel="canonical" href="https://benthic-systems.github.io/MOON-ANCHOR/guides/make-mods.html">
+<link rel="icon" type="image/svg+xml" href="../favicon.svg">
+<link rel="stylesheet" href="guide.css">
+<title>Make your first mod - MOON ANCHOR guides</title>
+</head>
+<body id="top">
+<a class="skip-link" href="#main">Skip to main content</a>
+<header class="site-header"><nav class="wrap nav" aria-label="Main navigation">
+<a class="mark" href="../"><img class="mark-icon" src="../logo.svg" alt="" width="28" height="28"><span>MOON ANCHOR</span></a>
+<div class="nav-links"><a href="../">Home</a><a href="../AP-PLANNER/">AP Planner</a><a href="install-mods.html">Install mods</a><a href="https://github.com/Benthic-Systems/MOON-ANCHOR/releases">Releases</a><a class="nav-action" href="https://github.com/Benthic-Systems/MOON-ANCHOR">GitHub</a></div>
+</nav></header>
+<main id="main">
+<section class="hero"><div class="wrap">
+<p class="stamp">Beginner guide / make mods</p>
+<h1>Make your first mod</h1>
+<p class="lead">MOON ANCHOR mods are small folders with a JSON manifest and, optionally, files you extracted or edited. You describe the change in plain data, run a few commands to validate and package it, then test the same <code>.moonmod</code> file a player would install.</p>
+<div class="meta"><span>For authors</span><span>Python 3.12+</span><span>Demo layout</span><span>No code in mods</span></div>
+</div></section>
+<div class="wrap guide-layout">
+<nav class="toc" aria-label="On this page">
+<strong>On this page</strong>
+<ol>
+<li><a href="#before">Before you start</a></li>
+<li><a href="#setup">Set up the tools</a></li>
+<li><a href="#pick">Pick a first edit</a></li>
+<li><a href="#manifest">Write the manifest</a></li>
+<li><a href="#check">Validate and preflight</a></li>
+<li><a href="#build">Build and bundle</a></li>
+<li><a href="#test">Test like a player</a></li>
+<li><a href="#share">Share and update</a></li>
+<li><a href="#trouble">Troubleshooting</a></li>
+</ol>
+</nav>
+<article class="content">
+<section class="section" id="before">
+<h2>Before you start</h2>
+<p>Installing a mod takes a few clicks. Making one is a bit more advanced: you will use PowerShell, edit game data files, and test changes in the game. Start with a tiny edit and keep a clean copy of your game.</p>
+<div class="cards">
+<div class="card"><strong>MOON ANCHOR does</strong><span>Validate JSON, apply your edit to pristine game data, build a patch pak, package a .moonmod, verify installs, and restore backups.</span></div>
+<div class="card"><strong>MOON ANCHOR does not</strong><span>Give you a visual asset editor or extract files for you. You use your own extraction/editing tools to find and prepare content.</span></div>
+<div class="card"><strong>Mods are data</strong><span>A mod never contains executable code. It is a JSON manifest, small notes files, and optionally raw payload files with hashes.</span></div>
+</div>
+<div class="callout"><p><strong>Supported layout:</strong> the Fate/EXTRA Record demo is the documented and tested target. The full game releases 2027-01-28 and is not validated yet. Never share your game pak keys or full extracted game archives.</p></div>
+</section>
+<section class="section" id="setup">
+<h2>1. Set up the tools</h2>
+<ul>
+<li><strong>Python 3.12 or newer</strong> for building and validating. The desktop mod manager is enough to install a finished mod; making one uses the Python package or command line.</li>
+<li><strong>A source checkout</strong> of MOON ANCHOR:</li>
+</ul>
+<pre><code>git clone https://github.com/Benthic-Systems/MOON-ANCHOR.git
+cd MOON-ANCHOR
+python -m pip install .
+python -B -m moonanchor --version</code></pre>
+<ul>
+<li><strong>repak</strong> for building or packaging patch paks. Download the pinned release linked in the project, put <code>repak.exe</code> on your PATH, or pass <code>--repak C:\Path\To\repak.exe</code>. The standalone Windows archive also bundles it.</li>
+<li><strong>A clean copy of the game</strong> so you can test and restore. Do not edit inside the game folder by hand; let MOON ANCHOR install and remove the mod.</li>
+<li><strong>Extraction and editing tools</strong> of your choice (for example an Unreal pak browser and asset editor) to inspect the demo's files and prepare your replacement. Use only your own copy of the game.</li>
+</ul>
+<div class="callout tip"><p><strong>Tell MOON ANCHOR where the game is</strong> if it is not found automatically:</p>
+<pre><code>$env:MOONANCHOR_RECORD_DIR = "C:\Path\To\Fate EXTRA Record Demo"</code></pre>
+<p>If your demo assets are encrypted, set <code>MOONANCHOR_RECORD_PAK_KEY</code> locally, never in a file you share or commit.</p></div>
+</section>
+<section class="section" id="pick">
+<h2>2. Pick a first edit</h2>
+<p>Start with one small, easy-to-see change. These recipes show the three common edit styles. Pick one and copy the matching manifest in the next section.</p>
+<details open><summary>Option A - Change localized text (locres.replace_string)</summary>
+<p>Good first mod: replace one interface or subtitle string. You need the target <code>.locres</code> path, the string's namespace and key, and the new text. Find namespace/key pairs with your extraction or editor tool.</p>
+<pre><code>{
+  "format_version": "1.1.0",
+  "id": "my-first-text-mod",
+  "content": ["content/notes.json"],
+  "operations": [
+    {
+      "op": "locres.replace_string",
+      "target": "Record/Content/Localization/Game/en/Game.locres",
+      "params": {
+        "namespace": "REPLACE_WITH_NAMESPACE",
+        "key": "REPLACE_WITH_KEY",
+        "value": "My new text"
+      }
+    }
+  ]
+}</code></pre>
+</details>
+<details><summary>Option B - Change a DataTable value (datatable.set_cell)</summary>
+<p>Use this for numeric, text, name, enum, boolean, or reference cells in a DataTable asset. You need the asset path, row name, property name, and the new value.</p>
+<pre><code>{
+  "format_version": "1.1.0",
+  "id": "my-first-table-mod",
+  "content": ["content/notes.json"],
+  "operations": [
+    {
+      "op": "datatable.set_cell",
+      "target": "Record/Content/Record/Path/To/DT_Example.uasset",
+      "params": {
+        "row": "ExampleRow",
+        "property": "ExampleProperty",
+        "value": 42
+      }
+    }
+  ]
+}</code></pre>
+<p>The <a href="https://github.com/Benthic-Systems/MOON-ANCHOR/blob/main/docs/mod-authors.md">mod author reference</a> lists all DataTable operations and value types.</p>
+</details>
+<details><summary>Option C - Replace a whole asset file (raw.replace_asset)</summary>
+<p>Use this when you edited an asset with an external editor and want to swap the whole <code>.uasset</code>/<code>.uexp</code> bundle. The manifest format is <code>1.2.0</code> and each payload file needs its exact SHA-256 and size. MOON ANCHOR copies the bytes verbatim; it does not check that the asset is structurally valid, so test in game.</p>
+<pre><code>Get-FileHash .\raw\DT_Example.uasset -Algorithm SHA256
+Get-FileHash .\raw\DT_Example.uexp -Algorithm SHA256
+(Get-Item .\raw\DT_Example.uasset).Length
+(Get-Item .\raw\DT_Example.uexp).Length</code></pre>
+<pre><code>{
+  "format_version": "1.2.0",
+  "id": "my-first-asset-mod",
+  "content": ["content/notes.json"],
+  "payloads": [
+    {
+      "path": "raw/DT_Example.uasset",
+      "sha256": "REPLACE_WITH_64_CHAR_SHA256",
+      "size": 12345
+    },
+    {
+      "path": "raw/DT_Example.uexp",
+      "sha256": "REPLACE_WITH_64_CHAR_SHA256",
+      "size": 67890
+    }
+  ],
+  "operations": [
+    {
+      "op": "raw.replace_asset",
+      "target": "Record/Content/Record/Path/To/DT_Example.uasset",
+      "params": {
+        "files": {
+          "DT_Example.uasset": "raw/DT_Example.uasset",
+          "DT_Example.uexp": "raw/DT_Example.uexp"
+        }
+      }
+    }
+  ]
+}</code></pre>
+<p>The supplied file set must match the target asset bundle exactly: include every bundle file, do not rename files, and keep hashes lowercase.</p>
+</details>
+</section>
+<section class="section" id="manifest">
+<h2>3. Create the mod folder and notes file</h2>
+<p>Put everything in a folder outside the game directory. A minimal project looks like this:</p>
+<pre><code>my-first-mod/
+  manifest.json
+  content/
+    notes.json
+  raw/            (only for raw.replace_asset payloads)</code></pre>
+<p>The manifest's <code>id</code> must be a lowercase slug starting with a letter. The <code>content</code> list points to small JSON files with a display <code>title</code> and <code>description</code>:</p>
+<pre><code>{
+  "title": "My first mod",
+  "description": "What this mod changes and why."
+}</code></pre>
+<p>Each key and path must match your own files exactly. Paths are relative to the manifest folder and cannot use <code>..</code>, absolute paths, or links.</p>
+</section>
+<section class="section" id="check">
+<h2>4. Validate and preflight</h2>
+<p>First check the manifest and notes files. This reads only your mod folder:</p>
+<pre><code>python -B -m moonanchor validate my-first-mod\manifest.json
+python -B -m moonanchor inspect my-first-mod\manifest.json</code></pre>
+<p>Then run <strong>preflight</strong>. This reads pristine game data through the Record profile, verifies the edit is possible, and prints what would change without writing build files:</p>
+<pre><code>python -B -m moonanchor preflight my-first-mod\manifest.json</code></pre>
+<p>Look for <code>[changed]</code> in the resolved edit report and fix any error before building. A preflight that reports no change usually means your new value matches the existing game value.</p>
+</section>
+<section class="section" id="build">
+<h2>5. Build, package, and bundle</h2>
+<p>Build stages the changed game files into a new folder:</p>
+<pre><code>python -B -m moonanchor build my-first-mod\manifest.json --stage stage\my-first-mod</code></pre>
+<p>Open <code>stage\my-first-mod\build-report.txt</code> and confirm your operation shows as changed. Then package the staged files into a patch pak and bundle them for players:</p>
+<pre><code>python -B -m moonanchor package stage\my-first-mod --output dist\my-first-mod.pak --repak C:\Path\To\repak.exe
+python -B -m moonanchor bundle stage\my-first-mod --manifest my-first-mod\manifest.json --output dist\my-first-mod.moonmod --repak C:\Path\To\repak.exe</code></pre>
+<div class="callout"><p><strong>Which file do players use?</strong> Share the <code>.moonmod</code> file. The <code>.pak</code> is the raw patch inside it. The bundle also records the verified source manifest and content for reproducibility. Omit <code>--repak</code> if <code>repak</code> is already on your PATH or you are using the standalone archive with its bundled copy.</p></div>
+<p>You can preview the install plan without touching the game:</p>
+<pre><code>python -B -m moonanchor install dist\my-first-mod.moonmod --repak C:\Path\To\repak.exe</code></pre>
+</section>
+<section class="section" id="test">
+<h2>6. Test it like a player</h2>
+<ol>
+<li>Close Fate/EXTRA Record.</li>
+<li>Install in the desktop manager (or run the command below with <code>--apply</code>):</li>
+</ol>
+<pre><code>python -B -m moonanchor install dist\my-first-mod.moonmod --apply --repak C:\Path\To\repak.exe
+python -B -m moonanchor verify-install my-first-mod
+python -B -m moonanchor status</code></pre>
+<p>Omit <code>--repak C:\Path\To\repak.exe</code> from any command if <code>repak</code> is already on your PATH or you are using the standalone archive with its bundled copy.</p>
+<figure>
+<img src="images/install-plan.png" alt="Example install plan dialog showing exact files, size, and SHA-256 before installation." width="780" height="600">
+<figcaption>Your players see the same reviewable plan before anything is installed. Test your own bundle through that path.</figcaption>
+</figure>
+<ol start="3">
+<li>Start the game and check the change. If something looks wrong, close the game and remove the mod to restore the original files:</li>
+</ol>
+<pre><code>python -B -m moonanchor uninstall my-first-mod --apply</code></pre>
+<p>Test the update path too if you plan future versions: change the value or text, rebuild and rebundle, then select the installed mod in the manager and use <strong>Update selected...</strong> with the new <code>.moonmod</code>. Updating keeps the original game-file backups, so removal still restores the clean game.</p>
+</section>
+<section class="section" id="share">
+<h2>7. Share and update safely</h2>
+<ul>
+<li><strong>Share the <code>.moonmod</code></strong> only, plus your own screenshots and a clear description. Do not include your game pak keys, unmodified game archives, personal paths, or unrelated files.</li>
+<li><strong>Use only content you made or have permission to share.</strong> Follow the game's terms and the host's rules.</li>
+<li><strong>Keep the mod id stable</strong> across versions. That is how the manager recognises a newer file as an update for the same mod.</li>
+<li><strong>Optional catalog:</strong> bundle your release and build a static catalog so players can check for updates from the Updates dialog:</li>
+</ul>
+<pre><code>python -B -m moonanchor catalog build dist\my-first-mod.moonmod --output dist\catalog.json
+python -B -m moonanchor catalog verify dist\catalog.json</code></pre>
+<p>Pass additional bundle paths separated by spaces to include more mods in the catalog.</p>
+<ul>
+<li><strong>After the full game releases</strong>, re-test before claiming full-game support. The demo layout is what is documented and verified today.</li>
+</ul>
+<div class="next">
+<a class="button button-primary" href="install-mods.html">Back: install mods</a>
+<a class="button" href="https://github.com/Benthic-Systems/MOON-ANCHOR/blob/main/docs/mod-authors.md">Full mod author reference</a>
+</div>
+</section>
+<section class="section" id="trouble">
+<h2>Troubleshooting</h2>
+<details><summary>"could not find a Record installation" or asset lookup fails</summary>
+<p>Set <code>MOONANCHOR_RECORD_DIR</code> to the folder containing <code>Record\</code>, for example <code>C:\Program Files (x86)\Steam\steamapps\common\Fate EXTRA Record Demo</code>. Run the command from the same PowerShell window where you set the variable.</p></details>
+<details><summary>"repak" was not found</summary>
+<p>Pass <code>--repak C:\Path\To\repak.exe</code> to <code>package</code>, <code>bundle</code>, <code>install</code>, or <code>update-mod</code>. The Windows standalone download includes <code>repak.exe</code> next to <code>moonanchor.exe</code>.</p></details>
+<details><summary>Payload SHA-256 or size mismatch</summary>
+<p>Recompute <code>Get-FileHash -Algorithm SHA256</code> and <code>(Get-Item file).Length</code> after every edit to the raw files, and update both values in the manifest if you change the payload. Hashes must be lowercase 64-character hex.</p></details>
+<details><summary>"mod is already installed"</summary>
+<p>Use <code>python -B -m moonanchor update-mod dist\my-first-mod.moonmod --apply --repak C:\Path\To\repak.exe</code> (after closing the game; omit <code>--repak</code> if it is on PATH) or the manager's <strong>Update selected...</strong> action instead of <code>install --apply</code>.</p></details>
+<details><summary>The change compiled but does not appear in game</summary>
+<p>Check that the target path and operation match the asset the game actually loads, verify the staged report says <code>[changed]</code>, and confirm the right mod id was installed. For raw replacements the bytes are copied directly, so an invalid edit can break an asset; remove the mod to restore the original.</p></details>
+</section>
+</article>
+</div>
+</main>
+<footer class="footer"><div class="wrap"><span>MOON ANCHOR is an unofficial community project for Fate/EXTRA Record. Not affiliated with or endorsed by the game's creators or publishers.</span><span><a href="../">Home</a> / <a href="install-mods.html">Install mods</a> / <a href="https://github.com/Benthic-Systems/MOON-ANCHOR">GitHub</a></span></div></footer>
+</body>
+</html>
