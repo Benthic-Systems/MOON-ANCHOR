@@ -552,6 +552,9 @@ def _run_update_mod(args) -> int:
 def _run_self_update(args) -> int:
     from . import updater
 
+    if args.check and args.apply:
+        print("error: choose either --check or --apply", file=sys.stderr)
+        return 1
     try:
         check = updater.check_for_update()
     except updater.UpdateError as exc:

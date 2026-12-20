@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -225,7 +226,12 @@ def check_for_update(
             raw = _read_limited(response, _MAX_JSON_BYTES, "release metadata")
     except UpdateError:
         raise
-    except (urlerror.URLError, OSError, TimeoutError) as exc:
+    except (
+        urlerror.URLError,
+        http.client.HTTPException,
+        OSError,
+        TimeoutError,
+    ) as exc:
         raise UpdateError(f"could not check for updates: {exc}") from exc
     try:
         payload = json.loads(raw.decode("utf-8"))
@@ -384,7 +390,13 @@ def stage_update(
             )
         except UpdateError:
             raise
-        except (urlerror.URLError, OSError, TimeoutError, UnicodeDecodeError) as exc:
+        except (
+            urlerror.URLError,
+            http.client.HTTPException,
+            OSError,
+            TimeoutError,
+            UnicodeDecodeError,
+        ) as exc:
             raise UpdateError(f"cannot download update checksum: {exc}") from exc
         if archive_name != check.asset_name:
             raise UpdateError("update archive name does not match checksum file")
@@ -410,7 +422,12 @@ def stage_update(
                             progress(received, check.asset_size)
         except UpdateError:
             raise
-        except (urlerror.URLError, OSError, TimeoutError) as exc:
+        except (
+            urlerror.URLError,
+            http.client.HTTPException,
+            OSError,
+            TimeoutError,
+        ) as exc:
             raise UpdateError(f"cannot download update archive: {exc}") from exc
         if received != check.asset_size:
             raise UpdateError(
@@ -574,6 +591,7 @@ def apply_staged_update(
         shutil.rmtree(new_dir, ignore_errors=True)
         raise UpdateError(f"cannot prepare updated files: {exc}") from exc
     swapped = False
+    backup_deletable = True
     try:
         try:
             os.rename(target, backup_dir)
@@ -589,8 +607,9 @@ def apply_staged_update(
                 os.rename(backup_dir, target)
             except OSError:
                 pass
-            shutil.rmtree(new_dir, ignore_errors=True)
-            raise UpdateError(f"cannot move updated files into place: {exc}") from exc
+            raise UpdateError(
+                f"cannot move updated files into place: {exc}"
+            ) from exc
         if relaunch:
             try:
                 popen(
@@ -601,25 +620,33 @@ def apply_staged_update(
                     & ~getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
             except (OSError, ValueError) as exc:
+                backup_deletable = False
                 failed_dir = target.parent / f".{target.name}.update-failed-{token}"
+                rollback_ok = False
                 try:
                     os.rename(target, failed_dir)
-                    os.rename(backup_dir, target)
                     swapped = False
                     try:
-                        popen(
-                            [str(target / "moonanchor.exe")],
-                            cwd=str(target),
-                            close_fds=True,
-                        )
-                    except (OSError, ValueError):
-                        pass
+                        os.rename(backup_dir, target)
+                        rollback_ok = True
+                    except OSError:
+                        try:
+                            os.rename(failed_dir, target)
+                            swapped = True
+                        except OSError:
+                            pass
                 except OSError:
                     pass
-                raise UpdateError(f"updated app could not restart: {exc}") from exc
+                if rollback_ok:
+                    shutil.rmtree(failed_dir, ignore_errors=True)
+                raise UpdateError(
+                    f"updated app could not restart: {exc}"
+                ) from exc
     finally:
-        if swapped:
+        if swapped and backup_deletable:
             shutil.rmtree(backup_dir, ignore_errors=True)
+        elif not swapped:
+            shutil.rmtree(new_dir, ignore_errors=True)
     return target
 
 
@@ -683,7 +710,8 @@ def load_settings(path: str | os.PathLike[str]) -> AppSettings:
             return AppSettings()
         if file_path.is_symlink() or not file_path.is_file():
             raise UpdateError("settings path is not a regular file")
-        raw = file_path.read_bytes()
+        with file_path.open("rb") as handle:
+            raw = handle.read(_MAX_SETTINGS_BYTES + 1)
     except UpdateError:
         raise
     except OSError as exc:

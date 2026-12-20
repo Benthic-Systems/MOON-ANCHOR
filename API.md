@@ -103,8 +103,8 @@ by `moonanchor self-update` and the desktop window:
 - `stage_update(check, staging_parent, opener=None, progress=None)` - download
   the release archive and `SHA256SUMS-windows-exe`, verify size and SHA-256,
   and safely extract under a bounded staging folder.
-- `launch_update_helper(staged, target_dir, old_pid, relaunch=True)` and
-  `apply_staged_update(source_dir, target_dir, relaunch=False)` - start the
+- `launch_update_helper(staged, *, target_dir, old_pid, relaunch=True)` and
+  `apply_staged_update(source_dir, target_dir, *, relaunch=False)` - start the
   detached helper and atomically replace an installed Windows standalone
   folder with rollback on failure.
 - `AppSettings`, `load_settings`, `save_settings`, `default_settings_path` -

@@ -1865,7 +1865,14 @@ class Installer:
                 )
         record_path = self._record_path(mod_id, allow_legacy_reserved=True)
         applied: list[tuple[str, bytes | None]] = []
-        created_dirs: list[str] = []
+        created_dirs: list[str] = [
+            directory
+            for directory in old_record.created_dirs
+            if any(
+                item.path.startswith(directory + "/")
+                for item in record_files
+            )
+        ]
         managed_dirs = {
             _path_key(directory)
             for record in self._all_records()

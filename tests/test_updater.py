@@ -366,6 +366,44 @@ class StageAndApplyTests(unittest.TestCase):
             )
         self.assertEqual((target / "moonanchor.exe").read_bytes(), b"old exe")
 
+    def test_apply_staged_update_preserves_backup_when_rollback_fails(self):
+        source = self.base / "source"
+        source.mkdir()
+        (source / "moonanchor.exe").write_bytes(b"new exe")
+        (source / "QUICKSTART.txt").write_bytes(b"new")
+        target = self.base / "target"
+        target.mkdir()
+        (target / "moonanchor.exe").write_bytes(b"old exe")
+        real_rename = updater_module.os.rename
+
+        def flaky_rename(src, dst):
+            if ".update-failed-" in Path(dst).name:
+                raise OSError("cannot move new target aside")
+            return real_rename(src, dst)
+
+        def failing_popen(args, **kwargs):
+            raise OSError("cannot launch")
+
+        with mock.patch.object(
+            updater_module.os, "rename", flaky_rename
+        ):
+            with self.assertRaisesRegex(
+                updater_module.UpdateError, "could not restart"
+            ):
+                updater_module.apply_staged_update(
+                    source, target, relaunch=True, popen=failing_popen
+                )
+        self.assertEqual((target / "moonanchor.exe").read_bytes(), b"new exe")
+        backups = [
+            path
+            for path in self.base.iterdir()
+            if ".update-old-" in path.name
+        ]
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(
+            (backups[0] / "moonanchor.exe").read_bytes(), b"old exe"
+        )
+
     def test_launch_update_helper_builds_detached_command(self):
         source = self.base / "moonanchor-1.12.0-win64"
         source.mkdir()
