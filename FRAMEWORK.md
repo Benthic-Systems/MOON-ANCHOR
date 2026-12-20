@@ -243,6 +243,9 @@ and stand-in roots and never modify an installed game.
   installed packages register through the `moonanchor.plugins` entry point
   group and `AdapterRegistry.load_plugin_entry_points` loads `register(registry)`
   callables explicitly, in sorted name order, with atomic rollback on failure;
+  `discover_plugin_entry_points` and CLI `plugins list` expose validated
+  metadata without importing plugin code, and CLI `build`/`preflight` accept
+  explicit `--plugins` opt-in loading with the same rollback semantics;
   optional capabilities such as `conflict_key` and `describe_change` are
   additive within `API_VERSION = 1`, while breaking protocol changes require a
   version bump;
@@ -407,6 +410,11 @@ compatible minor releases under the same scope and record.
     discovery, sorted loading, group/name/duplicate/callable validation,
     explicit opt-in execution, atomic rollback on discovery/load/registration
     failure, and `register(registry)` in the example plugin.
+19. **Plugin discovery and CLI opt-in loading** (done): added exported
+    `PluginEntryPoint` and `discover_plugin_entry_points` metadata-only
+    discovery (validated, sorted, never importing plugin modules), CLI
+    `plugins list [--group] [--json]`, and explicit `--plugins` loading for
+    CLI `build`/`preflight` with atomic rollback on failure.
 
 ## Roadmap to public download and install
 

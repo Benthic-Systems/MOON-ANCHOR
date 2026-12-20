@@ -82,6 +82,9 @@ schemas, and conflict rules. In summary:
   `moonanchor.plugins` entry point group with
   `AdapterRegistry.load_plugin_entry_points`; loading is explicit, sorted,
   validated, and atomic with rollback on failure.
+  `discover_plugin_entry_points` and `moonanchor plugins list` expose the same
+  validated metadata without loading plugin code, and CLI `build`/`preflight`
+  only load plugins when `--plugins` is passed.
 - Additive optional capabilities (for example `conflict_key` and
   `describe_change`) stay within `API_VERSION = 1`; breaking protocol changes
   require a version bump and compatibility tests.

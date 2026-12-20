@@ -1,8 +1,13 @@
+from contextlib import redirect_stderr, redirect_stdout
 import importlib.util
+import io
+import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -24,11 +29,15 @@ from moonanchor import (
     OperationDiagnosticHandler,
     OperationHandler,
     PLUGIN_ENTRY_POINT_GROUP,
+    PluginEntryPoint,
     build_mod,
     check_codec_roundtrip,
+    discover_plugin_entry_points,
     preflight_mod,
 )
+from moonanchor import cli as cli_module
 from moonanchor import registry as registry_module
+from moonanchor.adapters.record import RecordProfile
 from tests.test_pipeline import write_mod
 
 EXAMPLE = ROOT / "examples" / "sample-plugin" / "sample_plugin.py"
@@ -427,10 +436,18 @@ class OptionalCapabilityMatrixTests(unittest.TestCase):
             AdapterRegistry().register_operation(bad_handler)
 
 
+class FakeDistribution:
+    def __init__(self, name, version):
+        self.name = name
+        self.version = version
+
+
 class FakeEntryPoint:
-    def __init__(self, name, target):
+    def __init__(self, name, target, *, value=None, dist=None):
         self.name = name
         self._target = target
+        self.value = value if value is not None else f"fake:{name}"
+        self.dist = dist
         self.load_calls = 0
 
     def load(self):
@@ -627,6 +644,427 @@ class PluginEntryPointTests(unittest.TestCase):
         self.assertEqual(registry.operation_ids, ("sample.set_title",))
         with self.assertRaises(ContractError):
             self.example.register(object())
+
+
+class PluginDiscoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.example = load_example()
+
+    def discover(self, entry_points):
+        return mock.patch.object(
+            registry_module.importlib_metadata,
+            "entry_points",
+            return_value=entry_points,
+        )
+
+    def test_discover_entry_points_returns_sorted_metadata_without_loading(self):
+        alpha = FakeEntryPoint(
+            "alpha",
+            None,
+            value="alpha_pkg:register",
+            dist=FakeDistribution("alpha-pkg", "1.0.0"),
+        )
+        zeta = FakeEntryPoint(
+            "zeta",
+            None,
+            value="zeta_pkg:register",
+        )
+        with self.discover([zeta, alpha]) as discover:
+            entries = discover_plugin_entry_points()
+        discover.assert_called_once_with(group=PLUGIN_ENTRY_POINT_GROUP)
+        self.assertEqual(tuple(entry.name for entry in entries), ("alpha", "zeta"))
+        self.assertEqual(entries[0], PluginEntryPoint(
+            "alpha",
+            PLUGIN_ENTRY_POINT_GROUP,
+            "alpha_pkg:register",
+            "alpha-pkg",
+            "1.0.0",
+        ))
+        self.assertEqual(entries[0].to_dict(), {
+            "distribution_name": "alpha-pkg",
+            "distribution_version": "1.0.0",
+            "group": PLUGIN_ENTRY_POINT_GROUP,
+            "name": "alpha",
+            "value": "alpha_pkg:register",
+        })
+        self.assertIsNone(entries[1].distribution_name)
+        self.assertIsNone(entries[1].distribution_version)
+        self.assertEqual(alpha.load_calls, 0)
+        self.assertEqual(zeta.load_calls, 0)
+
+        with self.discover([]) as discover:
+            self.assertEqual(
+                discover_plugin_entry_points("Custom.Group-1"), ()
+            )
+        discover.assert_called_once_with(group="Custom.Group-1")
+        self.assertEqual(
+            discover_plugin_entry_points("moonanchor.plugins.test-none-42"),
+            (),
+        )
+
+    def test_discover_entry_points_rejects_invalid_metadata(self):
+        for bad_group in ("", "bad group", "x" * 129, None, 5):
+            with self.subTest(group=bad_group):
+                with self.discover([FakeEntryPoint("a", None)]) as discover:
+                    with self.assertRaisesRegex(
+                        ContractError, "entry point group"
+                    ):
+                        discover_plugin_entry_points(bad_group)
+                discover.assert_not_called()
+
+        with mock.patch.object(
+            registry_module.importlib_metadata,
+            "entry_points",
+            side_effect=RuntimeError("metadata broken"),
+        ):
+            with self.assertRaisesRegex(
+                ContractError, "cannot discover plugin entry points"
+            ):
+                discover_plugin_entry_points()
+
+        bad_values = (None, "", "has\x1bcontrol")
+        for bad_value in bad_values:
+            with self.subTest(value=bad_value):
+                entry_point = FakeEntryPoint("alpha", None)
+                entry_point.value = bad_value
+                with self.discover([entry_point]):
+                    with self.assertRaisesRegex(
+                        ContractError, "invalid value metadata"
+                    ):
+                        discover_plugin_entry_points()
+
+        dirty_dist = FakeEntryPoint(
+            "alpha",
+            None,
+            dist=FakeDistribution("bad\x1bname", "1.0.0"),
+        )
+        with self.discover([dirty_dist]):
+            entries = discover_plugin_entry_points()
+        self.assertIsNone(entries[0].distribution_name)
+        self.assertEqual(entries[0].distribution_version, "1.0.0")
+
+        with self.discover([
+            FakeEntryPoint("dup", None),
+            FakeEntryPoint("dup", None),
+        ]):
+            with self.assertRaisesRegex(
+                ContractError, "duplicate plugin entry point name"
+            ):
+                discover_plugin_entry_points()
+
+        with self.discover([FakeEntryPoint("bad\x07name", None)]):
+            with self.assertRaisesRegex(
+                ContractError, "invalid plugin entry point name"
+            ):
+                discover_plugin_entry_points()
+
+        for bad in (
+            dict(name="", group=PLUGIN_ENTRY_POINT_GROUP, value="pkg:register"),
+            dict(name="a", group="bad group", value="pkg:register"),
+            dict(name="a", group=PLUGIN_ENTRY_POINT_GROUP, value=""),
+            dict(name="a", group=PLUGIN_ENTRY_POINT_GROUP, value="pkg:reg\n"),
+            dict(
+                name="a",
+                group=PLUGIN_ENTRY_POINT_GROUP,
+                value="pkg:register",
+                distribution_name="pkg\x7f",
+            ),
+        ):
+            with self.subTest(plugin_entry_point=bad):
+                with self.assertRaises(ContractError):
+                    PluginEntryPoint(**bad)
+
+    def test_discover_entry_points_reads_real_distribution_metadata(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        site = Path(temp.name)
+        dist_info = site / "sample_plugin-0.1.0.dist-info"
+        dist_info.mkdir()
+        (dist_info / "METADATA").write_text(
+            "Metadata-Version: 2.1\n"
+            "Name: sample-plugin\n"
+            "Version: 0.1.0\n",
+            encoding="utf-8",
+        )
+        (dist_info / "entry_points.txt").write_text(
+            "[moonanchor.plugins]\n"
+            "sample = sample_plugin:register\n",
+            encoding="utf-8",
+        )
+        with mock.patch.object(
+            sys, "path", [str(site), *sys.path]
+        ):
+            entries = discover_plugin_entry_points()
+        self.assertEqual(
+            [(entry.name, entry.value) for entry in entries],
+            [("sample", "sample_plugin:register")],
+        )
+        self.assertEqual(entries[0].distribution_name, "sample-plugin")
+        self.assertEqual(entries[0].distribution_version, "0.1.0")
+
+        env = os.environ.copy()
+        env["PYTHONPATH"] = str(site) + (
+            os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else ""
+        )
+        completed = subprocess.run(
+            [sys.executable, "-B", "-m", "moonanchor", "plugins", "list"],
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=30,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("Plugin group: moonanchor.plugins", completed.stdout)
+        self.assertIn("Installed entry points: 1", completed.stdout)
+        self.assertIn(
+            "  sample: sample_plugin:register (sample-plugin 0.1.0)",
+            completed.stdout,
+        )
+
+
+class PluginCliTests(unittest.TestCase):
+    def setUp(self):
+        self.example = load_example()
+
+    def test_cli_build_and_preflight_accept_explicit_plugins_flag(self):
+        parser = cli_module.build_parser()
+        self.assertFalse(
+            parser.parse_args(["preflight", "manifest.json"]).plugins
+        )
+        self.assertTrue(
+            parser.parse_args(
+                ["preflight", "manifest.json", "--plugins"]
+            ).plugins
+        )
+        self.assertFalse(
+            parser.parse_args(
+                ["build", "manifest.json", "--stage", "stage"]
+            ).plugins
+        )
+        self.assertTrue(
+            parser.parse_args(
+                ["build", "manifest.json", "--stage", "stage", "--plugins"]
+            ).plugins
+        )
+
+    def discover(self, entry_points):
+        return mock.patch.object(
+            registry_module.importlib_metadata,
+            "entry_points",
+            return_value=entry_points,
+        )
+
+    def run_cli(self, argv):
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            code = cli_module.main(argv)
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_cli_plugins_list_text_json_and_custom_group(self):
+        alpha = FakeEntryPoint(
+            "alpha",
+            None,
+            value="alpha_pkg:register\u00e9",
+            dist=FakeDistribution("alpha-pkg", "1.2.3"),
+        )
+        zeta = FakeEntryPoint("zeta", None, value="zeta_pkg:register")
+        with self.discover([zeta, alpha]):
+            code, stdout, stderr = self.run_cli(["plugins", "list"])
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(stderr, "")
+        self.assertEqual(
+            stdout.splitlines(),
+            [
+                "Plugin group: moonanchor.plugins",
+                "Installed entry points: 2",
+                "  alpha: alpha_pkg:register\\xe9 (alpha-pkg 1.2.3)",
+                "  zeta: zeta_pkg:register",
+            ],
+        )
+        self.assertEqual(alpha.load_calls, 0)
+        self.assertEqual(zeta.load_calls, 0)
+
+        with self.discover([zeta, alpha]):
+            code, stdout, stderr = self.run_cli(
+                ["plugins", "list", "--json"]
+            )
+        self.assertEqual(code, 0, stderr)
+        document = json.loads(stdout)
+        self.assertEqual(document["group"], PLUGIN_ENTRY_POINT_GROUP)
+        self.assertEqual(
+            [entry["name"] for entry in document["entry_points"]],
+            ["alpha", "zeta"],
+        )
+        self.assertEqual(
+            document["entry_points"][0]["distribution_name"], "alpha-pkg"
+        )
+        self.assertEqual(
+            document["entry_points"][0]["distribution_version"], "1.2.3"
+        )
+        self.assertEqual(
+            document["entry_points"][0]["value"],
+            "alpha_pkg:register\u00e9",
+        )
+
+        with self.discover([]) as discover:
+            code, stdout, stderr = self.run_cli(
+                ["plugins", "list", "--group", "Custom.Group-1"]
+            )
+        self.assertEqual(code, 0, stderr)
+        discover.assert_called_once_with(group="Custom.Group-1")
+        self.assertIn("Plugin group: Custom.Group-1", stdout)
+        self.assertIn("Installed entry points: 0", stdout)
+
+    def test_cli_plugins_list_reports_discovery_errors(self):
+        with self.discover([]):
+            code, stdout, stderr = self.run_cli(
+                ["plugins", "list", "--group", "bad group"]
+            )
+        self.assertEqual(code, 1)
+        self.assertEqual(stdout, "")
+        self.assertIn("Invalid:", stderr)
+        self.assertIn("entry point group", stderr)
+
+        with mock.patch.object(
+            registry_module.importlib_metadata,
+            "entry_points",
+            side_effect=RuntimeError("metadata broken"),
+        ):
+            code, stdout, stderr = self.run_cli(["plugins", "list"])
+        self.assertEqual(code, 1)
+        self.assertEqual(stdout, "")
+        self.assertIn("cannot discover plugin entry points", stderr)
+
+    def write_plugin_site(self, register_source, module_name="cli_plugin"):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        site = Path(temp.name)
+        (site / f"{module_name}.py").write_text(
+            "def register(registry):\n"
+            f"    {register_source}\n",
+            encoding="utf-8",
+        )
+        dist_info = site / f"{module_name}-0.1.0.dist-info"
+        dist_info.mkdir()
+        (dist_info / "METADATA").write_text(
+            "Metadata-Version: 2.1\n"
+            f"Name: {module_name.replace('_', '-')}\n"
+            "Version: 0.1.0\n",
+            encoding="utf-8",
+        )
+        (dist_info / "entry_points.txt").write_text(
+            "[moonanchor.plugins]\n"
+            f"cli = {module_name}:register\n",
+            encoding="utf-8",
+        )
+        return site
+
+    def test_cli_build_registry_loads_plugins_only_when_requested(self):
+        site = self.write_plugin_site(
+            "registry.register_operation("
+            "type('Handler', (), {"
+            "'op': 'cli.extra', 'codec_id': 'cli.codec', "
+            "'api_version': 1, "
+            "'validate': lambda self, operation: None, "
+            "'apply': lambda self, value, operation: value"
+            "})())"
+        )
+        with mock.patch.object(sys, "path", [str(site), *sys.path]):
+            registry = cli_module._build_registry(
+                types.SimpleNamespace(plugins=False)
+            )
+            self.assertNotIn("cli.extra", registry.operation_ids)
+            registry = cli_module._build_registry(
+                types.SimpleNamespace(plugins=True)
+            )
+        self.assertIn("cli.extra", registry.operation_ids)
+        self.assertIn("record.datatable", registry.codec_ids)
+
+    def test_cli_preflight_plugins_flag_is_explicit_and_reports_load_errors(self):
+        site = self.write_plugin_site(
+            "registry.register_codec(type('Codec', (), {"
+            "'codec_id': 'cli.duplicate', 'api_version': 1, "
+            "'decode': lambda self, bundle: None, "
+            "'encode': lambda self, value, original: original"
+            "})())",
+            module_name="cli_plugin_unique",
+        )
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        manifest = write_mod(
+            Path(temp.name),
+            [
+                {
+                    "op": "datatable.set_cell",
+                    "target": "Record/Content/Test/DT_Test.uasset",
+                    "params": {"row": "Alpha", "property": "Level", "value": 7},
+                }
+            ],
+            mod_id="cli-plugin-test",
+        )
+        # The plugin module is discovered only through sys.path and its
+        # register callable is only loaded with --plugins.
+        with mock.patch.object(sys, "path", [str(site), *sys.path]):
+            registry = cli_module._build_registry(
+                types.SimpleNamespace(plugins=True)
+            )
+        self.assertIn("cli.duplicate", registry.codec_ids)
+
+        duplicate_site = self.write_plugin_site(
+            "registry.register_codec(type('Codec', (), {"
+            "'codec_id': 'record.datatable', 'api_version': 1, "
+            "'decode': lambda self, bundle: None, "
+            "'encode': lambda self, value, original: original"
+            "})())",
+            module_name="cli_plugin_duplicate",
+        )
+
+        class FakeProfile:
+            def asset_source(self):
+                return None
+
+        with (
+            mock.patch.object(sys, "path", [str(duplicate_site), *sys.path]),
+            mock.patch.object(
+                RecordProfile,
+                "from_environment",
+                return_value=FakeProfile(),
+            ),
+        ):
+            code, stdout, stderr = self.run_cli(
+                ["preflight", str(manifest), "--plugins"]
+            )
+        self.assertEqual(code, 1)
+        self.assertEqual(stdout, "")
+        self.assertIn("Invalid:", stderr)
+        self.assertIn("plugin entry point 'cli' failed to register", stderr)
+        self.assertIn("already registered", stderr)
+
+        with (
+            mock.patch.object(sys, "path", [str(duplicate_site), *sys.path]),
+            mock.patch.object(
+                RecordProfile,
+                "from_environment",
+                return_value=FakeProfile(),
+            ),
+            mock.patch.object(
+                cli_module,
+                "preflight_mod",
+                return_value=types.SimpleNamespace(
+                    report=lambda: "MOON ANCHOR preflight report\n"
+                ),
+            ) as preflight,
+        ):
+            code, stdout, stderr = self.run_cli(
+                ["preflight", str(manifest)]
+            )
+        self.assertEqual(code, 0, stderr)
+        preflight.assert_called_once()
+        self.assertIn("MOON ANCHOR preflight report", stdout)
+        self.assertIn("Preflight only", stdout)
 
 
 if __name__ == "__main__":

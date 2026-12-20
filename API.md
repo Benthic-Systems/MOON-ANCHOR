@@ -88,6 +88,14 @@ from moonanchor import LoadedMod, ContentRecord
 - `AdapterRegistry`.
 - `PLUGIN_ENTRY_POINT_GROUP` - entry point group name for installed plugins
   (currently `moonanchor.plugins`).
+- `PluginEntryPoint` - immutable metadata (`name`, `group`, `value`,
+  `distribution_name`, `distribution_version`) for one installed plugin entry
+  point; `to_dict()` returns a plain JSON-compatible mapping.
+- `discover_plugin_entry_points(group=PLUGIN_ENTRY_POINT_GROUP)` - discover and
+  validate installed entry point metadata without importing plugin modules or
+  executing plugin code. Returns a tuple of `PluginEntryPoint` sorted by name;
+  raises `ContractError` on discovery failures, invalid groups/names,
+  duplicate names, or malformed value metadata.
 - `AdapterRegistry.load_plugin_entry_points(group=PLUGIN_ENTRY_POINT_GROUP)` -
   discover installed entry points in *group* through
   `importlib.metadata.entry_points`, sort them by name, and call each loaded
@@ -146,8 +154,8 @@ Run via the installed `moonanchor` console script or `python -m moonanchor
 - `validate <manifest>`
 - `inspect <manifest>`
 - `preview <manifest>`
-- `preflight <manifest>`
-- `build <manifest> --stage <dir>`
+- `preflight <manifest> [--plugins]`
+- `build <manifest> --stage <dir> [--plugins]`
 - `install <build-or-bundle> [--repak <exe>] [--sha256 <bundle-sha256>] [--game-root <dir>] [--state-dir <dir>] [--apply]`
 - `uninstall <mod-id> [--game-root <dir>] [--state-dir <dir>] [--apply]`
 - `verify-install <mod-id> [--game-root <dir>] [--state-dir <dir>]`
@@ -163,11 +171,17 @@ Run via the installed `moonanchor` console script or `python -m moonanchor
 - `catalog page <catalog.json-or-https-url> --output <page.html> [--title <title>]`
 - `catalog download <catalog.json-or-https-url> <mod-id> --output <file.moonmod>`
 - `catalog install <catalog.json-or-https-url> <mod-id> [--download] [--repak <exe>] [--game-root <dir>] [--state-dir <dir>] [--apply]`
+- `plugins list [--group <group>] [--json]`
 
 `--game-root`, `--state-dir`, and `--repak` fall back to automatic
 detection, per-user defaults, and `PATH` discovery respectively. Applying
 install/uninstall changes refuses when a visible process runs from the game
-root.
+root. `plugins list` prints discovered entry point metadata (sorted by name)
+without importing plugin modules or executing plugin code. The explicit
+`--plugins` flag on `build`/`preflight` loads installed
+`moonanchor.plugins` entry points into the Record registry before running;
+without it the CLI never loads plugin code, and any load/registration failure
+aborts with atomic rollback.
 
 See `FRAMEWORK.md` for architecture and adapter details. See `docs/` for
 mod-author, adapter-author, and security documentation.

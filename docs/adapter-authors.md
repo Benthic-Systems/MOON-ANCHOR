@@ -84,6 +84,37 @@ points automatically and still validates every adapter's `api_version`,
 identifiers, and required methods through `AdapterRegistry`. Plugins should
 not perform network access or game file changes during `register`.
 
+### Inspecting installed plugins
+
+Plugin authors and users can inspect installed entry point metadata without
+loading plugin code:
+
+```python
+from moonanchor import discover_plugin_entry_points
+
+for entry in discover_plugin_entry_points():
+    print(entry.name, entry.value, entry.distribution_name, entry.distribution_version)
+```
+
+The CLI equivalent lists the same metadata sorted by name:
+
+```powershell
+python -B -m moonanchor plugins list
+python -B -m moonanchor plugins list --group moonanchor.plugins --json
+```
+
+Discovery validates the group, entry point names, duplicates, and value
+metadata through `importlib.metadata` and never calls `EntryPoint.load()` or
+imports plugin modules. A distribution whose metadata contains control
+characters has that field omitted rather than rendered raw.
+
+`moonanchor build` and `moonanchor preflight` accept an explicit `--plugins`
+flag that loads installed `moonanchor.plugins` entry points into the Record
+registry before running, in addition to the built-in Record adapters. Without
+`--plugins` the CLI never loads installed plugin code. If any entry point fails
+to load or register, the command fails and all adapters added by that call are
+rolled back; duplicate registration of a built-in adapter is rejected.
+
 ## Codec conformance
 
 Every codec must prove a lossless no-op round trip before edits are trusted.
