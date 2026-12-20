@@ -1,19 +1,21 @@
 # MCPK / Script.uep editing trust and compatibility decision
 
-Status: **Proposed - awaiting project-owner decision**. This is a design-only
-document. No typed MCPK operations, manifest fields, codecs, or install paths
-are added by this proposal; the framework currently supports MCPK container
-round-trip only and keeps script editing explicitly unsupported.
+Status: **Option B approved by the project owner on 2026-12-19** -
+container-level opaque entry replacement only, with payload size changes
+allowed and optional `raw_size`. This remains a design document: no typed
+MCPK operations, manifest fields, codecs, or install paths are implemented
+yet; the remaining approval gates below still block implementation. The
+framework currently supports MCPK container round-trip only and keeps script
+editing explicitly unsupported until a release ships it.
 
 ## Decision summary
 
-Recommended if typed MCPK editing is to proceed: approve **Option B -
-container-level opaque entry replacement only**, with the strict validation,
-conflict, payload, and approval gates described below. Reject **Option C -
-script/bytecode editing**, which does not fit the current declarative,
-data-only safety model. **Option A - status quo** remains the default until
-the owner approves Option B and the target/install compatibility gate is
-satisfied.
+Approved: **Option B - container-level opaque entry replacement only**, with
+the strict validation, conflict, payload, and approval gates described below,
+including payload size changes with optional `raw_size`. **Option C -
+script/bytecode editing** is rejected because it does not fit the current
+declarative, data-only safety model. **Option A - status quo** remains the
+effective behavior until Option B passes the remaining gates and ships.
 
 ## Current state
 
@@ -81,7 +83,7 @@ install path, and no new compatibility promises.
 - Cons: authors cannot make targeted container-level changes even where a
   script payload is already prepared outside the framework.
 
-### Option B - container-level opaque entry replacement (recommended if proceeding)
+### Option B - container-level opaque entry replacement (approved; gated)
 
 Add one typed operation, tentatively `mcpk.replace_entry` (codec
 `record.mcpk`), that replaces the opaque stored payload of one existing
@@ -89,7 +91,7 @@ entry selected by `(dir_hash, name_hash)` with bytes from a manifest 1.2.0
 verified payload. It does not decompile, compile, parse, or interpret script
 payloads.
 
-Proposed semantics:
+Approved semantics:
 
 - **Target:** exactly one bundle file named `Script.uep`; validated asset
   target. No other bundle members.
@@ -158,7 +160,7 @@ apply/uninstall.
   engine compatibility cannot be checked; opens a new build/install surface
   for `Script.uep`.
 
-### Option C - script/bytecode-level editing (not recommended)
+### Option C - script/bytecode-level editing (rejected)
 
 Decompile, patch, compile, or import script modules by name, or interpret
 compressed/encrypted payload semantics.
@@ -173,9 +175,9 @@ separate explicit scope change.
 
 Option B does not start implementation until all of these are recorded:
 
-1. Project owner explicitly approves Option B (or chooses Option A/C) and the
-   recommended semantics above, including whether payload size changes and
-   optional `raw_size` are allowed.
+1. **Complete (2026-12-19):** Project owner explicitly approved Option B and
+   the semantics above, including allowed payload size changes and optional
+   `raw_size`.
 2. The `Script.uep` target/install/restore route is decided and has
    synthetic coverage; engine-level override behavior is explicitly marked
    verified or unverified.
@@ -189,17 +191,14 @@ Option B does not start implementation until all of these are recorded:
    protected release approval, verification) with user-local live acceptance
    where applicable.
 
-If any gate is unmet, the status remains Option A and the deferred note
-stands. Deferred items must never be enabled implicitly by accepting unknown
-operation names or arbitrary params.
+If any gate is unmet, the effective behavior remains Option A and the
+deferred note stands. Deferred items must never be enabled implicitly by
+accepting unknown operation names or arbitrary params.
 
 ## Open questions for the project owner
 
-1. Approve Option A, Option B, or Option C?
-2. If Option B: should payload replacement allow stored-size changes, or
-   require same-size replacement and preserved `raw_size` initially?
-3. Which target/install route should be explored first for `Script.uep`:
+1. Which target/install route should be explored first for `Script.uep`:
    loose-file install payload with backup/restore, or patch-pak override (or
    neither)?
-4. Should entry selection additionally require a matching expected size or
+2. Should entry selection additionally require a matching expected size or
    digest to guard against stale hash pairs?
