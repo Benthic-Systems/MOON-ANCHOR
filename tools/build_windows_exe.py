@@ -4,13 +4,23 @@ This script runs only in Windows build environments. PyInstaller is a build
 dependency; the resulting executable bundles the same stdlib-only Python
 package and does not add runtime dependencies beyond the optional external
 `repak` tool used for Record pak operations.
+
+Reproducibility: PyInstaller is run with a fixed `PYTHONHASHSEED` and
+`SOURCE_DATE_EPOCH`, and the surrounding one-folder archive is written with
+sorted entries and fixed ZIP metadata. On the same source tree and toolchain
+(pinned PyInstaller and CPython distribution), repeated builds produce
+byte-identical archives and checksums. `--verify-reproducible` builds twice
+and compares the outputs. `SOURCE_DATE_EPOCH` may be supplied explicitly; when
+omitted the latest git commit time is used, falling back to a fixed epoch.
 """
 from __future__ import annotations
 
 import argparse
+from collections.abc import Mapping
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -20,6 +30,10 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 ENTRY_SCRIPT = ROOT / "tools" / "windows_exe_entry.py"
 _FIXED_ZIP_TIME = (1980, 1, 1, 0, 0, 0)
+_REPRODUCIBLE_HASH_SEED = "0"
+_DEFAULT_SOURCE_DATE_EPOCH = 315532800  # 1980-01-01T00:00:00Z
+_SOURCE_DATE_EPOCH_RE = re.compile(r"[0-9]{1,10}\Z")
+_MAX_U32 = 0xFFFFFFFF
 
 
 class WindowsExeError(ValueError):
@@ -92,6 +106,66 @@ def _write_deterministic_zip(
         ) from exc
 
 
+def _validate_source_date_epoch(value: object) -> str:
+    if not isinstance(value, str) or _SOURCE_DATE_EPOCH_RE.fullmatch(value) is None:
+        raise WindowsExeError(
+            "SOURCE_DATE_EPOCH must be a non-negative integer number of seconds"
+        )
+    epoch = int(value)
+    if epoch > _MAX_U32:
+        raise WindowsExeError(
+            "SOURCE_DATE_EPOCH must fit in an unsigned 32-bit timestamp"
+        )
+    return str(epoch)
+
+
+def _git_source_date_epoch() -> str | None:
+    try:
+        result = subprocess.run(
+            ["git", "log", "-1", "--format=%ct"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    value = result.stdout.strip()
+    if (
+        _SOURCE_DATE_EPOCH_RE.fullmatch(value) is None
+        or int(value) > _MAX_U32
+    ):
+        return None
+    return str(int(value))
+
+
+def _resolve_source_date_epoch(
+    env: Mapping[str, str] | None = None,
+) -> str:
+    values = os.environ if env is None else env
+    if "SOURCE_DATE_EPOCH" in values:
+        return _validate_source_date_epoch(values["SOURCE_DATE_EPOCH"])
+    from_git = _git_source_date_epoch()
+    if from_git is not None:
+        return from_git
+    return str(_DEFAULT_SOURCE_DATE_EPOCH)
+
+
+def _reproducible_build_environment(
+    source_date_epoch: str,
+) -> dict[str, str]:
+    env = os.environ.copy()
+    env["PYTHONHASHSEED"] = _REPRODUCIBLE_HASH_SEED
+    env["SOURCE_DATE_EPOCH"] = _validate_source_date_epoch(
+        source_date_epoch
+    )
+    return env
+
+
 def _sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -115,6 +189,8 @@ def build_windows_exe(
         )
     if python is None:
         python = sys.executable
+    source_date_epoch = _resolve_source_date_epoch()
+    build_env = _reproducible_build_environment(source_date_epoch)
     output = Path(output_dir)
     version = _package_version()
     archive_path = output / f"moonanchor-{version}-win64.zip"
@@ -176,6 +252,7 @@ def build_windows_exe(
             result = subprocess.run(
                 command,
                 cwd=ROOT,
+                env=build_env,
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -228,6 +305,39 @@ def build_windows_exe(
     return archive_path, checksum_path
 
 
+def verify_reproducible_windows_exe(
+    output_dir: str | os.PathLike[str],
+    *,
+    python: str | None = None,
+) -> tuple[Path, Path]:
+    """Build twice and require byte-identical archive and checksum files."""
+    archive, checksum = build_windows_exe(output_dir, python=python)
+    with tempfile.TemporaryDirectory(
+        prefix="moonanchor-exe-repro-"
+    ) as temp:
+        second_archive, second_checksum = build_windows_exe(
+            Path(temp) / "output", python=python
+        )
+        first_digest = _sha256_file(archive)
+        second_digest = _sha256_file(second_archive)
+        reproducible = (
+            archive.name == second_archive.name
+            and first_digest == second_digest
+            and checksum.read_bytes() == second_checksum.read_bytes()
+        )
+    if not reproducible:
+        for path in (archive, checksum):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise WindowsExeError(
+            "Windows executable build is not reproducible: "
+            f"{first_digest} != {second_digest}"
+        )
+    return archive, checksum
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Build the optional standalone Windows moonanchor archive"
@@ -238,12 +348,24 @@ def main(argv: list[str] | None = None) -> int:
         default=Path("dist") / "windows",
         help="directory for the executable zip and SHA256SUMS",
     )
+    parser.add_argument(
+        "--verify-reproducible",
+        action="store_true",
+        help="build twice and require byte-identical archive and checksum output",
+    )
     final_args = parser.parse_args(argv)
     try:
-        archive, checksum = build_windows_exe(final_args.output)
+        if final_args.verify_reproducible:
+            archive, checksum = verify_reproducible_windows_exe(
+                final_args.output
+            )
+        else:
+            archive, checksum = build_windows_exe(final_args.output)
     except (WindowsExeError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
+    if final_args.verify_reproducible:
+        print(f"Verified reproducible build: {archive.name}")
     print(f"Built Windows executable archive: {archive}")
     print(f"Checksums: {checksum}")
     return 0

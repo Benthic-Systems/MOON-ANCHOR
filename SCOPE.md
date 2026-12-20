@@ -43,8 +43,10 @@ framework core plus an offline browser AP planner.
   verified remote bundle downloads (offline by default), a generated
   script-free static catalog browser page, plus optional bundle SHA-256
   pinning on install.
-- An optional Windows standalone executable archive built and smoke-tested in
-  CI from the same Python package; the wheel remains the primary runtime.
+- An optional Windows standalone executable archive with reproducible
+  same-toolchain builds (seeded PyInstaller hash/epoch and deterministic ZIP
+  metadata), built and smoke-tested in CI from the same Python package; the
+  wheel remains the primary runtime.
 - Deterministic mutation/fuzz robustness tests, Windows/Linux/macOS CI across
   Python 3.12 and 3.14, a compatibility/support matrix, and an API stability
   policy.
@@ -83,8 +85,8 @@ framework core plus an offline browser AP planner.
 - Plugin API stability and community beta beyond entry-point loading,
   metadata-only discovery, CLI listing, and explicit CLI plugin loading.
 - Byte-for-byte reproducible standalone executable builds across
-  toolchains; the archive metadata is deterministic per build output and the
-  release checksum pins each artifact.
+  toolchains; same-toolchain rebuilds are reproducible and CI-verified via
+  `--verify-reproducible`, and the release checksum pins each artifact.
 
 ## Distribution authorization
 

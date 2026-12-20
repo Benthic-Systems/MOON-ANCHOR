@@ -10,7 +10,7 @@ synthetic fixtures and tests are supported.
 | --- | --- | --- |
 | Python | 3.12+ | Core has no third-party runtime dependencies; CI tests Python 3.12 and 3.14 on Linux, Windows, and macOS, including wheel and sdist build/install verification |
 | Windows | Yes | Primary desktop target; default state under `%LOCALAPPDATA%\MOON ANCHOR\roots\<digest>`; running-game guard uses Toolhelp32/QueryFullProcessImageNameW |
-| Windows executable wrapper | Optional | CI-built one-folder PyInstaller zip from the same stdlib-only package (Python 3.12, pinned PyInstaller); smoke-tested without system Python; `repak` remains external |
+| Windows executable wrapper | Optional | CI-built one-folder PyInstaller zip from the same stdlib-only package (Python 3.12, pinned PyInstaller); reproducible same-toolchain builds with seeded hash/epoch and deterministic ZIP metadata; smoke-tested without system Python; `repak` remains external |
 | Linux | Yes | Default state under `$XDG_STATE_HOME/moonanchor/roots/<digest>` (or `~/.local/state/...`); running-game guard uses `/proc` plus Wine/Proton cmdline/maps scanning |
 | macOS | Yes | Default state under `~/Library/Application Support/MOON ANCHOR/roots/<digest>`; running-game guard uses `libproc` (`proc_listallpids`/`proc_pidpath`) via `ctypes` and fails closed if libproc is unavailable |
 | Node.js | 24 (optional) | Only for the browser AP planner build/tests |
@@ -226,6 +226,9 @@ distribution.
   paths without overwriting. The generated page loads no remote resources
   and contains no executable content.
 - The optional Windows executable wrapper is a CI-built archive only; the
-  Python package wheel is the primary supported runtime, and PyInstaller's
-  compiled bootloader output may not be bit-for-bit reproducible across
-  toolchains even though the archive layout and per-build checksum are pinned.
+  Python package wheel is the primary supported runtime. `build_windows_exe.py`
+  runs PyInstaller with a fixed `PYTHONHASHSEED` and `SOURCE_DATE_EPOCH` and
+  writes sorted, fixed-metadata ZIP entries, so repeated builds from the same
+  source tree with the same pinned PyInstaller and CPython toolchain are
+  byte-identical (`--verify-reproducible` enforces this in CI). Rebuilds with
+  different bootloader/CPython binaries or toolchains may still differ.

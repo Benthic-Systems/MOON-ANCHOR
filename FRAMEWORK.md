@@ -506,6 +506,13 @@ releases.
     `build --plugins` test against installed sample plugin distribution
     metadata, and the plugin `1.x` deprecation policy across `API.md`,
     compatibility/author docs, and the sample plugin README.
+25. **Reproducible Windows executable builds** (done): seeded PyInstaller
+    with fixed `PYTHONHASHSEED` and `SOURCE_DATE_EPOCH` (explicit override,
+    latest git commit time, or fixed 1980 fallback), added
+    `--verify-reproducible` two-build byte comparison enforced in test and
+    release workflows, kept sorted fixed-metadata ZIP output, added unit
+    coverage for epoch resolution/environment/mismatch cleanup, and documented
+    same-toolchain reproducibility and cross-toolchain limits.
 
 ## Roadmap to public download and install
 
@@ -517,7 +524,8 @@ releases.
    `RELEASE_AUTHORIZED=true` and the protected `release` environment.
 2. **End-user runtime:** default chosen as installing the stdlib-only Python
    package (wheel via `pip`/`pipx`, Python 3.12+); an optional standalone
-   Windows executable archive is built in CI from the same package and remains
+   Windows executable archive with reproducible same-toolchain builds is built
+   and reproducibility-checked in CI from the same package and remains
    secondary to the wheel.
 3. **`repak` strategy:** flag/environment/PATH discovery is implemented with
    actionable errors. Decide later whether players install `repak` themselves

@@ -4,6 +4,23 @@ All notable changes to MOON ANCHOR are documented here.
 
 ## [Unreleased]
 
+### Added
+- Reproducible same-toolchain Windows standalone executable builds:
+  `tools/build_windows_exe.py` runs PyInstaller with fixed
+  `PYTHONHASHSEED` and `SOURCE_DATE_EPOCH` (explicit environment override,
+  otherwise latest git commit time, falling back to `1980-01-01T00:00:00Z`),
+  validates the epoch value, and adds `--verify-reproducible` to build twice
+  and require byte-identical archive and checksum output (cleaning up the
+  first output on mismatch). Test and release workflows run the verification.
+- Unit tests for source-date-epoch resolution/validation, the seeded PyInstaller
+  environment, and reproducible-build comparison/mismatch cleanup.
+
+### Changed
+- README, compatibility, releasing, security, scope, and framework
+  documentation now distinguish same-toolchain reproducible Windows
+  executable builds (verified in CI) from cross-toolchain rebuilds that may
+  differ because bootloader and CPython binaries are toolchain inputs.
+
 ## [1.7.1] - 2026-12-19
 
 ### Added
