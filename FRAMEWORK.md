@@ -340,7 +340,7 @@ minor releases under the same scope and record.
    `install <bundle>` flow reusing the verified patch-pak installer; documented
    multi-mod behavior. Static catalog generation/verification was added in
    Milestone 11; hosted catalog URLs and explicit downloads were added in
-   Milestone 16.
+   Milestone 16; generated static catalog browser pages in Milestone 17.
 9. **Hardening and 1.0 readiness** (done): added deterministic mutation/fuzz
    robustness
    tests for DataTable/LocRes/MCPK codecs, manifest containers, and `.moonmod`
@@ -357,8 +357,9 @@ minor releases under the same scope and record.
     verification with required artifact types, and a live Record acceptance
     runbook/evidence template in `docs/acceptance-record.md`.
 
-11. **Static mod catalog** (done for repository scope; hosted catalogs and
-    downloads added in Milestone 16): added deterministic static catalog JSON
+11. **Static mod catalog** (done for repository scope; hosted catalogs,
+    downloads, and catalog pages added in Milestones 16-17): added
+    deterministic static catalog JSON
     format version 1,
     `catalog build` / `catalog verify` CLI commands, strict schema/size/path
     validation, local bundle checksum and metadata verification, catalog
@@ -391,7 +392,12 @@ minor releases under the same scope and record.
     and `catalog install --download` provide explicit opt-in verified HTTPS
     downloads with safe redirects, bounded size, size/SHA-256 checks, full
     bundle metadata validation, and no-overwrite output; offline defaults are
-    unchanged. Generated hosted catalog browser pages remain future work.
+    unchanged.
+17. **Generated catalog browser page** (done): `catalog page` renders local
+    or hosted catalog JSON to deterministic, script-free static HTML with
+    inline styles, a restrictive CSP meta tag, HTML-escaped metadata and
+    checksums, resolved bundle links, ready-to-run commands, no external
+    resources or local paths, and no-overwrite output.
 
 ## Roadmap to public download and install
 
@@ -415,8 +421,8 @@ minor releases under the same scope and record.
    supported profile/pak metadata; declarative manifests stay the authoring
    source. Static catalog generation, v2 display metadata, hosted catalog
    URLs, explicit opt-in verified downloads, discovery/install UX, and a
-   GitHub Pages-compatible hosting guide are implemented; generated hosted
-   catalog browser pages remain optional later work.
+   GitHub Pages-compatible hosting guide, and generated static catalog
+   browser pages are implemented.
 5. **1.0 scope:** supported runtime/format matrix is published in
    `docs/compatibility.md`; multi-mod behavior is documented (separate patch
    paks, installer overlap detection), while higher-risk operations remain
@@ -433,8 +439,8 @@ minor releases under the same scope and record.
    `docs/releasing.md`, kept CI/compatibility docs current, and published
    through the gated release workflow after distribution authorization was
    recorded. Catalog UX, hosted catalog URLs, explicit opt-in verified
-   downloads, and a static hosting guide are complete; generated hosted
-   catalog browser pages remain optional.
+   downloads, generated static catalog browser pages, and a static
+   hosting guide are complete.
 3. **Documentation and public API reconciliation:** keep the mod-author,
    adapter-author, security, compatibility, and release guides aligned with
    released behavior; the earlier documentation audit (PR #35) is complete.

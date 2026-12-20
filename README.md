@@ -15,7 +15,8 @@ builds, and installs them safely, and never executes mod content.
 - Dry-run-first transactional installer with backup and byte-exact restore
 - Verified Record patch-pak packaging and installation via optional `repak`
 - Portable `.moonmod` bundles and static mod catalogs with offline discovery,
-  hosted catalog URLs, and explicit opt-in verified downloads
+  hosted catalog URLs, explicit opt-in verified downloads, and generated
+  static catalog browser pages
 - Offline browser AP card planner with bundled demo data
 
 ## Status
@@ -257,6 +258,7 @@ python -B -m moonanchor catalog show dist\catalog.json my-mod
 python -B -m moonanchor catalog verify dist\catalog.json
 python -B -m moonanchor catalog install dist\catalog.json my-mod
 python -B -m moonanchor catalog install dist\catalog.json my-mod --apply
+python -B -m moonanchor catalog page dist\catalog.json --output dist\index.html
 
 # Hosted catalog (explicit network use)
 python -B -m moonanchor catalog list https://example.test/mods/catalog.json
@@ -279,15 +281,16 @@ Catalogs are strict, schema-validated discovery metadata with bundle size and
 SHA-256 checks; they do not grant trust, and downloading/installing a bundle
 still runs full bundle validation and `repak` verification. The core is
 offline by default: remote entries are shown with their URL, size, checksum,
-and a ready-to-run install command after manual download. Passing an
+and ready-to-run download/install commands after manual download. Passing an
 `https://...json` catalog URL or `--download` is explicit opt-in;
 downloads require HTTPS (safe HTTPS-only redirects), enforce the expected size
 and SHA-256, validate the full bundle before publishing to a new file, and
 never overwrite an existing output. `catalog verify --download` and
 `catalog install --download` use temporary downloaded copies; installs
-still require `--apply` after reviewing the dry-run plan. See
-[docs/catalog-hosting.md](docs/catalog-hosting.md) for a GitHub
-Pages-compatible static layout.
+still require `--apply` after reviewing the dry-run plan. `catalog page`
+writes a deterministic, script-free static HTML catalog browser for local or
+hosted catalogs. See [docs/catalog-hosting.md](docs/catalog-hosting.md) for a
+GitHub Pages-compatible static layout.
 
 ### Optional Windows executable
 

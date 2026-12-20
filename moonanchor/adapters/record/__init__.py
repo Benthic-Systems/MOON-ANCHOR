@@ -41,10 +41,12 @@ from .mod_catalog import (
     load_catalog_metadata,
     load_mod_catalog,
     load_mod_catalog_url,
+    render_catalog_page,
     resolve_catalog_bundle_path,
     resolve_catalog_bundle_url,
     verify_mod_catalog,
     verify_mod_catalog_entry,
+    write_catalog_page,
 )
 from .operations import (
     DataTableAddRowHandler,
@@ -179,12 +181,14 @@ __all__ = [
     "load_mod_catalog_url",
     "patch_pak_install_path",
     "patch_pak_install_payload",
+    "render_catalog_page",
     "resolve_catalog_bundle_path",
     "resolve_catalog_bundle_url",
     "verify_mod_bundle",
     "verify_mod_catalog",
     "verify_mod_catalog_entry",
     "verify_patch_pak",
+    "write_catalog_page",
 ]
 
 

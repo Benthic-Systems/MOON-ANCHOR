@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 import hashlib
+from html import escape as _escape_html
 import http.client
 import io
 import json
@@ -64,6 +65,8 @@ _MAX_DISPLAY_VERSION = 32
 _MAX_DISPLAY_HOMEPAGE = 2048
 _MAX_DISPLAY_TAGS = 10
 _MAX_DISPLAY_TAG = 32
+_MAX_PAGE_TITLE = 200
+_MAX_CATALOG_PAGE_BYTES = 8 * 1024 * 1024
 _DISPLAY_FIELDS = frozenset(
     {"name", "description", "author", "version", "homepage", "tags"}
 )
@@ -1555,6 +1558,266 @@ def verify_mod_catalog(
     return tuple(verified)
 
 
+_CATALOG_PAGE_STYLE = """
+:root{color-scheme:light dark;--bg:#f5f3ee;--panel:#fffdf8;--ink:#1c1b19;--muted:#5b5852;--line:#d8d2c4;--accent:#7a2e1d;--code:#efece3}
+@media (prefers-color-scheme:dark){:root{--bg:#161513;--panel:#201f1c;--ink:#f1ede4;--muted:#b3ada1;--line:#3a372f;--accent:#f0a58c;--code:#2a2823}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
+main,header.page,footer.page{width:min(960px,100% - 2rem);margin-inline:auto}
+header.page{padding:2.5rem 0 1rem}
+h1{margin:0 0 .35rem;font-size:clamp(1.8rem,4vw,2.5rem);line-height:1.15}
+h2{margin:0;font-size:1.3rem;line-height:1.25}
+h3{margin:1.25rem 0 .4rem;font-size:.8rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+p{margin:.4rem 0}
+.muted{color:var(--muted)}
+.meta{display:flex;flex-wrap:wrap;gap:.4rem 1.2rem;padding:0;margin:.6rem 0 0;list-style:none;color:var(--muted);font-size:.9rem}
+.entries{display:grid;gap:1rem;padding:0 0 2rem;margin:0;list-style:none}
+.entry{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:1.25rem}
+.mod-id{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--muted);font-size:.9rem}
+.tags{display:flex;flex-wrap:wrap;gap:.35rem;padding:0;margin:.6rem 0 0;list-style:none}
+.tags li{border:1px solid var(--line);border-radius:999px;padding:.05rem .55rem;font-size:.8rem;color:var(--muted)}
+.actions{margin-top:1rem;padding-top:.75rem;border-top:1px solid var(--line)}
+code,pre{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+pre{background:var(--code);border:1px solid var(--line);border-radius:8px;padding:.75rem;overflow-x:auto;font-size:.85rem}
+a{color:var(--accent)}
+footer.page{padding:0 0 2.5rem;color:var(--muted);font-size:.85rem}
+""".strip()
+
+
+def _page_escape(value: object) -> str:
+    return _escape_html(str(value), quote=True)
+
+
+def _catalog_page_reference(catalog: ModCatalog) -> str:
+    if catalog.source_url is not None:
+        return catalog.source_url
+    return "catalog.json"
+
+
+def _render_catalog_entry(catalog: ModCatalog, entry: ModCatalogEntry) -> str:
+    esc = _page_escape
+    display = entry.display
+    title = display.name if display is not None else entry.mod_id
+    reference = _catalog_page_reference(catalog)
+    parts = ["      <li class=\"entry\">"]
+    parts.append(f"        <h2>{esc(title)}</h2>")
+    parts.append(f"        <p class=\"mod-id\">{esc(entry.mod_id)}</p>")
+    meta: list[str] = []
+    if display is not None:
+        if display.version is not None:
+            meta.append(f"<li>Version {esc(display.version)}</li>")
+        if display.author is not None:
+            meta.append(f"<li>By {esc(display.author)}</li>")
+    meta.append(f"<li>Bundle {entry.bundle_size} bytes</li>")
+    meta.append(f"<li>Manifest format {esc(entry.manifest_format_version)}</li>")
+    parts.append(f"        <ul class=\"meta\">{''.join(meta)}</ul>")
+    if display is not None and display.description is not None:
+        parts.append(f"        <p>{esc(display.description)}</p>")
+    if display is not None:
+        if display.homepage is not None:
+            parts.append(
+                "        <p><a href=\""
+                + esc(display.homepage)
+                + "\" rel=\"noopener noreferrer\">Project homepage</a></p>"
+            )
+        if display.tags:
+            tags = "".join(
+                f"<li>{esc(tag)}</li>" for tag in display.tags
+            )
+            parts.append(f"        <ul class=\"tags\">{tags}</ul>")
+    parts.append("        <div class=\"actions\">")
+    parts.append(
+        "          <h3>Bundle verifier</h3>"
+    )
+    parts.append(
+        f"          <p class=\"mod-id\">SHA-256 {esc(entry.bundle_sha256)}</p>"
+    )
+    parts.append(
+        f"          <p class=\"mod-id\">Pak {esc(entry.pak_version)} "
+        f"mount {esc(entry.mount_point)}</p>"
+    )
+    remote_url = resolve_catalog_bundle_url(catalog, entry)
+    if remote_url is not None:
+        parts.append(
+            f"          <p><a href=\"{esc(remote_url)}\" "
+            "rel=\"noopener noreferrer\">Download bundle (HTTPS)</a> "
+            f"<span class=\"muted\">({entry.bundle_size} bytes)</span></p>"
+        )
+        parts.append("          <h3>Download and install</h3>")
+        commands = (
+            f"python -B -m moonanchor catalog download "
+            f"\"{reference}\" \"{entry.mod_id}\" "
+            f"--output \"{entry.mod_id}.moonmod\"\n"
+            f"python -B -m moonanchor catalog install "
+            f"\"{reference}\" \"{entry.mod_id}\" --download"
+        )
+        parts.append(f"          <pre><code>{esc(commands)}</code></pre>")
+        pin = (
+            f"python -B -m moonanchor install \"{entry.mod_id}.moonmod\" "
+            f"--sha256 {entry.bundle_sha256}"
+        )
+        parts.append(
+            "          <p class=\"muted\">After manually downloading and "
+            "checking the file, install with:</p>"
+        )
+        parts.append(f"          <pre><code>{esc(pin)}</code></pre>")
+    else:
+        parts.append(
+            f"          <p><a href=\"{esc(entry.url)}\" "
+            "rel=\"noopener noreferrer\">Bundle path</a> "
+            f"<span class=\"mod-id\">{esc(entry.url)}</span></p>"
+        )
+        parts.append("          <h3>Install</h3>")
+        local_commands = (
+            f"python -B -m moonanchor catalog install "
+            f"\"{reference}\" \"{entry.mod_id}\"\n"
+            f"python -B -m moonanchor catalog install "
+            f"\"{reference}\" \"{entry.mod_id}\" --apply"
+        )
+        parts.append(
+            f"          <pre><code>{esc(local_commands)}</code></pre>"
+        )
+        parts.append(
+            "          <p class=\"muted\">Installs remain dry-run until "
+            "<code>--apply</code> is passed; close the game first.</p>"
+        )
+    parts.append("        </div>")
+    parts.append("      </li>")
+    return "\n".join(parts)
+
+
+def render_catalog_page(
+    catalog: ModCatalog, *, title: str | None = None
+) -> str:
+    """Render a deterministic, script-free HTML catalog browser page.
+
+    The page is self-contained static HTML with inline styles only. Entry
+    display text, URLs, identifiers, and checksums are HTML-escaped; the page
+    never includes scripts, external resources, or local filesystem paths.
+    """
+    if not isinstance(catalog, ModCatalog):
+        raise ModCatalogError("catalog must be a ModCatalog")
+    page_title = "MOON ANCHOR mod catalog"
+    if title is not None:
+        page_title = _validate_display_text(
+            title, "page title", _MAX_PAGE_TITLE
+        )
+    esc = _page_escape
+    entries = "\n".join(
+        _render_catalog_entry(catalog, entry) for entry in catalog.entries
+    )
+    reference = _catalog_page_reference(catalog)
+    if catalog.source_url is not None:
+        source_line = (
+            "<p class=\"muted\">Catalog URL: "
+            f"<span class=\"mod-id\">{esc(reference)}</span></p>"
+        )
+    else:
+        source_line = (
+            "<p class=\"muted\">Commands below assume the catalog file is "
+            "named <code>catalog.json</code> next to this page; substitute "
+            "its local path or hosted URL.</p>"
+        )
+    parts = [
+        "<!DOCTYPE html>",
+        "<html lang=\"en\">",
+        "<head>",
+        "<meta charset=\"utf-8\">",
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
+        "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\">",
+        "<meta name=\"referrer\" content=\"no-referrer\">",
+        f"<title>{esc(page_title)}</title>",
+        f"<style>\n{_CATALOG_PAGE_STYLE}\n</style>",
+        "</head>",
+        "<body>",
+        "<header class=\"page\">",
+        f"<h1>{esc(page_title)}</h1>",
+        "<p class=\"muted\">Static catalog for MOON ANCHOR mods. Catalogs "
+        "are discovery metadata, not a trust grant: every bundle is verified "
+        "by size, SHA-256, bundle metadata, and repak before installation.</p>",
+        "<ul class=\"meta\">"
+        f"<li>Profile {esc(catalog.profile)}</li>"
+        f"<li>{len(catalog.entries)} entries</li>"
+        f"<li>Catalog format version {catalog.format_version}</li>"
+        "</ul>",
+        source_line,
+        "</header>",
+        "<main>",
+        "<ul class=\"entries\">",
+        entries,
+        "</ul>",
+        "</main>",
+        "<footer class=\"page\">",
+        "<p>Generated by MOON ANCHOR as static HTML with no scripts, "
+        "tracking, or external resources. Remote downloads are explicit "
+        "opt-in HTTPS requests; the CLI stays offline unless you pass an "
+        "HTTPS catalog URL or <code>--download</code>.</p>",
+        "</footer>",
+        "</body>",
+        "</html>",
+    ]
+    rendered = "\n".join(parts) + "\n"
+    if len(rendered.encode("utf-8")) > _MAX_CATALOG_PAGE_BYTES:
+        raise ModCatalogError("catalog page exceeds 8 MiB")
+    return rendered
+
+
+def write_catalog_page(
+    catalog: ModCatalog,
+    output_path: str | os.PathLike[str],
+    *,
+    title: str | None = None,
+) -> Path:
+    """Write a static HTML catalog page to a new path without overwriting."""
+    if not isinstance(output_path, (str, os.PathLike)):
+        raise ModCatalogError("catalog page output must be a path")
+    output = Path(output_path)
+    _assert_no_link_components(output, "catalog page output")
+    try:
+        if output.exists() or output.is_symlink():
+            raise ModCatalogError(
+                f"catalog page output already exists: {output}"
+            )
+        output_parent = output.parent
+        if not output_parent.is_dir():
+            raise ModCatalogError(
+                f"catalog page output directory does not exist: {output_parent}"
+            )
+    except OSError as exc:
+        raise ModCatalogError(
+            f"cannot inspect catalog page output: {exc}"
+        ) from exc
+    data = render_catalog_page(catalog, title=title).encode("utf-8")
+    try:
+        flags = (
+            os.O_WRONLY
+            | os.O_CREAT
+            | os.O_EXCL
+            | getattr(os, "O_BINARY", 0)
+        )
+        descriptor = os.open(output, flags, 0o644)
+        try:
+            with os.fdopen(descriptor, "wb") as handle:
+                handle.write(data)
+                handle.flush()
+                os.fsync(handle.fileno())
+        except BaseException:
+            try:
+                output.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+    except FileExistsError as exc:
+        raise ModCatalogError(
+            f"catalog page output already exists: {output}"
+        ) from exc
+    except OSError as exc:
+        raise ModCatalogError(
+            f"cannot write catalog page output: {exc}"
+        ) from exc
+    return output
+
+
 __all__ = [
     "MOD_CATALOG_FORMAT_VERSION",
     "ModCatalog",
@@ -1566,8 +1829,10 @@ __all__ = [
     "load_catalog_metadata",
     "load_mod_catalog",
     "load_mod_catalog_url",
+    "render_catalog_page",
     "resolve_catalog_bundle_path",
     "resolve_catalog_bundle_url",
     "verify_mod_catalog",
     "verify_mod_catalog_entry",
+    "write_catalog_page",
 ]

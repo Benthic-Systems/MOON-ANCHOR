@@ -52,8 +52,10 @@ synthetic fixtures and tests are supported.
   `https://...json` URLs; relative entry paths in a hosted catalog resolve
   against the catalog URL. Remote bundle downloads are explicit opt-in via
   `catalog download`, `catalog verify --download`, or
-  `catalog install --download`; offline defaults remain. Bundles in catalogs
-  must match the verified `.moonmod` format above.
+  `catalog install --download`; offline defaults remain. `catalog page` writes
+  a deterministic, script-free static HTML browser page for local or hosted
+  catalogs. Bundles in catalogs must match the verified `.moonmod` format
+  above.
 
 ## Operation support
 
@@ -101,15 +103,16 @@ schemas, and conflict rules. In summary:
   `1.0.0` authorization status is recorded in [SCOPE.md](../SCOPE.md).
 - Running-game detection is best-effort for processes the user can inspect
   and fails closed on unsupported platforms or enumeration failures.
-- Catalog UX is implemented (`catalog list`/`show`/`install`/`download`,
-  `catalog verify --skip-remote` or `--download`, hosted `https://`
-  catalog URLs, v2 display metadata, and explicit opt-in verified downloads),
-  with a GitHub Pages-compatible layout documented in
+- Catalog UX is implemented (`catalog list`/`show`/`page`/`download`/
+  `install`, `catalog verify --skip-remote` or `--download`, hosted `https://`
+  catalog URLs, v2 display metadata, explicit opt-in verified downloads, and
+  generated script-free static catalog browser pages), with a GitHub
+  Pages-compatible layout documented in
   [docs/catalog-hosting.md](catalog-hosting.md). Remote fetches are never
   automatic (they require an `https://` catalog URL or `--download`), use
   stdlib HTTPS/TLS verification, and write downloads only to caller-selected
-  paths without overwriting. Generated hosted catalog browser web pages are
-  not implemented.
+  paths without overwriting. The generated page loads no remote resources
+  and contains no executable content.
 - The optional Windows executable wrapper is a CI-built archive only; the
   Python package wheel is the primary supported runtime, and PyInstaller's
   compiled bootloader output may not be bit-for-bit reproducible across

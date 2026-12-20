@@ -150,6 +150,13 @@ def build_parser():
     catalog_download.add_argument("catalog")
     catalog_download.add_argument("mod_id")
     catalog_download.add_argument("--output", type=Path, required=True)
+    catalog_page = catalog_commands.add_parser(
+        "page",
+        help="write a static hosted catalog browser HTML page",
+    )
+    catalog_page.add_argument("catalog")
+    catalog_page.add_argument("--output", type=Path, required=True)
+    catalog_page.add_argument("--title", default=None)
     catalog_install = catalog_commands.add_parser(
         "install",
         help="dry-run or apply a verified local or downloaded catalog bundle",
@@ -688,6 +695,18 @@ def _run_catalog_show(args) -> int:
     return 0
 
 
+def _run_catalog_page(args) -> int:
+    from .adapters.record import write_catalog_page
+
+    catalog = _load_catalog_argument(args.catalog)
+    path = write_catalog_page(catalog, args.output, title=args.title)
+    print(
+        f"Wrote catalog page: {terminal_text(str(path))} "
+        f"entries={len(catalog.entries)}"
+    )
+    return 0
+
+
 def _run_catalog_download(args) -> int:
     from .adapters.record import download_catalog_bundle
 
@@ -753,6 +772,8 @@ def _run_catalog(args) -> int:
         return _run_catalog_list(args)
     if args.catalog_command == "show":
         return _run_catalog_show(args)
+    if args.catalog_command == "page":
+        return _run_catalog_page(args)
     if args.catalog_command == "download":
         return _run_catalog_download(args)
     if args.catalog_command == "install":

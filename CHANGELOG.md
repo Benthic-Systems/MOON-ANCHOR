@@ -22,6 +22,16 @@ All notable changes to MOON ANCHOR are documented here.
   `ModCatalog` records `source_url`, `location`, and
   `is_remote`, and `verify_mod_catalog(...)` accepts
   `download=False`.
+- Generated static catalog browser pages: `catalog page <catalog>
+  --output <page.html> [--title <title>]` and public
+  `render_catalog_page(catalog, *, title=None)` /
+  `write_catalog_page(catalog, output_path, *, title=None)` helpers write a
+  deterministic, self-contained, script-free HTML page with inline CSS, a
+  restrictive CSP meta tag, HTML-escaped catalog metadata, resolved bundle
+  links, checksums, and ready-to-run commands. Local or hosted `https://`
+  catalog JSON is supported; generating a page never downloads bundles,
+  includes no external resources or local filesystem paths, and never
+  overwrites existing output.
 
 ### Changed
 - `catalog show` resolves hosted bundle download URLs and prints
