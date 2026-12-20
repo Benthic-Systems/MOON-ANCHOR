@@ -31,7 +31,7 @@ validates, builds, and installs them safely, and never executes mod content.
 
 ## Status
 
-Stable (`v1.10.0`). The user-local live Record acceptance checks passed: the
+Stable (`v1.11.0`). The user-local live Record acceptance checks passed: the
 title-flow DataTable patch-pak override and the loose `Script.uep` startup
 probe (see [docs/acceptance-record.md](docs/acceptance-record.md)). Valid
 `Script.uep` payload/script compatibility remains unverified. Distribution
@@ -96,7 +96,7 @@ and install it into a virtual environment:
 
 ```powershell
 python -m venv moonanchor-env
-.\moonanchor-env\Scripts\python -m pip install .\moonanchor-1.10.0-py3-none-any.whl
+.\moonanchor-env\Scripts\python -m pip install .\moonanchor-1.11.0-py3-none-any.whl
 .\moonanchor-env\Scripts\moonanchor --version
 ```
 

@@ -335,8 +335,9 @@ tagging remains gated by `RELEASE_AUTHORIZED=true` and the protected
 `release` environment; distribution authorization and the live Record
 acceptance check are recorded for `v1.0.0` in `SCOPE.md` and
 `docs/acceptance-record.md`, with `v1.1.0`, `v1.2.0`, `v1.3.0`, `v1.4.0`,
-`v1.5.0`, `v1.6.0`, `v1.7.0`, `v1.8.0`, `v1.9.0`, and `v1.10.0` shipped as
-compatible minor releases under the same scope and record, and `v1.4.1` and
+`v1.5.0`, `v1.6.0`, `v1.7.0`, `v1.8.0`, `v1.9.0`, `v1.10.0`, and `v1.11.0`
+shipped as compatible minor releases under the same scope and record, and
+`v1.4.1` and
 `v1.7.1` as compatible patch releases.
 
 ## Milestones
@@ -526,7 +527,7 @@ compatible minor releases under the same scope and record, and `v1.4.1` and
 
 ## Roadmap to public download and install
 
-### Decision gates (complete through `v1.10.0`)
+### Decision gates (complete through `v1.11.0`)
 
 1. **Distribution authorization:** resolved for `v1.0.0` on 2026-12-19 and
    recorded in `SCOPE.md`; the live Record acceptance checks passed
@@ -560,8 +561,8 @@ compatible minor releases under the same scope and record, and `v1.4.1` and
   `Script.uep` is read at startup while synthetic entry replacement prevents
   startup, then restored stock (`docs/acceptance-record.md`). Automated tests
   use synthetic fixtures and never modify an installed game.
-- **Public releases through `v1.10.0`:** `v1.0.0`, compatible minor releases
-  `v1.1.0`-`v1.10.0`, and patch releases followed the release-candidate gate
+- **Public releases through `v1.11.0`:** `v1.0.0`, compatible minor releases
+  `v1.1.0`-`v1.11.0`, and patch releases followed the release-candidate gate
   in `docs/releasing.md` with CI/compatibility docs current, checksummed
   GitHub Release artifacts, and gated publishing. Catalog UX, hosted catalog
   URLs, explicit opt-in verified downloads, generated static catalog browser
@@ -582,8 +583,9 @@ compatible minor releases under the same scope and record, and `v1.4.1` and
   `v1.8.0` added reproducible same-toolchain standalone builds, `v1.9.0`
   added the pinned bundled `repak` and stable archive alias, `v1.10.0`
   added `moonanchor menu` with optional local-only splash management (no
-  splash assets bundled), and the desktop mod manager window extends those
-  same operations. The self-owned Unreal sample project remains future work
+  splash assets bundled), and `v1.11.0` added the desktop mod manager window
+  (`moonanchor gui`, the default no-argument standalone launch) while
+  keeping the terminal menu. The self-owned Unreal sample project remains future work
   behind `ARCHITECTURE.md`.
 
 Current priorities, the full-release validation milestone, and optional future

@@ -4,6 +4,8 @@ All notable changes to MOON ANCHOR are documented here.
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-20
+
 ### Added
 - Desktop mod manager window (`moonanchor gui`; also opened when the
   standalone Windows executable is launched with no arguments, with the
@@ -18,6 +20,12 @@ All notable changes to MOON ANCHOR are documented here.
   Fate/EXTRA Record full-release validation milestone, optional future work,
   and out-of-scope items; aligned README, FRAMEWORK, SCOPE, compatibility,
   documentation index, and contributing references.
+
+### Changed
+- Version bumped to `1.11.0`; API, README, SCOPE, FRAMEWORK, roadmap,
+  compatibility matrix, and landing page version references aligned with the
+  stable `1.11.0` minor release within the `v1.0.0` distribution scope and
+  authorization record.
 
 ## [1.10.0] - 2026-12-20
 
