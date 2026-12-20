@@ -34,8 +34,9 @@ Stable (`v1.10.0`). The user-local live Record acceptance checks passed: the
 title-flow DataTable patch-pak override and the loose `Script.uep` startup
 probe (see [docs/acceptance-record.md](docs/acceptance-record.md)). Valid
 `Script.uep` payload/script compatibility remains unverified. Distribution
-authorization status is recorded in [SCOPE.md](SCOPE.md); an Unreal sample
-project is still future work.
+authorization status is recorded in [SCOPE.md](SCOPE.md). Current priorities
+and optional future work are tracked in [ROADMAP.md](ROADMAP.md); an Unreal
+sample project is still future work.
 
 ## Requirements
 
@@ -500,6 +501,7 @@ palette: crimson, amber/gold, and ivory on near-black.
 - [tools/ap-planner](tools/ap-planner) - browser AP card ledger and bundled demo data
 - [data/ap-planner](data/ap-planner) - AP planner sources and extraction status
 - [FRAMEWORK.md](FRAMEWORK.md) - architecture and milestones
+- [ROADMAP.md](ROADMAP.md) - current status, next milestone, and optional future work
 - [ARCHITECTURE.md](ARCHITECTURE.md) - future Unreal sample notes
 - [SCOPE.md](SCOPE.md) - scope and boundaries
 - [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) - contribution and security rules
@@ -516,6 +518,7 @@ palette: crimson, amber/gold, and ivory on near-black.
 - [docs/releasing.md](docs/releasing.md) - release gates and procedure
 - [docs/compatibility.md](docs/compatibility.md) - support matrix and compatibility
 - [FRAMEWORK.md](FRAMEWORK.md) - layers, adapters, pipeline, milestones
+- [ROADMAP.md](ROADMAP.md) - status snapshot, next milestone, and optional future work
 - [ARCHITECTURE.md](ARCHITECTURE.md) - earlier Unreal sample idea
 - [SCOPE.md](SCOPE.md) - milestone and boundaries
 - [CHANGELOG.md](CHANGELOG.md) - release notes

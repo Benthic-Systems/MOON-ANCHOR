@@ -202,6 +202,9 @@ distribution.
 
 ## Known limitations
 
+- The Fate/EXTRA Record full release (scheduled for 2027-01-28) is not yet
+  validated; support covers the documented demo layout only until
+  full-release validation completes (see [ROADMAP.md](../ROADMAP.md)).
 - Live in-game load/override confirmation for the Record demo remains a
   user-local opt-in acceptance step and is not automated; the `1.0.0`
   title-flow DataTable override check and the 2026-12-20 loose `Script.uep`
