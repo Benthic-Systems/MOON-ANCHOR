@@ -4,6 +4,8 @@ All notable changes to MOON ANCHOR are documented here.
 
 ## [Unreleased]
 
+## [1.7.1] - 2026-12-19
+
 ### Added
 - Plugin author compatibility test template at
   `examples/sample-plugin/tests/test_plugin_compatibility.py` using only
@@ -24,6 +26,10 @@ All notable changes to MOON ANCHOR are documented here.
   or behavior is announced in `CHANGELOG.md` and author guides, stays
   functional for at least one subsequent minor release, and is removed only
   with a new `API_VERSION` and documented migration.
+- Version bumped to `1.7.1`; README, API, scope, framework,
+  compatibility, and landing page version references aligned with the stable
+  `1.7.1` patch release. `1.7.1` is a compatible patch release within the
+  `v1.0.0` distribution scope and authorization record.
 
 ## [1.7.0] - 2026-12-19
 

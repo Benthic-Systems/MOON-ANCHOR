@@ -145,8 +145,9 @@ schemas, and conflict rules. In summary:
   operations; `1.6.0` adds manifest 1.2.0 opaque raw whole-asset replacement
   with hash-pinned payloads; `1.7.0` adds the opt-in loose `Script.uep`
   route and typed `mcpk.replace_entry` container-level opaque entry
-  replacement); `1.4.1` is a compatible patch release with sample plugin
-  packaging and plugin beta documentation.
+  replacement); `1.4.1` and `1.7.1` are compatible patch releases with sample
+  plugin packaging/documentation and the plugin author compatibility template
+  and `1.x` deprecation policy respectively.
 
 ### Plugin API stability and beta status
 
