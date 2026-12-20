@@ -1,5 +1,9 @@
 """Adapters for the Fate/EXTRA Record demo profile (UE4.27, pak V11, MCPK)."""
-from ...contracts import OperationConflictHandler, OperationDiagnosticHandler
+from ...contracts import (
+    OperationConflictHandler,
+    OperationDiagnosticHandler,
+    OperationPayloadHandler,
+)
 from .bundle import (
     BUNDLE_FORMAT_VERSION,
     BUNDLE_PROFILE,
@@ -87,6 +91,12 @@ from .profile import (
     discover_record_game_root,
     find_record_game_roots,
 )
+from .raw import (
+    RawAssetCodec,
+    RawAssetError,
+    RawAssetOperationError,
+    RawReplaceAssetHandler,
+)
 from .repak import (
     PakInfo,
     RepakCli,
@@ -156,6 +166,7 @@ __all__ = [
     "ModCatalogError",
     "OperationConflictHandler",
     "OperationDiagnosticHandler",
+    "OperationPayloadHandler",
     "PakInfo",
     "PatchPak",
     "PatchPakError",
@@ -165,6 +176,10 @@ __all__ = [
     "RECORD_PAK_MOUNT_POINT",
     "RECORD_PAK_VERSION",
     "RECORD_PATCH_PAK_SUFFIX",
+    "RawAssetCodec",
+    "RawAssetError",
+    "RawAssetOperationError",
+    "RawReplaceAssetHandler",
     "RecordProfile",
     "RepakCli",
     "RepakError",
@@ -200,6 +215,7 @@ def record_registry(profile=None):
     registry.register_codec(DataTableCodec())
     registry.register_codec(LocResCodec())
     registry.register_codec(McpkCodec())
+    registry.register_codec(RawAssetCodec())
     registry.register_operation(DataTableSetCellHandler())
     registry.register_operation(DataTableSetTextHandler())
     registry.register_operation(DataTableSetStructHandler())
@@ -216,6 +232,7 @@ def record_registry(profile=None):
     registry.register_operation(LocResReplaceStringHandler())
     registry.register_operation(LocResAddStringHandler())
     registry.register_operation(LocResRemoveStringHandler())
+    registry.register_operation(RawReplaceAssetHandler())
     if profile is not None:
         registry.register_profile(profile)
     return registry

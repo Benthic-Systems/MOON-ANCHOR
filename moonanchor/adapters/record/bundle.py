@@ -6,7 +6,8 @@ containing:
 - ``bundle.json`` - strict metadata with sizes and SHA-256 checksums;
 - ``payload/<mod_id>.pak`` - a verified Record patch pak;
 - ``source/manifest.json`` - the declarative mod manifest;
-- ``source/files/<content path>`` - the manifest's validated content JSON.
+- ``source/files/<content path>`` - the manifest's validated content JSON;
+- ``source/payloads/<payload path>`` - manifest 1.2.0 raw payload files.
 
 Loading validates archive structure, paths, sizes, duplicate entries, hashes,
 manifest/content consistency, and supported profile/pak metadata. Installing
@@ -38,7 +39,17 @@ from ...contracts import (
     validate_mod_id,
 )
 from ...install import InstallPayload
-from ...manifest import SUPPORTED_FORMAT_VERSIONS, content_path
+from ...manifest import (
+    MAX_PAYLOAD_BYTES,
+    MAX_PAYLOAD_FILES,
+    MAX_TOTAL_PAYLOAD_BYTES,
+    PAYLOADS_FORMAT_VERSION,
+    SUPPORTED_FORMAT_VERSIONS,
+    content_path,
+    parse_payloads,
+    payload_path,
+    validate_payload_name,
+)
 from .patch_pak import (
     PatchPakError,
     RECORD_PAK_MOUNT_POINT,
@@ -67,7 +78,7 @@ _MAX_BUNDLE_JSON_BYTES = 4 * 1024 * 1024
 _MAX_PAK_BYTES = 128 * 1024 * 1024
 _MAX_CONTENT_BYTES = 64 * 1024
 _MAX_SOURCE_FILES = 100
-_MAX_ARCHIVE_MEMBERS = 128
+_MAX_ARCHIVE_MEMBERS = 160
 _MAX_CENTRAL_DIRECTORY_BYTES = 1024 * 1024
 
 _EOCD_SIGNATURE = b"PK\x05\x06"
@@ -81,7 +92,7 @@ _ZIP_MAX_COMMENT = 65535
 
 @dataclass(frozen=True)
 class BundleSourceFile:
-    """One archived source content file and its checksum."""
+    """One archived source content or payload file and its checksum."""
 
     path: str
     sha256: str
@@ -108,6 +119,7 @@ class ModBundle:
     source_manifest_size: int
     source_files: tuple[BundleSourceFile, ...]
     pak_data: bytes = field(repr=False)
+    source_payloads: tuple[BundleSourceFile, ...] = ()
 
 
 def _sha256(data: bytes) -> str:
@@ -370,7 +382,10 @@ def _parse_bundle_metadata(data: bytes) -> dict[str, object]:
             f"unsupported bundle pak mount point: {pak['mount_point']!r}"
         )
     source = document["source"]
-    if not isinstance(source, dict) or set(source) != {"manifest", "files"}:
+    source_keys = {"manifest", "files"}
+    if format_version == PAYLOADS_FORMAT_VERSION:
+        source_keys.add("payloads")
+    if not isinstance(source, dict) or set(source) != source_keys:
         raise BundleError("bundle source metadata has unexpected fields")
     manifest = source["manifest"]
     if not isinstance(manifest, dict) or set(manifest) != {
@@ -419,6 +434,63 @@ def _parse_bundle_metadata(data: bytes) -> dict[str, object]:
                 ),
             )
         )
+    payloads: list[BundleSourceFile] = []
+    if format_version == PAYLOADS_FORMAT_VERSION:
+        raw_payloads = source["payloads"]
+        if (
+            not isinstance(raw_payloads, list)
+            or not 1 <= len(raw_payloads) <= MAX_PAYLOAD_FILES
+        ):
+            raise BundleError("bundle source payload list is invalid")
+        seen_payloads: set[str] = set()
+        total_payload_size = 0
+        for index, item in enumerate(raw_payloads, start=1):
+            if not isinstance(item, dict) or set(item) != {
+                "path",
+                "sha256",
+                "size",
+            }:
+                raise BundleError(
+                    f"bundle source payload {index} is malformed"
+                )
+            path = item["path"]
+            if not isinstance(path, str) or not path.startswith(
+                "source/payloads/"
+            ):
+                raise BundleError(
+                    f"bundle source payload {index} path is invalid"
+                )
+            try:
+                validate_payload_name(path[len("source/payloads/") :])
+            except ValueError as exc:
+                raise BundleError(
+                    f"bundle source payload {index} path is invalid: {exc}"
+                ) from exc
+            key = path.casefold()
+            if key in seen_payloads:
+                raise BundleError(
+                    f"duplicate bundle source payload: {path!r}"
+                )
+            seen_payloads.add(key)
+            size = _require_size(
+                item["size"],
+                f"source payload {index}",
+                maximum=MAX_PAYLOAD_BYTES,
+            )
+            total_payload_size += size
+            if total_payload_size > MAX_TOTAL_PAYLOAD_BYTES:
+                raise BundleError(
+                    "bundle source payloads exceed the total size limit"
+                )
+            payloads.append(
+                BundleSourceFile(
+                    path=path,
+                    sha256=_require_sha256(
+                        item["sha256"], f"source payload {index}"
+                    ),
+                    size=size,
+                )
+            )
     return {
         "mod_id": mod_id,
         "manifest_format_version": format_version,
@@ -428,6 +500,7 @@ def _parse_bundle_metadata(data: bytes) -> dict[str, object]:
         "manifest_sha256": manifest_sha256,
         "manifest_size": manifest_size,
         "source_files": tuple(files),
+        "source_payloads": tuple(payloads),
     }
 
 
@@ -598,6 +671,7 @@ def _read_archive(stream) -> tuple[dict[str, object], bytes]:
                 metadata["pak_path"],
                 "source/manifest.json",
                 *(item.path for item in metadata["source_files"]),
+                *(item.path for item in metadata["source_payloads"]),
             }
             if set(names) != expected:
                 extra = sorted(set(names) - expected)
@@ -645,7 +719,13 @@ def _read_archive(stream) -> tuple[dict[str, object], bytes]:
 def _validate_manifest_and_content(
     manifest_bytes: bytes,
     load_content: Callable[[str], bytes],
-) -> tuple[str, str, tuple[tuple[str, bytes], ...]]:
+    load_payload: Callable[[str], bytes],
+) -> tuple[
+    str,
+    str,
+    tuple[tuple[str, bytes], ...],
+    tuple[tuple[str, bytes], ...],
+]:
     document = _parse_json_object(manifest_bytes, "source manifest")
     format_version = document.get("format_version")
     if format_version not in SUPPORTED_FORMAT_VERSIONS:
@@ -656,6 +736,8 @@ def _validate_manifest_and_content(
     expected_fields = {"format_version", "id", "content"}
     if format_version == "1.1.0":
         expected_fields.add("operations")
+    elif format_version == PAYLOADS_FORMAT_VERSION:
+        expected_fields.update({"operations", "payloads"})
     if set(document) != expected_fields:
         raise BundleError("source manifest has unexpected fields")
     try:
@@ -682,7 +764,26 @@ def _validate_manifest_and_content(
             data, f"source content {validated_name!r}"
         )
         loaded.append((validated_name, data))
-    if format_version == "1.1.0":
+    payload_entries: tuple[dict[str, object], ...] = ()
+    if format_version == PAYLOADS_FORMAT_VERSION:
+        try:
+            payload_entries = parse_payloads(document["payloads"])
+        except ValueError as exc:
+            raise BundleError(
+                f"source manifest payloads are invalid: {exc}"
+            ) from exc
+        content_keys = {name.casefold() for name in seen}
+        for payload in payload_entries:
+            if str(payload["path"]).casefold() in content_keys:
+                raise BundleError(
+                    "source manifest payload path collides with content path: "
+                    f"{payload['path']!r}"
+                )
+    operations_version = format_version in (
+        "1.1.0",
+        PAYLOADS_FORMAT_VERSION,
+    )
+    if operations_version:
         operations = document["operations"]
         if (
             not isinstance(operations, list)
@@ -704,7 +805,21 @@ def _validate_manifest_and_content(
                 raise BundleError(
                     f"invalid source manifest operation {index}: {exc}"
                 ) from exc
-    return format_version, mod_id, tuple(loaded)
+    loaded_payloads: list[tuple[str, bytes]] = []
+    for payload in payload_entries:
+        payload_name = str(payload["path"])
+        data = load_payload(payload_name)
+        if not isinstance(data, bytes):
+            raise BundleError("source payload must be bytes")
+        if (
+            len(data) != payload["size"]
+            or _sha256(data) != payload["sha256"]
+        ):
+            raise BundleError(
+                f"source payload {payload_name!r} failed manifest integrity check"
+            )
+        loaded_payloads.append((payload_name, data))
+    return format_version, mod_id, tuple(loaded), tuple(loaded_payloads)
 
 
 def _validate_source_manifest(
@@ -718,6 +833,9 @@ def _validate_source_manifest(
     ) != metadata["manifest_sha256"]:
         raise BundleError("bundle source manifest failed integrity check")
     source_by_path = {item.path: item for item in metadata["source_files"]}
+    payload_by_path = {
+        item.path: item for item in metadata["source_payloads"]
+    }
 
     def load_content(name: str) -> bytes:
         archive_path = f"source/files/{name}"
@@ -738,8 +856,29 @@ def _validate_source_manifest(
             )
         return data
 
-    format_version, mod_id, loaded = _validate_manifest_and_content(
-        manifest_bytes, load_content
+    def load_payload(name: str) -> bytes:
+        archive_path = f"source/payloads/{name}"
+        item = payload_by_path.get(archive_path)
+        if item is None or archive_path not in by_name:
+            raise BundleError(
+                "bundle source payloads do not match the source manifest"
+            )
+        data = _zip_read(
+            archive,
+            by_name[archive_path],
+            item.size,
+            f"source payload {archive_path}",
+        )
+        if len(data) != item.size or _sha256(data) != item.sha256:
+            raise BundleError(
+                f"bundle source payload failed integrity check: {item.path!r}"
+            )
+        return data
+
+    format_version, mod_id, loaded, loaded_payloads = (
+        _validate_manifest_and_content(
+            manifest_bytes, load_content, load_payload
+        )
     )
     if (
         format_version != metadata["manifest_format_version"]
@@ -756,6 +895,15 @@ def _validate_source_manifest(
     ):
         raise BundleError(
             "bundle source files do not match the source manifest"
+        )
+    expected_payloads = {
+        f"source/payloads/{name}" for name, _data in loaded_payloads
+    }
+    if expected_payloads != set(payload_by_path) or len(
+        loaded_payloads
+    ) != len(payload_by_path):
+        raise BundleError(
+            "bundle source payloads do not match the source manifest"
         )
 
 
@@ -856,6 +1004,7 @@ def load_mod_bundle(path: str | os.PathLike[str]) -> ModBundle:
         source_manifest_sha256=metadata["manifest_sha256"],
         source_manifest_size=metadata["manifest_size"],
         source_files=metadata["source_files"],
+        source_payloads=metadata["source_payloads"],
         pak_data=pak_data,
     )
 
@@ -921,10 +1070,32 @@ def _read_manifest_source(manifest_path: object):
             content_file, _MAX_CONTENT_BYTES, f"source content {name!r}"
         )
 
-    format_version, mod_id, loaded = _validate_manifest_and_content(
-        raw, load_content
+    def load_payload(name: str) -> bytes:
+        try:
+            payload_file = payload_path(resolved.parent, name)
+        except (ValueError, OSError, RuntimeError) as exc:
+            raise BundleError(
+                f"invalid source payload path: {exc}"
+            ) from exc
+        try:
+            if payload_file.resolve() == resolved:
+                raise BundleError(
+                    "source payload must not reference the manifest"
+                )
+        except BundleError:
+            raise
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise BundleError(
+                f"cannot resolve source payload {name!r}: {exc}"
+            ) from exc
+        return _read_bounded_regular(
+            payload_file, MAX_PAYLOAD_BYTES, f"source payload {name!r}"
+        )
+
+    format_version, mod_id, loaded, loaded_payloads = (
+        _validate_manifest_and_content(raw, load_content, load_payload)
     )
-    return format_version, mod_id, raw, loaded
+    return format_version, mod_id, raw, loaded, loaded_payloads
 
 
 def build_mod_bundle(
@@ -939,7 +1110,7 @@ def build_mod_bundle(
     if not isinstance(repak, RepakCli):
         raise BundleError("repak backend must be a RepakCli")
     output = _validate_bundle_output(staged, output_path)
-    format_version, mod_id, manifest_raw, source_files = (
+    format_version, mod_id, manifest_raw, source_files, source_payloads = (
         _read_manifest_source(manifest_path)
     )
     if mod_id != staged.mod_id:
@@ -978,6 +1149,7 @@ def build_mod_bundle(
                 "built patch pak is too large for a mod bundle"
             )
         source_metadata = []
+        source_payload_metadata = []
         source_members: dict[str, bytes] = {}
         for name, data in source_files:
             archive_path = f"source/files/{name}"
@@ -989,6 +1161,26 @@ def build_mod_bundle(
                     "size": len(data),
                 }
             )
+        for name, data in source_payloads:
+            archive_path = f"source/payloads/{name}"
+            source_members[archive_path] = data
+            source_payload_metadata.append(
+                {
+                    "path": archive_path,
+                    "sha256": _sha256(data),
+                    "size": len(data),
+                }
+            )
+        source_document: dict[str, object] = {
+            "manifest": {
+                "path": "source/manifest.json",
+                "sha256": _sha256(manifest_raw),
+                "size": len(manifest_raw),
+            },
+            "files": source_metadata,
+        }
+        if format_version == PAYLOADS_FORMAT_VERSION:
+            source_document["payloads"] = source_payload_metadata
         metadata = {
             "bundle_version": BUNDLE_FORMAT_VERSION,
             "mod_id": staged.mod_id,
@@ -1001,14 +1193,7 @@ def build_mod_bundle(
                 "version": patch_pak.pak_version,
                 "mount_point": patch_pak.mount_point,
             },
-            "source": {
-                "manifest": {
-                    "path": "source/manifest.json",
-                    "sha256": _sha256(manifest_raw),
-                    "size": len(manifest_raw),
-                },
-                "files": source_metadata,
-            },
+            "source": source_document,
         }
         metadata_bytes = (
             json.dumps(metadata, indent=2, sort_keys=True, ensure_ascii=False)
@@ -1078,6 +1263,14 @@ def build_mod_bundle(
                 size=item["size"],
             )
             for item in source_metadata
+        ),
+        source_payloads=tuple(
+            BundleSourceFile(
+                path=item["path"],
+                sha256=item["sha256"],
+                size=item["size"],
+            )
+            for item in source_payload_metadata
         ),
         pak_data=pak_data,
     )

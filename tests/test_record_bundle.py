@@ -688,7 +688,11 @@ class ModBundleValidationTests(unittest.TestCase):
                 ("many members", many),
                 (
                     "zip64 count",
-                    self.mutate_zip64(self.entries, 129, "zip64-count"),
+                    self.mutate_zip64(
+                        self.entries,
+                        bundle_module._MAX_ARCHIVE_MEMBERS + 1,
+                        "zip64-count",
+                    ),
                 ),
                 (
                     "central directory",

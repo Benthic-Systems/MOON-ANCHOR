@@ -4,6 +4,38 @@ All notable changes to MOON ANCHOR are documented here.
 
 ## [Unreleased]
 
+### Added
+- Manifest format `1.2.0` with bounded, size- and SHA-256-pinned `payloads`
+  declarations for opaque payload files (1-32 entries, safe manifest-relative
+  paths confined to the manifest directory, at most 64 MiB each and 128 MiB
+  total); manifest validation/inspect/preview parse metadata only while build
+  and preflight verify each payload's bounded regular-file read, exact size,
+  and digest.
+- Optional additive `OperationPayloadHandler` capability
+  (`apply_with_payloads(value, operation, payloads)`) receiving a read-only
+  mapping of verified payload paths to bytes; handlers without it remain
+  unchanged.
+- `raw.replace_asset` operation and opaque `record.raw` codec
+  (`RawAssetCodec`, `RawReplaceAssetHandler`, `RawAssetError`,
+  `RawAssetOperationError`) replacing a whole uninterpreted asset bundle from
+  manifest payloads: exact bundle file-set matching, immutable verbatim bytes,
+  identical-byte no-op, whole-target `raw asset bundle` conflict key,
+  conflicting-codec rejection against typed operations on the same target,
+  deterministic size-change descriptions, and no typed structural or
+  engine-version validation (documented explicitly).
+- `.moonmod` bundle support for manifest 1.2.0 source payloads
+  (`source/payloads/...`, `ModBundle.source_payloads`) verified against both
+  bundle metadata and manifest pins; payload-free bundle shapes remain readable
+  and static catalog verification accepts 1.2.0 bundles.
+- Design, mod-author, adapter-author, compatibility, security, API, README,
+  framework, and scope documentation for opaque/raw asset replacement; new
+  `tests/test_record_raw_replacement.py` plus existing bundle test updates.
+
+### Changed
+- Raised the `.moonmod` archive member limit from 128 to 160 to accommodate
+  up to 100 content files and 32 source payload files alongside required
+  members.
+
 ## [1.5.0] - 2026-12-19
 
 ### Added

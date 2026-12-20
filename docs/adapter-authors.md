@@ -19,6 +19,11 @@ library.
 - `OperationDiagnosticHandler` is an optional capability adding
   `describe_change(operation, before, after) -> str` for build and preflight
   reports.
+- `OperationPayloadHandler` is an optional capability adding
+  `apply_with_payloads(value, operation, payloads) -> object`. When a handler
+  provides it, build and preflight call it instead of `apply()` and pass a
+  read-only mapping of manifest-declared, size- and SHA-256-verified payload
+  paths to bytes (empty when the manifest has no payloads).
 
 ## Registering adapters
 
@@ -190,7 +195,28 @@ that can be edited independently.
 Handlers without `conflict_key` remain valid `OperationHandler` implementations;
 only exact duplicate operations and target codec conflicts are checked for
 them. Structurally invalid or raising conflict keys are reported as build
-errors.
+errors. The built-in `raw.replace_asset` handler returns the whole-target
+location `raw asset bundle`.
+
+## Payload-aware operations
+
+Handlers that need opaque source payload bytes may implement the optional
+`OperationPayloadHandler` capability:
+
+```python
+def apply_with_payloads(self, value, operation, payloads):
+    ...
+```
+
+`payloads` maps every manifest-declared payload path to its verified bytes and
+is read-only. The pipeline loads and verifies declarations from manifest format
+`1.2.0` before applying any operation, then calls `apply_with_payloads()`
+instead of `apply()` when the method is present. `apply()` must still exist to
+satisfy `OperationHandler`; built-in `RawReplaceAssetHandler.apply()` rejects
+direct calls that lack pipeline-verified payloads. Treat payloads as opaque
+data: never execute or render them, return errors for missing/undeclared
+payload names or unsupported shapes, and keep result values immutable.
+Non-callable `apply_with_payloads` attributes are reported as build errors.
 
 ## Operation change descriptions
 
@@ -242,8 +268,9 @@ When contributing an adapter, verify this checklist:
   the decoded input value. Return equal structures for no-op edits so reports
   mark them `[unchanged]`.
 - Optional capabilities are independent. Handlers without `conflict_key()`,
-  `describe_change()`, or both remain valid; implement only what you need and
-  always satisfy the full `OperationHandler` contract.
+  `describe_change()`, `apply_with_payloads()`, or any combination remain
+  valid; implement only what you need and always satisfy the full
+  `OperationHandler` contract.
 - Return deterministic, non-empty strings from `conflict_key()` and
   `describe_change()`. Raise `ContractError`/`ValueError` subclasses with
   actionable context for invalid parameters or unsupported decoded targets.

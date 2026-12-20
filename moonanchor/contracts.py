@@ -343,6 +343,26 @@ class OperationDiagnosticHandler(Protocol):
 
 
 @runtime_checkable
+class OperationPayloadHandler(Protocol):
+    """Optional handler extension receiving verified manifest payload bytes.
+
+    A handler may implement ``apply_with_payloads(value, operation, payloads)``
+    where *payloads* is a read-only mapping of manifest-declared payload paths
+    to their size- and SHA-256-verified bytes. Build and preflight call this
+    method instead of ``apply()`` when it is present. Handlers without it
+    remain valid ``OperationHandler`` adapters.
+    """
+
+    def apply_with_payloads(
+        self,
+        value: object,
+        operation: ModOperation,
+        payloads: Mapping[str, bytes],
+    ) -> object:
+        ...
+
+
+@runtime_checkable
 class GameProfile(Protocol):
     """Configured game installation adapter."""
 

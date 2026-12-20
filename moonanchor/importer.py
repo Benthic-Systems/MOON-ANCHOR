@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 
 from .manifest import read_validated_manifest
-from .model import ContentRecord, LoadedMod
+from .model import ContentRecord, LoadedMod, PayloadRecord
 from .terminal import terminal_text
 
 
@@ -18,6 +18,7 @@ def load_mod(manifest: str | Path) -> LoadedMod:
         id=data["id"],
         content=tuple(ContentRecord(**item) for item in data["content"]),
         operations=tuple(data.get("operations", ())),
+        payloads=tuple(PayloadRecord(**item) for item in data.get("payloads", ())),
     )
 
 
@@ -29,6 +30,8 @@ def _serialize_mod(mod: LoadedMod) -> dict[str, object]:
     }
     if mod.operations:
         result["operations"] = [item.to_dict() for item in mod.operations]
+    if mod.payloads:
+        result["payloads"] = [asdict(item) for item in mod.payloads]
     return result
 
 

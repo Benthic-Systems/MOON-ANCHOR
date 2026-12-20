@@ -1,9 +1,10 @@
 # Content operation expansion design
 
 This document defines the scope, semantics, and safety rules for the
-Milestone 14 operation expansion and its Milestone 21 extension. Additive
-operations stay within `API_VERSION = 1` and reuse the existing declarative
-operation model, conflict checks, diagnostics, and no-op verification.
+Milestone 14 operation expansion and its Milestone 21 and 22 extensions.
+Additive operations stay within `API_VERSION = 1` and reuse the existing
+declarative operation model, conflict checks, diagnostics, and no-op
+verification.
 
 ## Array element lifecycle operations
 
@@ -124,22 +125,94 @@ map operations.
   cross-package copies; maps nested inside copied tagged structs follow the
   same per-property rules.
 
+## Opaque/raw asset replacement
+
+Manifest format `1.2.0` adds top-level `payloads` declarations to the
+`1.1.0` fields for opaque whole-asset replacement. Each entry contains exactly
+`path`, `sha256`, and `size`:
+
+- 1 to 32 payload entries with unique case-insensitive relative portable paths;
+  payload paths use the asset-path rules, must stay inside the manifest
+  directory, and reject traversal, links/junctions, and collision with
+  manifest `content` paths.
+- `sha256` is a lowercase 64-character hex digest; `size` is a nonnegative
+  integer up to 64 MiB per payload with at most 128 MiB declared in total.
+- Manifest validation, `inspect`, and preview parse declarations only. Build
+  and preflight read every declared payload as a bounded regular file and
+  require exact declared size and SHA-256 before applying any operation.
+  Payload paths must not resolve to the manifest file itself, and missing,
+  oversized, or digest-mismatched payload files fail closed.
+
+The `raw.replace_asset` operation replaces one whole asset bundle:
+
+| Parameter | Required | Meaning |
+| --- | --- | --- |
+| `files` | yes | JSON object mapping every bundle file path of the target to a manifest-declared payload path |
+
+`files` has 1 to 64 entries with portable relative file paths and
+case-insensitive uniqueness. The supplied file set must exactly match the
+decoded source bundle's file set; partial replacements, extra files, renames,
+and additions/removals are rejected. Replacement bytes are opaque and are never
+parsed, executed, or rendered; `raw.replace_asset` copies the verified bytes
+verbatim for every bundle file. A replacement identical to every source byte
+is a no-op returning the original value.
+
+`RawAssetCodec` (`record.raw`) is an intentionally uninterpreted codec: it
+decodes an asset bundle into the same immutable `AssetBundle` file map and
+encodes only when the file set is unchanged, preserving every byte. The build
+pipeline still requires the codec no-op round trip on the source bundle,
+preserves the file set, verifies deterministic output hashes/sizes, and checks
+structural equality after re-decoding (which for this codec compares the
+opaque file map and bytes). It deliberately does not check UE asset structure,
+version, compression, or semantic validity: raw bytes bypass typed structural
+validation, engine-version checks, and name/object-table validation while still
+obeying bundle file-set preservation, declared payload provenance, size caps,
+conflict checks, and byte-exact round-trip invariants. Authors are responsible
+for supplying bytes compatible with the target game build and package.
+
+### Raw replacement conflicts and cross-package behavior
+
+- `raw.replace_asset` uses the conflict location `raw asset bundle` for its
+  whole target, so two raw replacement operations on one target conflict before
+  either is applied.
+- The target may carry only one codec's operations in a build: mixing
+  `raw.replace_asset` with typed DataTable/LocRes operations on the same target
+  is rejected as a conflicting codec, regardless of manifest order. Edits to
+  different targets remain independent.
+- Raw replacement is single-asset and package-scoped: the entire bundle is
+  replaced verbatim, with no cross-package name translation, object-index
+  translation, merging, or structural compatibility guarantee. The same
+  replacement bytes can be reused by authors only when the declared bundle file
+  set matches and the target engine/build format is compatible; the framework
+  does not verify that compatibility.
+- `describe_change` reports the bundle file count, sorted file names, and old
+  and new total byte sizes, for example
+  `asset bundle 2 file(s) (DT_Test.uasset, DT_Test.uexp): 18 -> 30 bytes`.
+
+### Payload-aware handlers
+
+`OperationPayloadHandler` is an optional additive handler capability:
+`apply_with_payloads(value, operation, payloads)` receives a read-only mapping
+of manifest-declared payload paths to their verified bytes. Build and preflight
+call it instead of `apply()` when present; handlers without it remain valid
+`OperationHandler` adapters. The built-in `RawReplaceAssetHandler` requires
+this capability and rejects direct `apply()` calls without manifest payloads.
+The rest of the `OperationHandler` contract (including `validate()`) is
+unchanged; `RawReplaceAssetHandler` also implements conflict-location and
+change-description hooks.
+
 ## Deferred higher-risk operations
 
-The following remain explicitly unsupported until separate format and safety
-decisions are approved:
+The following remains explicitly unsupported until a separate trust and
+compatibility decision is approved:
 
-- **Opaque/raw asset replacement:** would allow replacing whole uninterpreted
-  assets rather than validated typed cells. Requires a decision on provenance,
-  size bounds, cross-package compatibility, conflict keys, and whether raw
-  bytes can bypass structural round-trip guarantees.
 - **MCPK/`Script.uep` editing:** would alter game-loaded script containers.
   Requires a separate trust and compatibility decision, strict container
   validation, and an explicit answer on whether script/bytecode edits belong in
   the declarative safety model at all.
 
-These deferred items must not be enabled implicitly by accepting unknown
-operation names or arbitrary params.
+Deferred items must not be enabled implicitly by accepting unknown operation
+names or arbitrary params.
 
 ## Acceptance criteria
 
@@ -156,4 +229,16 @@ operation names or arbitrary params.
   references, and preserve self-contained scalar map bytes.
 - Handlers are registered in `record_registry()`, exported from
   `moonanchor.adapters.record`, and covered by build/preflight/conflict tests.
+- Manifest 1.2.0 payload declarations enforce safe relative paths,
+  case-insensitive uniqueness, content-path exclusion, lowercase SHA-256
+  digests, per-payload and total size bounds, and bounded regular-file loads
+  with exact size/digest verification; payload paths cannot escape the manifest
+  directory, traverse links/junctions, or reference the manifest itself.
+- `raw.replace_asset` round-trips opaque multi-file and single-file bundles,
+  rejects partial/extra bundle mappings, missing or undeclared payloads,
+  malformed schemas, identical-replacement no-ops, codec mixing, duplicate raw
+  operations on one target, and reports deterministic size-change diagnostics.
+- Bundles with manifest 1.2.0 include and verify source payload members against
+  manifest and metadata pins; old manifest/bundle payload-free shapes remain
+  readable, and catalog verification accepts 1.2.0 bundles.
 - Documentation and compatibility matrices match the implemented operations.

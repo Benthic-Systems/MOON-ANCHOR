@@ -33,6 +33,7 @@ from .contracts import (
     OperationConflictHandler,
     OperationDiagnosticHandler,
     OperationHandler,
+    OperationPayloadHandler,
 )
 from .importer import load_mod
 from .install import (
@@ -48,7 +49,7 @@ from .install import (
     UninstallPlannedFile,
 )
 from .manifest import read_validated_manifest, validate
-from .model import ContentRecord, LoadedMod
+from .model import ContentRecord, LoadedMod, PayloadRecord
 from .paths import STATE_DIR_ENV, default_state_dir
 from .preview import render_preview
 from .processes import (
@@ -98,7 +99,9 @@ __all__ = [
     "OperationDiagnostic",
     "OperationDiagnosticHandler",
     "OperationHandler",
+    "OperationPayloadHandler",
     "PLUGIN_ENTRY_POINT_GROUP",
+    "PayloadRecord",
     "PluginEntryPoint",
     "PreflightResult",
     "PreflightTarget",

@@ -9,12 +9,18 @@ from .contracts import (
     ContractError,
     ModOperation,
     strip_extended_path_prefix,
+    validate_asset_path,
     validate_mod_id,
 )
 
 
-SUPPORTED_FORMAT_VERSIONS = ("1.0.0", "1.1.0")
+SUPPORTED_FORMAT_VERSIONS = ("1.0.0", "1.1.0", "1.2.0")
 OPERATIONS_FORMAT_VERSION = "1.1.0"
+PAYLOADS_FORMAT_VERSION = "1.2.0"
+MAX_PAYLOAD_FILES = 32
+MAX_PAYLOAD_BYTES = 64 * 1024 * 1024
+MAX_TOTAL_PAYLOAD_BYTES = 128 * 1024 * 1024
+_PAYLOAD_SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
 
 
 def read_object(path):
@@ -71,6 +77,74 @@ def content_path(root, name):
     return path
 
 
+def validate_payload_name(name):
+    if not isinstance(name, str):
+        raise ValueError("unsafe payload path")
+    try:
+        validate_asset_path(name)
+    except ContractError as exc:
+        raise ValueError(f"unsafe payload path: {exc}") from exc
+    return name
+
+
+def payload_path(root, name):
+    validate_payload_name(name)
+    root = Path(root)
+    path = root
+    for part in name.split("/"):
+        path = path / part
+        if path.is_symlink() or path.is_junction():
+            raise ValueError("linked payload paths are forbidden")
+    if not strip_extended_path_prefix(path.resolve()).is_relative_to(
+        strip_extended_path_prefix(root.resolve())
+    ):
+        raise ValueError("payload escapes manifest directory")
+    return path
+
+
+def parse_payloads(entries):
+    if not isinstance(entries, list) or not 1 <= len(entries) <= MAX_PAYLOAD_FILES:
+        raise ValueError(
+            f"payloads must contain 1 to {MAX_PAYLOAD_FILES} entries"
+        )
+    payloads = []
+    seen = set()
+    total = 0
+    for index, entry in enumerate(entries, start=1):
+        if not isinstance(entry, dict) or set(entry) != {"path", "sha256", "size"}:
+            raise ValueError(
+                f"payload {index} must contain only path, sha256, and size"
+            )
+        path = validate_payload_name(entry["path"])
+        key = path.casefold()
+        if key in seen:
+            raise ValueError(f"duplicate payload path: {path!r}")
+        seen.add(key)
+        digest = entry["sha256"]
+        if not isinstance(digest, str) or not _PAYLOAD_SHA256_RE.fullmatch(digest):
+            raise ValueError(
+                f"payload {index} sha256 must be a lowercase "
+                "64-character hex digest"
+            )
+        size = entry["size"]
+        if (
+            isinstance(size, bool)
+            or not isinstance(size, int)
+            or not 0 <= size <= MAX_PAYLOAD_BYTES
+        ):
+            raise ValueError(
+                f"payload {index} size must be an integer from 0 to "
+                f"{MAX_PAYLOAD_BYTES}"
+            )
+        total += size
+        if total > MAX_TOTAL_PAYLOAD_BYTES:
+            raise ValueError(
+                f"total payload size exceeds {MAX_TOTAL_PAYLOAD_BYTES} bytes"
+            )
+        payloads.append({"path": path, "sha256": digest, "size": size})
+    return tuple(payloads)
+
+
 def _parse_operations(entries):
     if not isinstance(entries, list) or not 1 <= len(entries) <= 100:
         raise ValueError("operations must contain 1 to 100 entries")
@@ -98,6 +172,14 @@ def read_validated_manifest(manifest):
         expected = {"format_version", "id", "content"}
     elif version == OPERATIONS_FORMAT_VERSION:
         expected = {"format_version", "id", "content", "operations"}
+    elif version == PAYLOADS_FORMAT_VERSION:
+        expected = {
+            "format_version",
+            "id",
+            "content",
+            "operations",
+            "payloads",
+        }
     else:
         raise ValueError("unsupported format version")
     if set(data) != expected:
@@ -123,9 +205,21 @@ def read_validated_manifest(manifest):
         ):
             raise ValueError("content must contain only title and description text")
         content.append({"source": name, "title": item["title"], "description": item["description"]})
+    payloads = ()
+    if version == PAYLOADS_FORMAT_VERSION:
+        payloads = parse_payloads(data["payloads"])
+        content_keys = {name.casefold() for name in entries}
+        for payload in payloads:
+            if payload["path"].casefold() in content_keys:
+                raise ValueError(
+                    "payload path collides with content path: "
+                    f"{payload['path']!r}"
+                )
     result = {"format_version": version, "id": data["id"], "content": content}
-    if version == OPERATIONS_FORMAT_VERSION:
+    if version in (OPERATIONS_FORMAT_VERSION, PAYLOADS_FORMAT_VERSION):
         result["operations"] = _parse_operations(data["operations"])
+    if payloads:
+        result["payloads"] = payloads
     return result
 
 

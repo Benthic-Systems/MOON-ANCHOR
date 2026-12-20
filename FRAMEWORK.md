@@ -10,8 +10,10 @@ without owning private reverse-engineering tooling.
 - **Framework first.** Build stable core contracts, validation, and a
   deterministic build pipeline before relying on a single game-specific path.
 - **Declarative mods.** A mod package contains text/JSON descriptions of
-  changes, not opaque binaries or executable installers. Validation and
-  inspection never execute mod content.
+  changes, never executable installers. Opaque raw whole-asset replacement uses
+  explicitly declared, size- and SHA-256-pinned payload data files in manifest
+  format `1.2.0`; validation and inspection parse declarations only, and
+  payload bytes are never executed.
 - **Stdlib-only core.** The `moonanchor` package uses only the Python standard
   library. Optional adapters may invoke external tools, but the core stays
   portable and easy to install.
@@ -37,9 +39,14 @@ Owns the public data model and format rules:
 
 The current manifest format is `1.0.0` (ordered title/description content).
 Format `1.1.0` is explicit and backward compatible: it adds a required
-`operations` array of declarative `ModOperation` entries. Validation checks
-operation identifiers, safe target paths, strict JSON params, and schema
-limits without executing mod content. The unified CLI also provides
+`operations` array of declarative `ModOperation` entries. Format `1.2.0`
+adds a required `payloads` array (1-32 entries with safe manifest-relative
+`path`, lowercase SHA-256, and `size` pins; at most 64 MiB per file and
+128 MiB total) for opaque raw replacement payloads; declarations are validated
+without reading bytes, while build/preflight verify each payload file's bounded
+regular-file read, exact size, and SHA-256. Validation checks operation
+identifiers, safe target paths, strict JSON params, and schema limits without
+executing mod content. The unified CLI also provides
 `python -m moonanchor preflight <manifest>` to verify operations in memory and
 print resolved changes without staging artifacts.
 
@@ -57,7 +64,9 @@ Game-specific behavior is isolated behind adapters:
   `DataTable` (`uasset` + `uexp`), `locres` localization tables, and the
   `Script.uep` Python module archive. Every codec must prove a lossless no-op
   round trip before edits are trusted.
-- **Raw fallback:** handles opaque files without interpreting them.
+- **Raw fallback:** handles opaque files without interpreting them;
+  `RawAssetCodec` (`record.raw`) preserves an entire bundle file set and every
+  byte verbatim without parsing UE asset structure, names, or versions.
 
 Adapters are optional and communicate through versioned Python protocols so
 the community can contribute new game profiles without changing core code.
@@ -127,6 +136,19 @@ The initial Record adapter package lives in `moonanchor/adapters/record/`:
 - `LocResRemoveStringHandler` (`locres.remove_string`) removes one entry while
   keeping unrelated string indices/encodings stable and decrementing a
   consistent `ref_count`;
+- `RawReplaceAssetHandler` (`raw.replace_asset`) replaces a whole
+  uninterpreted asset bundle from manifest 1.2.0 verified payload files using
+  the `record.raw` codec: `files` maps every target bundle file path to a
+  declared payload path, partial/extra/renamed file sets are rejected, identical
+  bytes are a no-op, and `describe_change` reports file names and old/new total
+  bytes. Raw bytes deliberately bypass typed structural/engine-version
+  validation while keeping file-set, payload pin, conflict, and byte-exact
+  round-trip checks; the handler uses the whole-target `raw asset bundle`
+  conflict location and cannot share a target with typed/other codec edits;
+- `OperationPayloadHandler` is an optional handler capability whose
+  `apply_with_payloads(value, operation, payloads)` receives a read-only mapping
+  of verified manifest payload paths to bytes; build/preflight call it instead
+  of `apply()` when present, and handlers without it remain valid;
 - `OperationConflictHandler` is an optional handler capability whose
   `conflict_key()` identifies the logical edit location (for example one cell,
   map key, or row) so the build pipeline rejects conflicting operations on one
@@ -139,12 +161,14 @@ The initial Record adapter package lives in `moonanchor/adapters/record/`:
 - `ModBundle`, `build_mod_bundle`, `load_mod_bundle`, and `verify_mod_bundle`
   implement portable `.moonmod` bundles: a deterministic stored ZIP with strict
   metadata/checksums, a verified Record patch pak payload, and validated
-  declarative source manifest/content provenance. Loading rejects duplicate,
-  extra, or missing archive members, unsafe paths, unsupported profile/pak
-  metadata, oversized entries, hash mismatches, and manifest/content
-  inconsistencies without extracting archive members; installing re-verifies
-  the contained pak with `repak` before creating the normal no-overwrite
-  installer payload;
+  declarative source manifest/content provenance (including manifest 1.2.0
+  source payloads under `source/payloads/...` verified against bundle
+  metadata and manifest pins). Loading rejects duplicate, extra, or missing
+  archive members, unsafe paths, unsupported profile/pak metadata, oversized
+  entries (160-member cap, 64 MiB per payload / 128 MiB total), hash
+  mismatches, and manifest/content inconsistencies without extracting archive
+  members; installing re-verifies the contained pak with `repak` before
+  creating the normal no-overwrite installer payload;
 - `RepakCli` wraps the optional external `repak` binary without using a shell
   and redacts keys from errors; it can list, read, verify (`hash-list`), and
   pack directories with single-worker ordering;
@@ -171,8 +195,11 @@ DataTable cell update or a localized string replacement. The core build module
 1. validate the manifest and operation schema (`1.1.0`);
 2. resolve targets, handlers (`handler.codec_id`), and duplicate/conflict
    checks;
-3. load pristine vanilla assets from the configured read-only asset source/cache;
-4. apply operations to an isolated decoded model and record resolved
+3. load pristine vanilla assets from the configured read-only asset source/cache
+   and verify any manifest 1.2.0 payload files (regular bounded reads, exact
+   declared size and SHA-256);
+4. apply operations to an isolated decoded model (passing read-only verified
+   payloads to handlers with `apply_with_payloads()`) and record resolved
    per-operation diagnostics (optional `describe_change()` descriptions plus
    changed/unchanged state);
 5. verify no-op codec round trips and structural decode equality after encode;
@@ -436,6 +463,14 @@ and `v1.4.1` as a compatible patch release.
     cross-package FName/soft-object translation (and rejection of package-local
     object references), synthetic validation/conflict/build tests, and
     design/authoring/compatibility/security documentation.
+22. **Opaque/raw asset replacement** (done): added manifest format 1.2.0 with
+    bounded, hash-pinned `payloads` declarations, the optional
+    `OperationPayloadHandler.apply_with_payloads` capability, the opaque
+    `RawAssetCodec` (`record.raw`) and `RawReplaceAssetHandler`
+    (`raw.replace_asset`) with exact whole-bundle file-set replacement and
+    whole-target conflicts, bundle source payload provenance and catalog
+    compatibility, synthetic manifest/codec/handler/build/preflight/bundle
+    tests, and design/authoring/compatibility/security/API documentation.
 
 ## Roadmap to public download and install
 
@@ -484,10 +519,10 @@ and `v1.4.1` as a compatible patch release.
    released behavior; the earlier documentation audit (PR #35) is complete.
 4. **Optional content track (independent of the release path):** array element
    lifecycle operations, Byte map scalars, FName/soft-object/object-reference
-   maps, and soft-object/object-reference arrays are implemented and documented
-   in `docs/operation-expansion-design.md`; the remaining higher-risk
-   operations (opaque/raw asset replacement and MCPK/script editing) still need
-   explicit format, safety, and compatibility decisions. The self-owned Unreal
+   maps, soft-object/object-reference arrays, and opaque/raw whole-asset
+   replacement (manifest 1.2.0 pinned payloads) are implemented and documented
+   in `docs/operation-expansion-design.md`; MCPK/script editing still needs an
+   explicit trust, compatibility, and safety decision. The self-owned Unreal
    sample project remains future work behind the existing `ARCHITECTURE.md`
    notes.
 
