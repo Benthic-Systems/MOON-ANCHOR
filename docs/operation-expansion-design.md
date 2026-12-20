@@ -201,23 +201,22 @@ The rest of the `OperationHandler` contract (including `validate()`) is
 unchanged; `RawReplaceAssetHandler` also implements conflict-location and
 change-description hooks.
 
-## Deferred higher-risk operations
+## MCPK/script editing trust decision
 
-The following remains explicitly unsupported until a separate trust and
-compatibility decision is approved:
+`Script.uep` edits require a separate trust and compatibility decision,
+strict container validation, and an explicit answer on whether script/bytecode
+edits belong in the declarative safety model. That decision is recorded in
+[mcpk-script-editing-decision.md](mcpk-script-editing-decision.md): Option B
+(container-level opaque entry replacement) was approved by the project owner on
+2026-12-19 and implemented as `mcpk.replace_entry` (codec `record.mcpk`)
+with strict bounds, duplicate-identifier rejection, stale-selection guards,
+manifest-verified opaque payloads, entry-level conflicts, and no script
+parsing or execution. Script/bytecode-level editing (Option C) remains
+rejected and out of scope. No other higher-risk operation is currently deferred
+here.
 
-- **MCPK/`Script.uep` editing:** would alter game-loaded script containers.
-  Requires a separate trust and compatibility decision, strict container
-  validation, and an explicit answer on whether script/bytecode edits belong in
-  the declarative safety model at all. Proposed options, validation rules,
-  conflict semantics, and approval gates are recorded in
-  [mcpk-script-editing-decision.md](mcpk-script-editing-decision.md); Option B
-  (container-level opaque entry replacement) was approved by the project owner
-  on 2026-12-19 subject to the remaining gates, and no typed MCPK operation is
-  implemented yet.
-
-Deferred items must not be enabled implicitly by accepting unknown operation
-names or arbitrary params.
+Deferred or rejected items must never be enabled implicitly by accepting
+unknown operation names or arbitrary params.
 
 ## Acceptance criteria
 
@@ -243,6 +242,15 @@ names or arbitrary params.
   rejects partial/extra bundle mappings, missing or undeclared payloads,
   malformed schemas, identical-replacement no-ops, codec mixing, duplicate raw
   operations on one target, and reports deterministic size-change diagnostics.
+- `mcpk.replace_entry` replaces exactly one opaque stored MCPK entry in the
+  single-file `Script.uep` target from a manifest 1.2.0 verified payload;
+  rejects missing/ambiguous duplicates, stale `expected_stored_size` or
+  `expected_sha256` selections, archive/directory/file bounds violations,
+  malformed containers, unsupported bundle shapes, and over-limit payloads;
+  preserves untouched payloads and layout (recomputing offsets deterministically
+  on size change); reports entry hashes, affected entry count, old/new stored
+  sizes, `raw_size` change state, and archive size delta; and conflicts per
+  entry location and across codecs without parsing or executing script bytes.
 - Bundles with manifest 1.2.0 include and verify source payload members against
   manifest and metadata pins; old manifest/bundle payload-free shapes remain
   readable, and catalog verification accepts 1.2.0 bundles.

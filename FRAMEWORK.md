@@ -145,6 +145,23 @@ The initial Record adapter package lives in `moonanchor/adapters/record/`:
   validation while keeping file-set, payload pin, conflict, and byte-exact
   round-trip checks; the handler uses the whole-target `raw asset bundle`
   conflict location and cannot share a target with typed/other codec edits;
+- `McpkReplaceEntryHandler` (`mcpk.replace_entry`) replaces one opaque
+  stored entry in the single-file `Record/Content/Script.uep` MCPK container
+  using the `record.mcpk` codec from a manifest 1.2.0 verified payload:
+  unique `(dir_hash, name_hash)` selection plus required
+  `expected_stored_size` and optional `expected_sha256` stale guards,
+  optional `raw_size` update, 256 MiB / 4,096-directory / 65,536-file typed
+  bounds, duplicate-identifier rejection, deterministic offset recomputation
+  on payload size changes, untouched-entry preservation, per-entry conflict
+  location `mcpk entry <dir_hash>:<name_hash>`, and diagnostics reporting
+  hashes/stored sizes/`raw_size` state/archive delta without claiming script
+  or engine compatibility; payload bytes are never parsed or executed;
+- `ScriptArchiveAssetSource` and
+  `RecordProfile.asset_source(include_script_archive=True)` plus CLI
+  `--script-archive` explicitly expose the loose `Record/Content/Script.uep`
+  target with bounded, link-rejecting regular-file reads; staged output uses
+  the generic loose-file installer with backup/restore while patch-pak
+  packaging rejects that target;
 - `OperationPayloadHandler` is an optional handler capability whose
   `apply_with_payloads(value, operation, payloads)` receives a read-only mapping
   of verified manifest payload paths to bytes; build/preflight call it instead
@@ -471,6 +488,15 @@ scope and record, and `v1.4.1` as a compatible patch release.
     whole-target conflicts, bundle source payload provenance and catalog
     compatibility, synthetic manifest/codec/handler/build/preflight/bundle
     tests, and design/authoring/compatibility/security/API documentation.
+23. **MCPK/Script.uep editing decision and typed entry replacement** (done):
+    recorded the trust/compatibility decision and project-owner approval of
+    Option B, added the explicit loose `Script.uep` opt-in source/route and
+    patch-pak rejection, implemented `McpkReplaceEntryHandler`
+    (`mcpk.replace_entry`) with required stored-size and optional SHA-256
+    stale guards, 256 MiB/4,096-directory/65,536-file bounds, duplicate
+    rejection, opaque payload verification, entry-level conflicts, and
+    diagnostics, plus synthetic route/handler/build/preflight/mutation tests
+    and docs; live in-game `Script.uep` behavior remains unverified.
 
 ## Roadmap to public download and install
 
@@ -519,12 +545,14 @@ scope and record, and `v1.4.1` as a compatible patch release.
    released behavior; the earlier documentation audit (PR #35) is complete.
 4. **Optional content track (independent of the release path):** array element
    lifecycle operations, Byte map scalars, FName/soft-object/object-reference
-   maps, soft-object/object-reference arrays, and opaque/raw whole-asset
-   replacement (manifest 1.2.0 pinned payloads) are implemented and documented
-   in `docs/operation-expansion-design.md`; MCPK/script editing still needs an
-   explicit trust, compatibility, and safety decision. The self-owned Unreal
-   sample project remains future work behind the existing `ARCHITECTURE.md`
-   notes.
+   maps, soft-object/object-reference arrays, opaque/raw whole-asset replacement
+   (manifest 1.2.0 pinned payloads), and the approved container-level MCPK entry
+   replacement (`mcpk.replace_entry`) with its explicit opt-in loose-file route
+   are implemented and documented in `docs/operation-expansion-design.md` and
+   `docs/mcpk-script-editing-decision.md`. Script/bytecode-level editing is
+   rejected, and live in-game `Script.uep` behavior remains unverified. The
+   self-owned Unreal sample project remains future work behind the existing
+   `ARCHITECTURE.md` notes.
 
 ## Non-goals for now
 

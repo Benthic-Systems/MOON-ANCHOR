@@ -14,11 +14,14 @@ framework core plus an offline browser AP planner.
   with rollback on failure, and an installable sample plugin package with
   plugin beta/API stability documentation.
 - Record profile adapters: asset catalog/cache, DataTable, `.locres`, and
-  `Script.uep` (MCPK) codecs with no-op round-trip verification.
+  `Script.uep` (MCPK) codecs with no-op round-trip verification, plus an
+  explicit opt-in loose-file `Script.uep` source/install route and typed
+  container-level opaque entry replacement.
 - Declarative Record operations for DataTable scalar/FText/struct/array/row
-  edits, reference-bearing map entries and arrays, LocRes string updates, and
-  opaque whole-bundle raw asset replacement from manifest 1.2.0 size- and
-  SHA-256-pinned payload files, with conflict and resolved-change diagnostics.
+  edits, reference-bearing map entries and arrays, LocRes string updates,
+  opaque whole-bundle raw asset replacement, and strict `mcpk.replace_entry`
+  opaque entry replacement from manifest 1.2.0 size- and SHA-256-pinned
+  payload files, with conflict and resolved-change diagnostics.
 - A deterministic declarative build pipeline (`format 1.1.0`) with staged
   artifacts, resolved diagnostics, `preflight`, and patch-pak packaging via
   optional `repak`.
@@ -52,8 +55,10 @@ framework core plus an offline browser AP planner.
 ## Boundaries
 
 - Mods are data only. Validation and inspection never execute mod content;
-  opaque raw replacement payloads are bounded, hash-pinned data files that are
-  never executed or rendered.
+  opaque raw replacement and MCPK entry payloads are bounded, hash-pinned data
+  files that are never executed, parsed, or rendered. MCPK entry replacement
+  edits only opaque stored entry bytes and does not validate script syntax,
+  bytecode, compression/encryption, or engine compatibility.
 - The core package stays stdlib-only. Optional adapters may invoke external
   tools.
 - No encryption keys, extracted game assets, decompiled scripts, or build
@@ -71,8 +76,9 @@ framework core plus an offline browser AP planner.
 ## Future work
 
 - A self-owned Unreal sample project and its content loader.
-- Further operation handlers (including the script/MCPK editing trust and
-  compatibility decision) and conflict diagnostics.
+- Further operation handlers and conflict diagnostics; script/bytecode-level
+  editing (MCPK Option C) remains rejected, and live in-game `Script.uep`
+  behavior remains unverified.
 - Plugin API stability and community beta beyond entry-point loading,
   metadata-only discovery, CLI listing, and explicit CLI plugin loading.
 - Byte-for-byte reproducible standalone executable builds across

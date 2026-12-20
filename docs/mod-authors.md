@@ -29,8 +29,8 @@ targets must be safe portable asset paths, and operation parameters must be
 plain finite JSON.
 
 Format `1.2.0` adds a `payloads` array to the `1.1.0` fields for opaque
-whole-asset replacement payload files. Each entry contains exactly `path`,
-`sha256`, and `size`:
+payload files used by `raw.replace_asset` and `mcpk.replace_entry`. Each
+entry contains exactly `path`, `sha256`, and `size`:
 
 ```json
 {
@@ -391,6 +391,69 @@ the same target: the whole asset bundle is one conflict location, and mixing
 codecs on one target is rejected as a conflicting codec regardless of operation
 order. Operations on different targets remain independent.
 
+### `mcpk.replace_entry`
+
+Replaces the opaque stored payload of one existing entry inside the
+`Record/Content/Script.uep` MCPK container from a manifest 1.2.0 declared,
+size- and SHA-256-verified payload. It never parses, decompiles, compiles, or
+executes script bytes, and it cannot add, remove, reorder, or edit container
+structure, header tags, directory hashes, or name hashes.
+
+| Parameter | Required | Meaning |
+| --- | --- | --- |
+| `dir_hash` | yes | Unsigned 32-bit directory hash |
+| `name_hash` | yes | Unsigned 32-bit file name hash inside that directory |
+| `payload` | yes | Manifest-declared payload path with the replacement stored bytes |
+| `expected_stored_size` | yes | Unsigned 32-bit stored byte length the existing entry must have |
+| `expected_sha256` | no | Lowercase 64-character SHA-256 of the existing stored entry bytes |
+| `raw_size` | no | Unsigned 32-bit replacement `raw_size` metadata; omitted preserves the existing value |
+
+```json
+{
+  "op": "mcpk.replace_entry",
+  "target": "Record/Content/Script.uep",
+  "params": {
+    "dir_hash": 1,
+    "name_hash": 257,
+    "payload": "raw/script-entry.bin",
+    "expected_stored_size": 3,
+    "expected_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "raw_size": 99
+  }
+}
+```
+
+The target must be exactly `Record/Content/Script.uep` and its bundle must
+contain only the single file `Script.uep`. The loose target is excluded from
+the default asset source; opt in to it with CLI `--script-archive` on
+`build`/`preflight` or `RecordProfile.asset_source(include_script_archive=True)`.
+The `(dir_hash, name_hash)` pair must match exactly one existing file record.
+Duplicate directory `dir_hash` values or duplicate `name_hash` values within
+a directory are rejected, as are missing entries and stale selections whose
+current stored size or SHA-256 does not match the declared guards. Typed edits
+enforce at most 256 MiB per archive, 4,096 directories, and 65,536 file
+records, and reject malformed headers/tables/offsets and over-limit payloads.
+
+Only the selected entry's stored bytes, stored size, and optional `raw_size`
+change. Untouched entries keep their payload bytes verbatim; header tags,
+hashes, counts, and directory/file ordering are preserved. When the payload
+length changes, table offsets are recomputed deterministically. Replacing
+bytes with identical bytes (and no `raw_size` change) is a no-op returning the
+original value unchanged. The build report shows the entry hashes, affected
+entry count (always one), old/new stored sizes, whether `raw_size` changed,
+and total archive byte-size change; it makes no script or engine compatibility
+claim.
+
+Each edited entry uses conflict location `mcpk entry <dir_hash>:<name_hash>`:
+distinct entries may be edited in one manifest in manifest order, while two
+operations on the same entry conflict before either is applied. `record.mcpk`
+cannot share one target with `record.raw` or any other codec. The loose
+staged `Record/Content/Script.uep` output installs through
+`install <stage> --apply` as a backed-up loose file; patch-pak packaging
+rejects that target. Engine-level behavior, script/bytecode validity,
+compression/encryption, and `raw_size` semantics are outside the framework
+and live in-game compatibility is unverified.
+
 ### `locres.replace_string`
 
 Replaces the text of one entry in a UE4 `.locres` localization table.
@@ -478,6 +541,12 @@ or prototypes are rejected when operations are applied.
 replacements of one target conflict before either is applied, and a raw
 replacement cannot share a target with typed DataTable/LocRes operations
 because each target accepts only one codec's operations in a build.
+
+`mcpk.replace_entry` uses the entry location
+`mcpk entry <dir_hash>:<name_hash>`. Operations on different entries of one
+`Script.uep` may be combined and are applied in manifest order; two edits to
+the same entry conflict before either is applied, and `record.mcpk` cannot mix
+with other codecs on that target.
 
 Use one operation per edited cell, field, map key, or localization entry so
 the build and preflight reports and patch contents describe every change
