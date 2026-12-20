@@ -474,7 +474,7 @@ class WindowsExeBuildTests(unittest.TestCase):
                         payloads[name],
                     )
 
-    def test_build_rejects_incomplete_repak_bundle(self):
+    def test_build_rejects_incomplete_or_empty_repak_bundle(self):
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)
             repak_dir = base / "repak"
@@ -483,6 +483,23 @@ class WindowsExeBuildTests(unittest.TestCase):
             with mock.patch.object(self.build_tool.sys, "platform", "win32"):
                 with self.assertRaisesRegex(
                     self.build_tool.WindowsExeError, "missing repak bundle"
+                ):
+                    self.build_tool.build_windows_exe(
+                        base / "out", repak_dir=repak_dir
+                    )
+            for name in (
+                "repak.exe",
+                "LICENSE-APACHE",
+                "LICENSE-MIT",
+                "README.md",
+            ):
+                (repak_dir / name).write_bytes(
+                    b"" if name == "LICENSE-MIT" else b"content"
+                )
+            with mock.patch.object(self.build_tool.sys, "platform", "win32"):
+                with self.assertRaisesRegex(
+                    self.build_tool.WindowsExeError,
+                    "empty repak bundle file",
                 ):
                     self.build_tool.build_windows_exe(
                         base / "out", repak_dir=repak_dir
@@ -606,6 +623,7 @@ class WindowsExeBuildTests(unittest.TestCase):
             top = "moonanchor-1.0.0-win64"
             with zipfile.ZipFile(archive, "w") as handle:
                 handle.writestr(f"{top}/moonanchor.exe", b"fake exe")
+                handle.writestr(f"{top}/QUICKSTART.txt", b"quickstart")
                 handle.writestr(f"{top}/repak.exe", b"fake repak")
                 handle.writestr(
                     f"{top}/licenses/repak/LICENSE-APACHE", b"apache"
@@ -667,6 +685,35 @@ class WindowsExeBuildTests(unittest.TestCase):
                 ):
                     self.verify_tool.verify_windows_exe(
                         missing, require_repak=True
+                    )
+
+            no_quickstart_dir = base / "no-quickstart"
+            no_quickstart_dir.mkdir()
+            no_quickstart = (
+                no_quickstart_dir / "moonanchor-1.0.0-win64.zip"
+            )
+            with zipfile.ZipFile(no_quickstart, "w") as handle:
+                handle.writestr(f"{top}/moonanchor.exe", b"fake exe")
+                handle.writestr(f"{top}/repak.exe", b"fake repak")
+                handle.writestr(
+                    f"{top}/licenses/repak/LICENSE-APACHE", b"apache"
+                )
+                handle.writestr(
+                    f"{top}/licenses/repak/LICENSE-MIT", b"mit"
+                )
+                handle.writestr(f"{top}/licenses/repak/README.md", b"readme")
+            with (
+                mock.patch.object(self.verify_tool.sys, "platform", "win32"),
+                mock.patch.object(
+                    self.verify_tool.subprocess, "run", side_effect=fake_run
+                ),
+            ):
+                with self.assertRaisesRegex(
+                    self.verify_tool.WindowsExeVerifyError,
+                    "QUICKSTART.txt",
+                ):
+                    self.verify_tool.verify_windows_exe(
+                        no_quickstart, require_repak=True
                     )
 
     def test_clean_environment_removes_python_override_variables(self):

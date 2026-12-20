@@ -49,6 +49,10 @@ All notable changes to MOON ANCHOR are documented here.
 - Fixed ZIP symlink detection in `tools/verify_windows_exe.py` and
   `tools/fetch_repak.py` to read the Unix mode bits from the high 16 bits of
   `external_attr`, adding a symlink regression test.
+- Hardened player-distribution tooling: partial repak write cleanup, rejection
+  of empty repak bundle files, `QUICKSTART.txt` required by the repak smoke
+  test, HTTPS/HTTP-exception handling in repak fetch, and in-job checksum
+  verification before release publishing.
 - Added regression tests for environment override, checksum-only and
   archive-name mismatches, second-build failure cleanup, workflow
   `--verify-reproducible` wiring, `.github` Markdown link coverage, stricter

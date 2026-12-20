@@ -17,6 +17,7 @@ _EXPECTED_VALIDATE = "Valid format 1.0.0; checked 1 content file(s)"
 _EXPECTED_REPAK_VERSION = "repak_cli 0.2.3"
 _REPAK_REQUIRED_FILES = (
     "repak.exe",
+    "QUICKSTART.txt",
     "licenses/repak/LICENSE-APACHE",
     "licenses/repak/LICENSE-MIT",
     "licenses/repak/README.md",

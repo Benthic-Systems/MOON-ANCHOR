@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import io
 from pathlib import Path
 import sys
+import urllib.parse
 import urllib.request
 import zipfile
 
@@ -82,7 +84,13 @@ def _read_repak_members(data: bytes) -> dict[str, bytes]:
             }
     except RepakFetchError:
         raise
-    except (OSError, ValueError, zipfile.BadZipFile) as exc:
+    except (
+        OSError,
+        ValueError,
+        RuntimeError,
+        NotImplementedError,
+        zipfile.BadZipFile,
+    ) as exc:
         raise RepakFetchError(f"invalid repak archive: {exc}") from exc
     if not payloads["repak.exe"]:
         raise RepakFetchError("repak archive contains an empty repak.exe")
@@ -123,9 +131,10 @@ def extract_repak_archive(
     written: list[Path] = []
     try:
         for target in targets:
-            with target.open("xb") as handle:
-                handle.write(payloads[target.name])
+            handle = target.open("xb")
             written.append(target)
+            with handle:
+                handle.write(payloads[target.name])
     except OSError as exc:
         for target in written:
             try:
@@ -150,20 +159,22 @@ def fetch_repak(
     """Download, verify, and extract the pinned repak release."""
     if opener is None:
         opener = urllib.request.urlopen
+    if urllib.parse.urlsplit(url).scheme.lower() != "https":
+        raise RepakFetchError(f"repak download must use HTTPS: {url!r}")
     request = urllib.request.Request(
         url, headers={"User-Agent": "MOON-ANCHOR-repak-fetch"}
     )
     try:
         with opener(request, timeout=timeout) as response:
             final_url = response.geturl()
-            if not str(final_url).startswith("https://"):
+            if urllib.parse.urlsplit(str(final_url)).scheme.lower() != "https":
                 raise RepakFetchError(
                     f"repak download must use HTTPS: {final_url!r}"
                 )
             data = response.read(expected_size + 1)
     except RepakFetchError:
         raise
-    except OSError as exc:
+    except (OSError, http.client.HTTPException) as exc:
         raise RepakFetchError(
             f"cannot download repak archive: {exc}"
         ) from exc
@@ -188,7 +199,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         fetch_repak(args.output)
-    except (RepakFetchError, OSError) as exc:
+    except (RepakFetchError, OSError, http.client.HTTPException) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     print(

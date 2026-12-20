@@ -1,4 +1,5 @@
 import hashlib
+import http.client
 import importlib.util
 import io
 from pathlib import Path
@@ -136,6 +137,47 @@ class FetchRepakTests(unittest.TestCase):
                         expected_sha256=hashlib.sha256(data).hexdigest(),
                     )
 
+    def test_partial_write_failure_removes_partial_file(self):
+        data = make_archive()
+        digest = hashlib.sha256(data).hexdigest()
+        real_open = Path.open
+
+        class FailingHandle:
+            def __init__(self, handle):
+                self.handle = handle
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self.handle.close()
+                return False
+
+            def write(self, content):
+                self.handle.write(content[:4])
+                raise OSError("disk full")
+
+        def fake_open(path_self, *args, **kwargs):
+            handle = real_open(path_self, *args, **kwargs)
+            if path_self.name == "repak.exe":
+                return FailingHandle(handle)
+            return handle
+
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "repak"
+            with mock.patch.object(self.tool.Path, "open", fake_open):
+                with self.assertRaisesRegex(
+                    self.tool.RepakFetchError, "cannot write repak"
+                ):
+                    self.tool.extract_repak_archive(
+                        data,
+                        output,
+                        expected_size=len(data),
+                        expected_sha256=digest,
+                    )
+            self.assertFalse((output / "repak.exe").exists())
+            self.assertEqual(list(output.iterdir()), [])
+
     def test_fetch_repak_uses_https_and_bounded_read(self):
         data = make_archive()
 
@@ -173,6 +215,34 @@ class FetchRepakTests(unittest.TestCase):
             with mock.patch.object(self.tool.urllib.request, "urlopen", return_value=insecure):
                 with self.assertRaisesRegex(self.tool.RepakFetchError, "HTTPS"):
                     self.tool.fetch_repak(Path(temp) / "insecure")
+
+            with mock.patch.object(
+                self.tool.urllib.request, "urlopen"
+            ) as urlopen:
+                with self.assertRaisesRegex(
+                    self.tool.RepakFetchError, "HTTPS"
+                ):
+                    self.tool.fetch_repak(
+                        Path(temp) / "http-initial",
+                        url="http://example.test/repak.zip",
+                        expected_size=len(data),
+                        expected_sha256=hashlib.sha256(data).hexdigest(),
+                    )
+            urlopen.assert_not_called()
+
+            with mock.patch.object(
+                self.tool.urllib.request,
+                "urlopen",
+                side_effect=http.client.IncompleteRead(b"partial"),
+            ):
+                with self.assertRaisesRegex(
+                    self.tool.RepakFetchError, "cannot download repak"
+                ):
+                    self.tool.fetch_repak(
+                        Path(temp) / "truncated",
+                        expected_size=len(data),
+                        expected_sha256=hashlib.sha256(data).hexdigest(),
+                    )
 
 
 if __name__ == "__main__":

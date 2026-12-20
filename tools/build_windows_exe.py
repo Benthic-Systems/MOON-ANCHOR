@@ -184,9 +184,9 @@ def _repak_bundle_sources(
         path = source / name
         if path.is_symlink() or not path.is_file():
             raise WindowsExeError(f"missing repak bundle file: {path}")
+        if path.stat().st_size == 0:
+            raise WindowsExeError(f"empty repak bundle file: {path}")
         sources.append((name, path))
-    if (source / "repak.exe").stat().st_size == 0:
-        raise WindowsExeError(f"empty repak bundle file: {source / 'repak.exe'}")
     return tuple(sources)
 
 

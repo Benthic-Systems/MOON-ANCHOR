@@ -136,7 +136,7 @@ jobs:
         run: |
           versioned_zip="$(basename windows-release/moonanchor-*-win64.zip)"
           cp "windows-release/$versioned_zip" windows-release/moonanchor-win64.zip
-          (cd windows-release && sha256sum "$versioned_zip" moonanchor-win64.zip > SHA256SUMS-windows-exe)
+          (cd windows-release && sha256sum "$versioned_zip" moonanchor-win64.zip > SHA256SUMS-windows-exe && sha256sum -c SHA256SUMS-windows-exe)
           cat windows-release/SHA256SUMS-windows-exe
           gh release create "$GITHUB_REF_NAME" \
             release-assets/*.whl release-assets/*.tar.gz release-assets/SHA256SUMS \

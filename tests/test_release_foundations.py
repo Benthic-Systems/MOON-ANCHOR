@@ -261,6 +261,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
             "tools/verify_windows_exe.py",
             "--require-repak",
             "moonanchor-win64.zip",
+            "sha256sum -c SHA256SUMS-windows-exe",
             "needs: [build, windows-exe]",
             "gh release create",
             "environment: release",
