@@ -40,7 +40,13 @@ test('landing page is self-contained and declares site metadata', () => {
   try {
     const landing = fs.readFileSync(path.join(outDir, 'index.html'), 'utf8');
     assert.equal(landing, fs.readFileSync(path.join(sourceDir, 'landing.html'), 'utf8'), 'landing page is copied verbatim');
-    assert.match(landing, /<meta http-equiv="Content-Security-Policy" content="default-src 'none';/);
+    assert.ok(landing.includes(
+      '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; font-src \'self\'; img-src \'self\'; base-uri \'none\'; form-action \'none\'">'
+    ), 'landing CSP should block external resources while allowing inline style/script');
+    assert.doesNotMatch(landing, /<(?:iframe|object|embed)\b/i);
+    assert.doesNotMatch(landing, /<meta\b[^>]*\bhttp-equiv\s*=\s*["']refresh["']/i);
+    assert.doesNotMatch(landing, /@import\b/i);
+    assert.doesNotMatch(landing, /\burl\(\s*["']?(?:https?:)?\/\//i);
     assert.match(landing, /<link rel="canonical" href="https:\/\/benthic-systems\.github\.io\/MOON-ANCHOR\/">/);
     assert.match(landing, /<link rel="icon" type="image\/svg\+xml" href="favicon\.svg">/);
     assert.match(landing, /<meta property="og:title" content="MOON ANCHOR/);
@@ -75,7 +81,10 @@ test('landing page is self-contained and declares site metadata', () => {
     const socialCard = path.join(outDir, 'og-image.png');
     assert.ok(fs.statSync(socialCard).isFile(), 'expected og-image.png in site output');
     assert.equal(sha256(socialCard), sha256(path.join(sourceDir, 'og-image.png')));
-    assert.deepEqual([...fs.readFileSync(socialCard).subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 'social card must be a PNG');
+    const png = fs.readFileSync(socialCard);
+    assert.deepEqual([...png.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 'social card must be a PNG');
+    assert.equal(png.readUInt32BE(16), 1200, 'social card width');
+    assert.equal(png.readUInt32BE(20), 630, 'social card height');
   } finally {
     fs.rmSync(outDir, { recursive: true, force: true });
   }

@@ -29,6 +29,19 @@ All notable changes to MOON ANCHOR are documented here.
   other workflows.
 - README, documentation index, contributing guide, release guide, and PR
   template mention the site tests and additional documentation links.
+- Release workflow checksum verification and executable smoke test now run as
+  separate steps so a checksum failure cannot be masked by the final smoke
+  test.
+
+### Fixed
+- `tools/build_windows_exe.py` reproducible-build verification now removes
+  the first build output when the second build fails or raises, and reports the
+  specific differing artifact (archive name, archive SHA-256, or checksum file)
+  instead of printing equal archive digests for checksum-only mismatches.
+- Added regression tests for environment override, checksum-only and
+  archive-name mismatches, second-build failure cleanup, workflow
+  `--verify-reproducible` wiring, `.github` Markdown link coverage, stricter
+  landing self-containment checks, and 1200x630 social-card dimensions.
 
 ## [1.8.0] - 2026-12-19
 

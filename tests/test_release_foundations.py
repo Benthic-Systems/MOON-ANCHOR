@@ -255,6 +255,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
             "SHA256SUMS-windows-exe",
             "pyinstaller==6.22.3",
             "tools/build_windows_exe.py",
+            "--verify-reproducible",
             "tools/verify_windows_exe.py",
             "needs: [build, windows-exe]",
             "gh release create",
@@ -279,6 +280,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
             "windows-exe:",
             'pyinstaller==6.22.3',
             "tools/build_windows_exe.py",
+            "--verify-reproducible",
             "tools/verify_windows_exe.py",
             'node-version: "24"',
         ):

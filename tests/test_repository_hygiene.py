@@ -21,6 +21,7 @@ def markdown_documents() -> list[Path]:
     documents.update((ROOT / "docs").glob("*.md"))
     documents.update((ROOT / "data" / "ap-planner").glob("*.md"))
     documents.update((ROOT / "tools" / "ap-planner").glob("*.md"))
+    documents.update((ROOT / ".github").rglob("*.md"))
     sample_readme = ROOT / "examples" / "sample-plugin" / "README.md"
     if sample_readme.exists():
         documents.add(sample_readme)
