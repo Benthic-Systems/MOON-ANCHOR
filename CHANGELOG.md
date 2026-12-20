@@ -4,6 +4,22 @@ All notable changes to MOON ANCHOR are documented here.
 
 ## [Unreleased]
 
+### Added
+- Installable reference plugin: `examples/sample-plugin/pyproject.toml` builds
+  the `moonanchor-sample-plugin` 0.1.0 wheel with the
+  `sample = "sample_plugin:register"` entry point in the `moonanchor.plugins`
+  group, and the example and adapter-author docs include an end-to-end build,
+  install, `plugins list`, and explicit `--plugins` walkthrough.
+
+### Changed
+- Documentation adds a plugin API stability and community beta statement in
+  `docs/compatibility.md` (stable contracts, additive 1.x policy, what is not
+  yet provided) and notes packaging trust boundaries in `docs/security.md`.
+- Tests cover the example plugin's `pyproject.toml` metadata and simulate an
+  installed distribution from it for metadata-only listing, no-import
+  discovery, and explicit entry-point loading; CI package builds now also
+  build the example plugin.
+
 ## [1.4.0] - 2026-12-19
 
 ### Added

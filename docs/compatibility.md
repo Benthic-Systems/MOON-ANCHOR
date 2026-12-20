@@ -98,6 +98,38 @@ schemas, and conflict rules. In summary:
   `1.0.0`. `1.1.0`, `1.2.0`, `1.3.0`, and `1.4.0` are compatible minor releases
   within the same scope and authorization record.
 
+### Plugin API stability and beta status
+
+The third-party plugin API is in **community beta**: usable against the
+documented contracts, but without a plugin index, signing, sandboxing, or
+compatibility guarantees beyond `API_VERSION = 1`.
+
+Stable under `API_VERSION = 1` for the `1.x` series:
+
+- Required adapter attributes and methods, `api_version = API_VERSION` checks,
+  identifier validation, duplicate rejection, and registration in
+  `AdapterRegistry` for profiles, codecs, and operation handlers.
+- The `moonanchor.plugins` entry point group (exposed as
+  `PLUGIN_ENTRY_POINT_GROUP`), the `register(registry)` target signature,
+  explicit sorted loading through `AdapterRegistry.load_plugin_entry_points`
+  or CLI `--plugins`, and atomic rollback when discovery, loading, or
+  registration fails.
+- Metadata-only discovery through `discover_plugin_entry_points` and
+  `moonanchor plugins list [--group <group>] [--json]`, including the
+  `PluginEntryPoint` fields (`name`, `group`, `value`,
+  `distribution_name`, `distribution_version`) and the JSON top-level keys.
+- Documented public exports in `moonanchor.__all__`; additive optional
+  capabilities such as `conflict_key` and `describe_change` remain optional.
+
+Within `1.x`, plugin-facing changes are additive or fix incorrect behavior;
+breaking changes to these contracts require a new `API_VERSION` and a
+documented migration. Plugin packages should declare a bounded dependency
+such as `moonanchor>=1.4.0,<2` and run their compatibility tests against each
+minor release. Not yet provided: a plugin index or marketplace, automatic
+loading without opt-in, code signing or verification, process sandboxing, or
+PyPI publishing; the installable sample plugin in `examples/sample-plugin` is
+a reference package, not a published distribution.
+
 ## Known limitations
 
 - Live in-game load/override confirmation for the Record demo remains a

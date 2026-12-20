@@ -45,15 +45,29 @@ A profile declares `profile_id` and `api_version` and implements
 
 Installed third-party packages can advertise a plugin registration callable
 through the `moonanchor.plugins` entry point group
-(`PLUGIN_ENTRY_POINT_GROUP`):
+(`PLUGIN_ENTRY_POINT_GROUP`). The
+[example plugin](../examples/sample-plugin/pyproject.toml) uses this complete
+`pyproject.toml`:
 
 ```toml
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "moonanchor-sample-plugin"
-dependencies = ["moonanchor>=1.2,<2"]
+version = "0.1.0"
+description = "Installable example of a third-party MOON ANCHOR adapter plugin."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+dependencies = ["moonanchor>=1.4.0,<2"]
 
 [project.entry-points."moonanchor.plugins"]
 sample = "sample_plugin:register"
+
+[tool.setuptools]
+py-modules = ["sample_plugin"]
 ```
 
 The target must resolve to a callable `register(registry)` that registers
@@ -115,6 +129,45 @@ registry before running, in addition to the built-in Record adapters. Without
 to load or register, the command fails and all adapters added by that call are
 rolled back; duplicate registration of a built-in adapter is rejected.
 
+### End-to-end walkthrough: build and install the example plugin
+
+From the repository root, with `moonanchor` installed in the active
+environment (see [README Install](../README.md#install)), package the example
+plugin, install its wheel, and inspect the installed metadata:
+
+```powershell
+python -m pip install --upgrade build
+python -m build examples\sample-plugin --outdir dist\sample-plugin
+python -m pip install .\dist\sample-plugin\moonanchor_sample_plugin-0.1.0-py3-none-any.whl
+python -B -m moonanchor plugins list
+python -B -m moonanchor plugins list --json
+```
+
+The metadata listing succeeds without importing `sample_plugin`:
+
+```text
+Plugin group: moonanchor.plugins
+Installed entry points: 1
+  sample: sample_plugin:register (moonanchor-sample-plugin 0.1.0)
+```
+
+Load the installed plugin into the Record registry with the explicit CLI flag:
+
+```powershell
+python -B -m moonanchor preflight path\to\manifest.json --plugins
+python -B -m moonanchor build path\to\manifest.json --stage stage\my-mod --plugins
+```
+
+The CLI always uses the Record profile, so the example's synthetic
+`sample.profile` and `sample.pair` bundle are run through the standalone demo
+shown below; inside the CLI, the plugin's codecs and operation handlers are
+added alongside the built-in Record adapters. Verify a plugin's registration
+and pipeline end to end in Python with `AdapterRegistry.load_plugin_entry_points()`,
+`preflight_mod()`, and `build_mod()` against synthetic fixtures.
+
+Remove the example package from the environment with
+`python -m pip uninstall moonanchor-sample-plugin`.
+
 ## Codec conformance
 
 Every codec must prove a lossless no-op round trip before edits are trusted.
@@ -163,10 +216,12 @@ build errors with the operation index and target.
 ## Compatibility checklist and example plugin
 
 A complete runnable third-party plugin lives in
-[`examples/sample-plugin/sample_plugin.py`](../examples/sample-plugin/sample_plugin.py).
-It defines a profile, a codec, and an operation handler using only the public
-`moonanchor` imports, then checks codec conformance and runs preflight/build
-against a temporary synthetic manifest. Run it from the repository root:
+[`examples/sample-plugin`](../examples/sample-plugin): the installable
+`pyproject.toml` declares the `moonanchor.plugins` entry point, and
+`sample_plugin.py` defines a profile, a codec, and an operation handler using
+only the public `moonanchor` imports, then checks codec conformance and runs
+preflight/build against a temporary synthetic manifest. Run it from the
+repository root:
 
 ```powershell
 python -B examples\sample-plugin\sample_plugin.py

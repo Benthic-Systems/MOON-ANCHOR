@@ -314,10 +314,24 @@ python -B -m moonanchor preflight path\to\manifest.json --plugins
 python -B -m moonanchor build path\to\manifest.json --stage stage\my-mod --plugins
 ```
 
-Python callers can use `discover_plugin_entry_points()` for metadata-only
-inspection and `AdapterRegistry.load_plugin_entry_points()` for explicit
-loading. See [docs/adapter-authors.md](docs/adapter-authors.md) for packaging
-and entry-point details.
+An installable reference plugin is packaged in
+[`examples/sample-plugin`](examples/sample-plugin) with
+`sample = "sample_plugin:register"` under the `moonanchor.plugins` entry point
+group. From a checkout with `moonanchor` installed, build, install, and inspect
+it end to end:
+
+```powershell
+python -m pip install --upgrade build
+python -m build examples\sample-plugin --outdir dist\sample-plugin
+python -m pip install .\dist\sample-plugin\moonanchor_sample_plugin-0.1.0-py3-none-any.whl
+python -B -m moonanchor plugins list
+python -B -m moonanchor plugins list --json
+```
+
+The plugin API is in community beta; see
+[docs/compatibility.md](docs/compatibility.md#plugin-api-stability-and-beta-status)
+for the stability contract and [docs/adapter-authors.md](docs/adapter-authors.md)
+for packaging, the walkthrough, and entry-point details.
 
 ### Optional Windows executable
 
