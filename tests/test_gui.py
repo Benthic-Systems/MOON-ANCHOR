@@ -289,7 +289,9 @@ class GuiSessionTests(unittest.TestCase):
         self.assertEqual(change.confirm_label, "Install splash")
         text = "\n".join(change.plan_lines)
         self.assertIn(f"mod id: {gui_module.SPLASH_MOD_ID}", text)
-        self.assertIn(f"local patch: {self.splash_pak}", text)
+        self.assertIn(
+            f"local patch: {self.splash_pak.resolve()}", text
+        )
         self.assertTrue(
             any("local-only extra" in note for note in change.notes)
         )
