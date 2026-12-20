@@ -839,6 +839,10 @@ class TkWindowSmokeTests(unittest.TestCase):
             observed["labels"] = sorted(
                 str(button.cget("text")) for button in buttons
             )
+            observed["heights_ok"] = all(
+                button.winfo_height() >= button.winfo_reqheight()
+                for button in buttons
+            )
             text_widgets = []
             _walk(dialog, text_widgets, "Text")
             observed["body"] = text_widgets[0].get("1.0", "end")
@@ -862,6 +866,7 @@ class TkWindowSmokeTests(unittest.TestCase):
         self.assertIn("Confirm mod install", observed.get("title", ""))
         self.assertIn("Install mod", observed.get("labels", []))
         self.assertIn("Cancel", observed.get("labels", []))
+        self.assertTrue(observed.get("heights_ok"))
         self.assertIn("demo-mod", observed.get("body", ""))
         self.assertIn("demo-mod_P.pak", observed.get("body", ""))
 

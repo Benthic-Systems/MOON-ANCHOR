@@ -1855,13 +1855,24 @@ class ModManagerWindow:
             justify="left",
         ).pack(fill="x", pady=(10, 0))
 
+        def close_dialog() -> None:
+            if window.winfo_exists():
+                window.destroy()
+
+        close_button = ttk.Button(
+            content,
+            text="Close",
+            style="Secondary.TButton",
+            command=close_dialog,
+        )
+        close_button.pack(side="bottom", anchor="e", pady=(8, 0))
         mod_card = tk.Frame(
             content,
             bg=SURFACE,
             highlightbackground=BORDER,
             highlightthickness=1,
         )
-        mod_card.pack(fill="both", expand=True, pady=(14, 16))
+        mod_card.pack(fill="both", expand=True, pady=(14, 10))
         mod_inner = tk.Frame(mod_card, bg=SURFACE)
         mod_inner.pack(fill="both", expand=True, padx=16, pady=14)
         tk.Label(
@@ -1927,6 +1938,16 @@ class ModManagerWindow:
             wraplength=570,
         )
         mod_status_label.pack(fill="x", pady=(8, 0))
+        mod_buttons = tk.Frame(mod_inner, bg=SURFACE)
+        mod_buttons.pack(side="bottom", fill="x", pady=(10, 0))
+        update_mod_btn = ttk.Button(
+            mod_buttons,
+            text="Update selected mod...",
+            style="Primary.TButton",
+            state="disabled",
+            command=lambda: update_catalog_mod(),
+        )
+        update_mod_btn.pack(side="left")
         list_frame = tk.Frame(mod_inner, bg=SURFACE)
         list_frame.pack(fill="both", expand=True, pady=(8, 0))
         mod_listbox = tk.Listbox(
@@ -1953,16 +1974,6 @@ class ModManagerWindow:
         mod_listbox.configure(yscrollcommand=mod_scroll.set)
         mod_scroll.pack(side="right", fill="y")
         mod_listbox.pack(side="left", fill="both", expand=True)
-        mod_buttons = tk.Frame(mod_inner, bg=SURFACE)
-        mod_buttons.pack(fill="x", pady=(10, 0))
-        update_mod_btn = ttk.Button(
-            mod_buttons,
-            text="Update selected mod...",
-            style="Primary.TButton",
-            state="disabled",
-            command=lambda: update_catalog_mod(),
-        )
-        update_mod_btn.pack(side="left")
         dialog_state: dict[str, Any] = {"updates": [], "check": None}
 
         def check_app_now() -> None:
@@ -2084,17 +2095,6 @@ class ModManagerWindow:
             if url:
                 self.update_mod_from_catalog(url, info.mod_id)
 
-        def close_dialog() -> None:
-            if window.winfo_exists():
-                window.destroy()
-
-        close_button = ttk.Button(
-            content,
-            text="Close",
-            style="Secondary.TButton",
-            command=close_dialog,
-        )
-        close_button.pack(side="right")
         window.protocol("WM_DELETE_WINDOW", close_dialog)
         window.bind("<Escape>", lambda event: close_dialog())
         screen_w = self._root.winfo_screenwidth()
@@ -2208,9 +2208,6 @@ class ModManagerWindow:
                 justify="left",
                 wraplength=660,
             ).pack(fill="x", pady=(6, 0))
-        self._make_text_box(content, "\n".join(change.plan_lines))
-        buttons = tk.Frame(content, bg=BG)
-        buttons.pack(fill="x")
         result = {"confirmed": False}
 
         def cancel() -> None:
@@ -2220,6 +2217,8 @@ class ModManagerWindow:
             result["confirmed"] = True
             window.destroy()
 
+        buttons = tk.Frame(content, bg=BG)
+        buttons.pack(side="bottom", fill="x", pady=(10, 0))
         confirm_button = ttk.Button(
             buttons,
             text=change.confirm_label,
@@ -2234,6 +2233,7 @@ class ModManagerWindow:
         )
         cancel_button.pack(side="right")
         confirm_button.pack(side="right", padx=(0, 10))
+        self._make_text_box(content, "\n".join(change.plan_lines))
         window.protocol("WM_DELETE_WINDOW", cancel)
         window.bind("<Escape>", lambda event: cancel())
         screen_w = self._root.winfo_screenwidth()
@@ -2271,13 +2271,11 @@ class ModManagerWindow:
             anchor="w",
             justify="left",
         ).pack(fill="x")
-        self._make_text_box(content, body)
-        buttons = tk.Frame(content, bg=BG)
-        buttons.pack(fill="x")
-
         def close() -> None:
             window.destroy()
 
+        buttons = tk.Frame(content, bg=BG)
+        buttons.pack(side="bottom", fill="x", pady=(10, 0))
         close_button = ttk.Button(
             buttons,
             text="Close",
@@ -2285,6 +2283,7 @@ class ModManagerWindow:
             command=close,
         )
         close_button.pack(side="right")
+        self._make_text_box(content, body)
         window.protocol("WM_DELETE_WINDOW", close)
         window.bind("<Escape>", lambda event: close())
         window.bind("<Return>", lambda event: close())
