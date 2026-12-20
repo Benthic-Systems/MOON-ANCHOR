@@ -516,6 +516,11 @@ compatible minor releases under the same scope and record, and `v1.4.1` and
     release workflows, kept sorted fixed-metadata ZIP output, added unit
     coverage for epoch resolution/environment/mismatch cleanup, and documented
     same-toolchain reproducibility and cross-toolchain limits.
+26. **Guided player menu** (done): added `moonanchor menu` (also opened when
+    the frozen Windows executable is launched with no arguments) with explicit
+    confirmations, dry-run plans, backup/restore, setup checks, explicit
+    AP Planner launch, and an optional local-only splash patch install/remove
+    action when a local patch is present; no splash assets are bundled.
 
 ## Roadmap to public download and install
 

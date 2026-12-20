@@ -5,6 +5,14 @@ All notable changes to MOON ANCHOR are documented here.
 ## [Unreleased]
 
 ### Added
+- Guided interactive player menu (`moonanchor menu`; also opened when the
+  standalone Windows executable is launched with no arguments): install
+  `.moonmod` files with a dry-run plan and confirmation, list or remove
+  installed mods with backup restore, check game setup, and open the AP
+  Planner only on explicit request. Offers install/remove for the optional
+  `live-moon-anchor-splash` startup splash when a local splash patch is
+  present (`MOONANCHOR_SPLASH_PATCH` overrides the default local path); splash
+  assets stay local-only and are never bundled or distributed.
 - Recorded the 2026-12-20 user-local live `Script.uep` loose-file probe in
   `docs/acceptance-record.md`: replacing 100 opaque MCPK entries via
   `mcpk.replace_entry` hung the demo before the title screen, and stock

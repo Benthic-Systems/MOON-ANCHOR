@@ -107,6 +107,13 @@ def build_parser():
     status.add_argument("mod_id", nargs="?")
     _add_location_arguments(status)
 
+    menu = commands.add_parser(
+        "menu",
+        help="open the guided interactive menu for installing and managing mods",
+    )
+    _add_location_arguments(menu)
+    menu.add_argument("--repak", type=Path, default=None)
+
     package = commands.add_parser(
         "package", help="package a staged build into a verified Record patch pak"
     )
@@ -886,7 +893,28 @@ def _run_plugins(args) -> int:
     )
 
 
+def _is_frozen() -> bool:
+    return bool(getattr(sys, "frozen", False))
+
+
+def _run_menu(args) -> int:
+    from .launcher import run_launcher
+
+    return run_launcher(
+        game_root=args.game_root,
+        state_dir=args.state_dir,
+        repak_path=args.repak,
+        pause_on_exit=_is_frozen(),
+    )
+
+
 def main(argv=None):
+    if argv is None:
+        argv = list(sys.argv[1:])
+        if not argv and _is_frozen():
+            from .launcher import run_launcher
+
+            return run_launcher(pause_on_exit=True)
     args = build_parser().parse_args(argv)
     if args.command == "validate":
         return validate_main([str(args.manifest)])
@@ -895,6 +923,8 @@ def main(argv=None):
     if args.command == "preview":
         return preview_main([str(args.manifest)])
     try:
+        if args.command == "menu":
+            return _run_menu(args)
         if args.command == "build":
             return _run_build(args)
         if args.command == "preflight":
