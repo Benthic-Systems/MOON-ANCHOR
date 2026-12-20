@@ -139,12 +139,14 @@ schemas, and conflict rules. In summary:
 - Package releases follow semantic versioning from `1.0.0`. The release
   gates in [docs/releasing.md](releasing.md), including the user-local live
   Record acceptance check and distribution authorization, were completed for
-  `1.0.0`. `1.1.0`, `1.2.0`, `1.3.0`, `1.4.0`, `1.5.0`, and `1.6.0` are compatible
-  minor releases within the same scope and authorization record (`1.5.0` adds
-  FName/soft-object/object-reference map and array operations; `1.6.0` adds
-  manifest 1.2.0 opaque raw whole-asset replacement with hash-pinned payloads);
-  `1.4.1` is a compatible patch release with sample plugin packaging and
-  plugin beta documentation.
+  `1.0.0`. `1.1.0`, `1.2.0`, `1.3.0`, `1.4.0`, `1.5.0`, `1.6.0`, and
+  `1.7.0` are compatible minor releases within the same scope and authorization
+  record (`1.5.0` adds FName/soft-object/object-reference map and array
+  operations; `1.6.0` adds manifest 1.2.0 opaque raw whole-asset replacement
+  with hash-pinned payloads; `1.7.0` adds the opt-in loose `Script.uep`
+  route and typed `mcpk.replace_entry` container-level opaque entry
+  replacement); `1.4.1` is a compatible patch release with sample plugin
+  packaging and plugin beta documentation.
 
 ### Plugin API stability and beta status
 
