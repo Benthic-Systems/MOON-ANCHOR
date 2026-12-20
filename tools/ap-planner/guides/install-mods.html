@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#07070a">
+<meta name="description" content="Beginner guide: install, update, and safely remove mods for Fate/EXTRA Record with the MOON ANCHOR desktop mod manager.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<link rel="canonical" href="https://benthic-systems.github.io/MOON-ANCHOR/guides/install-mods.html">
+<link rel="icon" type="image/svg+xml" href="../favicon.svg">
+<link rel="stylesheet" href="guide.css">
+<title>Install mods - MOON ANCHOR guides</title>
+</head>
+<body id="top">
+<a class="skip-link" href="#main">Skip to main content</a>
+<header class="site-header"><nav class="wrap nav" aria-label="Main navigation">
+<a class="mark" href="../"><img class="mark-icon" src="../logo.svg" alt="" width="28" height="28"><span>MOON ANCHOR</span></a>
+<div class="nav-links"><a href="../">Home</a><a href="../AP-PLANNER/">AP Planner</a><a href="make-mods.html">Make mods</a><a href="https://github.com/Benthic-Systems/MOON-ANCHOR/releases">Releases</a><a class="nav-action" href="https://github.com/Benthic-Systems/MOON-ANCHOR">GitHub</a></div>
+</nav></header>
+<main id="main">
+<section class="hero"><div class="wrap">
+<p class="stamp">Beginner guide / install mods</p>
+<h1>Install mods for Fate/EXTRA Record</h1>
+<p class="lead">Use the MOON ANCHOR desktop mod manager to install a <code>.moonmod</code> file, review every change before it happens, and restore your originals whenever you want. No Python installation or command line is required.</p>
+<div class="meta"><span>Windows 10/11</span><span>About 5 minutes</span><span>No Python required</span><span>Backups included</span></div>
+</div></section>
+<div class="wrap guide-layout">
+<nav class="toc" aria-label="On this page">
+<strong>On this page</strong>
+<ol>
+<li><a href="#need">What you need</a></li>
+<li><a href="#download">Download and verify</a></li>
+<li><a href="#open">Extract and open</a></li>
+<li><a href="#install">Install a mod</a></li>
+<li><a href="#update">Update a mod</a></li>
+<li><a href="#remove">Remove and restore</a></li>
+<li><a href="#updates">App updates</a></li>
+<li><a href="#trouble">Troubleshooting</a></li>
+<li><a href="#glossary">Word list</a></li>
+</ol>
+</nav>
+<article class="content">
+<section class="section" id="need">
+<h2>What you need</h2>
+<div class="cards">
+<div class="card"><strong>Windows PC</strong><span>Windows 10 or 11, 64-bit.</span></div>
+<div class="card"><strong>Fate/EXTRA Record</strong><span>The currently supported and tested demo layout. Close the game before installing or removing mods.</span></div>
+<div class="card"><strong>MOON ANCHOR</strong><span>The standalone zip from GitHub Releases. Python is not needed.</span></div>
+<div class="card"><strong>A mod file</strong><span>A <code>.moonmod</code> bundle shared by a mod author.</span></div>
+</div>
+<div class="callout tip"><p><strong>Your originals are safe.</strong> If a mod replaces a game file, MOON ANCHOR saves the original first. Removing the mod puts it back. The main game archive is never overwritten.</p></div>
+</section>
+<section class="section" id="download">
+<h2>1. Download and verify</h2>
+<ol>
+<li>Open the <a href="https://github.com/Benthic-Systems/MOON-ANCHOR/releases/latest">latest release</a>.</li>
+<li>Download <code>moonanchor-win64.zip</code> and <code>SHA256SUMS-windows-exe</code> from the same release.</li>
+<li>Open PowerShell in your Downloads folder and compare the hashes:</li>
+</ol>
+<pre><code>Get-FileHash .\moonanchor-win64.zip -Algorithm SHA256
+Get-Content .\SHA256SUMS-windows-exe</code></pre>
+<p>The hash for <code>moonanchor-win64.zip</code> should match the <code>moonanchor-win64.zip</code> line. The hash is not secret; it is just a fingerprint so you know the zip was not changed in transit. Hash letters can be upper or lower case.</p>
+<h3>What is in the zip?</h3>
+<ul>
+<li><code>moonanchor.exe</code> - the desktop mod manager and command-line tool.</li>
+<li><code>repak.exe</code> - the bundled open-source tool that verifies and packages patch paks.</li>
+<li><code>QUICKSTART.txt</code> and license files.</li>
+</ul>
+</section>
+<section class="section" id="open">
+<h2>2. Extract and open the manager</h2>
+<ol>
+<li>Right-click the zip, choose <strong>Extract All...</strong>, and extract it to a normal folder you can write to (for example Documents).</li>
+<li>Open the extracted folder and double-click <code>moonanchor.exe</code>.</li>
+<li>If Windows SmartScreen appears because the app is new and not code-signed, choose <strong>More info</strong> then <strong>Run anyway</strong> only if you downloaded it from the official release page above.</li>
+</ol>
+<figure>
+<img src="images/main-window.png" alt="MOON ANCHOR desktop mod manager showing one installed mod, Install mod, Update selected, Remove selected, Check setup, and AP Planner buttons." width="980" height="640">
+<figcaption>The main window: installed mods and backups, plus every action in one place. This preview uses example paths.</figcaption>
+</figure>
+<p>The top card shows your <strong>game folder</strong> and the folder where <strong>state and backups</strong> are kept. MOON ANCHOR normally finds the game automatically. If it cannot, close it and open PowerShell in the extracted folder:</p>
+<pre><code>.\moonanchor.exe gui --game-root "C:\Path\To\Fate EXTRA Record Demo"</code></pre>
+<div class="callout"><p><strong>Close Fate/EXTRA Record first.</strong> The manager will refuse to install or remove anything while the game is running. You can leave the manager open while you find the mod file.</p></div>
+</section>
+<section class="section" id="install">
+<h2>3. Install your first mod</h2>
+<ol>
+<li>Download the mod's <code>.moonmod</code> file from its page and save it anywhere you can find it.</li>
+<li>In the MOON ANCHOR window, click <strong>Install mod...</strong>.</li>
+<li>Pick the <code>.moonmod</code> file. MOON ANCHOR verifies the bundle first, then shows a plan.</li>
+<li>Read the plan carefully. It lists the exact files that will be created or replaced, their sizes, and their SHA-256 fingerprints.</li>
+</ol>
+<figure>
+<img src="images/install-plan.png" alt="Install plan dialog showing the mod file hash, game folder, state folder, and planned Record/Content/Paks pak file before installing." width="780" height="600">
+<figcaption>Every install opens a plan like this and waits for you to confirm. Choose Cancel or press Escape to change nothing.</figcaption>
+</figure>
+<ol start="5">
+<li>When the plan looks right, click <strong>Install mod</strong>. The window closes briefly while files are written, then the mod appears in the list and the status line says it was installed.</li>
+<li>Start the game. To check the installation later, select the mod and click <strong>Check setup</strong> (or use <strong>Check setup</strong> at the top to verify every installed mod).</li>
+</ol>
+<p>What if a mod is already installed? Use <strong>Update selected...</strong> instead of installing it again. See the next section.</p>
+</section>
+<section class="section" id="update">
+<h2>4. Update an installed mod</h2>
+<p>Never delete the old mod first if the author has released a newer <code>.moonmod</code> file. The manager can update it in place while keeping your original game-file backups intact.</p>
+<ol>
+<li>Download the newer <code>.moonmod</code> from the mod's page.</li>
+<li>Click the mod once in the installed list to select it.</li>
+<li>Click <strong>Update selected...</strong>, choose the new file, review the update plan, and confirm.</li>
+</ol>
+<p>The plan shows which files will be replaced, added, or removed. If you later remove the mod, your game is still restored to its original state, not to an older mod version.</p>
+</section>
+<section class="section" id="remove">
+<h2>5. Remove a mod and restore originals</h2>
+<ol>
+<li>Close Fate/EXTRA Record.</li>
+<li>Click the mod in the list to select it.</li>
+<li>Click <strong>Remove selected...</strong>.</li>
+<li>Review the uninstall plan and confirm. Files that existed before the mod was installed are restored from backup; files added by the mod are removed.</li>
+</ol>
+<p>Run <strong>Check setup</strong> after removing a mod to confirm every remaining installation matches its record.</p>
+</section>
+<section class="section" id="updates">
+<h2>6. Application updates and the Updates dialog</h2>
+<p>The desktop window checks GitHub Releases for a newer MOON ANCHOR version when it starts. It only checks; it never installs anything without asking. If a newer version is available, you will see a prompt with the download size and release notes. If you confirm, MOON ANCHOR downloads the archive, verifies it against <code>SHA256SUMS-windows-exe</code>, and restarts into the new version.</p>
+<figure>
+<img src="images/updates-dialog.png" alt="Updates dialog showing MOON ANCHOR 1.12.0 is up to date, the automatic update check checkbox, and an optional mod catalog URL field." width="700" height="640">
+<figcaption>The Updates... button opens this dialog. You can check now, turn the startup check off, or save an optional mod catalog URL for one-click mod updates.</figcaption>
+</figure>
+<ul>
+<li><strong>Check now</strong> - check for an application update immediately.</li>
+<li><strong>Install update</strong> - available when a newer version is found; downloads, verifies, and restarts.</li>
+<li><strong>Check for updates automatically</strong> - leave this on to be told about new versions, or untick it to keep the app fully offline on startup.</li>
+<li><strong>Mod catalog URL</strong> - optional advanced setting. If a mod author or community catalog is published as an HTTPS static catalog, paste its URL and click <strong>Check mod updates</strong> to see one-click updates for installed mods. Without a catalog, use <strong>Update selected...</strong> with a downloaded <code>.moonmod</code> file.</li>
+</ul>
+<div class="callout tip"><p><strong>Offline-friendly:</strong> installing, updating from a file, removing, checking setup, and playing all work without the internet. The startup update check can be disabled in the same dialog, and the AP Planner is a separate browser page opened only when you click it.</p></div>
+</section>
+<section class="section" id="trouble">
+<h2>Troubleshooting</h2>
+<details><summary>The window does not open, or I prefer a terminal</summary>
+<p>Open PowerShell in the extracted folder and run <code>.\moonanchor.exe menu</code>. The terminal menu has the same install, update, remove, setup check, and AP Planner operations. You can also run <code>.\moonanchor.exe --help</code> to see individual commands.</p></details>
+<details><summary>"Fate/EXTRA Record is running" when I click Install or Remove</summary>
+<p>Close the game completely, wait a few seconds for Steam to finish closing it, then try again. This guard prevents half-written files while the game has them open.</p></details>
+<details><summary>The plan says "Mod file not found" or fails verification</summary>
+<p>Make sure you selected the <code>.moonmod</code> file itself, not the zip you downloaded it in. If verification fails, delete the file, download it again from the official page, and check its SHA-256 if the page lists one.</p></details>
+<details><summary>Can I install two mods at once?</summary>
+<p>Yes. Install them one at a time. If two mods try to change the same game file, MOON ANCHOR stops and explains the conflict so the files cannot silently overwrite each other.</p></details>
+<details><summary>What is the "Install MOON ANCHOR startup splash" button?</summary>
+<p>It is an optional local-only extra that appears only if a locally built splash patch is present on your PC. The framework does not bundle or distribute splash assets, so most players will never see this button. It changes only the end of the startup logo sequence before the game title screen.</p></details>
+<details><summary>Where are my backups?</summary>
+<p>The state folder path is shown near the top of the manager window. Backups and install records live there, outside the game folder. Removing a mod uses those backups to put the original files back.</p></details>
+<details><summary>The demo flashes white / the first arena looks strange</summary>
+<p>That is a known bug in the demo itself, not something MOON ANCHOR causes or fixes. Save, quit to the title screen, and reload (or restart the game) to clear it, and report it to the game's developers through their official support or Steam discussions. See the <a href="https://github.com/Benthic-Systems/MOON-ANCHOR/blob/main/ROADMAP.md">roadmap</a> or project README for the current scope.</p></details>
+<details><summary>Will this work with the full game?</summary>
+<p>The supported, tested layout is the Fate/EXTRA Record demo. The full game releases on 2027-01-28 and has not been validated yet. Watch the release notes for compatibility updates before installing mods in the full game.</p></details>
+</section>
+<section class="section" id="glossary">
+<h2>Word list</h2>
+<ul>
+<li><strong>.moonmod</strong> - a portable mod bundle containing the verified patch pak plus its manifest and source files.</li>
+<li><strong>Plan</strong> - a dry run that lists exactly what will change before you confirm.</li>
+<li><strong>Backup</strong> - a saved copy of a game file that existed before a mod was installed.</li>
+<li><strong>Patch pak</strong> - the file the game loads to apply a mod, installed as <code>Record/Content/Paks/&lt;mod-id&gt;_P.pak</code>.</li>
+<li><strong>SHA-256</strong> - a fingerprint used to verify a file is exactly the expected version.</li>
+<li><strong>Catalog</strong> - an optional HTTPS JSON list of mod bundles and their checksums used for one-click mod update checks.</li>
+</ul>
+<div class="next">
+<a class="button button-primary" href="make-mods.html">Next: make your first mod</a>
+<a class="button" href="../">Back to home</a>
+</div>
+</section>
+</article>
+</div>
+</main>
+<footer class="footer"><div class="wrap"><span>MOON ANCHOR is an unofficial community project for Fate/EXTRA Record. Not affiliated with or endorsed by the game's creators or publishers.</span><span><a href="../">Home</a> / <a href="make-mods.html">Make mods</a> / <a href="https://github.com/Benthic-Systems/MOON-ANCHOR">GitHub</a></span></div></footer>
+</body>
+</html>

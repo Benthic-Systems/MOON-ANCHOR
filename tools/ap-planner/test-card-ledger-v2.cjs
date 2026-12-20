@@ -620,7 +620,7 @@ test('build-site.cjs emits a landing page and the planner under AP-PLANNER',()=>
 		assert.equal(result.status,0,'build-site.cjs failed: '+(result.stderr||result.stdout));
 		const expectedDataName='card-data.'+crypto.createHash('sha256').update(dataScript).digest('hex').slice(0,10)+'.js';
 		assert.notEqual(expectedDataName,'card-data.js','data file name must be content-hashed');
-		assert.deepEqual(fs.readdirSync(tempDir).sort(),['AP-PLANNER','favicon.svg','index.html','logo.svg','og-image.png']);
+		assert.deepEqual(fs.readdirSync(tempDir).sort(),['AP-PLANNER','favicon.svg','guides','index.html','logo.svg','og-image.png']);
 		const plannerDir=path.join(tempDir,'AP-PLANNER');
 		assert.deepEqual(fs.readdirSync(plannerDir).sort(),[expectedDataName,'card-icons.js','favicon.svg','fonts','images','index.html','logo.svg']);
 		const imageFiles=fs.readdirSync(path.join(plannerDir,'images')).sort();

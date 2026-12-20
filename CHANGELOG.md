@@ -4,6 +4,18 @@ All notable changes to MOON ANCHOR are documented here.
 
 ## [Unreleased]
 
+### Added
+- Beginner website guides: "Install mods for Fate/EXTRA Record" (download,
+  checksum, desktop manager walkthrough, install/update/remove, Updates
+  dialog, troubleshooting, word list) and "Make your first mod" (tools,
+  locres/DataTable/raw examples, manifest, validate/preflight, build/package/
+  bundle, test, share/update), with screenshots, landing-page links, and site
+  build checks.
+
+### Fixed
+- Plan, report, and Updates dialogs reserve their action rows before
+  expandable content so buttons keep their full height and labels.
+
 ## [1.12.0] - 2026-12-20
 
 ### Added

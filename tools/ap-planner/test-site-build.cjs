@@ -126,6 +126,55 @@ test('planner output bundles the brand mark and keeps its CSP', () => {
   }
 });
 
+test('beginner guides are copied with local resources and linked from the landing page', () => {
+  const outDir = buildToTemp();
+  try {
+    const landing = fs.readFileSync(path.join(outDir, 'index.html'), 'utf8');
+    assert.match(landing, /href="guides\/install-mods\.html">Install guide<\/a>/);
+    assert.match(landing, /href="guides\/make-mods\.html">Make mods<\/a>/);
+    assert.match(landing, /href="guides\/install-mods\.html">Beginner install guide<\/a>/);
+    assert.match(landing, /href="guides\/make-mods\.html">Make your first mod<\/a>/);
+    const expectedCsp = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'self\'; font-src \'self\'; img-src \'self\'; base-uri \'none\'; form-action \'none\'">';
+    for (const file of ['guide.css', 'install-mods.html', 'make-mods.html', 'images/main-window.png', 'images/install-plan.png', 'images/updates-dialog.png']) {
+      const copied = path.join(outDir, 'guides', ...file.split('/'));
+      assert.ok(fs.statSync(copied).isFile(), 'expected copied guide file ' + file);
+      assert.equal(sha256(copied), sha256(path.join(sourceDir, 'guides', ...file.split('/'))), 'guide file differs from source: ' + file);
+    }
+    const install = fs.readFileSync(path.join(outDir, 'guides', 'install-mods.html'), 'utf8');
+    assert.ok(install.includes(expectedCsp), 'install guide must keep its CSP meta');
+    for (const image of ['images/main-window.png', 'images/install-plan.png', 'images/updates-dialog.png']) {
+      assert.ok(install.includes('src="' + image + '"'), 'install guide missing ' + image);
+    }
+    assert.match(install, /Close Fate\/EXTRA Record first/);
+    assert.match(install, /Update selected/);
+    assert.match(install, /Remove selected/);
+    const make = fs.readFileSync(path.join(outDir, 'guides', 'make-mods.html'), 'utf8');
+    assert.ok(make.includes(expectedCsp), 'make guide must keep its CSP meta');
+    assert.match(make, /href="install-mods\.html"/);
+    assert.match(make, /locres\.replace_string/);
+    assert.match(make, /datatable\.set_cell/);
+    assert.match(make, /raw\.replace_asset/);
+    assert.match(make, /moonanchor preflight/);
+    assert.match(make, /moonanchor bundle/);
+    for (const html of [install, make]) {
+      assert.doesNotMatch(html, /<script\b/i, 'guides must not need scripts');
+      for (const tag of html.match(/<(?:link|img)\b[^>]*>/gi) || []) {
+        if (/\brel\s*=\s*["']canonical["']/i.test(tag)) continue;
+        assert.doesNotMatch(tag, /\b(?:href|src)\s*=\s*["'](?:https?:)?\/\//i, 'guide resource must be local: ' + tag);
+        const target = (tag.match(/\b(?:href|src)\s*=\s*["']([^"']+)["']/i) || [])[1];
+        assert.ok(target && !target.startsWith('/'), 'guide resource must be relative: ' + tag);
+        const resolved = path.resolve(path.dirname(path.join(outDir, 'guides', 'index.html')), target);
+        assert.ok(fs.existsSync(resolved), 'missing guide resource ' + target);
+      }
+    }
+    const css = fs.readFileSync(path.join(outDir, 'guides', 'guide.css'), 'utf8');
+    assert.doesNotMatch(css, /https?:\/\//i);
+    assert.match(css, /url\('\.\.\/AP-PLANNER\/fonts\//);
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
 test('site build output is deterministic across output directories', () => {
   const first = buildToTemp();
   const second = buildToTemp();
@@ -144,6 +193,10 @@ test('site build output is deterministic across output directories', () => {
       path.join('AP-PLANNER', dataName),
       path.join('AP-PLANNER', 'logo.svg'),
       path.join('AP-PLANNER', 'favicon.svg'),
+      path.join('guides', 'install-mods.html'),
+      path.join('guides', 'make-mods.html'),
+      path.join('guides', 'guide.css'),
+      path.join('guides', 'images', 'main-window.png'),
     ]) {
       assert.equal(sha256(path.join(first, relative)), sha256(path.join(second, relative)), 'non-deterministic output: ' + relative);
     }
