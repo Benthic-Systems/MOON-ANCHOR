@@ -1,7 +1,7 @@
 # MOON ANCHOR scope and boundaries
 
 MOON ANCHOR is a local-first, declarative content modding framework for
-Fate/EXTRA Record and compatible Unreal Engine 4 titles. It is a `v1.10.0`
+Fate/EXTRA Record and compatible Unreal Engine 4 titles. It is a `v1.11.0`
 framework core plus an offline browser AP planner.
 
 ## In scope now
@@ -112,7 +112,8 @@ Current priorities and candidates are tracked in [ROADMAP.md](ROADMAP.md).
 Status: confirmed for `v1.0.0` on 2026-12-19 by the project owner, who
 confirmed the supported-route or written-permission requirement in this scope
 is satisfied. `v1.1.0`, `v1.2.0`, `v1.3.0`, `v1.4.0`, `v1.5.0`, `v1.6.0`,
-`v1.7.0`, `v1.8.0`, `v1.9.0`, and `v1.10.0` are compatible minor releases and
+`v1.7.0`, `v1.8.0`, `v1.9.0`, `v1.10.0`, and `v1.11.0` are compatible minor
+releases and
 `v1.4.1` and `v1.7.1` are compatible patch releases within the same scope and
 distribution route. The user-local live acceptance check passed and is
 recorded in `docs/acceptance-record.md`. Authorization specifics are kept
