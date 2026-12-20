@@ -155,7 +155,7 @@ on 2026-12-19).
   the game was closed
 - Restoration: `Record/Content/Script.uep` returned to 3,364,931 bytes with
   the stock SHA-256; `list` reported 0 installed mods and the state directory
-  kept only its lock
+  held only its lock plus the empty `blobs/` and `installs/` directories
 - Follow-up launch: the user confirmed the restored game reaches the title
   screen normally
 - Reviewer/user confirmation: user reported the startup hang during the probe
