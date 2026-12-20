@@ -4,6 +4,8 @@ All notable changes to MOON ANCHOR are documented here.
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-20
+
 ### Added
 - Player distribution for Windows: `tools/fetch_repak.py` fetches the pinned
   `repak` v0.2.3 release (exact size and SHA-256 verified, expected executable,
@@ -40,6 +42,10 @@ All notable changes to MOON ANCHOR are documented here.
 - Release workflow checksum verification and executable smoke test now run as
   separate steps so a checksum failure cannot be masked by the final smoke
   test.
+- Version bumped to `1.9.0`; API, README, SCOPE, FRAMEWORK, compatibility
+  matrix, and landing page version references aligned with the stable
+  `1.9.0` minor release within the `v1.0.0` distribution scope and
+  authorization record.
 
 ### Fixed
 - `tools/build_windows_exe.py` reproducible-build verification now removes
