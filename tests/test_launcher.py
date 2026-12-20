@@ -264,7 +264,10 @@ class GuidedLauncherTests(unittest.TestCase):
                 ["5", "y", "5", "y", "0"]
             )
         self.assertEqual(code, 0)
-        prepare.assert_called_once_with(self.splash_pak, "repak.exe")
+        prepare.assert_called_once()
+        called_path, called_repak = prepare.call_args.args
+        self.assertEqual(called_path.resolve(), self.splash_pak.resolve())
+        self.assertEqual(called_repak, "repak.exe")
         self.assertEqual(guard.call_count, 2)
         self.assertIn(
             "Install MOON ANCHOR startup splash (optional local patch)",
