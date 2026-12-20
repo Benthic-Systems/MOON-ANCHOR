@@ -59,7 +59,7 @@ from .processes import (
 )
 from .registry import PLUGIN_ENTRY_POINT_GROUP, AdapterRegistry
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 __all__ = [
     "API_VERSION",
