@@ -103,7 +103,13 @@ from .repak import (
     RepakError,
     find_repak_executable,
 )
-from .source import CatalogAssetSource
+from .source import (
+    MAX_SCRIPT_ARCHIVE_BYTES,
+    SCRIPT_ARCHIVE_TARGET,
+    CatalogAssetSource,
+    ScriptArchiveAssetSource,
+    ScriptArchiveError,
+)
 
 __all__ = [
     "AssetCatalog",
@@ -153,6 +159,7 @@ __all__ = [
     "LocResRemoveStringHandler",
     "LocResReplaceStringHandler",
     "LocResString",
+    "MAX_SCRIPT_ARCHIVE_BYTES",
     "MOD_CATALOG_FORMAT_VERSION",
     "McpkArchive",
     "McpkCodec",
@@ -176,6 +183,7 @@ __all__ = [
     "RECORD_PAK_MOUNT_POINT",
     "RECORD_PAK_VERSION",
     "RECORD_PATCH_PAK_SUFFIX",
+    "SCRIPT_ARCHIVE_TARGET",
     "RawAssetCodec",
     "RawAssetError",
     "RawAssetOperationError",
@@ -183,6 +191,8 @@ __all__ = [
     "RecordProfile",
     "RepakCli",
     "RepakError",
+    "ScriptArchiveAssetSource",
+    "ScriptArchiveError",
     "build_mod_bundle",
     "build_mod_catalog",
     "download_catalog_bundle",

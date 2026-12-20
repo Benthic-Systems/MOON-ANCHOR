@@ -4,10 +4,57 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 import hashlib
 import json
+import os
+from pathlib import Path
+import stat
 
 from ...cache import AssetCache
-from ...contracts import AssetBundle, AssetInfo, ContractError, validate_asset_path
+from ...contracts import (
+    AssetBundle,
+    AssetInfo,
+    AssetSource,
+    ContractError,
+    is_platform_root_system_link,
+    validate_asset_path,
+)
 from .catalog import AssetCatalog, CatalogEntry, CatalogError
+
+SCRIPT_ARCHIVE_TARGET = "Record/Content/Script.uep"
+_SCRIPT_ARCHIVE_FILE = "Script.uep"
+MAX_SCRIPT_ARCHIVE_BYTES = 256 * 1024 * 1024
+
+
+class ScriptArchiveError(ContractError):
+    """Raised when the explicit loose script archive source is unsafe or invalid."""
+
+
+def _is_link(path: Path) -> bool:
+    return path.is_symlink() or path.is_junction()
+
+
+def _assert_no_link_components(path: Path, label: str) -> None:
+    candidate = Path(os.fspath(path))
+    if not candidate.is_absolute():
+        candidate = Path.cwd() / candidate
+    parts = candidate.parts
+    if not parts:
+        return
+    current = Path(parts[0])
+    for part in parts[1:]:
+        if part in ("", "."):
+            continue
+        if part == "..":
+            current = current.parent
+            continue
+        current = current / part
+        try:
+            linked = _is_link(current)
+        except OSError as exc:
+            raise ScriptArchiveError(
+                f"cannot inspect {label} path {path}: {exc}"
+            ) from exc
+        if linked and not is_platform_root_system_link(current):
+            raise ScriptArchiveError(f"{label} must not traverse or be a link: {path}")
 
 
 def _validate_source_fingerprint(value: object) -> str:
@@ -206,4 +253,128 @@ class CatalogAssetSource:
         return bundle
 
 
-__all__ = ["CatalogAssetSource"]
+class ScriptArchiveAssetSource:
+    """Explicit opt-in source exposing the loose ``Script.uep`` build target.
+
+    Wraps an existing :class:`AssetSource` and adds
+    ``Record/Content/Script.uep`` as a read-only, single-file asset bundle.
+    The archive is read as bounded regular-file bytes with link/junction
+    rejection; the source never writes to the game installation.
+    """
+
+    def __init__(
+        self,
+        base: AssetSource,
+        script_path: str | os.PathLike[str],
+        *,
+        max_bytes: int = MAX_SCRIPT_ARCHIVE_BYTES,
+    ) -> None:
+        if not isinstance(base, AssetSource):
+            raise ScriptArchiveError("base must be an AssetSource")
+        if (
+            not isinstance(script_path, (str, os.PathLike))
+            or not str(script_path)
+            or "\x00" in os.fspath(script_path)
+        ):
+            raise ScriptArchiveError("script path must be a non-empty path")
+        if (
+            isinstance(max_bytes, bool)
+            or not isinstance(max_bytes, int)
+            or max_bytes < 0
+        ):
+            raise ScriptArchiveError("max_bytes must be a nonnegative integer")
+        self.base = base
+        self.script_path = Path(script_path)
+        self.max_bytes = max_bytes
+
+    def _inspect_archive(self) -> int:
+        path = self.script_path
+        _assert_no_link_components(path, "loose script archive")
+        try:
+            info = path.stat()
+        except OSError as exc:
+            raise ScriptArchiveError(
+                f"cannot inspect loose script archive {path}: {exc}"
+            ) from exc
+        if not stat.S_ISREG(info.st_mode):
+            raise ScriptArchiveError(
+                f"loose script archive must be a regular file: {path}"
+            )
+        if info.st_size > self.max_bytes:
+            raise ScriptArchiveError(
+                f"loose script archive is too large: {path}"
+            )
+        return info.st_size
+
+    def _read_archive(self) -> bytes:
+        self._inspect_archive()
+        path = self.script_path
+        flags = (
+            os.O_RDONLY
+            | getattr(os, "O_NONBLOCK", 0)
+            | getattr(os, "O_BINARY", 0)
+            | getattr(os, "O_NOFOLLOW", 0)
+        )
+        try:
+            descriptor = os.open(path, flags)
+        except OSError as exc:
+            raise ScriptArchiveError(
+                f"cannot open loose script archive {path}: {exc}"
+            ) from exc
+        try:
+            opened = os.fstat(descriptor)
+            if not stat.S_ISREG(opened.st_mode):
+                raise ScriptArchiveError(
+                    f"loose script archive must be a regular file: {path}"
+                )
+            if opened.st_size > self.max_bytes:
+                raise ScriptArchiveError(
+                    f"loose script archive is too large: {path}"
+                )
+            with os.fdopen(descriptor, "rb", closefd=False) as handle:
+                data = handle.read(self.max_bytes + 1)
+        except ScriptArchiveError:
+            raise
+        except OSError as exc:
+            raise ScriptArchiveError(
+                f"cannot read loose script archive {path}: {exc}"
+            ) from exc
+        finally:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+        if len(data) > self.max_bytes:
+            raise ScriptArchiveError(
+                f"loose script archive is too large: {path}"
+            )
+        return data
+
+    def list_assets(self) -> Iterable[AssetInfo]:
+        infos = tuple(self.base.list_assets())
+        for info in infos:
+            if info.path.casefold() == SCRIPT_ARCHIVE_TARGET.casefold():
+                raise ScriptArchiveError(
+                    "base asset source already lists "
+                    f"{SCRIPT_ARCHIVE_TARGET!r}; cannot also expose the loose "
+                    "script archive"
+                )
+        size = self._inspect_archive()
+        return infos + (
+            AssetInfo(path=SCRIPT_ARCHIVE_TARGET, size=size),
+        )
+
+    def read_asset(self, path: str) -> AssetBundle:
+        validated = validate_asset_path(path)
+        if validated == SCRIPT_ARCHIVE_TARGET:
+            return AssetBundle({_SCRIPT_ARCHIVE_FILE: self._read_archive()})
+        return self.base.read_asset(validated)
+
+
+__all__ = [
+    "CatalogAssetSource",
+    "MAX_SCRIPT_ARCHIVE_BYTES",
+    "SCRIPT_ARCHIVE_TARGET",
+    "ScriptArchiveAssetSource",
+    "ScriptArchiveError",
+]

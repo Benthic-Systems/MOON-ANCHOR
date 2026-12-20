@@ -22,7 +22,7 @@ from ...contracts import (
 )
 from .catalog import AssetCatalog, CatalogError
 from .repak import RepakCli
-from .source import CatalogAssetSource
+from .source import CatalogAssetSource, ScriptArchiveAssetSource
 
 
 class ProfileError(ValueError):
@@ -386,16 +386,23 @@ class RecordProfile:
 
         return fetch
 
-    def asset_source(self) -> CatalogAssetSource:
+    def asset_source(
+        self, *, include_script_archive: bool = False
+    ) -> CatalogAssetSource | ScriptArchiveAssetSource:
+        if not isinstance(include_script_archive, bool):
+            raise ProfileError("include_script_archive must be a boolean")
         self.load_catalog()
         cache = AssetCache(self.cache_root)
         fetcher = self._make_fetcher()
-        return CatalogAssetSource(
+        source = CatalogAssetSource(
             self.load_catalog,
             cache,
             fetcher=fetcher,
             source_fingerprint=self.installation_fingerprint,
         )
+        if not include_script_archive:
+            return source
+        return ScriptArchiveAssetSource(source, self.script_archive_path)
 
 
 __all__ = [

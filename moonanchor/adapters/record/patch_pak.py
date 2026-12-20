@@ -32,6 +32,7 @@ from ...contracts import (
 )
 from ...install import InstallPayload, InstallPayloadFile
 from .repak import PakInfo, RepakCli, RepakError
+from .source import SCRIPT_ARCHIVE_TARGET
 
 
 class PatchPakError(ValueError):
@@ -268,6 +269,15 @@ def _validate_staged_files(staged: StagedBuild) -> tuple[tuple[StagedFile, bytes
         if not path.startswith("Record/"):
             raise PatchPakError(
                 f"Record patch pak path must start with 'Record/': {path!r}"
+            )
+        if SCRIPT_ARCHIVE_TARGET.casefold() in {
+            path.casefold(),
+            target.casefold(),
+        }:
+            raise PatchPakError(
+                "Record patch paks cannot package the loose "
+                "Record/Content/Script.uep target; install the staged build "
+                "through the loose-file installer"
             )
         if _is_reserved_pak_path(path):
             raise PatchPakError(

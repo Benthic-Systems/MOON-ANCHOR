@@ -46,6 +46,7 @@ def build_parser():
             "before building (executes installed plugin code)"
         ),
     )
+    _add_script_archive_argument(build)
 
     preflight = commands.add_parser(
         "preflight",
@@ -60,6 +61,7 @@ def build_parser():
             "before preflighting (executes installed plugin code)"
         ),
     )
+    _add_script_archive_argument(preflight)
 
     install = commands.add_parser(
         "install",
@@ -204,6 +206,18 @@ def build_parser():
     return parser
 
 
+def _add_script_archive_argument(command) -> None:
+    command.add_argument(
+        "--script-archive",
+        action="store_true",
+        help=(
+            "explicitly expose the loose Record/Content/Script.uep file as a "
+            "read-only build target; install the staged build as a loose file "
+            "(patch-pak packaging rejects this target)"
+        ),
+    )
+
+
 def _add_location_arguments(command) -> None:
     command.add_argument("--game-root", type=Path, default=None)
     command.add_argument("--state-dir", type=Path, default=None)
@@ -276,7 +290,10 @@ def _run_build(args) -> int:
     from .adapters.record import RecordProfile
 
     profile = RecordProfile.from_environment()
-    source = profile.asset_source()
+    if args.script_archive:
+        source = profile.asset_source(include_script_archive=True)
+    else:
+        source = profile.asset_source()
     registry = _build_registry(args)
     result = build_mod(args.manifest, source, registry)
     stage_build(result, args.stage)
@@ -288,7 +305,10 @@ def _run_preflight(args) -> int:
     from .adapters.record import RecordProfile
 
     profile = RecordProfile.from_environment()
-    source = profile.asset_source()
+    if args.script_archive:
+        source = profile.asset_source(include_script_archive=True)
+    else:
+        source = profile.asset_source()
     registry = _build_registry(args)
     result = preflight_mod(args.manifest, source, registry)
     print(result.report(), end="")
