@@ -381,15 +381,24 @@ an optional standalone one-folder executable archive from the same package:
 
 ```powershell
 python -m pip install "pyinstaller==6.22.3"
-python -B tools/build_windows_exe.py --output dist\windows
+python -B tools/build_windows_exe.py --output dist\windows --verify-reproducible
 python -B tools/verify_checksums.py dist\windows --require "*.zip"
 Get-ChildItem dist\windows\*.zip | ForEach-Object { python -B tools/verify_windows_exe.py $_.FullName }
 ```
 
-CI builds, checksum-verifies, and smoke-tests the archive without relying on a
-system Python installation. Release artifacts include
-`moonanchor-<version>-win64.zip` with `SHA256SUMS-windows-exe`; `repak`
-remains an optional external tool.
+The build runs PyInstaller with a fixed `PYTHONHASHSEED` and
+`SOURCE_DATE_EPOCH` and writes sorted ZIP entries with fixed metadata.
+`SOURCE_DATE_EPOCH` may be supplied explicitly; otherwise the latest git
+commit time is used, falling back to `1980-01-01T00:00:00Z`.
+`--verify-reproducible` builds twice and requires byte-identical archive and
+checksum output. With the same source tree and pinned PyInstaller/CPython
+toolchain, repeated builds are reproducible; rebuilds with different toolchain
+binaries may differ.
+
+CI builds, verifies reproducibility, checksum-verifies, and smoke-tests the
+archive without relying on a system Python installation. Release artifacts
+include `moonanchor-<version>-win64.zip` with `SHA256SUMS-windows-exe`;
+`repak` remains an optional external tool.
 
 ## AP planner
 

@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from unittest import mock
 import zipfile
@@ -139,6 +140,172 @@ class WindowsExeBuildTests(unittest.TestCase):
                 self.build_tool.WindowsExeError, "only be built on Windows"
             ):
                 self.build_tool.build_windows_exe(tempfile.gettempdir())
+
+    def test_source_date_epoch_defaults_validation_and_git_fallback(self):
+        resolve = self.build_tool._resolve_source_date_epoch
+        self.assertEqual(resolve({"SOURCE_DATE_EPOCH": "0"}), "0")
+        self.assertEqual(
+            resolve({"SOURCE_DATE_EPOCH": "0000000001"}), "1"
+        )
+        self.assertEqual(
+            resolve({"SOURCE_DATE_EPOCH": "4294967295"}), "4294967295"
+        )
+        for bad in (
+            "",
+            " 1",
+            "1 ",
+            "-1",
+            "+1",
+            "1.0",
+            "abc",
+            "4294967296",
+            "11111111111",
+            None,
+            5,
+        ):
+            with self.subTest(source_date_epoch=bad):
+                with self.assertRaisesRegex(
+                    self.build_tool.WindowsExeError,
+                    "SOURCE_DATE_EPOCH",
+                ):
+                    resolve({"SOURCE_DATE_EPOCH": bad})
+        with mock.patch.object(
+            self.build_tool.subprocess,
+            "run",
+            return_value=subprocess.CompletedProcess(
+                ["git"], 0, "1766188800\n", ""
+            ),
+        ) as run:
+            self.assertEqual(resolve({}), "1766188800")
+        self.assertEqual(run.call_args.args[0][0], "git")
+        for failure in (
+            subprocess.CompletedProcess(["git"], 1, "", "fatal"),
+            subprocess.CompletedProcess(["git"], 0, "not-a-time\n", ""),
+            subprocess.CompletedProcess(["git"], 0, "4294967296\n", ""),
+        ):
+            with self.subTest(failure=failure):
+                with mock.patch.object(
+                    self.build_tool.subprocess,
+                    "run",
+                    return_value=failure,
+                ):
+                    self.assertEqual(
+                        resolve({}),
+                        str(self.build_tool._DEFAULT_SOURCE_DATE_EPOCH),
+                    )
+        with mock.patch.object(
+            self.build_tool.subprocess, "run", side_effect=OSError("no git")
+        ):
+            self.assertEqual(
+                resolve({}),
+                str(self.build_tool._DEFAULT_SOURCE_DATE_EPOCH),
+            )
+        with mock.patch.dict(
+            os.environ, {"MOONANCHOR_REPRO_TEST": "1"}, clear=False
+        ):
+            env = self.build_tool._reproducible_build_environment(
+                "1766188800"
+            )
+        self.assertEqual(env["MOONANCHOR_REPRO_TEST"], "1")
+        self.assertEqual(env["PYTHONHASHSEED"], "0")
+        self.assertEqual(env["SOURCE_DATE_EPOCH"], "1766188800")
+
+    def test_build_runs_pyinstaller_with_reproducible_environment(self):
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "out"
+            seen = {}
+
+            def fake_run(command, **kwargs):
+                seen["command"] = command
+                seen["env"] = kwargs.get("env")
+                dist = (
+                    Path(command[command.index("--distpath") + 1])
+                    / "moonanchor"
+                )
+                dist.mkdir(parents=True)
+                (dist / "moonanchor.exe").write_bytes(b"exe")
+                return subprocess.CompletedProcess(command, 0, "", "")
+
+            with (
+                mock.patch.object(self.build_tool.sys, "platform", "win32"),
+                mock.patch.dict(
+                    sys.modules,
+                    {"PyInstaller": types.ModuleType("PyInstaller")},
+                ),
+                mock.patch.object(
+                    self.build_tool,
+                    "_resolve_source_date_epoch",
+                    return_value="1766188800",
+                ),
+                mock.patch.object(
+                    self.build_tool.subprocess,
+                    "run",
+                    side_effect=fake_run,
+                ),
+            ):
+                archive, checksum = self.build_tool.build_windows_exe(output)
+            self.assertEqual(seen["env"]["PYTHONHASHSEED"], "0")
+            self.assertEqual(seen["env"]["SOURCE_DATE_EPOCH"], "1766188800")
+            self.assertEqual(
+                archive.name,
+                f"moonanchor-{moonanchor.__version__}-win64.zip",
+            )
+            self.assertEqual(
+                checksum.read_text(encoding="ascii"),
+                f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  "
+                f"{archive.name}\n",
+            )
+
+    def test_verify_reproducible_build_compares_and_cleans_up_mismatch(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+
+            def make_builder(payloads):
+                calls = iter(payloads)
+
+                def builder(output_dir, *, python=None):
+                    out = Path(output_dir)
+                    out.mkdir(parents=True, exist_ok=True)
+                    archive_bytes, checksum_bytes = next(calls)
+                    archive = out / "moonanchor-1.0.0-win64.zip"
+                    checksum = out / "SHA256SUMS"
+                    archive.write_bytes(archive_bytes)
+                    checksum.write_bytes(checksum_bytes)
+                    return archive, checksum
+
+                return builder
+
+            with mock.patch.object(
+                self.build_tool,
+                "build_windows_exe",
+                side_effect=make_builder(
+                    [(b"archive", b"sum"), (b"archive", b"sum")]
+                ),
+            ):
+                archive, checksum = (
+                    self.build_tool.verify_reproducible_windows_exe(
+                        base / "ok"
+                    )
+                )
+            self.assertTrue(archive.is_file())
+            self.assertTrue(checksum.is_file())
+            with mock.patch.object(
+                self.build_tool,
+                "build_windows_exe",
+                side_effect=make_builder(
+                    [(b"archive-1", b"sum"), (b"archive-2", b"sum")]
+                ),
+            ):
+                with self.assertRaisesRegex(
+                    self.build_tool.WindowsExeError, "not reproducible"
+                ):
+                    self.build_tool.verify_reproducible_windows_exe(
+                        base / "bad"
+                    )
+            self.assertFalse(
+                (base / "bad" / "moonanchor-1.0.0-win64.zip").exists()
+            )
+            self.assertFalse((base / "bad" / "SHA256SUMS").exists())
 
     def test_entry_script_runs_cli_directly(self):
         result = subprocess.run(

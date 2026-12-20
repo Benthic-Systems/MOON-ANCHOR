@@ -75,8 +75,10 @@ The `Release` workflow in `.github/workflows/release.yml` then:
 - writes `dist/SHA256SUMS` and uploads the wheel, sdist, checksums, and notes
   as workflow artifacts;
 - builds the optional Windows standalone executable archive in a separate
-  Windows job with pinned PyInstaller, verifies its checksums, smoke-tests it
-  without system Python, and uploads the archive as the `windows-exe` artifact.
+  Windows job with pinned PyInstaller, runs it with `--verify-reproducible`
+  (seeded `PYTHONHASHSEED`/`SOURCE_DATE_EPOCH`; repeated builds must be
+  byte-identical), verifies its checksums, smoke-tests it without system
+  Python, and uploads the archive as the `windows-exe` artifact.
 
 When `RELEASE_AUTHORIZED` is `true` and the `release` environment approves the
 deployment, the `publish` job creates the GitHub Release with those assets,

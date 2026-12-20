@@ -155,8 +155,11 @@ existing files. `list` is read-only and summarizes validated install records;
 
 The optional Windows standalone executable is built in CI from the same
 stdlib-only package with a pinned PyInstaller build dependency; it is not a
-separate runtime or code path. Verify the published archive's SHA-256 before
-running it, and keep `repak` as the same explicitly configured external tool.
+separate runtime or code path. The build seeds PyInstaller's
+`PYTHONHASHSEED` and `SOURCE_DATE_EPOCH` and uses deterministic ZIP metadata,
+and CI checks that repeated same-toolchain builds are byte-identical. Verify
+the published archive's SHA-256 before running it, and keep `repak` as the
+same explicitly configured external tool.
 
 Live checks against a real game install are explicit user-local opt-in steps:
 show the exact change, obtain approval, close the game before applying, verify
