@@ -343,6 +343,183 @@ class GuiSessionTests(unittest.TestCase):
         ):
             session.open_planner()
 
+
+    def test_prepare_update_mod_preserves_stock_backup_and_replaces(self):
+        stock = self.root / "Record" / "Data" / "config.bin"
+        stock.parent.mkdir(parents=True)
+        stock.write_bytes(b"original config")
+        initial = InstallPayload(
+            "demo-mod",
+            (
+                InstallPayloadFile(
+                    path="Record/Data/config.bin",
+                    data=b"mod v1",
+                    sha256=sha256(b"mod v1"),
+                    size=len(b"mod v1"),
+                ),
+            ),
+            allow_replace=True,
+        )
+        updated = InstallPayload(
+            "demo-mod",
+            (
+                InstallPayloadFile(
+                    path="Record/Data/config.bin",
+                    data=b"mod v2",
+                    sha256=sha256(b"mod v2"),
+                    size=len(b"mod v2"),
+                ),
+            ),
+            allow_replace=True,
+        )
+        Installer(self.root, self.state).apply_install(initial)
+        with mock.patch.object(
+            gui_module, "_resolve_repak", return_value="repak.exe"
+        ), mock.patch.object(
+            gui_module,
+            "_prepare_bundle",
+            return_value=(self.bundle, updated),
+        ):
+            change = self.session.prepare_update_mod(
+                "demo-mod", str(self.mod_file)
+            )
+        self.assertEqual(change.action, "update")
+        self.assertEqual(change.confirm_label, "Update mod")
+        self.assertEqual(change.title, "Update plan: demo-mod")
+        text = "\n".join(change.plan_lines)
+        self.assertIn("replace: Record/Data/config.bin", text)
+        self.assertIn(f"current sha256: {sha256(b'mod v1')}", text)
+        self.assertIn(f"new sha256: {sha256(b'mod v2')}", text)
+        self.assertTrue(any("stay backed up" in note for note in change.notes))
+        self.assertEqual(stock.read_bytes(), b"mod v1")
+        with mock.patch.object(gui_module, "ensure_game_not_running"):
+            record = self.session.apply_change(change)
+        self.assertEqual(record.mod_id, "demo-mod")
+        self.assertEqual(stock.read_bytes(), b"mod v2")
+        with mock.patch.object(gui_module, "ensure_game_not_running"):
+            self.session.apply_change(self.session.prepare_remove("demo-mod"))
+        self.assertEqual(stock.read_bytes(), b"original config")
+
+    def test_update_mod_rejects_wrong_bundle_and_duplicate_install(self):
+        Installer(self.root, self.state).apply_install(self.payload)
+        with mock.patch.object(
+            gui_module, "_resolve_repak", return_value="repak.exe"
+        ), mock.patch.object(
+            gui_module,
+            "_prepare_bundle",
+            return_value=(self.bundle, self.payload),
+        ):
+            with self.assertRaisesRegex(
+                gui_module.ManagerError, "already installed"
+            ):
+                self.session.prepare_install_mod(str(self.mod_file))
+            with self.assertRaisesRegex(
+                gui_module.ManagerError, "This file is for mod demo-mod, not other-mod"
+            ):
+                self.session.prepare_update_mod(
+                    "other-mod", str(self.mod_file)
+                )
+        with self.assertRaisesRegex(
+            gui_module.ManagerError, "Choose a newer .moonmod"
+        ):
+            self.session.prepare_update_mod("demo-mod", " ")
+
+    def test_catalog_update_check_and_prepare(self):
+        class FakeCatalog:
+            def __init__(self, entry):
+                self.entries = (entry,)
+                self._entry = entry
+
+            def entry(self, mod_id):
+                if mod_id != self._entry.mod_id:
+                    raise ValueError("missing")
+                return self._entry
+
+        Installer(self.root, self.state).apply_install(self.payload)
+        entry = SimpleNamespace(
+            mod_id="demo-mod",
+            pak_sha256="f" * 64,
+            bundle_size=123,
+            bundle_sha256="a" * 64,
+            display=SimpleNamespace(
+                name="Demo Mod", description="desc", version="2.0"
+            ),
+        )
+        import moonanchor.adapters.record as record_adapter
+
+        with mock.patch.object(
+            record_adapter,
+            "load_mod_catalog_url",
+            return_value=FakeCatalog(entry),
+        ):
+            updates = self.session.check_mod_updates(
+                "https://example.test/catalog.json"
+            )
+        self.assertEqual(len(updates), 1)
+        self.assertEqual(updates[0].mod_id, "demo-mod")
+        self.assertEqual(updates[0].available_version, "2.0")
+        entry.pak_sha256 = sha256(self.data)
+        with mock.patch.object(
+            record_adapter,
+            "load_mod_catalog_url",
+            return_value=FakeCatalog(entry),
+        ):
+            self.assertEqual(
+                self.session.check_mod_updates(
+                    "https://example.test/catalog.json"
+                ),
+                (),
+            )
+        updated = InstallPayload(
+            "demo-mod",
+            (
+                InstallPayloadFile(
+                    path="Record/Content/Paks/demo-mod_P.pak",
+                    data=b"new data",
+                    sha256=sha256(b"new data"),
+                    size=len(b"new data"),
+                ),
+            ),
+            allow_replace=True,
+        )
+        downloaded = []
+
+        def fake_download(catalog, mod_id, output_path):
+            downloaded.append((mod_id, Path(output_path)))
+            Path(output_path).write_bytes(b"downloaded bundle")
+            return Path(output_path)
+
+        with mock.patch.object(
+            record_adapter,
+            "load_mod_catalog_url",
+            return_value=FakeCatalog(entry),
+        ), mock.patch.object(
+            record_adapter, "download_catalog_bundle", side_effect=fake_download
+        ), mock.patch.object(
+            gui_module, "_resolve_repak", return_value="repak.exe"
+        ), mock.patch.object(
+            gui_module,
+            "_prepare_bundle",
+            return_value=(self.bundle, updated),
+        ):
+            change = self.session.prepare_update_from_catalog(
+                "https://example.test/catalog.json", "demo-mod"
+            )
+        self.assertEqual(change.action, "update")
+        self.assertEqual(downloaded[0][0], "demo-mod")
+        self.assertFalse(downloaded[0][1].exists())
+        self.assertIn(
+            "catalog: https://example.test/catalog.json",
+            "\n".join(change.plan_lines),
+        )
+        with mock.patch.object(gui_module, "ensure_game_not_running"):
+            self.session.apply_change(change)
+        self.assertEqual(
+            self.installed_pak("demo-mod").read_bytes(), b"new data"
+        )
+        with self.assertRaisesRegex(gui_module.ManagerError, "https URL"):
+            self.session.check_mod_updates("  ")
+
     def test_run_gui_without_tk_raises_unavailable(self):
         with mock.patch.object(gui_module, "tk", None), mock.patch.object(
             gui_module, "ttk", None
@@ -404,7 +581,10 @@ class TkWindowSmokeTests(unittest.TestCase):
             env={},
             opener=self.opener,
         )
-        self.window = gui_module.ModManagerWindow(self.root, self.session)
+        self.settings_path = self.base / "settings.json"
+        self.window = gui_module.ModManagerWindow(
+            self.root, self.session, settings_path=self.settings_path
+        )
         self.root.update_idletasks()
 
     def _destroy_root(self):
@@ -501,6 +681,135 @@ class TkWindowSmokeTests(unittest.TestCase):
             "Removed demo-mod (1 file(s)).",
             self.window._status_var.get(),
         )
+
+    def test_update_selected_flow_and_settings_save(self):
+        updated = InstallPayload(
+            "demo-mod",
+            (
+                InstallPayloadFile(
+                    path="Record/Content/Paks/demo-mod_P.pak",
+                    data=b"updated data",
+                    sha256=sha256(b"updated data"),
+                    size=len(b"updated data"),
+                ),
+            ),
+            allow_replace=True,
+        )
+        with mock.patch.object(
+            gui_module.filedialog,
+            "askopenfilename",
+            return_value=str(self.mod_file),
+        ), mock.patch.object(
+            gui_module, "_resolve_repak", return_value="repak.exe"
+        ), mock.patch.object(
+            gui_module,
+            "_prepare_bundle",
+            return_value=(self.bundle, self.payload),
+        ), mock.patch.object(
+            gui_module, "ensure_game_not_running"
+        ), mock.patch.object(
+            self.window, "_show_plan_dialog", return_value=True
+        ):
+            self.window.install_mod()
+        self.window._tree.selection_set("demo-mod")
+        self.window._update_actions()
+        self.assertFalse(self.window._update_button.instate(["disabled"]))
+        with mock.patch.object(
+            gui_module.filedialog,
+            "askopenfilename",
+            return_value=str(self.mod_file),
+        ), mock.patch.object(
+            gui_module, "_resolve_repak", return_value="repak.exe"
+        ), mock.patch.object(
+            gui_module,
+            "_prepare_bundle",
+            return_value=(self.bundle, updated),
+        ), mock.patch.object(
+            gui_module, "ensure_game_not_running"
+        ), mock.patch.object(
+            self.window, "_show_plan_dialog", return_value=True
+        ):
+            self.window.update_selected()
+        self.assertEqual(
+            (self.game_root / "Record/Content/Paks/demo-mod_P.pak").read_bytes(),
+            b"updated data",
+        )
+        self.assertIn("Updated demo-mod", self.window._status_var.get())
+        settings = gui_module.updater_module.AppSettings(
+            auto_check_updates=False, mod_catalog_url=None
+        )
+        self.assertTrue(self.window._save_settings(settings))
+        loaded = gui_module.updater_module.load_settings(self.settings_path)
+        self.assertFalse(loaded.auto_check_updates)
+        with mock.patch.object(
+            gui_module.updater_module, "check_for_update"
+        ) as check:
+            self.window.startup_update_check()
+        check.assert_not_called()
+
+    def test_updates_dialog_opens_and_checks_for_app_update(self):
+        seen = {}
+        available = gui_module.updater_module.UpdateCheck(
+            current_version="1.11.0",
+            latest_version="1.12.0",
+            update_available=True,
+            tag_name="v1.12.0",
+            release_url="https://example.test/release",
+            notes="notes",
+            asset_name="moonanchor-1.12.0-win64.zip",
+            asset_size=1234,
+            asset_url="https://example.test/asset.zip",
+            checksum_url="https://example.test/SHA256SUMS-windows-exe",
+        )
+
+        def find_dialog():
+            return [
+                child
+                for child in self.root.winfo_children()
+                if isinstance(child, gui_module.tk.Toplevel)
+            ]
+
+        def buttons_of(dialog):
+            buttons = []
+            _walk(dialog, buttons, "TButton")
+            return {str(button.cget("text")): button for button in buttons}
+
+        def interact():
+            dialogs = find_dialog()
+            if not dialogs:
+                self.root.after(20, interact)
+                return
+            buttons = buttons_of(dialogs[0])
+            seen["buttons"] = sorted(buttons)
+            buttons["Check now"].invoke()
+            self.root.after(30, finish)
+
+        def finish():
+            dialogs = find_dialog()
+            if not dialogs:
+                self.root.after(20, finish)
+                return
+            buttons = buttons_of(dialogs[0])
+            seen["install_enabled"] = not buttons["Install update"].instate(
+                ["disabled"]
+            )
+            buttons["Close"].invoke()
+
+        def open_and_quit():
+            self.window.open_updates_dialog()
+            self.root.quit()
+
+        with mock.patch.object(
+            gui_module.updater_module, "check_for_update", return_value=available
+        ):
+            self.root.after(20, interact)
+            self.root.after(60, open_and_quit)
+            self.root.after(5000, self.root.quit)
+            self.root.mainloop()
+        self.assertIn("Check now", seen.get("buttons", []))
+        self.assertIn("Install update", seen.get("buttons", []))
+        self.assertIn("Check mod updates", seen.get("buttons", []))
+        self.assertTrue(seen.get("install_enabled"))
 
     def test_plan_dialog_buttons_and_cancel(self):
         with mock.patch.object(

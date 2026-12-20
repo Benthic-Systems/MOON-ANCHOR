@@ -1,6 +1,7 @@
 """Unified command-line entry point for MOON ANCHOR."""
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -79,6 +80,26 @@ def build_parser():
     uninstall.add_argument("mod_id")
     uninstall.add_argument("--apply", action="store_true")
     _add_location_arguments(uninstall)
+
+    update_mod = commands.add_parser(
+        "update-mod",
+        help=(
+            "dry-run or apply an in-place update to an installed mod from "
+            "a .moonmod bundle"
+        ),
+    )
+    update_mod.add_argument("bundle", type=Path)
+    update_mod.add_argument("--repak", type=Path, default=None)
+    update_mod.add_argument("--sha256", default=None)
+    update_mod.add_argument("--apply", action="store_true")
+    _add_location_arguments(update_mod)
+
+    self_update = commands.add_parser(
+        "self-update",
+        help="check for or install MOON ANCHOR application updates",
+    )
+    self_update.add_argument("--check", action="store_true")
+    self_update.add_argument("--apply", action="store_true")
 
     install_pak = commands.add_parser(
         "install-pak",
@@ -281,6 +302,23 @@ def _render_install_plan(plan) -> str:
     return "\n".join(lines)
 
 
+def _render_update_plan(plan) -> str:
+    lines = [
+        f"Update plan: {terminal_text(plan.mod_id)}",
+        f"Game root: {terminal_text(str(plan.root))}",
+    ]
+    for item in plan.files:
+        line = f"  {item.action}: {terminal_text(item.path)}"
+        if item.current_sha256 is not None:
+            line += f" current_sha256={item.current_sha256}"
+        if item.new_sha256 is not None:
+            line += f" new_sha256={item.new_sha256}"
+        if item.size is not None:
+            line += f" size={item.size}"
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def _render_uninstall_plan(plan) -> str:
     lines = [
         f"Uninstall plan: {terminal_text(plan.mod_id)}",
@@ -469,6 +507,92 @@ def _run_uninstall(args) -> int:
     print(f"Uninstalled {terminal_text(record.mod_id)}: {len(record.files)} file(s)")
     return 0
 
+
+
+def _run_update_mod(args) -> int:
+    from .adapters.record import (
+        RepakCli,
+        load_mod_bundle,
+        verify_mod_bundle,
+    )
+
+    expected = (
+        _parse_bundle_sha256(args.sha256)
+        if args.sha256 is not None
+        else None
+    )
+    bundle = load_mod_bundle(args.bundle)
+    if expected is not None and bundle.archive_sha256 != expected:
+        raise ValueError(
+            "bundle SHA-256 mismatch: "
+            f"expected {expected}, got {bundle.archive_sha256}"
+        )
+    repak_path = _resolve_repak(args)
+    payload = verify_mod_bundle(bundle, RepakCli(repak_path))
+    installer = _installer(args)
+    plan = installer.plan_update(bundle.mod_id, payload)
+    if not args.apply:
+        print(_render_update_plan(plan))
+        print(
+            f"Bundle: {terminal_text(bundle.mod_id)} "
+            f"sha256={bundle.archive_sha256} size={bundle.archive_size}"
+        )
+        print(f"State directory: {terminal_text(str(installer.state_root))}")
+        print(
+            "Dry run: no files were written. Close the game, then re-run "
+            "with --apply to update."
+        )
+        return 0
+    ensure_game_not_running(installer.root)
+    record = installer.apply_update(bundle.mod_id, payload)
+    print(f"Updated {terminal_text(record.mod_id)}: {len(record.files)} file(s)")
+    return 0
+
+
+def _run_self_update(args) -> int:
+    from . import updater
+
+    if args.check and args.apply:
+        print("error: choose either --check or --apply", file=sys.stderr)
+        return 1
+    try:
+        check = updater.check_for_update()
+    except updater.UpdateError as exc:
+        print(f"error: {terminal_text(str(exc))}", file=sys.stderr)
+        return 1
+    if not check.update_available:
+        print(
+            f"MOON ANCHOR {terminal_text(check.current_version)} is up to date."
+        )
+        return 0
+    print(
+        f"Update available: {terminal_text(check.latest_version)} "
+        f"(current {terminal_text(check.current_version)})"
+    )
+    print(
+        f"Asset: {terminal_text(check.asset_name or '')} "
+        f"({check.asset_size} bytes)"
+    )
+    print(f"Release: {terminal_text(check.release_url)}")
+    if not args.apply:
+        return 0
+    try:
+        target = updater.self_update_install_dir()
+        staged = updater.stage_update(check, target.parent)
+        updater.launch_update_helper(
+            staged,
+            target_dir=target,
+            old_pid=os.getpid(),
+            relaunch=False,
+        )
+    except updater.UpdateError as exc:
+        print(f"error: {terminal_text(str(exc))}", file=sys.stderr)
+        return 1
+    print(
+        "Update downloaded and verified. It will be installed after this "
+        "process exits; restart MOON ANCHOR."
+    )
+    return 0
 
 def _run_verify_install(args) -> int:
     installer = _installer(args)
@@ -946,6 +1070,12 @@ def main(argv=None):
                 from .launcher import run_launcher
 
                 return run_launcher(pause_on_exit=True)
+    else:
+        argv = list(argv)
+    if argv and argv[0] == "__apply-update":
+        from .updater import run_update_helper
+
+        return run_update_helper(argv[1:])
     args = build_parser().parse_args(argv)
     if args.command == "validate":
         return validate_main([str(args.manifest)])
@@ -968,6 +1098,10 @@ def main(argv=None):
             return _run_install_pak(args)
         if args.command == "uninstall":
             return _run_uninstall(args)
+        if args.command == "update-mod":
+            return _run_update_mod(args)
+        if args.command == "self-update":
+            return _run_self_update(args)
         if args.command == "verify-install":
             return _run_verify_install(args)
         if args.command == "list":

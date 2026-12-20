@@ -9,7 +9,10 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 import os
 from pathlib import Path
+import queue
 import sys
+import tempfile
+import threading
 from typing import Any
 import webbrowser
 
@@ -26,6 +29,7 @@ except Exception as exc:  # pragma: no cover - e.g. Python built without Tk
     _TK_IMPORT_ERROR = exc
 
 from . import __version__
+from . import updater as updater_module
 from .install import (
     InstallPlan,
     InstallPayload,
@@ -124,6 +128,17 @@ class SetupCheck:
     detail: str
 
 
+@dataclass(frozen=True)
+class ModUpdateInfo:
+    mod_id: str
+    display_name: str
+    available_version: str | None
+    bundle_size: int
+    bundle_sha256: str
+    name: str | None = None
+    description: str | None = None
+
+
 def display_name_for(mod_id: str) -> str:
     if mod_id == SPLASH_MOD_ID:
         return SPLASH_DISPLAY_NAME
@@ -160,6 +175,20 @@ def _format_uninstall_plan_files(plan: UninstallPlan) -> tuple[str, ...]:
         lines.append(f"    installed sha256: {item.installed_sha256}")
         if item.original_sha256 is not None:
             lines.append(f"    original sha256: {item.original_sha256}")
+        lines.append("")
+    return tuple(lines)
+
+
+def _format_update_plan_files(plan: Any) -> tuple[str, ...]:
+    lines: list[str] = []
+    for index, item in enumerate(plan.files, 1):
+        lines.append(f"[{index}] {item.action}: {item.path}")
+        if item.current_sha256 is not None:
+            lines.append(f"    current sha256: {item.current_sha256}")
+        if item.new_sha256 is not None:
+            lines.append(f"    new sha256: {item.new_sha256}")
+        if item.size is not None:
+            lines.append(f"    size: {item.size} bytes")
         lines.append("")
     return tuple(lines)
 
@@ -226,6 +255,18 @@ class ModManagerSession:
             raise ManagerError(
                 f"Could not read mod file: {terminal_text(str(exc))}"
             ) from exc
+        try:
+            installed_ids = {
+                record.mod_id for record in self.installer.list_installs()
+            }
+        except (ValueError, OSError, RuntimeError, RecursionError) as exc:
+            raise ManagerError(str(exc)) from exc
+        if bundle.mod_id in installed_ids:
+            raise ManagerError(
+                f"Mod {terminal_text(bundle.mod_id)} is already installed. "
+                "Select it and use 'Update selected...' to install a newer "
+                ".moonmod file."
+            )
         try:
             plan = self.installer.plan_install(payload)
         except (ValueError, OSError, RuntimeError, RecursionError) as exc:
@@ -364,14 +405,216 @@ class ModManagerSession:
             is_splash=is_splash,
         )
 
+
+    def _build_update_change(
+        self,
+        *,
+        mod_id: str,
+        bundle: Any,
+        payload: InstallPayload,
+        header: list[str],
+        notes: tuple[str, ...],
+    ) -> PreparedChange:
+        try:
+            plan = self.installer.plan_update(mod_id, payload)
+        except (ValueError, OSError, RuntimeError, RecursionError) as exc:
+            raise ManagerError(
+                f"Could not prepare update: {terminal_text(str(exc))}"
+            ) from exc
+        display_name = display_name_for(mod_id)
+        lines = [
+            *header,
+            f"game folder: {plan.root}",
+            f"state folder: {self.installer.state_root}",
+            "",
+            *_format_update_plan_files(plan),
+        ]
+        return PreparedChange(
+            action="update",
+            mod_id=mod_id,
+            display_name=display_name,
+            game_root=Path(plan.root),
+            state_root=Path(self.installer.state_root),
+            title=f"Update plan: {display_name}",
+            window_title="Confirm mod update",
+            warning=(
+                "Fate/EXTRA Record must be closed. Review the exact "
+                "changes below before updating."
+            ),
+            confirm_label="Update mod",
+            plan_lines=tuple(lines),
+            notes=notes,
+            plan=plan,
+            payload=payload,
+            is_splash=mod_id == SPLASH_MOD_ID,
+        )
+
+    def prepare_update_mod(
+        self, mod_id: str, path_text: str
+    ) -> PreparedChange:
+        cleaned = _clean_path_input(path_text)
+        if not cleaned:
+            raise ManagerError("Choose a newer .moonmod file to update this mod.")
+        path = Path(cleaned).expanduser()
+        if not _is_file(path):
+            raise ManagerError(f"Mod file not found: {terminal_text(str(path))}")
+        try:
+            repak = _resolve_repak(self._repak_path, self._env)
+            bundle, payload = _prepare_bundle(path, repak)
+        except (ValueError, OSError, RuntimeError, RecursionError) as exc:
+            raise ManagerError(
+                f"Could not read mod file: {terminal_text(str(exc))}"
+            ) from exc
+        if bundle.mod_id != mod_id:
+            raise ManagerError(
+                f"This file is for mod {terminal_text(bundle.mod_id)}, not "
+                f"{terminal_text(mod_id)}."
+            )
+        header = [
+            f"mod id: {mod_id}",
+            f"mod file: {path}",
+            f"mod file sha256: {bundle.archive_sha256}",
+            f"mod file size: {bundle.archive_size} bytes",
+        ]
+        return self._build_update_change(
+            mod_id=mod_id,
+            bundle=bundle,
+            payload=payload,
+            header=header,
+            notes=(
+                "Original game files stay backed up, so the updated mod can "
+                "still be removed cleanly.",
+            ),
+        )
+
+    def check_mod_updates(
+        self, catalog_url: str
+    ) -> tuple[ModUpdateInfo, ...]:
+        url = catalog_url.strip()
+        if not url:
+            raise ManagerError("Enter a mod catalog https URL first.")
+        from .adapters.record import load_mod_catalog_url
+
+        try:
+            catalog = load_mod_catalog_url(url)
+        except (ValueError, OSError, RuntimeError, RecursionError) as exc:
+            raise ManagerError(
+                f"Could not load mod catalog: {terminal_text(str(exc))}"
+            ) from exc
+        try:
+            records = self.installer.list_installs()
+        except (ValueError, OSError, RuntimeError, RecursionError) as exc:
+            raise ManagerError(str(exc)) from exc
+        entries = {entry.mod_id: entry for entry in catalog.entries}
+        updates: list[ModUpdateInfo] = []
+        for record in records:
+            entry = entries.get(record.mod_id)
+            if entry is None:
+                continue
+            installed_hashes = {item.sha256 for item in record.files}
+            if entry.pak_sha256 in installed_hashes:
+                continue
+            display = entry.display
+            updates.append(
+                ModUpdateInfo(
+                    mod_id=record.mod_id,
+                    display_name=display_name_for(record.mod_id),
+                    available_version=(
+                        display.version if display is not None else None
+                    ),
+                    bundle_size=entry.bundle_size,
+                    bundle_sha256=entry.bundle_sha256,
+                    name=display.name if display is not None else None,
+                    description=(
+                        display.description if display is not None else None
+                    ),
+                )
+            )
+        return tuple(updates)
+
+    def prepare_update_from_catalog(
+        self, catalog_url: str, mod_id: str
+    ) -> PreparedChange:
+        url = catalog_url.strip()
+        if not url:
+            raise ManagerError("Enter a mod catalog https URL first.")
+        from .adapters.record import (
+            download_catalog_bundle,
+            load_mod_catalog_url,
+        )
+
+        try:
+            catalog = load_mod_catalog_url(url)
+        except (ValueError, OSError, RuntimeError, RecursionError) as exc:
+            raise ManagerError(
+                f"Could not load mod catalog: {terminal_text(str(exc))}"
+            ) from exc
+        try:
+            catalog.entry(mod_id)
+        except (ValueError, KeyError) as exc:
+            raise ManagerError(
+                f"Mod {terminal_text(mod_id)} is not listed in the catalog."
+            ) from exc
+        with tempfile.TemporaryDirectory(
+            prefix="moonanchor-catalog-update-"
+        ) as temp:
+            bundle_path = Path(temp) / f"{mod_id}.moonmod"
+            try:
+                download_catalog_bundle(catalog, mod_id, bundle_path)
+            except (ValueError, OSError, RuntimeError, RecursionError) as exc:
+                raise ManagerError(
+                    f"Could not download mod update: "
+                    f"{terminal_text(str(exc))}"
+                ) from exc
+            try:
+                repak = _resolve_repak(self._repak_path, self._env)
+                bundle, payload = _prepare_bundle(bundle_path, repak)
+            except (ValueError, OSError, RuntimeError, RecursionError) as exc:
+                raise ManagerError(
+                    f"Could not read downloaded mod update: "
+                    f"{terminal_text(str(exc))}"
+                ) from exc
+        if bundle.mod_id != mod_id:
+            raise ManagerError(
+                f"Downloaded update is for mod "
+                f"{terminal_text(bundle.mod_id)}, not {terminal_text(mod_id)}."
+            )
+        header = [
+            f"mod id: {mod_id}",
+            f"catalog: {url}",
+            f"mod file sha256: {bundle.archive_sha256}",
+            f"mod file size: {bundle.archive_size} bytes",
+        ]
+        return self._build_update_change(
+            mod_id=mod_id,
+            bundle=bundle,
+            payload=payload,
+            header=header,
+            notes=(
+                "Downloaded and verified from the mod catalog. Original game "
+                "files stay backed up, so the updated mod can still be "
+                "removed cleanly.",
+            ),
+        )
+
     def apply_change(self, change: PreparedChange) -> InstallRecord:
-        verb = "install" if change.action == "install" else "remove"
+        verb = {
+            "install": "install",
+            "remove": "remove",
+            "update": "update",
+        }.get(change.action, "change")
         try:
             ensure_game_not_running(self.installer.root)
             if change.action == "install":
                 if not isinstance(change.payload, InstallPayload):
                     raise ManagerError("Install request is incomplete.")
                 return self.installer.apply_install(change.payload)
+            if change.action == "update":
+                if not isinstance(change.payload, InstallPayload):
+                    raise ManagerError("Update request is incomplete.")
+                return self.installer.apply_update(
+                    change.mod_id, change.payload
+                )
             return self.installer.apply_uninstall(change.mod_id)
         except ManagerError:
             raise
@@ -537,11 +780,34 @@ def _apply_dark_titlebar(root: Any) -> None:
 class ModManagerWindow:
     """Tk desktop window for managing installed Record mods."""
 
-    def __init__(self, root: Any, session: ModManagerSession) -> None:
+    def __init__(
+        self,
+        root: Any,
+        session: ModManagerSession,
+        *,
+        settings_path: str | os.PathLike[str] | None = None,
+        env: Mapping[str, str] | None = None,
+    ) -> None:
         self._root = root
         self._session = session
         self._snapshot: ManagerSnapshot | None = None
         self._status_var = tk.StringVar(master=root, value="")
+        self._settings_path = (
+            Path(settings_path)
+            if settings_path is not None
+            else updater_module.default_settings_path(env)
+        )
+        self._settings_warning: str | None = None
+        try:
+            self._settings = updater_module.load_settings(
+                self._settings_path
+            )
+        except updater_module.UpdateError as exc:
+            self._settings = updater_module.AppSettings()
+            self._settings_warning = f"Could not read settings: {exc}"
+        self._closing = False
+        self._update_poll_active = False
+        self._update_check: updater_module.UpdateCheck | None = None
         try:
             default_family = str(
                 tkfont.nametofont("TkDefaultFont").actual("family")
@@ -570,7 +836,10 @@ class ModManagerWindow:
         self._configure_style()
         self._build_layout()
         if self.refresh():
-            self._set_status(self._installed_phrase(), "normal")
+            if self._settings_warning is not None:
+                self._set_status(self._settings_warning, "error")
+            else:
+                self._set_status(self._installed_phrase(), "normal")
 
     def _configure_root(self) -> None:
         self._root.title("MOON ANCHOR")
@@ -827,8 +1096,17 @@ class ModManagerWindow:
             fg=MUTED,
             font=(self._body, 10),
         ).pack(anchor="w")
+        header_right = tk.Frame(header, bg=BG)
+        header_right.pack(side="right", anchor="n", pady=(2, 0))
+        self._updates_button = ttk.Button(
+            header_right,
+            text="Updates...",
+            style="Secondary.TButton",
+            command=self.open_updates_dialog,
+        )
+        self._updates_button.pack(side="left", padx=(0, 8))
         tk.Label(
-            header,
+            header_right,
             text=f"v{__version__}",
             bg=SURFACE,
             fg=MUTED,
@@ -837,7 +1115,7 @@ class ModManagerWindow:
             pady=5,
             highlightbackground=BORDER,
             highlightthickness=1,
-        ).pack(side="right", anchor="n", pady=(4, 0))
+        ).pack(side="left")
 
     def _build_footer(self) -> None:
         footer = tk.Frame(self._root, bg=BG)
@@ -1020,6 +1298,14 @@ class ModManagerWindow:
             command=self.install_mod,
         )
         self._install_button.pack(side="left")
+        self._update_button = ttk.Button(
+            actions,
+            text="Update selected...",
+            style="Secondary.TButton",
+            command=self.update_selected,
+            state="disabled",
+        )
+        self._update_button.pack(side="left", padx=(10, 0))
         self._remove_button = ttk.Button(
             actions,
             text="Remove selected...",
@@ -1068,6 +1354,7 @@ class ModManagerWindow:
     def _update_actions(self) -> None:
         state = "normal" if self._selected_mod_id() else "disabled"
         self._remove_button.configure(state=state)
+        self._update_button.configure(state=state)
 
     def _update_splash_button(self) -> None:
         snapshot = self._snapshot
@@ -1180,6 +1467,35 @@ class ModManagerWindow:
             "Could not remove mod",
         )
 
+    def update_selected(self) -> None:
+        mod_id = self._selected_mod_id()
+        if mod_id is None:
+            return
+        path = filedialog.askopenfilename(
+            parent=self._root,
+            title="Choose a newer .moonmod file for this mod",
+            filetypes=(
+                ("MOON ANCHOR mod files", "*.moonmod"),
+                ("All files", "*.*"),
+            ),
+        )
+        if not path:
+            return
+        self._prepare_and_confirm(
+            lambda: self._session.prepare_update_mod(mod_id, path),
+            "Could not update mod",
+        )
+
+    def update_mod_from_catalog(
+        self, catalog_url: str, mod_id: str
+    ) -> None:
+        self._prepare_and_confirm(
+            lambda: self._session.prepare_update_from_catalog(
+                catalog_url, mod_id
+            ),
+            "Could not update mod",
+        )
+
     def _prepare_and_confirm(self, prepare: Any, error_title: str) -> None:
         self._set_busy(True)
         self._set_status("Preparing change plan...", "normal")
@@ -1203,18 +1519,22 @@ class ModManagerWindow:
             record = self._session.apply_change(change)
         except ManagerError as exc:
             self._set_busy(False)
-            title = (
-                "Could not install mod"
-                if change.action == "install"
-                else "Could not remove mod"
-            )
+            title = {
+                "install": "Could not install mod",
+                "remove": "Could not remove mod",
+                "update": "Could not update mod",
+            }.get(change.action, "Could not complete the change")
             if self.refresh():
                 self._report_error(title, str(exc))
             return
         self._set_busy(False)
         if not self.refresh():
             return
-        verb = "Installed" if change.action == "install" else "Removed"
+        verb = {
+            "install": "Installed",
+            "remove": "Removed",
+            "update": "Updated",
+        }.get(change.action, "Changed")
         self._set_status(
             f"{verb} {terminal_text(change.display_name)} "
             f"({len(record.files)} file(s)).",
@@ -1273,6 +1593,524 @@ class ModManagerWindow:
         self._set_status(
             "Opened AP Planner in your browser (online).", "ok"
         )
+
+    def _save_settings(
+        self, settings: updater_module.AppSettings, *, parent: Any = None
+    ) -> bool:
+        try:
+            updater_module.save_settings(self._settings_path, settings)
+        except updater_module.UpdateError as exc:
+            messagebox.showerror(
+                "Could not save settings",
+                str(exc),
+                parent=parent if parent is not None else self._root,
+            )
+            return False
+        self._settings = settings
+        return True
+
+    def startup_update_check(self) -> None:
+        if self._closing or not self._settings.auto_check_updates:
+            return
+        if self._update_poll_active:
+            return
+        self._update_poll_active = True
+        results: queue.Queue = queue.Queue(maxsize=1)
+
+        def worker() -> None:
+            try:
+                check = updater_module.check_for_update()
+            except Exception as exc:
+                results.put((None, str(exc)))
+            else:
+                results.put((check, None))
+
+        threading.Thread(
+            target=worker, name="moonanchor-update-check", daemon=True
+        ).start()
+
+        def poll() -> None:
+            if self._closing:
+                self._update_poll_active = False
+                return
+            try:
+                check, error = results.get_nowait()
+            except queue.Empty:
+                try:
+                    self._root.after(120, poll)
+                except tk.TclError:
+                    self._update_poll_active = False
+                return
+            self._update_poll_active = False
+            if error is not None or check is None:
+                return
+            if check.update_available:
+                self._prompt_app_update(check)
+
+        try:
+            self._root.after(120, poll)
+        except tk.TclError:
+            self._update_poll_active = False
+
+    def _prompt_app_update(self, check: updater_module.UpdateCheck) -> None:
+        if self._closing:
+            return
+        notes = (check.notes or "").strip()
+        if len(notes) > 900:
+            notes = notes[:900].rstrip() + "..."
+        message = (
+            f"MOON ANCHOR {check.latest_version} is available "
+            f"(you have {check.current_version}).\n\n"
+            f"Download size: {format_size(check.asset_size or 0)}\n"
+        )
+        if notes:
+            message += f"\n{notes}\n"
+        message += (
+            "\nDownload, verify SHA-256, install, and restart now?"
+        )
+        if messagebox.askyesno(
+            "MOON ANCHOR update available", message, parent=self._root
+        ):
+            self._install_app_update(check)
+
+    def _install_app_update(self, check: updater_module.UpdateCheck) -> bool:
+        if not check.update_available:
+            return False
+        try:
+            target_dir = updater_module.self_update_install_dir()
+        except updater_module.UpdateError as exc:
+            self._set_status(str(exc), "error")
+            messagebox.showinfo(
+                "Updates",
+                f"{exc}.\n\nDownload manually: {check.release_url}",
+                parent=self._root,
+            )
+            return False
+        self._set_busy(True)
+        self._set_status(
+            f"Downloading MOON ANCHOR {check.latest_version}...", "info"
+        )
+        try:
+            self._root.update_idletasks()
+        except tk.TclError:
+            pass
+
+        def progress(done: int, total: int) -> None:
+            percent = 0 if not total else min(100, int(done * 100 / total))
+            self._set_status(
+                f"Downloading MOON ANCHOR {check.latest_version}... "
+                f"{percent}%",
+                "info",
+            )
+            try:
+                self._root.update_idletasks()
+            except tk.TclError:
+                pass
+
+        try:
+            staged = updater_module.stage_update(
+                check, target_dir.parent, progress=progress
+            )
+            self._set_status(
+                "Verified update. Restarting to finish installing...", "info"
+            )
+            try:
+                self._root.update_idletasks()
+            except tk.TclError:
+                pass
+            updater_module.launch_update_helper(
+                staged,
+                target_dir=target_dir,
+                old_pid=os.getpid(),
+                relaunch=True,
+            )
+        except updater_module.UpdateError as exc:
+            self._set_busy(False)
+            self._report_error("Could not install update", str(exc))
+            return False
+        self._closing = True
+        self._set_busy(False)
+        try:
+            self._root.destroy()
+        except tk.TclError:
+            pass
+        return True
+
+    def open_updates_dialog(self) -> None:
+        window = tk.Toplevel(self._root)
+        window.withdraw()
+        window.title("Updates - MOON ANCHOR")
+        window.configure(bg=BG)
+        window.transient(self._root)
+        window.resizable(True, True)
+        window.minsize(640, 540)
+        content = tk.Frame(window, bg=BG)
+        content.pack(fill="both", expand=True, padx=24, pady=20)
+        tk.Label(
+            content,
+            text="Updates",
+            bg=BG,
+            fg=TEXT,
+            font=(self._heading, 17, "bold"),
+            anchor="w",
+        ).pack(fill="x")
+        tk.Label(
+            content,
+            text=(
+                "Check for a newer MOON ANCHOR release and manage mod "
+                "update sources."
+            ),
+            bg=BG,
+            fg=MUTED,
+            font=(self._body, 10),
+            anchor="w",
+        ).pack(fill="x", pady=(2, 0))
+
+        app_card = tk.Frame(
+            content,
+            bg=SURFACE,
+            highlightbackground=BORDER,
+            highlightthickness=1,
+        )
+        app_card.pack(fill="x", pady=(14, 0))
+        app_inner = tk.Frame(app_card, bg=SURFACE)
+        app_inner.pack(fill="x", padx=16, pady=14)
+        tk.Label(
+            app_inner,
+            text="MOON ANCHOR APPLICATION",
+            bg=SURFACE,
+            fg=MUTED,
+            font=(self._mono, 8),
+            anchor="w",
+        ).pack(fill="x")
+        tk.Label(
+            app_inner,
+            text=f"Current version: v{__version__}",
+            bg=SURFACE,
+            fg=TEXT,
+            font=(self._body, 10),
+            anchor="w",
+        ).pack(fill="x", pady=(6, 0))
+        app_status_var = tk.StringVar(
+            master=window,
+            value="Select Check now to look for an application update.",
+        )
+        app_status_label = tk.Label(
+            app_inner,
+            textvariable=app_status_var,
+            bg=SURFACE,
+            fg=MUTED,
+            font=(self._body, 10),
+            anchor="w",
+            justify="left",
+            wraplength=570,
+        )
+        app_status_label.pack(fill="x", pady=(6, 0))
+        app_buttons = tk.Frame(app_inner, bg=SURFACE)
+        app_buttons.pack(fill="x", pady=(10, 0))
+        app_check_btn = ttk.Button(
+            app_buttons,
+            text="Check now",
+            style="Secondary.TButton",
+            command=lambda: check_app_now(),
+        )
+        app_check_btn.pack(side="left")
+        app_install_btn = ttk.Button(
+            app_buttons,
+            text="Install update",
+            style="Primary.TButton",
+            state="disabled",
+            command=lambda: install_app_now(),
+        )
+        app_install_btn.pack(side="left", padx=(10, 0))
+        auto_var = tk.BooleanVar(
+            master=window, value=self._settings.auto_check_updates
+        )
+
+        def toggle_auto_check() -> None:
+            desired = bool(auto_var.get())
+            candidate = updater_module.AppSettings(
+                auto_check_updates=desired,
+                mod_catalog_url=self._settings.mod_catalog_url,
+            )
+            if not self._save_settings(candidate, parent=window):
+                auto_var.set(self._settings.auto_check_updates)
+
+        tk.Checkbutton(
+            app_inner,
+            text=(
+                "Check for updates automatically when MOON ANCHOR starts"
+            ),
+            variable=auto_var,
+            command=toggle_auto_check,
+            bg=SURFACE,
+            fg=TEXT,
+            activebackground=SURFACE,
+            activeforeground=TEXT,
+            selectcolor=SURFACE_ALT,
+            highlightthickness=0,
+            bd=0,
+            font=(self._body, 10),
+            anchor="w",
+            justify="left",
+        ).pack(fill="x", pady=(10, 0))
+
+        mod_card = tk.Frame(
+            content,
+            bg=SURFACE,
+            highlightbackground=BORDER,
+            highlightthickness=1,
+        )
+        mod_card.pack(fill="both", expand=True, pady=(14, 16))
+        mod_inner = tk.Frame(mod_card, bg=SURFACE)
+        mod_inner.pack(fill="both", expand=True, padx=16, pady=14)
+        tk.Label(
+            mod_inner,
+            text="MOD UPDATES",
+            bg=SURFACE,
+            fg=MUTED,
+            font=(self._mono, 8),
+            anchor="w",
+        ).pack(fill="x")
+        tk.Label(
+            mod_inner,
+            text=(
+                "Optional static mod catalog URL (https) for one-click "
+                "updates. You can also select an installed mod in the main "
+                "window and use Update selected... with a downloaded "
+                ".moonmod file."
+            ),
+            bg=SURFACE,
+            fg=MUTED,
+            font=(self._body, 10),
+            anchor="w",
+            justify="left",
+            wraplength=570,
+        ).pack(fill="x", pady=(6, 0))
+        catalog_var = tk.StringVar(
+            master=window, value=self._settings.mod_catalog_url or ""
+        )
+        entry_row = tk.Frame(mod_inner, bg=SURFACE)
+        entry_row.pack(fill="x", pady=(10, 0))
+        catalog_entry = tk.Entry(
+            entry_row,
+            textvariable=catalog_var,
+            bg=BG,
+            fg=TEXT,
+            insertbackground=TEXT,
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground=BORDER,
+            highlightcolor=ACCENT,
+            font=(self._mono, 9),
+        )
+        catalog_entry.pack(side="left", fill="x", expand=True, ipady=6)
+        mod_check_btn = ttk.Button(
+            entry_row,
+            text="Check mod updates",
+            style="Secondary.TButton",
+            command=lambda: check_mod_updates(),
+        )
+        mod_check_btn.pack(side="left", padx=(10, 0))
+        mod_status_var = tk.StringVar(
+            master=window,
+            value="Enter a catalog URL to check installed mods for updates.",
+        )
+        mod_status_label = tk.Label(
+            mod_inner,
+            textvariable=mod_status_var,
+            bg=SURFACE,
+            fg=MUTED,
+            font=(self._body, 10),
+            anchor="w",
+            justify="left",
+            wraplength=570,
+        )
+        mod_status_label.pack(fill="x", pady=(8, 0))
+        list_frame = tk.Frame(mod_inner, bg=SURFACE)
+        list_frame.pack(fill="both", expand=True, pady=(8, 0))
+        mod_listbox = tk.Listbox(
+            list_frame,
+            bg=BG,
+            fg=TEXT,
+            selectbackground="#2b151b",
+            selectforeground=TEXT,
+            highlightthickness=1,
+            highlightbackground=BORDER,
+            highlightcolor=ACCENT,
+            relief="flat",
+            font=(self._body, 10),
+            height=4,
+            activestyle="none",
+            exportselection=False,
+        )
+        mod_scroll = ttk.Scrollbar(
+            list_frame,
+            orient="vertical",
+            command=mod_listbox.yview,
+            style="Mods.Vertical.TScrollbar",
+        )
+        mod_listbox.configure(yscrollcommand=mod_scroll.set)
+        mod_scroll.pack(side="right", fill="y")
+        mod_listbox.pack(side="left", fill="both", expand=True)
+        mod_buttons = tk.Frame(mod_inner, bg=SURFACE)
+        mod_buttons.pack(fill="x", pady=(10, 0))
+        update_mod_btn = ttk.Button(
+            mod_buttons,
+            text="Update selected mod...",
+            style="Primary.TButton",
+            state="disabled",
+            command=lambda: update_catalog_mod(),
+        )
+        update_mod_btn.pack(side="left")
+        dialog_state: dict[str, Any] = {"updates": [], "check": None}
+
+        def check_app_now() -> None:
+            if not window.winfo_exists():
+                return
+            app_check_btn.configure(state="disabled")
+            app_install_btn.configure(state="disabled")
+            app_status_label.configure(fg=MUTED)
+            app_status_var.set("Checking GitHub Releases...")
+            window.update_idletasks()
+            try:
+                check = updater_module.check_for_update()
+            except updater_module.UpdateError as exc:
+                app_status_label.configure(fg=ERROR)
+                app_status_var.set(f"Could not check for updates: {exc}")
+                app_check_btn.configure(state="normal")
+                return
+            dialog_state["check"] = check
+            if check.update_available:
+                app_status_label.configure(fg=GOLD)
+                app_status_var.set(
+                    f"Update available: v{check.latest_version} "
+                    f"(you have v{check.current_version}, download "
+                    f"{format_size(check.asset_size or 0)})."
+                )
+                app_install_btn.configure(state="normal")
+            else:
+                app_status_label.configure(fg=SUCCESS)
+                app_status_var.set(
+                    f"MOON ANCHOR {check.current_version} is up to date."
+                )
+            app_check_btn.configure(state="normal")
+
+        def install_app_now() -> None:
+            check = dialog_state.get("check")
+            if check is None or not check.update_available:
+                return
+            self._install_app_update(check)
+
+        def check_mod_updates() -> None:
+            if not window.winfo_exists():
+                return
+            url = catalog_var.get().strip()
+            if not url:
+                mod_status_label.configure(fg=ERROR)
+                mod_status_var.set("Enter a mod catalog https URL first.")
+                return
+            candidate = updater_module.AppSettings(
+                auto_check_updates=self._settings.auto_check_updates,
+                mod_catalog_url=url,
+            )
+            if not self._save_settings(candidate, parent=window):
+                mod_status_label.configure(fg=ERROR)
+                mod_status_var.set(
+                    "Could not save the mod catalog URL; see the error."
+                )
+                return
+            mod_check_btn.configure(state="disabled")
+            update_mod_btn.configure(state="disabled")
+            mod_status_label.configure(fg=MUTED)
+            mod_status_var.set("Checking mod catalog...")
+            window.update_idletasks()
+            try:
+                updates = self._session.check_mod_updates(url)
+            except ManagerError as exc:
+                dialog_state["updates"] = []
+                mod_listbox.delete(0, "end")
+                mod_status_label.configure(fg=ERROR)
+                mod_status_var.set(str(exc))
+                mod_check_btn.configure(state="normal")
+                return
+            mod_check_btn.configure(state="normal")
+            dialog_state["updates"] = list(updates)
+            mod_listbox.delete(0, "end")
+            if not updates:
+                mod_status_label.configure(fg=SUCCESS)
+                mod_status_var.set(
+                    "No updates found for installed mods in this catalog."
+                )
+                return
+            for info in updates:
+                version = info.available_version or "newer bundle"
+                mod_listbox.insert(
+                    "end",
+                    f"{info.display_name} -> {version} "
+                    f"({format_size(info.bundle_size)})",
+                )
+            mod_status_label.configure(fg=GOLD)
+            mod_status_var.set(
+                f"{len(updates)} mod update(s) available. Select one and "
+                "choose Update selected mod..."
+            )
+            mod_listbox.selection_set(0)
+            mod_listbox.see(0)
+            update_mod_btn.configure(state="normal")
+
+        def on_mod_select(_event: Any = None) -> None:
+            state = (
+                "normal"
+                if mod_listbox.curselection()
+                and dialog_state["updates"]
+                else "disabled"
+            )
+            update_mod_btn.configure(state=state)
+
+        mod_listbox.bind("<<ListboxSelect>>", on_mod_select)
+
+        def update_catalog_mod() -> None:
+            selection = mod_listbox.curselection()
+            updates = dialog_state["updates"]
+            if not selection or not updates:
+                return
+            info = updates[selection[0]]
+            url = (
+                self._settings.mod_catalog_url
+                or catalog_var.get().strip()
+            )
+            window.destroy()
+            if url:
+                self.update_mod_from_catalog(url, info.mod_id)
+
+        def close_dialog() -> None:
+            if window.winfo_exists():
+                window.destroy()
+
+        close_button = ttk.Button(
+            content,
+            text="Close",
+            style="Secondary.TButton",
+            command=close_dialog,
+        )
+        close_button.pack(side="right")
+        window.protocol("WM_DELETE_WINDOW", close_dialog)
+        window.bind("<Escape>", lambda event: close_dialog())
+        screen_w = self._root.winfo_screenwidth()
+        screen_h = self._root.winfo_screenheight()
+        width = min(700, screen_w - 60)
+        height = min(640, screen_h - 100)
+        self._center_dialog(window, width, height)
+        window.deiconify()
+        window.update_idletasks()
+        _apply_dark_titlebar(window)
+        close_button.focus_set()
+        try:
+            window.grab_set()
+        except tk.TclError:
+            pass
+        self._root.wait_window(window)
 
     def _center_dialog(self, window: Any, width: int, height: int) -> None:
         self._root.update_idletasks()
@@ -1517,11 +2355,16 @@ def run_gui(
             env=values,
             opener=opener,
         )
-        window = ModManagerWindow(root, session)
+        settings_path = updater_module.default_settings_path(values)
+        window = ModManagerWindow(
+            root, session, settings_path=settings_path, env=values
+        )
         root.deiconify()
         root.update_idletasks()
         _apply_dark_titlebar(root)
         window.focus_initial()
+        if window._settings.auto_check_updates:
+            root.after(700, window.startup_update_check)
         root.mainloop()
         return 0
     finally:
@@ -1538,6 +2381,7 @@ __all__ = [
     "ModManagerSession",
     "ModManagerWindow",
     "ModSummary",
+    "ModUpdateInfo",
     "PreparedChange",
     "SPLASH_DISPLAY_NAME",
     "SetupCheck",
