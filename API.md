@@ -108,6 +108,8 @@ and `BUNDLE_SUFFIX` (`.moonmod`). Static catalogs (format version 2; version
 `resolve_catalog_bundle_path(catalog, entry, bundle_dir=None)`,
 `resolve_catalog_bundle_url(catalog, entry)`,
 `download_catalog_bundle(catalog, mod_id, output_path)`,
+`render_catalog_page(catalog, *, title=None)`,
+`write_catalog_page(catalog, output_path, *, title=None)`,
 `ModCatalog`, `ModCatalogDisplay`, `ModCatalogEntry`, `ModCatalogError`, and
 `MOD_CATALOG_FORMAT_VERSION` (all in `moonanchor.adapters.record`).
 Optional display metadata is supplied as a `{mod_id: ModCatalogDisplay}`
@@ -119,6 +121,11 @@ a hosted catalog resolve against that URL through `resolve_catalog_bundle_url`.
 `.moonmod` path using HTTPS-only redirects, expected size/SHA-256 checks, and
 full bundle metadata validation without overwriting existing files; network
 access is never automatic and the package remains stdlib-only.
+`render_catalog_page` returns deterministic, script-free static HTML with
+inline styles, a restrictive Content-Security-Policy meta tag, HTML-escaped
+catalog metadata, no external resources, and no local filesystem paths;
+`write_catalog_page` writes it to a new path without overwriting and rejects
+existing outputs, missing parent directories, and link components.
 
 ## CLI
 
@@ -142,6 +149,7 @@ Run via the installed `moonanchor` console script or `python -m moonanchor
 - `catalog verify <catalog.json-or-https-url> [--bundle-dir <dir>] [--skip-remote | --download]`
 - `catalog list <catalog.json-or-https-url> [--json]`
 - `catalog show <catalog.json-or-https-url> <mod-id>`
+- `catalog page <catalog.json-or-https-url> --output <page.html> [--title <title>]`
 - `catalog download <catalog.json-or-https-url> <mod-id> --output <file.moonmod>`
 - `catalog install <catalog.json-or-https-url> <mod-id> [--download] [--repak <exe>] [--game-root <dir>] [--state-dir <dir>] [--apply]`
 

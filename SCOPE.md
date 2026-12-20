@@ -29,8 +29,9 @@ framework core plus an offline browser AP planner.
   display metadata, `catalog list`/`show`/`install`/`download` UX, local
   verification with strict JSON, checksum, and metadata validation, hosted
   `https://` catalog URLs with relative bundle resolution, and explicit opt-in
-  verified remote bundle downloads (offline by default), plus optional bundle
-  SHA-256 pinning on install.
+  verified remote bundle downloads (offline by default), a generated
+  script-free static catalog browser page, plus optional bundle SHA-256
+  pinning on install.
 - An optional Windows standalone executable archive built and smoke-tested in
   CI from the same Python package; the wheel remains the primary runtime.
 - Deterministic mutation/fuzz robustness tests, Windows/Linux/macOS CI across
@@ -61,9 +62,6 @@ framework core plus an offline browser AP planner.
 ## Future work
 
 - A self-owned Unreal sample project and its content loader.
-- A generated hosted catalog browser web page (hosted catalog JSON and CLI
-  opt-in downloads are implemented; the static hosting layout is documented
-  in `docs/catalog-hosting.md`).
 - Further operation handlers (including high-risk opaque/raw asset
   replacement and script/MCPK editing decisions) and conflict diagnostics.
 - Plugin API stability and community beta.

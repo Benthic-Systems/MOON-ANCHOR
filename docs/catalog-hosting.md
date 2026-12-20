@@ -19,6 +19,7 @@ relative:
 site/
   catalog/
     catalog.json
+    index.html
     bundles/
       my-mod.moonmod
       other-mod.moonmod
@@ -66,6 +67,29 @@ Catalog format version 2 stores the merged `display` object; version 1
 catalogs without display metadata remain readable. Catalog output is
 deterministic and never overwrites an existing file, so remove or rename an
 old catalog before rebuilding.
+
+## Generated static catalog page
+
+Generate a script-free browser page from a local or hosted catalog JSON:
+
+```powershell
+python -B -m moonanchor catalog page site\catalog\catalog.json --output site\catalog\index.html
+python -B -m moonanchor catalog page site\catalog\catalog.json --output site\catalog\index.html --title "My Mods"
+python -B -m moonanchor catalog page https://example.test/mods/catalog/catalog.json --output site\catalog\index.html
+```
+
+The page is deterministic, self-contained static HTML with inline CSS only:
+no scripts, tracking, external resources, or local filesystem paths. Display
+metadata, URLs, identifiers, and checksums are HTML-escaped, and the page
+includes a restrictive `Content-Security-Policy` meta tag. It shows the
+profile, entry count, catalog format version, each entry's display metadata
+and tags, bundle link (relative path for local entries or resolved HTTPS URL
+for a hosted catalog), size/SHA-256/pak metadata, and ready-to-run commands.
+Commands reference the hosted catalog URL when the catalog was loaded from
+HTTPS, or `catalog.json` for a local catalog; put the generated page beside
+`catalog.json` so relative bundle links and commands work. `catalog page`
+with an HTTPS catalog URL reads only the catalog JSON and never downloads
+bundles. Existing output files are never overwritten.
 
 ## Client flows
 
@@ -148,8 +172,8 @@ many remote entries were skipped.
 - Do not commit bundles, keys, extracted game assets, or decompiled scripts to
   the MOON ANCHOR repository. Host bundles in a separate static site, release
   assets, or another location allowed by the repository content policy.
-- Do not add analytics or executable scripts to a hosted catalog page;
-  catalogs are static JSON and need no executable content.
+- Generated `catalog page` HTML contains no scripts, analytics, or
+  external resources; keep it that way if you customize the output.
 
 ## Publishing checklist
 
@@ -161,6 +185,9 @@ many remote entries were skipped.
       sizes, and SHA-256 digests.
 - [ ] Replace bundle files only with new content and rebuild the catalog;
       never leave an old catalog pointing at changed bundles.
+- [ ] Optionally generate `catalog page <catalog> --output <dir>\index.html`
+      for a static browser page, then open it locally and check entries,
+      relative bundle links, checksums, and commands.
 - [ ] Publish bundles and `catalog.json` together, then verify the hosted
       catalog from the public URL with `catalog list`, `catalog verify
       --download`, and `catalog show` as a player would.

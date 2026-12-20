@@ -29,10 +29,12 @@ from moonanchor.adapters.record import (
     load_catalog_metadata,
     load_mod_catalog,
     load_mod_catalog_url,
+    render_catalog_page,
     resolve_catalog_bundle_path,
     resolve_catalog_bundle_url,
     verify_mod_catalog,
     verify_mod_catalog_entry,
+    write_catalog_page,
 )
 from moonanchor.adapters.record import mod_catalog as mod_catalog_module
 from tests.test_record_bundle import FakeRepak, write_manifest, write_stage
@@ -1426,6 +1428,201 @@ class HostedCatalogTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("only applies to remote", stderr)
         self.assertEqual(opened, [])
+
+    def test_cli_catalog_page_local_and_hosted(self):
+        local_output = self.dist / "index.html"
+        code, stdout, stderr = self.run_cli(
+            [
+                "catalog",
+                "page",
+                str(self.catalog_path),
+                "--output",
+                str(local_output),
+                "--title",
+                "My <Catalog>",
+            ]
+        )
+        self.assertEqual(code, 0, stderr)
+        self.assertIn("Wrote catalog page:", stdout)
+        self.assertIn("entries=2", stdout)
+        page = local_output.read_text(encoding="utf-8")
+        self.assertIn("<title>My &lt;Catalog&gt;</title>", page)
+        self.assertIn("bundles/alpha-mod.moonmod", page)
+        self.assertNotIn(str(self.base), page)
+        self.assertIn("catalog.json", page)
+
+        code, stdout, stderr = self.run_cli(
+            [
+                "catalog",
+                "page",
+                str(self.catalog_path),
+                "--output",
+                str(local_output),
+            ]
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("already exists", stderr)
+
+        hosted_output = self.dist / "hosted.html"
+        patcher, opened = self.network(
+            {self.catalog_url: self.catalog_bytes}
+        )
+        with patcher:
+            code, stdout, stderr = self.run_cli(
+                [
+                    "catalog",
+                    "page",
+                    self.catalog_url,
+                    "--output",
+                    str(hosted_output),
+                ]
+            )
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(opened, [self.catalog_url])
+        hosted = hosted_output.read_text(encoding="utf-8")
+        self.assertIn(self.url_a, hosted)
+        self.assertIn(self.url_b, hosted)
+        self.assertIn(
+            f'catalog download &quot;{self.catalog_url}&quot; '
+            '&quot;alpha-mod&quot; --output &quot;alpha-mod.moonmod&quot;',
+            hosted,
+        )
+        self.assertIn("--download", hosted)
+        self.assertNotIn(str(self.base), hosted)
+
+        bad_output = self.dist / "bad.html"
+        code, stdout, stderr = self.run_cli(
+            [
+                "catalog",
+                "page",
+                "http://example.test/catalog.json",
+                "--output",
+                str(bad_output),
+            ]
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("local path or https:// URL", stderr)
+        self.assertFalse(bad_output.exists())
+
+        code, stdout, stderr = self.run_cli(
+            [
+                "catalog",
+                "page",
+                str(self.catalog_path),
+                "--output",
+                str(bad_output),
+                "--title",
+                "   ",
+            ]
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("page title", stderr)
+        self.assertFalse(bad_output.exists())
+
+
+class CatalogPageTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name)
+        self.dist = self.base / "dist"
+        self.bundles = self.dist / "bundles"
+        self.bundles.mkdir(parents=True)
+        built_a, _, _ = build_bundle(self.base, mod_id="alpha-mod")
+        built_b, _, _ = build_bundle(
+            self.base, mod_id="beta-mod", pak_bytes=b"other pak bytes"
+        )
+        self.bundle_a = self.bundles / "alpha-mod.moonmod"
+        self.bundle_b = self.bundles / "beta-mod.moonmod"
+        built_a.replace(self.bundle_a)
+        built_b.replace(self.bundle_b)
+        self.catalog_path = self.dist / "catalog.json"
+
+    def test_render_page_escapes_text_and_has_no_scripts(self):
+        metadata = {
+            "beta-mod": ModCatalogDisplay(name="Beta Mod"),
+            "alpha-mod": ModCatalogDisplay(
+                name='Alpha <script>alert("x")</script>',
+                description="Uses & <b>bold</b> safely.",
+                author='A "Quoted" <Author>',
+                version="1.0.0",
+                homepage="https://example.test/mod?a=1&b=2",
+                tags=("<tag>", "quality&life"),
+            ),
+        }
+        catalog = build_mod_catalog(
+            [self.bundle_a, self.bundle_b],
+            self.catalog_path,
+            metadata=metadata,
+        )
+        page = render_catalog_page(catalog)
+        self.assertEqual(page, render_catalog_page(catalog))
+        self.assertTrue(page.startswith("<!DOCTYPE html>\n"))
+        self.assertIn("default-src 'none'", page)
+        self.assertIn("style-src 'unsafe-inline'", page)
+        self.assertNotIn("<script", page)
+        self.assertNotIn("<b>", page)
+        self.assertIn(
+            "Alpha &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;", page
+        )
+        self.assertIn("Uses &amp; &lt;b&gt;bold&lt;/b&gt; safely.", page)
+        self.assertIn("A &quot;Quoted&quot; &lt;Author&gt;", page)
+        self.assertIn(
+            'href="https://example.test/mod?a=1&amp;b=2"', page
+        )
+        self.assertIn("<li>&lt;tag&gt;</li><li>quality&amp;life</li>", page)
+        self.assertIn("href=\"bundles/alpha-mod.moonmod\"", page)
+        self.assertIn("bundles/beta-mod.moonmod", page)
+        self.assertIn(catalog.entries[0].bundle_sha256, page)
+        self.assertIn("catalog.json", page)
+        self.assertIn("--apply", page)
+        self.assertNotIn(str(self.base), page)
+        self.assertNotIn("<img", page)
+        self.assertNotIn("@import", page)
+        self.assertEqual(page.count('<li class="entry">'), 2)
+        self.assertIn("Profile record.pc", page)
+        self.assertIn("Catalog format version 2", page)
+
+    def test_write_page_validates_title_paths_and_no_overwrite(self):
+        catalog = build_mod_catalog(
+            [self.bundle_a, self.bundle_b], self.catalog_path
+        )
+        output = self.dist / "index.html"
+        result = write_catalog_page(
+            catalog, output, title="Catalog & <Index>"
+        )
+        self.assertEqual(result, output)
+        content = output.read_text(encoding="utf-8")
+        self.assertEqual(content, render_catalog_page(catalog, title="Catalog & <Index>"))
+        self.assertIn("<title>Catalog &amp; &lt;Index&gt;</title>", content)
+        with self.assertRaisesRegex(ModCatalogError, "already exists"):
+            write_catalog_page(catalog, output)
+        self.assertEqual(output.read_text(encoding="utf-8"), content)
+
+        missing_parent = self.base / "missing" / "page.html"
+        with self.assertRaisesRegex(ModCatalogError, "does not exist"):
+            write_catalog_page(catalog, missing_parent)
+        with self.assertRaisesRegex(ModCatalogError, "must be a path"):
+            write_catalog_page(catalog, 42)  # type: ignore[arg-type]
+        with self.assertRaisesRegex(ModCatalogError, "must be a ModCatalog"):
+            render_catalog_page("not a catalog")  # type: ignore[arg-type]
+
+        for bad_title in ("", "  spaced  ", "bad\x07title", "x" * 201):
+            with self.subTest(title=bad_title[:20]):
+                bad_output = self.dist / "bad.html"
+                with self.assertRaisesRegex(ModCatalogError, "page title"):
+                    write_catalog_page(catalog, bad_output, title=bad_title)
+                self.assertFalse(bad_output.exists())
+
+        with mock.patch.object(
+            mod_catalog_module, "_MAX_CATALOG_PAGE_BYTES", 10
+        ):
+            with self.assertRaisesRegex(ModCatalogError, "exceeds 8 MiB"):
+                render_catalog_page(catalog)
+            never = self.dist / "never.html"
+            with self.assertRaisesRegex(ModCatalogError, "exceeds 8 MiB"):
+                write_catalog_page(catalog, never)
+            self.assertFalse(never.exists())
 
 
 if __name__ == "__main__":

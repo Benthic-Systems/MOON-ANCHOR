@@ -457,6 +457,7 @@ python -B -m moonanchor catalog verify dist\catalog.json
 python -B -m moonanchor catalog verify dist\catalog.json --skip-remote
 python -B -m moonanchor catalog install dist\catalog.json my-mod
 python -B -m moonanchor catalog install dist\catalog.json my-mod --apply
+python -B -m moonanchor catalog page dist\catalog.json --output dist\index.html
 
 # Hosted catalog URLs are explicit opt-in network access
 python -B -m moonanchor catalog list https://example.test/mods/catalog.json
@@ -503,9 +504,12 @@ overwrites an existing file. `catalog verify --download` and
 `catalog install --download` use temporary downloaded copies; installs
 remain dry-run until `--apply`. A catalog is discovery metadata only, not a
 trust grant: installing any downloaded bundle still runs full bundle
-validation and `repak` verification. See
-[catalog-hosting.md](catalog-hosting.md) for a GitHub Pages-compatible static
-layout.
+validation and `repak` verification. `catalog page` generates a
+deterministic, self-contained HTML catalog browser with HTML-escaped display
+metadata, resolved download URLs, checksums, and ready-to-run commands; it
+never includes scripts, external resources, or local filesystem paths and
+never overwrites existing output. See [catalog-hosting.md](catalog-hosting.md)
+for a GitHub Pages-compatible static layout.
 
 Never commit encryption keys, extracted game assets, decompiled scripts, or
 build caches. Keep local game paths, caches, and package artifacts in

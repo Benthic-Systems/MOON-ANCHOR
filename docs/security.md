@@ -38,7 +38,14 @@ modifying a game installation.
   entry or downloads a remote entry to a temporary directory when
   `--download` is explicit, then reuses the pinned bundle installer;
   `install <bundle> --sha256` and `catalog install` pin expected bundle
-  archive hashes before installation.
+  archive hashes before installation. Generated catalog pages
+  (`catalog page`) are treated as static untrusted HTML output: rendering
+  deterministically escapes every catalog field (display metadata, URLs,
+  ids, checksums), emits no scripts, tracking, external resources, or local
+  filesystem paths, adds a restrictive Content-Security-Policy meta tag, and
+  writes only to a new caller-selected path without following links or
+  overwriting existing files. Generating a page from an `https://` catalog URL
+  reads only the bounded catalog JSON and never downloads bundles.
 - Map operations interpret only self-contained scalar key/value bodies
   (`Bool`, `Float`, `Int`, `Str`) and reject FName, object-reference, and
   complex map types; unedited opaque bytes are preserved verbatim.
