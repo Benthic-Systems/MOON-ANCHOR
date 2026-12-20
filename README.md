@@ -44,13 +44,28 @@ Unreal sample project is still future work.
 
 ### Windows players (no Python required)
 
-Download `moonanchor-win64.zip` from the
-[latest release](https://github.com/Benthic-Systems/MOON-ANCHOR/releases/latest)
+Download
+[`moonanchor-win64.zip`](https://github.com/Benthic-Systems/MOON-ANCHOR/releases/latest/download/moonanchor-win64.zip)
+from the [latest release](https://github.com/Benthic-Systems/MOON-ANCHOR/releases/latest)
 (or the versioned `moonanchor-<version>-win64.zip`), verify it against
 `SHA256SUMS-windows-exe`, unzip it, and run `moonanchor.exe`. The archive
 includes the pinned `repak.exe` tool with its licenses and `QUICKSTART.txt`.
 The [project site](https://benthic-systems.github.io/MOON-ANCHOR/) also links
 the AP Planner, which runs directly in a browser with no installation.
+
+From the extracted folder, run the executable in PowerShell:
+
+```powershell
+.\moonanchor.exe --help
+.\moonanchor.exe validate path\to\manifest.json
+.\moonanchor.exe install path\to\mod
+.\moonanchor.exe install path\to\mod --apply
+.\moonanchor.exe uninstall <mod-id> --apply
+```
+
+Review the dry-run plan before passing `--apply`, and close Fate/EXTRA Record
+before applying or uninstalling. Backups and install records stay in your
+per-user state directory, and uninstall restores the original files.
 
 ### Python package (wheel or source)
 
