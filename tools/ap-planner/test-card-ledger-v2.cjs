@@ -1,6 +1,6 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict'),os=require('node:os'),childProcess=require('node:child_process'),crypto=require('node:crypto');
-const buildSite=require(path.join(__dirname,'build-site.cjs'));
+const buildSite=require(path.join(__dirname,'..','website','build-site.cjs'));
 const html=fs.readFileSync(path.join(__dirname,'card-ledger-v2.html'),'utf8');
 const dataScript=fs.readFileSync(path.join(__dirname,'card-data.js'),'utf8');
 
@@ -615,12 +615,12 @@ test('load starter deck reports missing card data without touching slots',()=>{
 test('build-site.cjs emits a landing page and the planner under AP-PLANNER',()=>{
 	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-site-'));
 	try{
-		const buildScript=path.join(__dirname,'build-site.cjs');
+		const buildScript=path.join(__dirname,'..','website','build-site.cjs');
 		const result=childProcess.spawnSync(process.execPath,[buildScript,tempDir],{encoding:'utf8'});
 		assert.equal(result.status,0,'build-site.cjs failed: '+(result.stderr||result.stdout));
 		const expectedDataName='card-data.'+crypto.createHash('sha256').update(dataScript).digest('hex').slice(0,10)+'.js';
 		assert.notEqual(expectedDataName,'card-data.js','data file name must be content-hashed');
-		assert.deepEqual(fs.readdirSync(tempDir).sort(),['AP-PLANNER','favicon.svg','guides','index.html','logo.svg','og-image.png']);
+		assert.deepEqual(fs.readdirSync(tempDir).sort(),['AP-PLANNER','favicon.svg','guides','index.html','logo.svg','mods','og-image.png']);
 		const plannerDir=path.join(tempDir,'AP-PLANNER');
 		assert.deepEqual(fs.readdirSync(plannerDir).sort(),[expectedDataName,'card-icons.js','favicon.svg','fonts','images','index.html','logo.svg']);
 		const imageFiles=fs.readdirSync(path.join(plannerDir,'images')).sort();
@@ -669,7 +669,7 @@ test('build-site.cjs removes the previously referenced hashed data file only',()
 		fs.writeFileSync(path.join(plannerDir,'index.html'),'<script src="'+stale+'"></script>');
 		fs.writeFileSync(path.join(tempDir,'notes.txt'),'keep');
 		assert.deepEqual(buildSite.previousDataFiles(plannerDir),[stale]);
-		const result=childProcess.spawnSync(process.execPath,[path.join(__dirname,'build-site.cjs'),tempDir],{encoding:'utf8'});
+		const result=childProcess.spawnSync(process.execPath,[path.join(__dirname,'..','website','build-site.cjs'),tempDir],{encoding:'utf8'});
 		assert.equal(result.status,0,'build-site.cjs failed: '+(result.stderr||result.stdout));
 		assert.equal(fs.existsSync(path.join(plannerDir,stale)),false,'previously referenced data file should be removed');
 		assert.equal(fs.existsSync(path.join(plannerDir,unrelated)),true,'unrelated file with the same naming pattern must be kept');
@@ -690,7 +690,7 @@ test('build-site.cjs keeps unrelated planner files',()=>{
 		const iconsDir=path.join(plannerDir,'icons');
 		fs.mkdirSync(iconsDir);
 		fs.writeFileSync(path.join(iconsDir,'unrelated.svg'),'keep icon');
-		const result=childProcess.spawnSync(process.execPath,[path.join(__dirname,'build-site.cjs'),tempDir],{encoding:'utf8'});
+		const result=childProcess.spawnSync(process.execPath,[path.join(__dirname,'..','website','build-site.cjs'),tempDir],{encoding:'utf8'});
 		assert.equal(result.status,0,'build-site.cjs failed: '+(result.stderr||result.stdout));
 		assert.equal(fs.readFileSync(path.join(plannerDir,'notes.txt'),'utf8'),'keep me');
 		assert.equal(fs.readFileSync(path.join(imagesDir,'unrelated.png'),'utf8'),'keep me too');
@@ -715,15 +715,21 @@ test('build-site.cjs refuses to overwrite the planner source on Windows',()=>{
 	const tempDir=fs.mkdtempSync(path.join(os.tmpdir(),'ap-planner-guard-'));
 	try{
 		const toolsDir=path.join(tempDir,'tools');
-		const sourceCopy=path.join(toolsDir,'ap-planner');
-		fs.mkdirSync(sourceCopy,{recursive:true});
-		for(const name of ['build-site.cjs','card-ledger-v2.html','card-data.js','landing.html']){
-			fs.copyFileSync(path.join(__dirname,name),path.join(sourceCopy,name));
+		const websiteCopy=path.join(toolsDir,'website');
+		const plannerCopy=path.join(toolsDir,'ap-planner');
+		fs.mkdirSync(websiteCopy,{recursive:true});
+		fs.mkdirSync(plannerCopy,{recursive:true});
+		for(const name of ['build-site.cjs','landing.html','mod-browser.html','mod-browser.css']){
+			fs.copyFileSync(path.join(__dirname,'..','website',name),path.join(websiteCopy,name));
 		}
-		const result=childProcess.spawnSync(process.execPath,[path.join(sourceCopy,'build-site.cjs'),toolsDir],{encoding:'utf8'});
-		assert.notEqual(result.status,0,'build must refuse to replace its own source directory');
+		for(const name of ['card-ledger-v2.html','card-data.js']){
+			fs.copyFileSync(path.join(__dirname,name),path.join(plannerCopy,name));
+		}
+		const result=childProcess.spawnSync(process.execPath,[path.join(websiteCopy,'build-site.cjs'),toolsDir],{encoding:'utf8'});
+		assert.notEqual(result.status,0,'build must refuse to replace the planner source directory');
 		assert.match(String(result.stderr||result.stdout),/planner source directory/i);
-		assert.deepEqual(fs.readdirSync(sourceCopy).sort(),['build-site.cjs','card-data.js','card-ledger-v2.html','landing.html'],'source must be intact and unmodified');
+		assert.deepEqual(fs.readdirSync(websiteCopy).sort(),['build-site.cjs','landing.html','mod-browser.css','mod-browser.html'],'website source must be intact and unmodified');
+		assert.deepEqual(fs.readdirSync(plannerCopy).sort(),['card-data.js','card-ledger-v2.html'],'planner source must be intact and unmodified');
 	}finally{
 		fs.rmSync(tempDir,{recursive:true,force:true});
 	}
@@ -738,7 +744,10 @@ test('GitHub Pages workflow builds, tests, and deploys dist',()=>{
 	assert.match(workflow,/permissions:[\s\S]*?\bid-token:\s*write\b/);
 	for(const action of ['actions/checkout@','actions/configure-pages@','actions/upload-pages-artifact@','actions/deploy-pages@'])
 		assert.ok(workflow.includes(action),'workflow missing '+action);
-	assert.match(workflow,/node\s+tools\/ap-planner\/build-site\.cjs\s+dist\b/);
+	assert.match(workflow,/tools\/website\/\*\*/);
+	assert.match(workflow,/tools\/ap-planner\/\*\*/);
+	assert.match(workflow,/node\s+tools\/website\/build-site\.cjs\s+dist\b/);
+	assert.match(workflow,/node\s+tools\/website\/test-site-build\.cjs\b/);
 	assert.match(workflow,/node\s+tools\/ap-planner\/test-card-ledger-v2\.cjs\b/);
 	assert.match(workflow,/uses:\s*actions\/upload-pages-artifact@[\s\S]*?path:\s*dist\b/);
 });

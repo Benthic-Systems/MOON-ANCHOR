@@ -5,7 +5,7 @@
 ## Tests
 
 - [ ] `python -B -m unittest discover -s tests`
-- [ ] `node tools/ap-planner/test-site-build.cjs`
+- [ ] `node tools/website/test-site-build.cjs`
 - [ ] `node tools/ap-planner/test-card-ledger-v2.cjs`
 
 ## Checklist

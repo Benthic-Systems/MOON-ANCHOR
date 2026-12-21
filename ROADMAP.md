@@ -40,7 +40,8 @@ commitments.
   2026-12-20 loose `Script.uep` startup probe with stock restore. Valid
   `Script.uep` payload/script compatibility remains unverified.
 - Offline browser AP planner with bundled demo data; planner-specific ideas
-  remain in `tools/ap-planner/ROADMAP.md`.
+  remain in `tools/ap-planner/ROADMAP.md`, and the project site (landing page,
+  guides, Mod Browser) is documented in `tools/website/SITE.md`.
 
 ## Optional future work
 

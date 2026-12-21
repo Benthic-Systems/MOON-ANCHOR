@@ -1,10 +1,11 @@
-name: Deploy AP planner to GitHub Pages
+name: Deploy project site to GitHub Pages
 
 on:
   push:
     branches:
       - main
     paths:
+      - 'tools/website/**'
       - 'tools/ap-planner/**'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
@@ -26,16 +27,16 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Build static site
-        run: node tools/ap-planner/build-site.cjs dist
+        run: node tools/website/build-site.cjs dist
 
       - name: Verify bundled card icons
         run: |
           test -f "dist/AP-PLANNER/card-icons.js"
           test -d "dist/AP-PLANNER/images"
 
-      - name: Run site and planner tests
+      - name: Run website and planner tests
         run: |
-          node tools/ap-planner/test-site-build.cjs
+          node tools/website/test-site-build.cjs
           node tools/ap-planner/test-card-ledger-v2.cjs
 
       - name: Configure Pages

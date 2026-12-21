@@ -15,7 +15,7 @@
 <a class="skip-link" href="#main">Skip to main content</a>
 <header class="site-header"><nav class="wrap nav" aria-label="Main navigation">
 <a class="mark" href="../"><img class="mark-icon" src="../logo.svg" alt="" width="28" height="28"><span>MOON ANCHOR</span></a>
-<div class="nav-links"><a href="../">Home</a><a href="../AP-PLANNER/">AP Planner</a><a href="make-mods.html">Make mods</a><a href="https://github.com/Benthic-Systems/MOON-ANCHOR/releases">Releases</a><a class="nav-action" href="https://github.com/Benthic-Systems/MOON-ANCHOR">GitHub</a></div>
+<div class="nav-links"><a href="../">Home</a><a href="../AP-PLANNER/">AP Planner</a><a href="../mods/">Mod Browser</a><a href="make-mods.html">Make mods</a><a href="https://github.com/Benthic-Systems/MOON-ANCHOR/releases">Releases</a><a class="nav-action" href="https://github.com/Benthic-Systems/MOON-ANCHOR">GitHub</a></div>
 </nav></header>
 <main id="main">
 <section class="hero"><div class="wrap">
@@ -124,7 +124,7 @@ Get-Content .\SHA256SUMS-windows-exe</code></pre>
 <h2>6. Application updates and the Updates dialog</h2>
 <p>The desktop window checks GitHub Releases for a newer MOON ANCHOR version when it starts. It only checks; it never installs anything without asking. If a newer version is available, you will see a prompt with the download size and release notes. If you confirm, MOON ANCHOR downloads the archive, verifies it against <code>SHA256SUMS-windows-exe</code>, and restarts into the new version.</p>
 <figure>
-<img src="images/updates-dialog.png" alt="Updates dialog showing MOON ANCHOR 1.12.0 is up to date, the automatic update check checkbox, and an optional mod catalog URL field." width="700" height="640">
+<img src="images/updates-dialog.png" alt="Updates dialog showing an up-to-date check, the automatic update check checkbox, and an optional mod catalog URL field." width="700" height="640">
 <figcaption>The Updates... button opens this dialog. You can check now, turn the startup check off, or save an optional mod catalog URL for one-click mod updates.</figcaption>
 </figure>
 <ul>
@@ -132,6 +132,7 @@ Get-Content .\SHA256SUMS-windows-exe</code></pre>
 <li><strong>Install update</strong> - available when a newer version is found; downloads, verifies, and restarts.</li>
 <li><strong>Check for updates automatically when MOON ANCHOR starts</strong> - leave this on to be told about new versions, or untick it to keep the app fully offline on startup.</li>
 <li><strong>Optional mod catalog URL field</strong> - paste an HTTPS static catalog URL and click <strong>Check mod updates</strong> to list updates for installed mods. Select an item in the list and click <strong>Update selected mod...</strong> to review its plan and update. Without a catalog, use <strong>Update selected...</strong> in the main window with a downloaded <code>.moonmod</code> file.</li>
+<li><strong>Mod Browser page</strong> - the project site's <a href="../mods/">Mod Browser</a> shows the same kind of catalog (names, versions, tags, sizes, and SHA-256 fingerprints) when a verified catalog is published. It is read-only: it never downloads or installs a bundle.</li>
 </ul>
 <div class="callout tip"><p><strong>Offline-friendly:</strong> installing, updating from a file, removing, checking setup, and playing all work without the internet. The startup update check can be disabled in the same dialog, and the AP Planner is a separate browser page opened only when you click it.</p></div>
 </section>
@@ -172,6 +173,6 @@ Get-Content .\SHA256SUMS-windows-exe</code></pre>
 </article>
 </div>
 </main>
-<footer class="footer"><div class="wrap"><span>MOON ANCHOR is an unofficial community project for Fate/EXTRA Record. Not affiliated with or endorsed by the game's creators or publishers.</span><span><a href="../">Home</a> / <a href="make-mods.html">Make mods</a> / <a href="https://github.com/Benthic-Systems/MOON-ANCHOR">GitHub</a></span></div></footer>
+<footer class="footer"><div class="wrap"><span>MOON ANCHOR is an unofficial community project for Fate/EXTRA Record. Not affiliated with or endorsed by the game's creators or publishers.</span><span><a href="../">Home</a> / <a href="make-mods.html">Make mods</a> / <a href="../mods/">Mod Browser</a> / <a href="https://github.com/Benthic-Systems/MOON-ANCHOR">GitHub</a></span></div></footer>
 </body>
 </html>

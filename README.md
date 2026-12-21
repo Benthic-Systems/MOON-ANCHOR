@@ -483,39 +483,48 @@ locally in a browser. No server, accounts, network, or external libraries are
 needed. Demo card data is bundled in
 [tools/ap-planner/card-data.js](tools/ap-planner/card-data.js).
 
-Run the site build and planner tests:
+Run the website and planner tests:
 
 ```powershell
-node tools/ap-planner/test-site-build.cjs
+node tools/website/test-site-build.cjs
 node tools/ap-planner/test-card-ledger-v2.cjs
 ```
 
 Visual regression check (requires local Edge or Chrome; skipped otherwise):
 
 ```powershell
-node tools/ap-planner/visual-regression.cjs
+node tools/website/visual-regression.cjs
 ```
 
 See [data/ap-planner/SOURCES.md](data/ap-planner/SOURCES.md) for evidence and
-data provenance. Planned improvements are tracked in
-[tools/ap-planner/ROADMAP.md](tools/ap-planner/ROADMAP.md).
+data provenance. Planner improvements are tracked in
+[tools/ap-planner/ROADMAP.md](tools/ap-planner/ROADMAP.md), and the project
+site (landing page, guides, and Mod Browser) is documented in
+[tools/website/SITE.md](tools/website/SITE.md).
 
-### AP planner site
+### Project site
 
 The project site at <https://benthic-systems.github.io/MOON-ANCHOR/> and the
 planner at <https://benthic-systems.github.io/MOON-ANCHOR/AP-PLANNER/> are
 published from `main`. To build the same output locally:
 
 ```powershell
-node tools/ap-planner/build-site.cjs
+node tools/website/build-site.cjs
 ```
 
-This writes to `dist/AP-PLANNER/` (including the bundled logo/favicon) and a
-self-contained landing page with canonical/Open Graph/Twitter metadata, a
-1200x630 `og-image.png` social card, and a restrictive
-Content-Security-Policy at `dist/index.html` (`dist/` is gitignored). The
-brand emblem (`tools/ap-planner/logo.svg`) uses the warm inverse-Moon-Cell
-palette: crimson, amber/gold, and ivory on near-black.
+This writes the planner to `dist/AP-PLANNER/` (including the bundled
+logo/favicon), a self-contained landing page with canonical/Open Graph/Twitter
+metadata, a 1200x630 `og-image.png` social card, and a restrictive
+Content-Security-Policy at `dist/index.html`, the beginner guides under
+`dist/guides/`, and the Mod Browser under `dist/mods/` (`dist/` is
+gitignored). Pass `--catalog path\to\catalog.json` (or place
+`tools/website/catalog.json`) to render a validated static catalog in the
+Mod Browser; without one it shows an intentional empty state. The Mod Browser
+only displays discovery metadata and never hosts or downloads bundles. See
+[tools/website/SITE.md](tools/website/SITE.md) for the page inventory,
+catalog rules, CSP notes, tests, and limitations. The shared brand emblem
+(`tools/ap-planner/logo.svg`) uses the warm inverse-Moon-Cell palette:
+crimson, amber/gold, and ivory on near-black.
 
 ## Repository layout
 
@@ -526,7 +535,8 @@ palette: crimson, amber/gold, and ivory on near-black.
 - [examples/locres-patch](examples/locres-patch) - synthetic `1.1.0` localization operation example
 - [docs](docs) - mod-author, adapter-author, and security documentation
 - [tests](tests) - automated tests
-- [tools/ap-planner](tools/ap-planner) - browser AP card ledger and bundled demo data
+- [tools/website](tools/website) - static project site (landing page, guides, Mod Browser) and site build/tests
+- [tools/ap-planner](tools/ap-planner) - browser AP card ledger, bundled demo data, planner assets, and planner tests
 - [data/ap-planner](data/ap-planner) - AP planner sources and extraction status
 - [FRAMEWORK.md](FRAMEWORK.md) - architecture and milestones
 - [ROADMAP.md](ROADMAP.md) - current status, next milestone, and optional future work
