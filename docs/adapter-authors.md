@@ -290,9 +290,10 @@ The template uses only documented public imports and checks the
 registry rejection of mismatched versions, runtime protocol conformance,
 optional capability detection, codec lossless round trips with
 `check_codec_roundtrip()`, a synthetic manifest through `preflight_mod()`
-and `build_mod()`, and the installed entry point when the plugin distribution
-is available. Run your adapted tests against every MOON ANCHOR minor release in
-CI. The repository's own
+and `build_mod()`, and, when the plugin distribution is installed, its entry
+point loaded in a clean interpreter without the source checkout on `sys.path`
+(so a wheel that omits the plugin module fails instead of importing the source
+tree). Run your adapted tests against every MOON ANCHOR minor release in CI. The repository's own
 [`tests/test_plugin_compatibility.py`](../tests/test_plugin_compatibility.py)
 adds installed distribution metadata, explicit CLI `--plugins` loading and
 rollback, public plugin API contract checks, and an end-to-end CLI build using

@@ -8,7 +8,10 @@ and run it against each MOON ANCHOR release in your CI.
 from __future__ import annotations
 
 import importlib.metadata
+import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -25,6 +28,7 @@ for _parent in EXAMPLE_DIR.parents:
 if str(EXAMPLE_DIR) not in sys.path:
     sys.path.insert(0, str(EXAMPLE_DIR))
 
+import moonanchor
 import sample_plugin as plugin
 from moonanchor import (
     API_VERSION,
@@ -110,15 +114,48 @@ class SamplePluginCompatibilityTests(unittest.TestCase):
             f"{[entry.value for entry in entries]!r}",
         )
         self.assertEqual(len(expected), 1)
-        loaded = expected[0].load()
-        self.assertTrue(callable(loaded))
-        installed = AdapterRegistry()
-        loaded(installed)
+        # Load in a clean interpreter without the source directory on
+        # sys.path, so a wheel that omits the plugin module cannot pass by
+        # importing the checkout instead.
+        script = (
+            "import importlib.metadata, json\n"
+            "from moonanchor import AdapterRegistry\n"
+            f"distribution = importlib.metadata.distribution({DISTRIBUTION_NAME!r})\n"
+            f"entry = next(entry for entry in distribution.entry_points "
+            f"if entry.group == {PLUGIN_ENTRY_POINT_GROUP!r} "
+            f"and entry.value == {expected[0].value!r})\n"
+            "loaded = entry.load()\n"
+            "registry = AdapterRegistry()\n"
+            "loaded(registry)\n"
+            "print(json.dumps([list(registry.profile_ids), "
+            "list(registry.codec_ids), list(registry.operation_ids)]))\n"
+        )
+        framework_root = Path(moonanchor.__file__).resolve().parent.parent
+        env = os.environ.copy()
+        env["PYTHONPATH"] = os.pathsep.join(
+            (str(framework_root), str(distribution.locate_file("")))
+        )
+        with tempfile.TemporaryDirectory() as working_directory:
+            completed = subprocess.run(
+                [sys.executable, "-B", "-c", script],
+                cwd=working_directory,
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=60,
+            )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
         direct = AdapterRegistry()
         plugin.register(direct)
-        self.assertEqual(installed.profile_ids, direct.profile_ids)
-        self.assertEqual(installed.codec_ids, direct.codec_ids)
-        self.assertEqual(installed.operation_ids, direct.operation_ids)
+        self.assertEqual(
+            tuple(tuple(item) for item in json.loads(completed.stdout)),
+            (
+                tuple(direct.profile_ids),
+                tuple(direct.codec_ids),
+                tuple(direct.operation_ids),
+            ),
+        )
 
     def test_codec_lossless_roundtrip_conformance(self):
         codec = plugin.SampleCodec()

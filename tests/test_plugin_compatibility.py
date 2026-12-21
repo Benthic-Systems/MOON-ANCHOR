@@ -1400,10 +1400,14 @@ class PluginAuthorTemplateTests(unittest.TestCase):
             timeout=60,
         )
 
-    def write_template_distribution(self, entry_value):
+    def write_template_distribution(self, entry_value, *, provide_module=True):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         site = Path(temp.name)
+        if provide_module:
+            (site / "sample_plugin.py").write_bytes(
+                (EXAMPLE_DIR / "sample_plugin.py").read_bytes()
+            )
         dist_info = site / "moonanchor_sample_plugin-0.1.0.dist-info"
         dist_info.mkdir()
         (dist_info / "METADATA").write_text(
@@ -1449,6 +1453,14 @@ class PluginAuthorTemplateTests(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertIn("OK", completed.stderr)
         self.assertNotIn("skipped", completed.stderr)
+
+    def test_template_fails_when_installed_distribution_omits_plugin_module(self):
+        site = self.write_template_distribution(
+            "sample_plugin:register", provide_module=False
+        )
+        completed = self.run_template(site=site)
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn("No module named 'sample_plugin'", completed.stderr)
 
 
 class PluginApiStabilityContractTests(unittest.TestCase):
