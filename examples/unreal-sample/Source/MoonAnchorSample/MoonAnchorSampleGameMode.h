@@ -6,13 +6,14 @@
 #include "MoonAnchorSampleGameMode.generated.h"
 
 class ACameraActor;
+class SMoonAnchorTextView;
 class UMoonAnchorContentAsset;
 
 /**
- * Loads the sample manifest and exposes it to the HUD display.
+ * Loads the sample manifest and hosts the Slate text view.
  *
- * The HUD renders through the Canvas/Slate runtime font path, which supports
- * composite-font fallback and has no 16-bit text mesh limit.
+ * The text view uses Slate shaped glyphs and clipping, so complex scripts and
+ * partially visible lines are handled by the renderer rather than a text mesh.
  */
 UCLASS()
 class MOONANCHORSAMPLE_API AMoonAnchorSampleGameMode : public AGameModeBase
@@ -23,6 +24,12 @@ public:
     AMoonAnchorSampleGameMode();
 
     virtual void StartPlay() override;
+    virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+    void ScrollByLines(int32 Count);
+    void ScrollByPages(int32 Count);
+    void ScrollToTop();
+    void ScrollToBottom();
 
     const TArray<FMoonAnchorContentEntry>& GetEntries() const;
     const FString& GetLoadError() const { return LoadError; }
@@ -30,6 +37,7 @@ public:
 
 private:
     void BuildScene();
+    void CreateContentWidget();
 
     UPROPERTY(Transient)
     UMoonAnchorContentAsset* LoadedContent;
@@ -37,6 +45,7 @@ private:
     UPROPERTY(Transient)
     ACameraActor* ViewCamera;
 
+    TSharedPtr<SMoonAnchorTextView> ContentWidget;
     FString LoadError;
     bool bLoadError;
 };

@@ -24,9 +24,9 @@ examples/unreal-sample/
     MoonAnchorManifestCore.h/.cpp   portable rules (no Unreal dependencies)
     MoonAnchorContentLoader.h/.cpp  bounded IO, path checks, Unreal conversion
     MoonAnchorContentTypes.h        FMoonAnchorContentEntry, UMoonAnchorContentAsset
-    MoonAnchorSampleGameMode.h/.cpp loads content and spawns the view camera
+    MoonAnchorSampleGameMode.h/.cpp loads content and hosts the Slate text view
     MoonAnchorSamplePlayerController.h/.cpp  scroll key bindings
-    MoonAnchorSampleHUD.h/.cpp      Canvas/Slate text layout, controls, scrolling
+    MoonAnchorTextView.h/.cpp       shaped Slate text, clipping, scrolling
   Tests/ManifestCoreTests.cpp      synthetic tests for the portable core
 ```
 
@@ -61,9 +61,9 @@ Press Play in the editor, or run the packaged-style game target:
 ```
 
 The project uses the engine's empty `/Engine/Maps/Entry` map. The game mode
-spawns a camera and loads the manifest; the HUD lays out and draws the content
-with the engine's composite Roboto font. A rejected manifest shows the error in
-red through the same scrollable layout and in the log.
+spawns a camera, loads the manifest, and adds a Slate text view to the viewport.
+A rejected manifest shows the error in red through the same scrollable layout
+and in the log.
 
 ## Import
 
@@ -87,27 +87,29 @@ struct FMoonAnchorContentEntry
 
 ## Display
 
-The HUD draws all text through the Canvas/Slate runtime font path:
+The Slate text view draws the content:
 
-- It uses the engine's Roboto composite font, including its
-  `DroidSansFallback` entry, so Japanese and other CJK text renders instead of
-  disappearing. TextRender components are not used: UE 4.27 rejects runtime
-  composite fonts there, and their 16-bit index buffer cannot hold unbounded
-  text.
+- It uses the engine's default composite font, which includes Roboto,
+  `DroidSansFallback` for CJK, and `NotoNaskhArabicUI` for Arabic, so those
+  scripts render instead of disappearing. TextRender components are not used:
+  UE 4.27 rejects runtime composite fonts there, and their 16-bit index buffer
+  cannot hold unbounded text.
 - `<br>`, `<br/>`, `<br />`, CRLF, and lone CR are normalized to newlines in
   the portable core before wrapping, matching UE's line-break semantics.
 - Lines wrap against the measured width of each candidate line, so wide
   glyphs such as `№` cannot overflow, and UTF-8 sequences are never split.
-- Text is drawn as Slate shaped glyph sequences with bidirectional layout and
-  full shaping, so Arabic and other complex scripts render in the right order.
-- Drawing is clipped to the content viewport, so partially visible lines never
-  overlap the header or status text.
+- Each paragraph keeps its own base direction across soft wraps, and text is
+  drawn as Slate shaped glyph sequences with full shaping, so Arabic and other
+  complex scripts render in the right order.
+- Slate clips content drawing to the content viewport, so partially visible
+  lines never overlap the header or status text.
 - Text keeps a fixed size. Up/Down, PageUp/PageDown, and Home/End scroll the
-  view; the HUD shows the controls and scroll percentage.
+  view; the header shows the controls and scroll percentage.
 - Load failures use the same wrapped, scrollable layout, so long errors stay
   readable and cannot overflow a text mesh. They are also written to the log.
-- The sample's Tide Ledger entry includes Japanese text, so the fallback path
-  is exercised in the scene.
+- The sample's Tide Ledger entry includes Japanese text and its Anchor Relay
+  entry includes Arabic text, so both the fallback and bidirectional paths are
+  exercised in the scene.
 
 ## Validate and test
 
@@ -171,8 +173,9 @@ Remaining engine-side acceptance tests, which require Unreal Engine 4.27 plus a
 C++ toolchain:
 
 - Compile and link `MoonAnchorSample` with Unreal Build Tool.
-- Play the scene and confirm wrapped text, HUD controls, scrolling through a
-  100-entry manifest, maximum-length values, and Japanese text.
+- Play the scene and confirm wrapped text, the header controls, scrolling
+  through a 100-entry manifest, maximum-length values, Japanese text, Arabic
+  text, and clipping at the viewport edges.
 - Point the loader at an invalid manifest and confirm the red error text is
   readable and scrollable when long.
 - Package the project and confirm `Content/MoonAnchor` is staged and readable

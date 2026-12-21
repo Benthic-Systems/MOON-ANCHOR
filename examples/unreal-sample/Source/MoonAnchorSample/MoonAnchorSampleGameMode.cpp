@@ -1,18 +1,19 @@
 #include "MoonAnchorSampleGameMode.h"
 
 #include "Camera/CameraActor.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "MoonAnchorContentLoader.h"
-#include "MoonAnchorSampleHUD.h"
 #include "MoonAnchorSamplePlayerController.h"
+#include "MoonAnchorTextView.h"
 
 AMoonAnchorSampleGameMode::AMoonAnchorSampleGameMode()
 {
     // The sample uses a fixed camera view target, so no pawn is spawned.
     DefaultPawnClass = nullptr;
     PlayerControllerClass = AMoonAnchorSamplePlayerController::StaticClass();
-    HUDClass = AMoonAnchorSampleHUD::StaticClass();
 
     LoadedContent = nullptr;
     ViewCamera = nullptr;
@@ -23,6 +24,16 @@ void AMoonAnchorSampleGameMode::StartPlay()
 {
     Super::StartPlay();
     BuildScene();
+}
+
+void AMoonAnchorSampleGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+    if (ContentWidget.IsValid() && GEngine != nullptr && GEngine->GameViewport != nullptr)
+    {
+        GEngine->GameViewport->RemoveViewportWidgetContent(ContentWidget.ToSharedRef());
+    }
+    ContentWidget.Reset();
+    Super::EndPlay(EndPlayReason);
 }
 
 void AMoonAnchorSampleGameMode::BuildScene()
@@ -61,6 +72,52 @@ void AMoonAnchorSampleGameMode::BuildScene()
         {
             PlayerController->SetViewTarget(ViewCamera);
         }
+    }
+
+    CreateContentWidget();
+}
+
+void AMoonAnchorSampleGameMode::CreateContentWidget()
+{
+    if (ContentWidget.IsValid() || GEngine == nullptr || GEngine->GameViewport == nullptr)
+    {
+        return;
+    }
+
+    ContentWidget = SNew(SMoonAnchorTextView);
+    ContentWidget->SetContent(GetEntries(), LoadError, bLoadError);
+    GEngine->GameViewport->AddViewportWidgetContent(ContentWidget.ToSharedRef());
+}
+
+void AMoonAnchorSampleGameMode::ScrollByLines(int32 Count)
+{
+    if (ContentWidget.IsValid())
+    {
+        ContentWidget->ScrollByLines(Count);
+    }
+}
+
+void AMoonAnchorSampleGameMode::ScrollByPages(int32 Count)
+{
+    if (ContentWidget.IsValid())
+    {
+        ContentWidget->ScrollByPages(Count);
+    }
+}
+
+void AMoonAnchorSampleGameMode::ScrollToTop()
+{
+    if (ContentWidget.IsValid())
+    {
+        ContentWidget->ScrollToTop();
+    }
+}
+
+void AMoonAnchorSampleGameMode::ScrollToBottom()
+{
+    if (ContentWidget.IsValid())
+    {
+        ContentWidget->ScrollToBottom();
     }
 }
 
