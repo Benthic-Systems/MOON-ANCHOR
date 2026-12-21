@@ -79,7 +79,10 @@ python -B examples\sample-plugin\tests\test_plugin_compatibility.py
 ```
 
 The file uses only documented public `moonanchor` imports and covers the
-`register(registry)` entry point, adapter protocols and `API_VERSION`, codec
-round-trip conformance, and a synthetic preflight/build. Copy it into your
-plugin repository, replace `sample_plugin` and the synthetic target/bundle,
-and run it against each MOON ANCHOR minor release in CI.
+`register(registry)` entry point, adapter protocols, the pinned adapter
+`API_VERSION`, registry rejection of mismatched versions, codec round-trip
+conformance, and a synthetic preflight/build. It also loads the installed
+entry point and compares its registrations with `register(registry)` when the
+plugin distribution is installed (the check is skipped otherwise). Copy it
+into your plugin repository, replace `sample_plugin` and the synthetic
+target/bundle, and run it against each MOON ANCHOR minor release in CI.

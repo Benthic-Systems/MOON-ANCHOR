@@ -7,33 +7,54 @@ release in your CI.
 """
 from __future__ import annotations
 
+import importlib.metadata
 from pathlib import Path
 import sys
 import tempfile
 import unittest
 
 EXAMPLE_DIR = Path(__file__).resolve().parents[1]
-REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
-for _entry in (str(EXAMPLE_DIR), str(REPOSITORY_ROOT)):
-    if _entry not in sys.path:
-        sys.path.insert(0, _entry)
+# Running from a MOON ANCHOR checkout: add the repository root so the local
+# package is imported. Copied templates find no checkout and use the installed
+# moonanchor dependency instead.
+for _parent in EXAMPLE_DIR.parents:
+    if (_parent / "moonanchor" / "__init__.py").is_file():
+        if str(_parent) not in sys.path:
+            sys.path.insert(0, str(_parent))
+        break
+if str(EXAMPLE_DIR) not in sys.path:
+    sys.path.insert(0, str(EXAMPLE_DIR))
 
 import sample_plugin as plugin
 from moonanchor import (
     API_VERSION,
     AdapterRegistry,
     Codec,
+    ContractError,
     GameProfile,
     OperationConflictHandler,
     OperationDiagnosticHandler,
     OperationHandler,
+    PLUGIN_ENTRY_POINT_GROUP,
     build_mod,
     check_codec_roundtrip,
     preflight_mod,
 )
 
+# Update only after reviewing MOON ANCHOR's migration notes and adapting the
+# plugin to a new adapter API version.
+SUPPORTED_API_VERSION = 1
+
 
 class SamplePluginCompatibilityTests(unittest.TestCase):
+    def test_framework_adapter_api_version_is_supported(self):
+        self.assertEqual(
+            API_VERSION,
+            SUPPORTED_API_VERSION,
+            "MOON ANCHOR changed its adapter API version; review "
+            "docs/compatibility.md before updating SUPPORTED_API_VERSION",
+        )
+
     def test_register_entry_point_contract(self):
         registry = AdapterRegistry()
         plugin.register(registry)
@@ -53,6 +74,38 @@ class SamplePluginCompatibilityTests(unittest.TestCase):
         self.assertIsInstance(handler, OperationHandler)
         self.assertIsInstance(handler, OperationConflictHandler)
         self.assertIsInstance(handler, OperationDiagnosticHandler)
+        # Optional capabilities are detected through the public
+        # runtime-checkable protocols, for example:
+        #   self.assertIsInstance(handler, OperationPayloadHandler)
+        # Import only the protocols your plugin targets and raise the
+        # moonanchor lower bound in pyproject.toml when you use a newer one.
+
+    def test_registry_rejects_unsupported_api_version(self):
+        codec = plugin.SampleCodec()
+        codec.api_version = API_VERSION + 1
+        with self.assertRaises(ContractError):
+            AdapterRegistry().register_codec(codec)
+
+    def test_installed_entry_point_registers_the_same_adapters(self):
+        entries = tuple(
+            entry
+            for entry in importlib.metadata.entry_points(
+                group=PLUGIN_ENTRY_POINT_GROUP
+            )
+            if entry.value.partition(":")[0].strip() == plugin.__name__
+        )
+        if not entries:
+            self.skipTest("plugin distribution is not installed")
+        self.assertEqual(len(entries), 1)
+        loaded = entries[0].load()
+        self.assertTrue(callable(loaded))
+        installed = AdapterRegistry()
+        loaded(installed)
+        direct = AdapterRegistry()
+        plugin.register(direct)
+        self.assertEqual(installed.profile_ids, direct.profile_ids)
+        self.assertEqual(installed.codec_ids, direct.codec_ids)
+        self.assertEqual(installed.operation_ids, direct.operation_ids)
 
     def test_codec_lossless_roundtrip_conformance(self):
         codec = plugin.SampleCodec()

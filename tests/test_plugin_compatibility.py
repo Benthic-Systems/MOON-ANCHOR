@@ -603,6 +603,28 @@ class OptionalCapabilityMatrixTests(unittest.TestCase):
                     getattr(registry, register)(plugin)
                 self.assertIn("API version", str(ctx.exception))
 
+    def test_registry_rejects_non_integer_api_version_for_every_adapter_kind(self):
+        for kind, make, register in (
+            ("profile", self.example.SampleProfile, "register_profile"),
+            ("codec", self.example.SampleCodec, "register_codec"),
+            (
+                "operation",
+                self.example.SampleSetTitleHandler,
+                "register_operation",
+            ),
+        ):
+            for version in (True, False, 1.0, "1", None):
+                with self.subTest(kind=kind, version=version):
+                    plugin = make()
+                    plugin.api_version = version
+                    registry = AdapterRegistry()
+                    with self.assertRaises(ContractError) as ctx:
+                        getattr(registry, register)(plugin)
+                    self.assertIn("integer api_version", str(ctx.exception))
+                    self.assertEqual(registry.profile_ids, ())
+                    self.assertEqual(registry.codec_ids, ())
+                    self.assertEqual(registry.operation_ids, ())
+
     def test_registry_rejects_incomplete_and_non_callable_adapters(self):
         class MissingAssetSource:
             profile_id = "sample.profile"
@@ -694,8 +716,17 @@ class FakeDistribution:
 
 
 class FakeEntryPoint:
-    def __init__(self, name, target, *, value=None, dist=None):
+    def __init__(
+        self,
+        name,
+        target,
+        *,
+        value=None,
+        dist=None,
+        group=PLUGIN_ENTRY_POINT_GROUP,
+    ):
         self.name = name
+        self.group = group
         self._target = target
         self.value = value if value is not None else f"fake:{name}"
         self.dist = dist
@@ -844,6 +875,37 @@ class PluginEntryPointTests(unittest.TestCase):
         self.assertEqual(registry.profile_ids, ())
         self.assertEqual(registry.codec_ids, ())
         self.assertEqual(registry.operation_ids, ())
+
+    def test_entry_points_roll_back_when_registration_is_interrupted(self):
+        example = self.example
+
+        def register_then_interrupt(target):
+            target.register_codec(example.SampleCodec())
+            raise KeyboardInterrupt()
+
+        registry = AdapterRegistry()
+        entry_points = [FakeEntryPoint("interrupt", register_then_interrupt)]
+        with self.discover(entry_points):
+            with self.assertRaises(KeyboardInterrupt):
+                registry.load_plugin_entry_points()
+        self.assertEqual(registry.profile_ids, ())
+        self.assertEqual(registry.codec_ids, ())
+        self.assertEqual(registry.operation_ids, ())
+
+    def test_entry_points_reject_entries_from_another_group(self):
+        entry_point = FakeEntryPoint(
+            "wrong", self.example.register, group="moonanchor.other"
+        )
+        with self.discover([entry_point]):
+            with self.assertRaisesRegex(
+                ContractError, "belongs to group 'moonanchor.other'"
+            ):
+                AdapterRegistry().load_plugin_entry_points()
+        self.assertEqual(entry_point.load_calls, 0)
+
+        with self.discover([entry_point]):
+            with self.assertRaisesRegex(ContractError, "belongs to group"):
+                discover_plugin_entry_points()
 
     def test_entry_points_validate_group_discovery_and_names(self):
         for bad_group in ("", "has space", "bad/group", "x" * 129, 5, None, b"x"):
