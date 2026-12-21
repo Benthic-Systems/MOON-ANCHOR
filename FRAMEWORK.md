@@ -86,6 +86,13 @@ The initial Record adapter package lives in `moonanchor/adapters/record/`:
   reserializing edited values with updated export sizes/offsets; map bodies
   stay opaque in the codec model, with scalar, FName-backed, soft-object, and
   object-reference maps editable through their dedicated handlers;
+- `DataAssetCodec` (`record.dataasset`) decodes and re-encodes UE4.27
+  single-export property-based data assets (`.uasset` + `.uexp` packages
+  without DataTable rows), preserving tagged property wire bytes; and
+  `DataAssetSetPropertyHandler` (`dataasset.set_property`) edits nested
+  tagged-struct fields and existing array elements by a dot/bracket path,
+  validating types, paths, index bounds, FName/object ranges, and per-path
+  conflicts without adding name-table entries;
 - `DataTableSetCellHandler` (`datatable.set_cell`) applies typed scalar cell
   edits (`Int`, `Float`, `Bool`, `Str`, `Name`, `Enum`, and `Byte` properties)
   immutably while preserving wire metadata for untouched fields;
@@ -187,7 +194,10 @@ The initial Record adapter package lives in `moonanchor/adapters/record/`:
 - `OperationConflictHandler` is an optional handler capability whose
   `conflict_key()` identifies the logical edit location (for example one cell,
   map key, or row) so the build pipeline rejects conflicting operations on one
-  target with both operation indexes before applying either;
+  target with both operation indexes before applying either; handlers with
+  hierarchical locations may also implement `conflict_path()` for indexed
+  parent/child overlap checks or `conflicts_with()` for order-independent
+  pairwise rules across handlers sharing a codec;
 - `OperationDiagnosticHandler` is an optional handler capability whose
   `describe_change(operation, before, after)` returns a short resolved edit
   description (for example old and new values) that build and preflight

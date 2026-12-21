@@ -27,6 +27,11 @@ synthetic fixtures and tests are supported.
   DataTable export. Unsupported engine versions, unversioned properties,
   compressed packages, or unsupported property/struct shapes are rejected while
   untouched opaque wire data is preserved verbatim.
+- **Data asset:** UE4.27 cooked `.uasset` + `.uexp` packages with one
+  non-DataTable export using plain tagged property serialization and no
+  trailing export bytes (`record.dataasset`). Packages with custom native
+  serialization, multiple exports, compression, unversioned properties, or
+  DataTable row maps are rejected by this codec.
 - **LocRes:** versions 2 and 3.
 - **MCPK / `Script.uep`:** container round-trip and opaque payload
   preservation plus typed `mcpk.replace_entry` replacement of one existing
@@ -96,6 +101,14 @@ schemas, and conflict rules. In summary:
   Package-local object references are range-checked against import/export
   tables; FName and soft-object references resolve only existing package names
   and translate across packages where the element type allows it.
+- Property-based data assets: `dataasset.set_property` (codec
+  `record.dataasset`) edits nested scalar, FText, native/tagged struct, array,
+  soft-object, and object-reference targets by dot/bracket path, including
+  existing array elements such as
+  `InFieldUse.InFieldEffects[0].NumericValues[0]`. It validates property paths,
+  types, index bounds, package-local FName/object references, and per-path
+  conflicts; `MapProperty` bodies, nested arrays, and native struct field
+  traversal remain unsupported and rejected.
 - LocRes `replace_string`, `add_string`, and `remove_string`.
 - Raw/opaque asset replacement: `raw.replace_asset` (codec `record.raw`)
   replaces a whole uninterpreted asset bundle from manifest 1.2.0 hash-pinned
@@ -141,7 +154,8 @@ schemas, and conflict rules. In summary:
   validated metadata without loading plugin code, and CLI `build`/`preflight`
   only load plugins when `--plugins` is passed.
 - Additive optional capabilities (for example `conflict_key`,
-  `describe_change`, `apply_with_payloads` via `OperationPayloadHandler`, and
+  `conflict_path`, `conflicts_with`, `describe_change`,
+  `apply_with_payloads` via `OperationPayloadHandler`, and
   `apply_asset_pack` via `OperationAssetPackHandler`) stay within
   `API_VERSION = 1`; breaking protocol
   changes require a version bump and compatibility tests.
@@ -195,8 +209,8 @@ Stable under `API_VERSION = 1` for the `1.x` series:
   `PluginEntryPoint` fields (`name`, `group`, `value`,
   `distribution_name`, `distribution_version`) and the JSON top-level keys.
 - Documented public exports in `moonanchor.__all__`; additive optional
-  capabilities such as `conflict_key`, `describe_change`, and
-  `apply_with_payloads` remain optional.
+  capabilities such as `conflict_key`, `conflict_path`, `conflicts_with`,
+  `describe_change`, and `apply_with_payloads` remain optional.
 
 Within `1.x`, plugin-facing changes are additive or fix incorrect behavior;
 breaking changes to these contracts require a new `API_VERSION` and a
