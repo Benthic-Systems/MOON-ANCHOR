@@ -434,6 +434,12 @@ test('catalog display names match the shared Python/JS Unicode fixture', () => {
       'should reject display name ' + JSON.stringify(name)
     );
   }
+  for (const tags of fixture.duplicate_tags) {
+    assert.throws(
+      () => site.parseModCatalog(catalog([catalogEntry({ display: { name: 'Example', tags } })])),
+      'should reject case-folded duplicate tags ' + JSON.stringify(tags)
+    );
+  }
 });
 
 test('catalog parser unit checks', () => {

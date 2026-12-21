@@ -97,8 +97,9 @@ when no Edge/Chrome is installed (for example in Linux CI).
 
 Done:
 
-- Split website sources into `tools/website/` while keeping published URLs
-  (`/`, `/AP-PLANNER/`, `/mods/`, `/guides/`) unchanged.
+- Split website sources into `tools/website/` while keeping the existing
+  published URLs (`/`, `/AP-PLANNER/`, `/guides/`) unchanged; `/mods/` is a
+  newly added page.
 - Platform landing refresh with explicit stable, supported, and unvalidated
   status cards.
 - Mod Browser with validated catalog rendering and an intentional empty state.

@@ -206,12 +206,25 @@ function isInt(value) {
   return typeof value === 'number' && Number.isSafeInteger(value);
 }
 
+function codePointLength(value) {
+  let count = 0;
+  for (const char of value) count += 1;
+  return count;
+}
+
+// Approximate Python's str.casefold. Upper-then-lower captures the common
+// multi-character folds (for example ß -> SS -> ss and ﬁ -> FI -> fi); the
+// final replacement covers the capital sharp s, which lowercases to ß.
+function caseFold(value) {
+  return value.toUpperCase().toLowerCase().replace(/\u00df/g, 'ss');
+}
+
 function displayText(value, label, maxLength) {
   if (
     typeof value !== 'string' ||
     !value ||
     value !== value.trim() ||
-    value.length > maxLength ||
+    codePointLength(value) > maxLength ||
     UNSAFE_TEXT_RE.test(value)
   ) {
     catalogFail(label + ' is invalid');
@@ -247,7 +260,7 @@ function parseHttpsUrl(value, label, suffix) {
   if (
     typeof value !== 'string' ||
     !value ||
-    value.length > CATALOG_MAX_URL_LENGTH ||
+    codePointLength(value) > CATALOG_MAX_URL_LENGTH ||
     value !== value.trim() ||
     value.includes('\\') ||
     /[\u0000-\u0020\u007f"<>^\x60{|}]/.test(value)
@@ -346,7 +359,7 @@ function parseDisplay(value, label) {
     const seen = new Set();
     for (const [index, rawTag] of value.tags.entries()) {
       const tag = displayText(rawTag, label + ' tag ' + (index + 1), MAX_DISPLAY_TAG);
-      const folded = tag.toLowerCase();
+      const folded = caseFold(tag);
       if (seen.has(folded)) catalogFail(label + ' has a duplicate tag: ' + tag);
       seen.add(folded);
       display.tags.push(tag);

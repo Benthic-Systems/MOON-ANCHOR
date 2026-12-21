@@ -544,6 +544,10 @@ class CatalogUxTests(unittest.TestCase):
             with self.subTest(name=name):
                 with self.assertRaises(ModCatalogError):
                     ModCatalogDisplay(name=name)
+        for tags in fixture["duplicate_tags"]:
+            with self.subTest(tags=tags):
+                with self.assertRaises(ModCatalogError):
+                    ModCatalogDisplay(name="Example", tags=tags)
 
     def test_build_catalog_metadata_coverage_and_input_errors(self):
         with self.assertRaisesRegex(ModCatalogError, "missing mod_id"):
