@@ -384,6 +384,31 @@ void TestWrapText()
     ExpectLines(WrapText("a b c", 1), {"a", "b", "c"});
 }
 
+void TestScrollBounds()
+{
+    FScrollBounds Bounds = ComputeScrollBounds(100.0f, 500.0f);
+    EXPECT(Bounds.Min == -50.0f);
+    EXPECT(Bounds.Max == -50.0f);
+
+    Bounds = ComputeScrollBounds(2000.0f, 500.0f);
+    EXPECT(Bounds.Min == -1500.0f);
+    EXPECT(Bounds.Max == -500.0f);
+
+    Bounds = ComputeScrollBounds(0.0f, 100.0f);
+    EXPECT(Bounds.Min == 0.0f);
+    EXPECT(Bounds.Max == 0.0f);
+
+    Bounds = ComputeScrollBounds(-10.0f, -5.0f);
+    EXPECT(Bounds.Min == 0.0f);
+    EXPECT(Bounds.Max == 0.0f);
+
+    const FScrollBounds Range{ -1000.0f, 0.0f };
+    EXPECT(ClampScroll(50.0f, Range) == 0.0f);
+    EXPECT(ClampScroll(-500.0f, Range) == -500.0f);
+    EXPECT(ClampScroll(-2000.0f, Range) == -1000.0f);
+    EXPECT(ClampScroll(5.0f, FScrollBounds{ 10.0f, -10.0f }) == -10.0f);
+}
+
 void TestSourceRules()
 {
     FContentRecord Record;
@@ -408,6 +433,7 @@ int main()
     TestFileListRules();
     TestDepthLimit();
     TestWrapText();
+    TestScrollBounds();
     TestSourceRules();
 
     std::cout << Checks << " checks, " << Failures << " failure(s)\n";

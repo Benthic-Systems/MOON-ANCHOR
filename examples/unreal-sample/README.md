@@ -24,8 +24,10 @@ examples/unreal-sample/
     MoonAnchorManifestCore.h/.cpp   portable rules (no Unreal dependencies)
     MoonAnchorContentLoader.h/.cpp  bounded IO, path checks, Unreal conversion
     MoonAnchorContentTypes.h        FMoonAnchorContentEntry, UMoonAnchorContentAsset
-    MoonAnchorDisplayActor.h/.cpp   title and description text
-    MoonAnchorSampleGameMode.h/.cpp loads content and builds the scene in code
+    MoonAnchorDisplayActor.h/.cpp   wrapped title and description text
+    MoonAnchorSampleGameMode.h/.cpp loads content, builds the scene, scrolls the camera
+    MoonAnchorSamplePlayerController.h/.cpp  scroll key bindings
+    MoonAnchorSampleHUD.h/.cpp      controls and depth readout
   Tests/ManifestCoreTests.cpp      synthetic tests for the portable core
 ```
 
@@ -92,10 +94,13 @@ The scene is built in code on the engine `Entry` map:
 - Title and description text is wrapped to fixed column widths without
   splitting UTF-8 sequences, and each entry's vertical slot is sized from its
   wrapped line count.
-- The camera distance follows the total content height, so long valid entries
-  stay in frame.
+- Text keeps a fixed world size. The camera stays at a fixed distance and
+  scrolls vertically with Up/Down, PageUp/PageDown, or Home/End, so 100 entries
+  and maximum-length values stay readable instead of shrinking.
+- A screen-space HUD shows the controls and the current depth.
 - Load failures are shown as in-world error text (not only debug messages or
-  logs), so they remain visible in Shipping builds.
+  logs) and use the same scrolling path, so long errors remain visible and
+  readable in Shipping builds.
 
 ## Validate and test
 
@@ -150,7 +155,8 @@ Verified in this repository without an engine:
 - The sample manifest and every content file pass the Python validator and
   importer.
 - `MoonAnchorManifestCore` compiles with a plain C++17 compiler and its
-  synthetic suite (226 checks) passes, including UTF-8-aware text wrapping.
+  synthetic suite (238 checks) passes, including UTF-8-aware text wrapping and
+  scroll-range math.
 - The `.uproject`, module wiring, config references, and declarative content
   extensions are checked by `tests/test_unreal_sample.py`.
 
@@ -158,10 +164,10 @@ Remaining engine-side acceptance tests, which require Unreal Engine 4.27 plus a
 C++ toolchain:
 
 - Compile and link `MoonAnchorSample` with Unreal Build Tool.
-- Play the scene and confirm lighting, camera framing, text placement, and
-  wrapped long entries.
+- Play the scene and confirm lighting, wrapped text, HUD controls, and
+  scrolling through a 100-entry manifest and maximum-length values.
 - Point the loader at an invalid manifest and confirm the in-world red error
-  text is readable.
+  text is readable and scrollable when long.
 - Package the project and confirm `Content/MoonAnchor` is staged and readable
   through UFS from a pak.
 - Confirm link/junction rejection with a loose content directory on Windows.

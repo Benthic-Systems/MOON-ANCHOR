@@ -1106,4 +1106,39 @@ std::vector<std::string> WrapText(const std::string& Text, std::size_t MaxColumn
     }
     return Lines;
 }
+
+FScrollBounds ComputeScrollBounds(float ContentHeight, float ViewHalfHeight)
+{
+    FScrollBounds Bounds;
+    const float Height = ContentHeight > 0.0f ? ContentHeight : 0.0f;
+    const float HalfView = ViewHalfHeight > 0.0f ? ViewHalfHeight : 0.0f;
+    if (Height <= 2.0f * HalfView)
+    {
+        Bounds.Min = -Height * 0.5f;
+        Bounds.Max = Bounds.Min;
+    }
+    else
+    {
+        Bounds.Min = -(Height - HalfView);
+        Bounds.Max = -HalfView;
+    }
+    return Bounds;
+}
+
+float ClampScroll(float Value, const FScrollBounds& Bounds)
+{
+    if (Bounds.Min > Bounds.Max)
+    {
+        return Bounds.Max;
+    }
+    if (Value < Bounds.Min)
+    {
+        return Bounds.Min;
+    }
+    if (Value > Bounds.Max)
+    {
+        return Bounds.Max;
+    }
+    return Value;
+}
 }

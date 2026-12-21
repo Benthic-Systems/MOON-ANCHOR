@@ -78,4 +78,22 @@ FValidationResult ReadManifest(
  * splits explicit newlines. UTF-8 sequences are never split.
  */
 std::vector<std::string> WrapText(const std::string& Text, std::size_t MaxColumns);
+
+/** Vertical scroll range for content laid out downward from Z=0. */
+struct FScrollBounds
+{
+    float Min = 0.0f;
+    float Max = 0.0f;
+};
+
+/**
+ * Compute the camera scroll range for a content height and half-view height.
+ *
+ * Content shorter than the view is centered (Min == Max). Taller content can
+ * scroll from the top (Max = 0) to the bottom (Min = -(Height - view)).
+ */
+FScrollBounds ComputeScrollBounds(float ContentHeight, float ViewHalfHeight);
+
+/** Clamp a scroll position to the given bounds. */
+float ClampScroll(float Value, const FScrollBounds& Bounds);
 }

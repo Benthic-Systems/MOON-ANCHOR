@@ -4,16 +4,19 @@
 #include "Components/LightComponent.h"
 #include "Engine/DirectionalLight.h"
 #include "Engine/World.h"
-#include "GameFramework/DefaultPawn.h"
 #include "GameFramework/PlayerController.h"
 #include "MoonAnchorContentLoader.h"
 #include "MoonAnchorDisplayActor.h"
-
-#include <vector>
+#include "MoonAnchorManifestCore.h"
+#include "MoonAnchorSampleHUD.h"
+#include "MoonAnchorSamplePlayerController.h"
 
 namespace
 {
 constexpr float EntryGap = 70.0f;
+constexpr float CameraDistance = 1000.0f;
+constexpr float ScrollStep = 120.0f;
+constexpr float PageStep = 600.0f;
 
 void SpawnLighting(UWorld* World)
 {
@@ -48,25 +51,54 @@ AMoonAnchorDisplayActor* SpawnDisplay(UWorld* World, const FVector& Location)
         Location, FRotator(0.0f, -90.0f, 0.0f));
 }
 
-void SpawnCamera(UWorld* World, float ContentHeight)
+/** Lay entries downward from Z=0 and return the total height. */
+float LayoutEntries(
+    UWorld* World,
+    const TArray<FMoonAnchorContentEntry>& Entries,
+    bool bError)
 {
-    const float CameraDistance = FMath::Max(1000.0f, ContentHeight * 1.2f + 300.0f);
-    ACameraActor* Camera = World->SpawnActor<ACameraActor>(
-        FVector(0.0f, -CameraDistance, 0.0f), FRotator(0.0f, 90.0f, 0.0f));
-    if (Camera != nullptr)
+    float TotalHeight = 0.0f;
+    for (const FMoonAnchorContentEntry& Entry : Entries)
     {
-        if (APlayerController* PlayerController = World->GetFirstPlayerController())
-        {
-            PlayerController->SetViewTarget(Camera);
-        }
+        TotalHeight += AMoonAnchorDisplayActor::EstimateBlockHeight(Entry);
     }
+    TotalHeight += EntryGap * FMath::Max(0, Entries.Num() - 1);
+
+    float Cursor = 0.0f;
+    for (const FMoonAnchorContentEntry& Entry : Entries)
+    {
+        const float Height = AMoonAnchorDisplayActor::EstimateBlockHeight(Entry);
+        AMoonAnchorDisplayActor* Display =
+            SpawnDisplay(World, FVector(0.0f, 0.0f, Cursor - Height * 0.5f));
+        if (Display != nullptr)
+        {
+            if (bError)
+            {
+                Display->SetError(Entry.Description);
+            }
+            else
+            {
+                Display->SetEntry(Entry);
+            }
+        }
+        Cursor -= Height + EntryGap;
+    }
+    return TotalHeight;
 }
 }
 
 AMoonAnchorSampleGameMode::AMoonAnchorSampleGameMode()
 {
-    DefaultPawnClass = ADefaultPawn::StaticClass();
+    // The sample uses a fixed camera view target, so no pawn is spawned.
+    DefaultPawnClass = nullptr;
+    PlayerControllerClass = AMoonAnchorSamplePlayerController::StaticClass();
+    HUDClass = AMoonAnchorSampleHUD::StaticClass();
+
     LoadedContent = nullptr;
+    ViewCamera = nullptr;
+    ScrollPosition = 0.0f;
+    ScrollMin = 0.0f;
+    ScrollMax = 0.0f;
 }
 
 void AMoonAnchorSampleGameMode::StartPlay()
@@ -89,16 +121,17 @@ void AMoonAnchorSampleGameMode::BuildScene()
     LoadedContent = UMoonAnchorContentLoader::LoadManifest(
         UMoonAnchorContentLoader::DefaultManifestPath(), Error);
 
-    float ContentHeight = 120.0f;
+    float ContentHeight = 0.0f;
     if (LoadedContent == nullptr)
     {
         // In-world text stays visible in Shipping, unlike debug messages.
         UE_LOG(LogTemp, Error, TEXT("MOON ANCHOR: %s"), *Error);
-        AMoonAnchorDisplayActor* ErrorDisplay = SpawnDisplay(World, FVector::ZeroVector);
-        if (ErrorDisplay != nullptr)
-        {
-            ErrorDisplay->SetError(Error.IsEmpty() ? TEXT("Unknown error.") : Error);
-        }
+        TArray<FMoonAnchorContentEntry> ErrorEntries;
+        FMoonAnchorContentEntry& Entry = ErrorEntries.AddDefaulted_GetRef();
+        Entry.Source = TEXT("manifest");
+        Entry.Title = TEXT("MOON ANCHOR: content load failed");
+        Entry.Description = Error.IsEmpty() ? TEXT("Unknown error.") : Error;
+        ContentHeight = LayoutEntries(World, ErrorEntries, true);
     }
     else
     {
@@ -109,33 +142,57 @@ void AMoonAnchorSampleGameMode::BuildScene()
             LoadedContent->Entries.Num(),
             *LoadedContent->ModId,
             *LoadedContent->FormatVersion);
-
-        std::vector<float> BlockHeights;
-        BlockHeights.reserve(static_cast<std::size_t>(LoadedContent->Entries.Num()));
-        float TotalHeight = 0.0f;
-        for (const FMoonAnchorContentEntry& Entry : LoadedContent->Entries)
-        {
-            const float Height = AMoonAnchorDisplayActor::EstimateBlockHeight(Entry);
-            BlockHeights.push_back(Height);
-            TotalHeight += Height;
-        }
-        TotalHeight += EntryGap * FMath::Max(0, LoadedContent->Entries.Num() - 1);
-        ContentHeight = TotalHeight;
-
-        float Cursor = TotalHeight * 0.5f;
-        for (int32 Index = 0; Index < LoadedContent->Entries.Num(); ++Index)
-        {
-            const float Height = BlockHeights[static_cast<std::size_t>(Index)];
-            const float CenterZ = Cursor - Height * 0.5f;
-            AMoonAnchorDisplayActor* Display =
-                SpawnDisplay(World, FVector(0.0f, 0.0f, CenterZ));
-            if (Display != nullptr)
-            {
-                Display->SetEntry(LoadedContent->Entries[Index]);
-            }
-            Cursor -= Height + EntryGap;
-        }
+        ContentHeight = LayoutEntries(World, LoadedContent->Entries, false);
     }
 
-    SpawnCamera(World, ContentHeight);
+    const MoonAnchorSample::FScrollBounds Bounds =
+        MoonAnchorSample::ComputeScrollBounds(ContentHeight, CameraDistance * 0.5f);
+    ScrollMin = Bounds.Min;
+    ScrollMax = Bounds.Max;
+    ScrollPosition = ScrollMax;
+
+    ViewCamera = World->SpawnActor<ACameraActor>(
+        FVector(0.0f, -CameraDistance, ScrollPosition),
+        FRotator(0.0f, 90.0f, 0.0f));
+    if (ViewCamera != nullptr)
+    {
+        if (APlayerController* PlayerController = World->GetFirstPlayerController())
+        {
+            PlayerController->SetViewTarget(ViewCamera);
+        }
+    }
+}
+
+void AMoonAnchorSampleGameMode::ScrollBySteps(int32 Steps)
+{
+    ScrollTo(ScrollPosition + Steps * ScrollStep);
+}
+
+void AMoonAnchorSampleGameMode::ScrollByPages(int32 Pages)
+{
+    ScrollTo(ScrollPosition + Pages * PageStep);
+}
+
+void AMoonAnchorSampleGameMode::ScrollToTop()
+{
+    ScrollTo(ScrollMax);
+}
+
+void AMoonAnchorSampleGameMode::ScrollToBottom()
+{
+    ScrollTo(ScrollMin);
+}
+
+void AMoonAnchorSampleGameMode::ScrollTo(float Position)
+{
+    MoonAnchorSample::FScrollBounds Bounds;
+    Bounds.Min = ScrollMin;
+    Bounds.Max = ScrollMax;
+    ScrollPosition = MoonAnchorSample::ClampScroll(Position, Bounds);
+
+    if (ViewCamera != nullptr)
+    {
+        ViewCamera->SetActorLocation(
+            FVector(0.0f, -CameraDistance, ScrollPosition));
+    }
 }
