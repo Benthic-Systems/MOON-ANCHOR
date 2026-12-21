@@ -189,6 +189,32 @@ for supplying bytes compatible with the target game build and package.
   and new total byte sizes, for example
   `asset bundle 2 file(s) (DT_Test.uasset, DT_Test.uexp): 18 -> 30 bytes`.
 
+### Multi-file opaque asset packs
+
+`raw.asset_pack` installs an opaque ZIP archive beneath one virtual target
+prefix from a manifest 1.2.0 declared, size- and SHA-256-pinned payload:
+
+| Parameter | Required | Meaning |
+| --- | --- | --- |
+| `payload` | yes | Manifest-declared payload path of the ZIP archive |
+
+Archive entries are safe relative paths and are staged at
+`<target>/<entry>`; the target does not need to exist in the asset source, so
+one operation can add new asset packages and replace existing files. The
+handler rejects traversal, absolute paths, control characters, reserved
+Windows names, links, encrypted entries, duplicate or case-colliding names,
+and compression methods other than stored/deflated, and enforces end-record,
+4,096-entry, 64 MiB per-entry, and 256 MiB total uncompressed bounds. The
+returned mapping is validated again by the build pipeline (safe paths, byte
+values, case collisions, and global staged file/directory collisions), so
+overlapping outputs with any other operation fail deterministically. Payload
+bytes are never parsed, executed, or rendered; as with `raw.replace_asset`,
+the framework makes no UE asset, engine-version, or in-game compatibility
+claim.
+
+`RawAssetPackHandler` uses the conflict location `asset pack` for its whole
+target and cannot mix with single-target operations on the exact same target.
+
 ### Payload-aware handlers
 
 `OperationPayloadHandler` is an optional additive handler capability:
@@ -199,7 +225,11 @@ call it instead of `apply()` when present; handlers without it remain valid
 this capability and rejects direct `apply()` calls without manifest payloads.
 The rest of the `OperationHandler` contract (including `validate()`) is
 unchanged; `RawReplaceAssetHandler` also implements conflict-location and
-change-description hooks.
+change-description hooks. `OperationAssetPackHandler` is the corresponding
+optional capability for multi-file outputs: `apply_asset_pack(operation,
+payloads)` receives the same verified mapping and returns target-relative
+paths to output bytes instead of one edited value; `RawAssetPackHandler`
+implements it and rejects direct `apply()` calls without manifest payloads.
 
 ## MCPK/script editing trust decision
 

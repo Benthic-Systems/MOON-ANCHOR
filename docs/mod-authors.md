@@ -29,7 +29,8 @@ targets must be safe portable asset paths, and operation parameters must be
 plain finite JSON.
 
 Format `1.2.0` adds a `payloads` array to the `1.1.0` fields for opaque
-payload files used by `raw.replace_asset` and `mcpk.replace_entry`. Each
+payload files used by `raw.replace_asset`, `raw.asset_pack`, and
+`mcpk.replace_entry`. Each
 entry contains exactly `path`, `sha256`, and `size`:
 
 ```json
@@ -390,6 +391,68 @@ Raw replacement never merges with typed edits or a second raw replacement on
 the same target: the whole asset bundle is one conflict location, and mixing
 codecs on one target is rejected as a conflicting codec regardless of operation
 order. Operations on different targets remain independent.
+
+### `raw.asset_pack`
+
+Installs an opaque ZIP archive of asset files under one virtual target prefix
+from a manifest 1.2.0 declared, size- and SHA-256-verified payload. Entries
+are safe relative paths inside the archive; each entry is staged at
+`<target>/<entry path>`. This operation can both add new asset packages (such
+as cooked material and texture assets) and replace existing assets, so it
+allows a single declarative mod to ship a self-contained asset pack. Payload
+bytes are never parsed as engine assets or executed.
+
+| Parameter | Required | Meaning |
+| --- | --- | --- |
+| `payload` | yes | Manifest-declared payload path of the ZIP archive |
+
+```json
+{
+  "format_version": "1.2.0",
+  "id": "asset-pack-example",
+  "content": ["content/notes.json"],
+  "payloads": [
+    {
+      "path": "raw/assets.zip",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "size": 1234
+    }
+  ],
+  "operations": [
+    {
+      "op": "raw.asset_pack",
+      "target": "Record/Content/Example",
+      "params": {"payload": "raw/assets.zip"}
+    }
+  ]
+}
+```
+
+Archive rules:
+
+- entries must be files (safe directory entries are ignored), use forward
+  slashes, and pass asset path validation; absolute paths, traversal, control
+  characters, reserved Windows names, links, encrypted entries, duplicate or
+  case-colliding names, and unsupported compression methods are rejected;
+- only stored and deflated ZIP compression are supported; the end record is
+  bounded before parsing, and the archive must contain at least one file, at
+  most 4,096 entries, at most 64 MiB per entry, and at most 256 MiB total
+  uncompressed bytes;
+- staged output paths are `<target>/<entry>` and share the normal staged
+  case-collision and prefix-collision checks with all other operations.
+
+The target prefix does not need to exist in the vanilla asset source; it can be
+an existing directory prefix or a new one, but a path that identifies an
+existing asset file is rejected. Staged files are packaged by
+patch-pak, bundle, and loose-file install flows exactly like other staged
+outputs; Record patch paks still require every staged path to start with
+`Record/` and must not target `Record/Content/Paks` or loose `Script.uep`.
+Mixing `raw.asset_pack` and single-target operations on the exact same target
+string is rejected; overlapping output paths with another operation fail the
+duplicate staged path check. The operation uses the `record.raw` codec and is
+reported as changed; the framework verifies payload hashes and archive
+structure but makes no claim that the contained bytes are compatible with the
+game build.
 
 ### `mcpk.replace_entry`
 

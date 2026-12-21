@@ -180,7 +180,8 @@ Version `1.1.0` is backward compatible and adds an `operations` array of
 declarative `ModOperation` entries. Version `1.2.0` adds a `payloads` array
 of 1-32 bounded, hash-pinned opaque source payload declarations (safe
 manifest-relative paths, lowercase SHA-256, up to 64 MiB each and 128 MiB
-total) used by `raw.replace_asset` and `mcpk.replace_entry`; build and
+total) used by `raw.replace_asset`, `raw.asset_pack`, and
+`mcpk.replace_entry`; build and
 preflight verify each payload file before use. Built-in operations are provided:
 
 - `datatable.set_cell` - typed scalar DataTable cell edits
@@ -204,6 +205,9 @@ preflight verify each payload file before use. Built-in operations are provided:
 - `raw.replace_asset` - whole uninterpreted asset bundle replacement from
   manifest 1.2.0 verified payload files (exact bundle file set, no typed
   structural/engine validation, whole-target conflicts)
+- `raw.asset_pack` - multi-file opaque asset pack from one manifest 1.2.0
+  verified ZIP payload, staged beneath a target prefix (new or replaced files,
+  strict archive/path/size bounds, no typed structural/engine validation)
 - `mcpk.replace_entry` - replace one opaque stored entry inside the
   `Record/Content/Script.uep` MCPK container by unique
   `(dir_hash, name_hash)` selection with required stored-size and optional
@@ -242,6 +246,7 @@ deterministic output plus `build.json` and `build-report.txt`. The report
 lists each operation as `[changed]` or `[unchanged]` with its resolved edit.
 For `raw.replace_asset`, the report shows bundle file names and old/new byte
 sizes; replacement bytes are preserved verbatim but not structurally validated.
+For `raw.asset_pack`, the report shows the staged file count and total bytes.
 For `mcpk.replace_entry`, the report shows the entry hashes, affected entry
 count (always one), old/new stored sizes, whether `raw_size` changed, and the
 archive byte-size change; script or engine compatibility is not claimed.

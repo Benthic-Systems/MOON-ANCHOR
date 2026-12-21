@@ -4,6 +4,13 @@ All notable changes to MOON ANCHOR are documented here.
 
 ## [Unreleased]
 
+### Added
+- `raw.asset_pack` declarative operation and `OperationAssetPackHandler`
+  optional adapter capability: installs an opaque, manifest 1.2.0 ZIP payload
+  beneath one virtual target prefix, supporting new and replaced asset files
+  in a single build, patch pak, or `.moonmod` bundle. Includes strict archive
+  validation and size/entry bounds.
+
 ### Changed
 - Split the static project site from the AP Planner sources: `tools/website/`
   now owns the landing page, guides, Mod Browser, site build, visual regression,

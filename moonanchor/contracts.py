@@ -363,6 +363,29 @@ class OperationPayloadHandler(Protocol):
 
 
 @runtime_checkable
+class OperationAssetPackHandler(Protocol):
+    """Optional handler extension producing multiple opaque asset files.
+
+    A handler may implement ``apply_asset_pack(operation, payloads)`` where
+    *payloads* is a read-only mapping of manifest-declared payload paths to
+    their size- and SHA-256-verified bytes. Build and preflight call this
+    method instead of reading or editing one existing target asset; the method
+    returns a non-empty mapping of safe paths relative to the operation's
+    target prefix to the exact file bytes to stage beneath that prefix. The
+    operation target does not need to exist in the asset source, so handlers
+    can add new asset packages as well as replace existing ones. Handlers
+    without this method remain valid ``OperationHandler`` adapters.
+    """
+
+    def apply_asset_pack(
+        self,
+        operation: ModOperation,
+        payloads: Mapping[str, bytes],
+    ) -> Mapping[str, bytes]:
+        ...
+
+
+@runtime_checkable
 class GameProfile(Protocol):
     """Configured game installation adapter."""
 

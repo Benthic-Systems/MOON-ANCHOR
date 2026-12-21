@@ -449,6 +449,28 @@ def _operation_payload_method(
     return method
 
 
+def _operation_asset_pack_method(
+    handler,
+    operation: ModOperation,
+    index: int,
+):
+    try:
+        method = getattr(handler, "apply_asset_pack", None)
+    except Exception as exc:
+        raise BuildError(
+            f"operation {index} handler {operation.op!r} cannot inspect its "
+            f"apply_asset_pack hook: {exc}"
+        ) from exc
+    if method is None:
+        return None
+    if not callable(method):
+        raise BuildError(
+            f"operation {index} handler {operation.op!r} apply_asset_pack "
+            "must be callable"
+        )
+    return method
+
+
 def _output_file_path(target: str, bundle_path: str) -> str:
     directory, separator, _ = target.rpartition("/")
     combined = f"{directory}/{bundle_path}" if separator else bundle_path
@@ -488,6 +510,8 @@ def build_mod(
     target_order: list[str] = []
     target_codecs: dict[str, str] = {}
     target_operations: dict[str, list[tuple[int, ModOperation]]] = {}
+    asset_pack_targets: set[str] = set()
+    pack_operations: list[tuple[int, ModOperation, object, object]] = []
     for index, operation in enumerate(mod.operations, start=1):
         key = _operation_key(operation)
         if key in seen_operations:
@@ -510,10 +534,26 @@ def build_mod(
             raise BuildError(
                 f"operation {index} references an unknown codec {codec_id!r}: {exc}"
             ) from exc
-        if operation.target not in available:
+        pack_method = _operation_asset_pack_method(handler, operation, index)
+        if pack_method is None and operation.target not in available:
             raise BuildError(
                 f"operation {index} target is not present in the asset source: "
                 f"{operation.target!r}"
+            )
+        if pack_method is not None and operation.target in target_operations:
+            raise BuildError(
+                f"operation {index} target {operation.target!r} cannot mix an "
+                "asset pack operation with single-target operations"
+            )
+        if pack_method is not None and operation.target in available:
+            raise BuildError(
+                f"operation {index} target {operation.target!r} is an existing "
+                "asset file and cannot be used as an asset pack prefix"
+            )
+        if pack_method is None and operation.target in asset_pack_targets:
+            raise BuildError(
+                f"operation {index} target {operation.target!r} cannot mix "
+                "single-target operations with an asset pack operation"
             )
         previous_codec = target_codecs.get(operation.target)
         if previous_codec is not None and previous_codec != codec_id:
@@ -532,6 +572,11 @@ def build_mod(
                     "combine them into one operation"
                 )
             seen_locations[location_key] = index
+        if pack_method is not None:
+            target_codecs.setdefault(operation.target, codec_id)
+            asset_pack_targets.add(operation.target)
+            pack_operations.append((index, operation, handler, pack_method))
+            continue
         if previous_codec is None:
             target_order.append(operation.target)
             target_codecs[operation.target] = codec_id
@@ -648,6 +693,76 @@ def build_mod(
                 changed=rebuilt.digest != bundle.digest,
                 files=tuple(files),
             )
+        )
+
+    for index, operation, handler, pack_method in pack_operations:
+        target = operation.target
+        try:
+            pack_files = pack_method(operation, payloads)
+        except (ContractError, ValueError) as exc:
+            raise BuildError(
+                f"operation {index} ({operation.op!r}) failed on target "
+                f"{target!r}: {exc}"
+            ) from exc
+        if not isinstance(pack_files, Mapping) or not pack_files:
+            raise BuildError(
+                f"operation {index} ({operation.op!r}) apply_asset_pack must "
+                "return a non-empty mapping of relative paths to bytes"
+            )
+        normalized: list[tuple[str, bytes]] = []
+        seen_pack_paths: set[str] = set()
+        for relative, data in pack_files.items():
+            try:
+                relative_path = validate_asset_path(relative)
+            except ContractError as exc:
+                raise BuildError(
+                    f"operation {index} ({operation.op!r}) asset pack path is "
+                    f"invalid: {exc}"
+                ) from exc
+            folded = relative_path.casefold()
+            if folded in seen_pack_paths:
+                raise BuildError(
+                    f"operation {index} ({operation.op!r}) asset pack has "
+                    f"case-colliding path {relative_path!r}"
+                )
+            seen_pack_paths.add(folded)
+            if not isinstance(data, (bytes, bytearray, memoryview)):
+                raise BuildError(
+                    f"operation {index} ({operation.op!r}) asset pack file "
+                    f"{relative_path!r} must contain bytes"
+                )
+            output_path = f"{target}/{relative_path}"
+            try:
+                validate_asset_path(output_path)
+            except ContractError as exc:
+                raise BuildError(
+                    f"operation {index} ({operation.op!r}) asset pack output "
+                    f"path is invalid: {exc}"
+                ) from exc
+            normalized.append((output_path, bytes(data)))
+        normalized.sort(key=lambda item: item[0])
+        files = [
+            BuildFile.from_bytes(output_path, data, target)
+            for output_path, data in normalized
+        ]
+        staged_paths.extend(item.path for item in files)
+        outputs.append(
+            BuildOutput(
+                target=target,
+                codec_id=handler.codec_id,
+                changed=True,
+                files=tuple(files),
+            )
+        )
+        diagnostics[index] = OperationDiagnostic(
+            index=index,
+            op=operation.op,
+            target=target,
+            changed=True,
+            description=(
+                f"asset pack: {len(files)} file(s), "
+                f"{sum(item.size for item in files)} bytes"
+            ),
         )
 
     _validate_install_paths(staged_paths)

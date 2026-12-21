@@ -55,13 +55,18 @@ modifying a game installation.
   the manifest directory, reject linked/junction components and manifest
   self-references, open bounded regular files, and require exact size and
   SHA-256 matches before passing a read-only mapping to payload-aware handlers
-  (`apply_with_payloads`). Payload bytes are opaque data: never executed,
-  parsed, or rendered. `raw.replace_asset` requires the exact target bundle
+  (`apply_with_payloads` and `apply_asset_pack`). Payload bytes are opaque
+  data: never executed, parsed, or rendered. `raw.replace_asset` requires the exact target bundle
   file set, preserves bytes verbatim, and shares the whole-target conflict
   location; typed/other codec operations on the same target are rejected. Raw
   replacement deliberately skips typed structural and engine-version
   validation, so authors and reviewers must treat replacement bytes as
-  untrusted and compatibility is unverified. `mcpk.replace_entry` similarly
+  untrusted and compatibility is unverified. `raw.asset_pack` additionally
+  preflights the ZIP end record before parsing, bounds entries (4,096),
+  per-entry (64 MiB), and total (256 MiB) uncompressed bytes, rejects unsafe or
+  absolute paths, traversal, links, encryption, duplicate or case-colliding
+  names, and unsupported compression, and validates every staged output path;
+  it never parses or executes contained assets. `mcpk.replace_entry` similarly
   treats stored script entries as opaque bytes and never parses or executes
   them; it verifies only MCPK container structure, typed bounds, selection
   guards, and payload pins, not script format, compression/encryption, or
