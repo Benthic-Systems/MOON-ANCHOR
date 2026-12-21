@@ -353,6 +353,74 @@ destination rows, missing source rows or prototypes, and malformed names
 }
 ```
 
+### `dataasset.set_property`
+
+Edits one nested property in a cooked UE4.27 property-based data asset
+(`.uasset` + `.uexp`, codec `record.dataasset`), such as a
+`RecConsumableItemDataAsset` that has no DataTable rows. The target must be a
+single-export package whose export serializes a plain tagged property list;
+DataTable packages keep using the `datatable.*` operations, and one target
+cannot mix codecs in a build.
+
+| Parameter | Required | Meaning |
+| --- | --- | --- |
+| `path` | yes | Non-empty dot-separated property/field path with optional zero-based array indexes, for example `InFieldUse.InFieldEffects[0].NumericValues[0]` |
+| `value` | yes | Replacement value matching the decoded target type |
+| `array_index` | no | Nonnegative root property instance index, default `0` |
+
+`path` is 1 to 64 steps. Each field name must be non-empty; each `[n]`
+index must be a nonnegative signed 32-bit integer selecting an existing
+element. Missing or ambiguous properties, malformed paths, out-of-range array
+indexes, and paths that traverse through a scalar, array, map, or native
+struct field are rejected. Untouched properties, fields, and array elements
+keep their original wire bytes, and an edit equal to the current value is a
+no-op that round-trips byte-for-byte.
+
+The final target may be:
+
+- a scalar `IntProperty`, `FloatProperty` (finite, canonicalized to float32),
+  `BoolProperty`, `StrProperty`, `NameProperty`, `EnumProperty`, or
+  `ByteProperty` (byte or FName-backed enum matching the existing property);
+- `TextProperty` using the `datatable.set_text` FText object schema
+  (existing flags preserved when omitted);
+- `ObjectProperty` as a signed 32-bit package-local object index validated
+  against the import/export tables, or `SoftObjectProperty` as an object with
+  required `asset_path` and optional `sub_path`;
+- a native `StructProperty` using the `datatable.set_struct` object schema,
+  or a tagged `StructProperty` object keyed by every existing field name;
+- an `ArrayProperty` using the `datatable.set_array` list schema, or one
+  existing array element addressed by a trailing `[index]`.
+
+Nested tagged struct fields and tagged struct array elements can be traversed
+by field name. FName and soft-object values must resolve in the package's
+existing FName map; the codec never adds names. `MapProperty` bodies, nested
+arrays, unknown property shapes, and editing through native struct field names
+remain unsupported and are rejected.
+
+`dataasset.set_property` uses the conflict location
+`property path <canonical path> array_index <array_index>`. Two edits to the
+same path on one target conflict before either is applied, even when paths use
+different spellings of the same index; edits to different paths can be
+combined and apply in manifest order.
+
+```json
+{
+  "format_version": "1.1.0",
+  "id": "data-asset-property-example",
+  "content": ["content/notes.json"],
+  "operations": [
+    {
+      "op": "dataasset.set_property",
+      "target": "Record/Content/Record/Data/Item/DA_ITEM_CON_0001.uasset",
+      "params": {
+        "path": "InFieldUse.InFieldEffects[0].NumericValues[0]",
+        "value": 50.0
+      }
+    }
+  ]
+}
+```
+
 ### `raw.replace_asset`
 
 Replaces one whole uninterpreted asset bundle with raw bytes from
@@ -602,10 +670,18 @@ resolved in manifest order: later cell operations may edit a row after
 `rename_row` changes an existing name. Duplicate destinations and missing rows
 or prototypes are rejected when operations are applied.
 
+`dataasset.set_property` uses the canonical property path and root
+`array_index` as its conflict location. Two edits to the same path on one
+target conflict before either is applied, while edits to different properties
+or nested fields of the same data asset can be combined and applied in
+manifest order. DataTable packages and data asset packages use separate
+codecs (`record.datatable` and `record.dataasset`).
+
 `raw.replace_asset` uses the whole-target location `raw asset bundle`: two raw
 replacements of one target conflict before either is applied, and a raw
-replacement cannot share a target with typed DataTable/LocRes operations
-because each target accepts only one codec's operations in a build.
+replacement cannot share a target with typed DataTable/DataAsset/LocRes
+operations because each target accepts only one codec's operations in a
+build.
 
 `mcpk.replace_entry` uses the entry location
 `mcpk entry <dir_hash>:<name_hash>`. Operations on different entries of one
@@ -613,9 +689,9 @@ because each target accepts only one codec's operations in a build.
 the same entry conflict before either is applied, and `record.mcpk` cannot mix
 with other codecs on that target.
 
-Use one operation per edited cell, field, map key, or localization entry so
-the build and preflight reports and patch contents describe every change
-unambiguously.
+Use one operation per edited cell, field, property path, map key, or
+localization entry so the build and preflight reports and patch contents
+describe every change unambiguously.
 
 ## Build, package, and install
 

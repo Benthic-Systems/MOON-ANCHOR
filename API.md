@@ -172,6 +172,17 @@ single-file build target. Staged script-archive output uses the normal
 loose-file installer backup/restore path; patch-pak packaging rejects that
 target.
 
+Record data asset exports (all in `moonanchor.adapters.record`) are
+`DataAsset`, `DataAssetCodec` (codec `record.dataasset`), `DataAssetError`,
+and `DataAssetSetPropertyHandler` (operation `dataasset.set_property`;
+dot/bracket `path`, `value`, optional root `array_index`). The codec decodes
+single-export UE4.27 property-based data asset bundles (not DataTable
+packages), preserves wire bytes on unchanged values, and rejects custom or
+trailing export layouts. The handler edits nested tagged-struct fields and
+existing array elements immutably, enforcing type, path, index, FName/object
+range, and conflict-location validation; schema and value errors use
+`DataTableOperationError` helpers.
+
 Record raw replacement exports (all in `moonanchor.adapters.record`) are
 `RawAssetCodec` (codec `record.raw`), `RawReplaceAssetHandler` (operation
 `raw.replace_asset`; manifest 1.2.0 `files` mapping), `RawAssetPackHandler`

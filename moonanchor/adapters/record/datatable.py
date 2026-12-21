@@ -449,7 +449,9 @@ def _fname_display(name: str, number: int) -> str:
 
 
 class _Package:
-    def __init__(self, uasset: bytes) -> None:
+    def __init__(
+        self, uasset: bytes, *, require_data_table: bool = True
+    ) -> None:
         self.uasset = uasset
         self.digest = hashlib.sha256(uasset).digest()
         self.names: tuple[str, ...] = ()
@@ -461,6 +463,7 @@ class _Package:
         self.none_wire: _FNameWire | None = None
         self.import_count = 0
         self.export_count = 0
+        self._require_data_table = require_data_table
         self._parse_header_and_tables()
 
     def _parse_header_and_tables(self) -> None:
@@ -626,12 +629,21 @@ class _Package:
             class_name = str(self.imports[import_index]["object_name"])
         elif class_index == 0:
             class_name = "Class"
-        if not class_name.endswith("DataTable"):
+        if self._require_data_table:
+            if not class_name.endswith("DataTable"):
+                raise DataTableError(
+                    f"export is not a DataTable (class {class_name!r})"
+                )
+        elif not class_name:
+            raise DataTableError("export class could not be resolved")
+        elif class_name.endswith("DataTable"):
             raise DataTableError(
-                f"export is not a DataTable (class {class_name!r})"
+                "export is a DataTable, not a property-based data asset "
+                f"(class {class_name!r})"
             )
         self.export = {
             "name": object_name,
+            "class": class_name,
             "flags": object_flags,
             "size_field_pos": size_field_pos,
             "serial_size": serial_size,

@@ -200,6 +200,9 @@ preflight verify each payload file before use. Built-in operations are provided:
   (Bool, Byte, Float, Int, Str, Name, Enum, SoftObject, Object)
 - `datatable.add_row` / `datatable.remove_row` / `datatable.rename_row` -
   DataTable row lifecycle operations with prototype cloning
+- `dataasset.set_property` - nested property and array-element edits in
+  property-based UE4.27 data assets (no DataTable rows) by dot/bracket path,
+  with strict type, path, bounds, and conflict validation
 - `locres.replace_string` / `locres.add_string` / `locres.remove_string` -
   localized string replacement, insertion, and removal by namespace and key
 - `raw.replace_asset` - whole uninterpreted asset bundle replacement from
@@ -215,11 +218,11 @@ preflight verify each payload file before use. Built-in operations are provided:
   bounds, and no script parsing or execution
 
 
-Operations targeting the same logical cell, struct field, map entry, row
-lifecycle location, localization key, or raw asset bundle are rejected before
-either is applied; different cells, struct fields, map entries, or keys on one
-target can be edited together, and raw or MCPK replacement cannot share a
-target with typed operations. See [docs/mod-authors.md](docs/mod-authors.md)
+Operations targeting the same logical cell, struct field, property path,
+map entry, row lifecycle location, localization key, or raw asset bundle are
+rejected before either is applied; different cells, struct fields, property
+paths, map entries, or keys on one target can be edited together, and raw or
+MCPK replacement cannot share a target with typed operations. See [docs/mod-authors.md](docs/mod-authors.md)
 for the operation reference and conflict rules.
 
 ```powershell
