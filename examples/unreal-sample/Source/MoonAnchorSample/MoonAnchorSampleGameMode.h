@@ -2,17 +2,17 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
+#include "MoonAnchorContentTypes.h"
 #include "MoonAnchorSampleGameMode.generated.h"
 
 class ACameraActor;
 class UMoonAnchorContentAsset;
 
 /**
- * Loads the sample manifest and lays every entry out in one scrollable chain.
+ * Loads the sample manifest and exposes it to the HUD display.
  *
- * Text keeps a fixed world size, so the camera scrolls instead of pulling back
- * when content grows. This keeps 100 entries and 2,000-character values
- * readable, and the same path displays long load errors.
+ * The HUD renders through the Canvas/Slate runtime font path, which supports
+ * composite-font fallback and has no 16-bit text mesh limit.
  */
 UCLASS()
 class MOONANCHORSAMPLE_API AMoonAnchorSampleGameMode : public AGameModeBase
@@ -24,18 +24,12 @@ public:
 
     virtual void StartPlay() override;
 
-    void ScrollBySteps(int32 Steps);
-    void ScrollByPages(int32 Pages);
-    void ScrollToTop();
-    void ScrollToBottom();
-
-    float GetScrollPosition() const { return ScrollPosition; }
-    float GetScrollMin() const { return ScrollMin; }
-    float GetScrollMax() const { return ScrollMax; }
+    const TArray<FMoonAnchorContentEntry>& GetEntries() const;
+    const FString& GetLoadError() const { return LoadError; }
+    bool HasLoadError() const { return bLoadError; }
 
 private:
     void BuildScene();
-    void ScrollTo(float Position);
 
     UPROPERTY(Transient)
     UMoonAnchorContentAsset* LoadedContent;
@@ -43,7 +37,6 @@ private:
     UPROPERTY(Transient)
     ACameraActor* ViewCamera;
 
-    float ScrollPosition;
-    float ScrollMin;
-    float ScrollMax;
+    FString LoadError;
+    bool bLoadError;
 };

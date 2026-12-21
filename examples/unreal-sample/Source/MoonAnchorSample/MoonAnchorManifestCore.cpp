@@ -1087,14 +1087,68 @@ FValidationResult ReadManifest(
     return FValidationResult::Ok();
 }
 
+std::string NormalizeLineBreaks(const std::string& Text)
+{
+    const auto ToLower = [](char Character) {
+        return (Character >= 'A' && Character <= 'Z')
+            ? static_cast<char>(Character - 'A' + 'a')
+            : Character;
+    };
+
+    std::string Result;
+    Result.reserve(Text.size());
+    for (std::size_t Index = 0; Index < Text.size();)
+    {
+        const char Character = Text[Index];
+        if (Character == '\r')
+        {
+            Result.push_back('\n');
+            ++Index;
+            if (Index < Text.size() && Text[Index] == '\n')
+            {
+                ++Index;
+            }
+            continue;
+        }
+        if (Character == '<' && Index + 3 < Text.size() &&
+            ToLower(Text[Index + 1]) == 'b' && ToLower(Text[Index + 2]) == 'r')
+        {
+            const std::size_t End = Index + 3;
+            if (Text[End] == '>')
+            {
+                Result.push_back('\n');
+                Index = End + 1;
+                continue;
+            }
+            if (Text[End] == '/' && End + 1 < Text.size() && Text[End + 1] == '>')
+            {
+                Result.push_back('\n');
+                Index = End + 2;
+                continue;
+            }
+            if (Text[End] == ' ' && End + 2 < Text.size() &&
+                Text[End + 1] == '/' && Text[End + 2] == '>')
+            {
+                Result.push_back('\n');
+                Index = End + 3;
+                continue;
+            }
+        }
+        Result.push_back(Character);
+        ++Index;
+    }
+    return Result;
+}
+
 std::vector<std::string> WrapText(const std::string& Text, std::size_t MaxColumns)
 {
+    const std::string Normalized = NormalizeLineBreaks(Text);
     std::vector<std::string> Lines;
     std::size_t Start = 0;
     while (true)
     {
-        const std::size_t Newline = Text.find('\n', Start);
-        const std::string Paragraph = Text.substr(
+        const std::size_t Newline = Normalized.find('\n', Start);
+        const std::string Paragraph = Normalized.substr(
             Start, Newline == std::string::npos ? std::string::npos : Newline - Start);
         const std::vector<std::string> Wrapped = WrapParagraph(Paragraph, MaxColumns);
         Lines.insert(Lines.end(), Wrapped.begin(), Wrapped.end());

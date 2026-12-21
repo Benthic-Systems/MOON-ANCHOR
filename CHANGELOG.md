@@ -8,9 +8,9 @@ All notable changes to MOON ANCHOR are documented here.
 - Self-owned Unreal 4.27 sample project (`examples/unreal-sample`) with a
   portable C++17 manifest/content validation core shared by the Unreal loader
   and synthetic tests, a declarative JSON content import into fixed Unreal
-  structures, a code-built display scene with runtime lighting, UTF-8-aware
-  text wrapping, fixed-scale scrolling with a controls HUD, in-world load
-  error text, and build/import/validation documentation.
+  structures, a Canvas/Slate HUD display with composite-font fallback,
+  UTF-8-aware text wrapping, scrolling, load error text, and
+  build/import/validation documentation.
 - `raw.asset_pack` declarative operation and `OperationAssetPackHandler`
   optional adapter capability: installs an opaque, manifest 1.2.0 ZIP payload
   beneath one virtual target prefix, supporting new and replaced asset files

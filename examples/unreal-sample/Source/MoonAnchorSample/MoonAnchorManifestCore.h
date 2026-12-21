@@ -72,10 +72,19 @@ FValidationResult ReadManifest(
     FManifestData& OutManifest);
 
 /**
+ * Normalize display line breaks.
+ *
+ * CRLF and lone CR become LF, and the HTML-style tags UE text renders as
+ * breaks (<br>, <br/>, <br />, case-insensitive) become LF.
+ */
+std::string NormalizeLineBreaks(const std::string& Text);
+
+/**
  * Wrap display text into lines of at most MaxColumns Unicode code points.
  *
- * Explicit newlines are preserved. A value of 0 disables wrapping but still
- * splits explicit newlines. UTF-8 sequences are never split.
+ * Line breaks are normalized first (see NormalizeLineBreaks). A value of 0
+ * disables wrapping but still splits explicit newlines. UTF-8 sequences are
+ * never split.
  */
 std::vector<std::string> WrapText(const std::string& Text, std::size_t MaxColumns);
 

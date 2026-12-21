@@ -384,6 +384,21 @@ void TestWrapText()
     ExpectLines(WrapText("a b c", 1), {"a", "b", "c"});
 }
 
+void TestNormalizeLineBreaks()
+{
+    EXPECT(NormalizeLineBreaks("a<br>b") == "a\nb");
+    EXPECT(NormalizeLineBreaks("a<BR>b") == "a\nb");
+    EXPECT(NormalizeLineBreaks("a<br/>b") == "a\nb");
+    EXPECT(NormalizeLineBreaks("a<br />b") == "a\nb");
+    EXPECT(NormalizeLineBreaks("a\r\nb\rc") == "a\nb\nc");
+    EXPECT(NormalizeLineBreaks("a<brb>c") == "a<brb>c");
+    EXPECT(NormalizeLineBreaks("a<bravo>b") == "a<bravo>b");
+    EXPECT(NormalizeLineBreaks("a<br") == "a<br");
+    EXPECT(NormalizeLineBreaks("").empty());
+    ExpectLines(WrapText("one<br>two", 20), {"one", "two"});
+    ExpectLines(WrapText("one<br />two<br/>three", 20), {"one", "two", "three"});
+}
+
 void TestScrollBounds()
 {
     FScrollBounds Bounds = ComputeScrollBounds(100.0f, 500.0f);
@@ -433,6 +448,7 @@ int main()
     TestFileListRules();
     TestDepthLimit();
     TestWrapText();
+    TestNormalizeLineBreaks();
     TestScrollBounds();
     TestSourceRules();
 

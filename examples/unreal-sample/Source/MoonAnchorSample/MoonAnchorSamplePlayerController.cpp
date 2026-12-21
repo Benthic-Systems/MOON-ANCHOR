@@ -2,8 +2,7 @@
 
 #include "Components/InputComponent.h"
 #include "InputCoreTypes.h"
-#include "Kismet/GameplayStatics.h"
-#include "MoonAnchorSampleGameMode.h"
+#include "MoonAnchorSampleHUD.h"
 
 void AMoonAnchorSamplePlayerController::SetupInputComponent()
 {
@@ -25,54 +24,48 @@ void AMoonAnchorSamplePlayerController::SetupInputComponent()
 
 void AMoonAnchorSamplePlayerController::ScrollUp()
 {
-    if (AMoonAnchorSampleGameMode* GameMode =
-            Cast<AMoonAnchorSampleGameMode>(UGameplayStatics::GetGameMode(this)))
+    if (AMoonAnchorSampleHUD* HUD = GetHUD<AMoonAnchorSampleHUD>())
     {
-        GameMode->ScrollBySteps(1);
+        HUD->ScrollByLines(1);
     }
 }
 
 void AMoonAnchorSamplePlayerController::ScrollDown()
 {
-    if (AMoonAnchorSampleGameMode* GameMode =
-            Cast<AMoonAnchorSampleGameMode>(UGameplayStatics::GetGameMode(this)))
+    if (AMoonAnchorSampleHUD* HUD = GetHUD<AMoonAnchorSampleHUD>())
     {
-        GameMode->ScrollBySteps(-1);
+        HUD->ScrollByLines(-1);
     }
 }
 
 void AMoonAnchorSamplePlayerController::PageUp()
 {
-    if (AMoonAnchorSampleGameMode* GameMode =
-            Cast<AMoonAnchorSampleGameMode>(UGameplayStatics::GetGameMode(this)))
+    if (AMoonAnchorSampleHUD* HUD = GetHUD<AMoonAnchorSampleHUD>())
     {
-        GameMode->ScrollByPages(1);
+        HUD->ScrollByPages(1);
     }
 }
 
 void AMoonAnchorSamplePlayerController::PageDown()
 {
-    if (AMoonAnchorSampleGameMode* GameMode =
-            Cast<AMoonAnchorSampleGameMode>(UGameplayStatics::GetGameMode(this)))
+    if (AMoonAnchorSampleHUD* HUD = GetHUD<AMoonAnchorSampleHUD>())
     {
-        GameMode->ScrollByPages(-1);
+        HUD->ScrollByPages(-1);
     }
 }
 
 void AMoonAnchorSamplePlayerController::JumpToTop()
 {
-    if (AMoonAnchorSampleGameMode* GameMode =
-            Cast<AMoonAnchorSampleGameMode>(UGameplayStatics::GetGameMode(this)))
+    if (AMoonAnchorSampleHUD* HUD = GetHUD<AMoonAnchorSampleHUD>())
     {
-        GameMode->ScrollToTop();
+        HUD->ScrollToTop();
     }
 }
 
 void AMoonAnchorSamplePlayerController::JumpToBottom()
 {
-    if (AMoonAnchorSampleGameMode* GameMode =
-            Cast<AMoonAnchorSampleGameMode>(UGameplayStatics::GetGameMode(this)))
+    if (AMoonAnchorSampleHUD* HUD = GetHUD<AMoonAnchorSampleHUD>())
     {
-        GameMode->ScrollToBottom();
+        HUD->ScrollToBottom();
     }
 }

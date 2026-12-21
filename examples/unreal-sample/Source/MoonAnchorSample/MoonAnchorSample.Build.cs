@@ -11,7 +11,9 @@ public class MoonAnchorSample : ModuleRules
             "Core",
             "CoreUObject",
             "Engine",
-            "InputCore"
+            "InputCore",
+            "Slate",
+            "SlateCore"
         });
     }
 }
