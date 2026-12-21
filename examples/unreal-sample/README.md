@@ -98,9 +98,14 @@ The Slate text view draws the content:
   the portable core before wrapping, matching UE's line-break semantics.
 - Lines wrap against the measured width of each candidate line, so wide
   glyphs such as `№` cannot overflow, and UTF-8 sequences are never split.
-- Each paragraph keeps its own base direction across soft wraps, and text is
-  drawn as Slate shaped glyph sequences with full shaping, so Arabic and other
-  complex scripts render in the right order.
+- Bidirectional runs are resolved once per paragraph, and each wrapped line
+  is shaped from those runs with full shaping, so Arabic and other complex
+  scripts render in the right order and explicit embeddings or overrides that
+  span a soft wrap keep their direction. Right-to-left paragraphs are aligned
+  to the right edge.
+- Glyphs are shaped at the Slate layout scale, so text stays crisp and
+  correctly sized on high-DPI displays; layout measurements are converted back
+  to local units.
 - Slate clips content drawing to the content viewport, so partially visible
   lines never overlap the header or status text.
 - Text keeps a fixed size. Up/Down, PageUp/PageDown, and Home/End scroll the
@@ -176,6 +181,9 @@ C++ toolchain:
 - Play the scene and confirm wrapped text, the header controls, scrolling
   through a 100-entry manifest, maximum-length values, Japanese text, Arabic
   text, and clipping at the viewport edges.
+- Play at a non-100% DPI scale and confirm text keeps its size and alignment.
+- Run two PIE clients and confirm each world's overlay is owned by its own
+  viewport and removed when that world ends.
 - Point the loader at an invalid manifest and confirm the red error text is
   readable and scrollable when long.
 - Package the project and confirm `Content/MoonAnchor` is staged and readable

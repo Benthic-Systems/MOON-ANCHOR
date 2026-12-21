@@ -1,7 +1,6 @@
 #include "MoonAnchorSampleGameMode.h"
 
 #include "Camera/CameraActor.h"
-#include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -17,6 +16,7 @@ AMoonAnchorSampleGameMode::AMoonAnchorSampleGameMode()
 
     LoadedContent = nullptr;
     ViewCamera = nullptr;
+    ContentViewport = nullptr;
     bLoadError = false;
 }
 
@@ -28,11 +28,12 @@ void AMoonAnchorSampleGameMode::StartPlay()
 
 void AMoonAnchorSampleGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-    if (ContentWidget.IsValid() && GEngine != nullptr && GEngine->GameViewport != nullptr)
+    if (ContentWidget.IsValid() && ContentViewport != nullptr)
     {
-        GEngine->GameViewport->RemoveViewportWidgetContent(ContentWidget.ToSharedRef());
+        ContentViewport->RemoveViewportWidgetContent(ContentWidget.ToSharedRef());
     }
     ContentWidget.Reset();
+    ContentViewport = nullptr;
     Super::EndPlay(EndPlayReason);
 }
 
@@ -79,14 +80,24 @@ void AMoonAnchorSampleGameMode::BuildScene()
 
 void AMoonAnchorSampleGameMode::CreateContentWidget()
 {
-    if (ContentWidget.IsValid() || GEngine == nullptr || GEngine->GameViewport == nullptr)
+    if (ContentWidget.IsValid())
     {
         return;
     }
 
+    // Use this world's viewport rather than the global one: with multiple PIE
+    // worlds, GEngine->GameViewport may belong to a different world.
+    UWorld* World = GetWorld();
+    UGameViewportClient* GameViewport = World != nullptr ? World->GetGameViewport() : nullptr;
+    if (GameViewport == nullptr)
+    {
+        return;
+    }
+
+    ContentViewport = GameViewport;
     ContentWidget = SNew(SMoonAnchorTextView);
     ContentWidget->SetContent(GetEntries(), LoadError, bLoadError);
-    GEngine->GameViewport->AddViewportWidgetContent(ContentWidget.ToSharedRef());
+    ContentViewport->AddViewportWidgetContent(ContentWidget.ToSharedRef());
 }
 
 void AMoonAnchorSampleGameMode::ScrollByLines(int32 Count)

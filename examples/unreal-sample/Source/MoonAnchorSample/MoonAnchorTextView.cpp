@@ -109,6 +109,7 @@ int32 SMoonAnchorTextView::OnPaint(
     bool bParentEnabled) const
 {
     const FVector2D Size = AllottedGeometry.GetLocalSize();
+    const float FontScale = AllottedGeometry.GetAccumulatedLayoutTransform().GetScale();
     FSlateRenderer* Renderer = FSlateApplication::Get().GetRenderer();
     if (Renderer == nullptr)
     {
@@ -120,9 +121,9 @@ int32 SMoonAnchorTextView::OnPaint(
         return LayerId;
     }
 
-    if (!bLayoutValid || !LayoutSize.Equals(Size))
+    if (!bLayoutValid || !LayoutSize.Equals(Size) || !FMath::IsNearlyEqual(LayoutScale, FontScale))
     {
-        RebuildLayout(*FontCache, Size);
+        RebuildLayout(*FontCache, Size, FontScale);
     }
 
     FSlateDrawElement::MakeBox(
@@ -153,16 +154,15 @@ int32 SMoonAnchorTextView::OnPaint(
         {
             continue;
         }
-        const float X = FMath::Max(SideMargin, (Size.X - Line.Width) * 0.5f);
-        DrawText(
+        const float X = Line.bRightToLeft
+            ? FMath::Max(SideMargin, Size.X - SideMargin - Line.Width)
+            : FMath::Max(SideMargin, (Size.X - Line.Width) * 0.5f);
+        DrawLine(
             OutDrawElements,
             LayerId + 1,
             AllottedGeometry,
-            *FontCache,
-            Line.Text,
-            Line.FontSize,
-            Line.Color,
-            Line.bRightToLeft,
+            FontScale,
+            Line,
             FVector2D(X, ScreenY));
     }
 
@@ -172,6 +172,7 @@ int32 SMoonAnchorTextView::OnPaint(
         OutDrawElements,
         LayerId + 1,
         AllottedGeometry,
+        FontScale,
         *FontCache,
         TEXT("MOON ANCHOR - Unreal sample"),
         20,
@@ -182,6 +183,7 @@ int32 SMoonAnchorTextView::OnPaint(
         OutDrawElements,
         LayerId + 1,
         AllottedGeometry,
+        FontScale,
         *FontCache,
         TEXT("Up/Down or PageUp/PageDown to scroll; Home/End to jump"),
         ChromeFontSize,
@@ -199,6 +201,7 @@ int32 SMoonAnchorTextView::OnPaint(
         OutDrawElements,
         LayerId + 1,
         AllottedGeometry,
+        FontScale,
         *FontCache,
         Status,
         ChromeFontSize,
@@ -211,7 +214,8 @@ int32 SMoonAnchorTextView::OnPaint(
 
 void SMoonAnchorTextView::RebuildLayout(
     FSlateFontCache& FontCache,
-    const FVector2D& Size) const
+    const FVector2D& Size,
+    float FontScale) const
 {
     Lines.Reset();
     ContentHeight = 0.0f;
@@ -228,42 +232,85 @@ void SMoonAnchorTextView::RebuildLayout(
             Paragraphs.Add(FString());
         }
 
-        const float BaseHeight = MeasureHeight(FontCache, FontSize);
+        const float BaseHeight = MeasureHeight(FontCache, FontSize, FontScale);
         for (const FString& Paragraph : Paragraphs)
         {
+            const TextBiDi::ETextDirection BaseDirection =
+                TextBiDi::ComputeBaseDirection(Paragraph);
             const bool bRightToLeft =
-                TextBiDi::ComputeBaseDirection(Paragraph) == TextBiDi::ETextDirection::RightToLeft;
+                BaseDirection == TextBiDi::ETextDirection::RightToLeft;
+
+            // Resolve bidirectional runs once for the whole paragraph so
+            // embeddings and overrides that span a soft wrap keep their
+            // direction on the following lines.
+            TArray<TextBiDi::FTextDirectionInfo> RunInfos;
+            if (!Paragraph.IsEmpty())
+            {
+                TextBiDi::CreateTextBiDi()->ComputeTextDirection(
+                    Paragraph, BaseDirection, RunInfos);
+            }
+
             const std::vector<std::string> Wrapped = MoonAnchorSample::WrapTextToWidth(
                 TCHAR_TO_UTF8(*Paragraph),
                 MaxWidth,
-                [this, FontSize, &FontCache, bRightToLeft](const std::string& Candidate) {
+                [this, FontSize, FontScale, &FontCache, bRightToLeft](const std::string& Candidate) {
                     return MeasureWidth(
                         FontCache,
                         UTF8_TO_TCHAR(Candidate.c_str()),
                         FontSize,
-                        bRightToLeft);
+                        bRightToLeft,
+                        FontScale);
                 });
+
+            int32 SearchFrom = 0;
             for (const std::string& WrappedLine : Wrapped)
             {
+                const FString LineText = UTF8_TO_TCHAR(WrappedLine.c_str());
+                int32 LineStart = Paragraph.Find(
+                    *LineText,
+                    ESearchCase::CaseSensitive,
+                    ESearchDir::FromStart,
+                    SearchFrom);
+                if (LineStart == INDEX_NONE)
+                {
+                    LineStart = FMath::Min(SearchFrom, Paragraph.Len());
+                }
+                const int32 LineEnd = FMath::Min(
+                    LineStart + LineText.Len(), Paragraph.Len());
+                SearchFrom = LineEnd;
+
                 FMoonAnchorDisplayLine& Line = Lines.AddDefaulted_GetRef();
-                Line.Text = UTF8_TO_TCHAR(WrappedLine.c_str());
                 Line.Color = Color;
                 Line.Y = ContentHeight;
                 Line.FontSize = FontSize;
                 Line.bRightToLeft = bRightToLeft;
-                if (Line.Text.IsEmpty())
+
+                float RunHeight = 0.0f;
+                for (const TextBiDi::FTextDirectionInfo& RunInfo : RunInfos)
                 {
-                    Line.Height = BaseHeight;
+                    const int32 ClipStart = FMath::Max(LineStart, RunInfo.StartIndex);
+                    const int32 ClipEnd = FMath::Min(
+                        LineEnd, RunInfo.StartIndex + RunInfo.Length);
+                    if (ClipEnd <= ClipStart)
+                    {
+                        continue;
+                    }
+                    const FShapedGlyphSequenceRef Shaped = ShapeRun(
+                        Paragraph,
+                        ClipStart,
+                        ClipEnd - ClipStart,
+                        FontSize,
+                        RunInfo.TextDirection == TextBiDi::ETextDirection::RightToLeft,
+                        FontScale,
+                        FontCache);
+                    Line.Runs.Add(FMoonAnchorDisplayRun{Shaped});
+                    Line.Width +=
+                        static_cast<float>(Shaped->GetMeasuredWidth()) / FontScale;
+                    RunHeight = FMath::Max(
+                        RunHeight,
+                        static_cast<float>(Shaped->GetMaxTextHeight()) / FontScale + 2.0f);
                 }
-                else
-                {
-                    const FShapedGlyphSequenceRef Shaped =
-                        ShapeText(Line.Text, FontSize, bRightToLeft, FontCache);
-                    Line.Width = static_cast<float>(Shaped->GetMeasuredWidth());
-                    Line.Height = FMath::Max(
-                        BaseHeight,
-                        static_cast<float>(Shaped->GetMaxTextHeight()) + 2.0f);
-                }
+                Line.Height = FMath::Max(BaseHeight, RunHeight);
                 ContentHeight += Line.Height;
             }
         }
@@ -306,13 +353,43 @@ void SMoonAnchorTextView::RebuildLayout(
     }
 
     LayoutSize = Size;
+    LayoutScale = FontScale;
     bLayoutValid = true;
+}
+
+void SMoonAnchorTextView::DrawLine(
+    FSlateWindowElementList& OutDrawElements,
+    int32 LayerId,
+    const FGeometry& Geometry,
+    float FontScale,
+    const FMoonAnchorDisplayLine& Line,
+    const FVector2D& Position) const
+{
+    const float InverseScale = 1.0f / FontScale;
+    float X = Position.X;
+    for (const FMoonAnchorDisplayRun& Run : Line.Runs)
+    {
+        FSlateDrawElement::MakeShapedText(
+            OutDrawElements,
+            static_cast<uint32>(LayerId),
+            Geometry.ToPaintGeometry(
+                FVector2D(
+                    static_cast<float>(Run.Shaped->GetMeasuredWidth()) * InverseScale,
+                    static_cast<float>(Run.Shaped->GetMaxTextHeight()) * InverseScale),
+                FSlateLayoutTransform(FVector2D(X, Position.Y))),
+            Run.Shaped,
+            ESlateDrawEffect::None,
+            Line.Color,
+            FLinearColor::Transparent);
+        X += static_cast<float>(Run.Shaped->GetMeasuredWidth()) * InverseScale;
+    }
 }
 
 void SMoonAnchorTextView::DrawText(
     FSlateWindowElementList& OutDrawElements,
     int32 LayerId,
     const FGeometry& Geometry,
+    float FontScale,
     FSlateFontCache& FontCache,
     const FString& Text,
     int32 FontSize,
@@ -325,14 +402,15 @@ void SMoonAnchorTextView::DrawText(
         return;
     }
     const FShapedGlyphSequenceRef Shaped =
-        ShapeText(Text, FontSize, bRightToLeft, FontCache);
+        ShapeText(Text, FontSize, bRightToLeft, FontScale, FontCache);
+    const float InverseScale = 1.0f / FontScale;
     FSlateDrawElement::MakeShapedText(
         OutDrawElements,
         static_cast<uint32>(LayerId),
         Geometry.ToPaintGeometry(
             FVector2D(
-                static_cast<float>(Shaped->GetMeasuredWidth()),
-                static_cast<float>(Shaped->GetMaxTextHeight())),
+                static_cast<float>(Shaped->GetMeasuredWidth()) * InverseScale,
+                static_cast<float>(Shaped->GetMaxTextHeight()) * InverseScale),
             FSlateLayoutTransform(Position)),
         Shaped,
         ESlateDrawEffect::None,
@@ -344,6 +422,7 @@ FShapedGlyphSequenceRef SMoonAnchorTextView::ShapeText(
     const FString& Text,
     int32 FontSize,
     bool bRightToLeft,
+    float FontScale,
     FSlateFontCache& FontCache) const
 {
     const FSlateFontInfo Font = MakeFont(FontSize);
@@ -353,7 +432,29 @@ FShapedGlyphSequenceRef SMoonAnchorTextView::ShapeText(
     return FontCache.ShapeBidirectionalText(
         Text,
         Font,
-        1.0f,
+        FontScale,
+        Direction,
+        ETextShapingMethod::FullShaping);
+}
+
+FShapedGlyphSequenceRef SMoonAnchorTextView::ShapeRun(
+    const FString& Paragraph,
+    int32 Start,
+    int32 Length,
+    int32 FontSize,
+    bool bRightToLeft,
+    float FontScale,
+    FSlateFontCache& FontCache) const
+{
+    const TextBiDi::ETextDirection Direction = bRightToLeft
+        ? TextBiDi::ETextDirection::RightToLeft
+        : TextBiDi::ETextDirection::LeftToRight;
+    return FontCache.ShapeUnidirectionalText(
+        *Paragraph,
+        Start,
+        Length,
+        MakeFont(FontSize),
+        FontScale,
         Direction,
         ETextShapingMethod::FullShaping);
 }
@@ -369,23 +470,28 @@ float SMoonAnchorTextView::MeasureWidth(
     FSlateFontCache& FontCache,
     const FString& Text,
     int32 Size,
-    bool bRightToLeft) const
+    bool bRightToLeft,
+    float FontScale) const
 {
     if (Text.IsEmpty())
     {
         return 0.0f;
     }
     return static_cast<float>(
-        ShapeText(Text, Size, bRightToLeft, FontCache)->GetMeasuredWidth());
+        ShapeText(Text, Size, bRightToLeft, FontScale, FontCache)->GetMeasuredWidth())
+        / FontScale;
 }
 
-float SMoonAnchorTextView::MeasureHeight(FSlateFontCache& FontCache, int32 Size) const
+float SMoonAnchorTextView::MeasureHeight(
+    FSlateFontCache& FontCache,
+    int32 Size,
+    float FontScale) const
 {
     const float LatinHeight = static_cast<float>(
-        ShapeText(TEXT("Ag"), Size, false, FontCache)->GetMaxTextHeight());
+        ShapeText(TEXT("Ag"), Size, false, FontScale, FontCache)->GetMaxTextHeight());
     const float FallbackHeight = static_cast<float>(
-        ShapeText(TEXT("あ"), Size, false, FontCache)->GetMaxTextHeight());
+        ShapeText(TEXT("あ"), Size, false, FontScale, FontCache)->GetMaxTextHeight());
     const float ArabicHeight = static_cast<float>(
-        ShapeText(FString::Chr(0x0645), Size, true, FontCache)->GetMaxTextHeight());
-    return FMath::Max3(LatinHeight, FallbackHeight, ArabicHeight) + 2.0f;
+        ShapeText(FString::Chr(0x0645), Size, true, FontScale, FontCache)->GetMaxTextHeight());
+    return FMath::Max3(LatinHeight, FallbackHeight, ArabicHeight) / FontScale + 2.0f;
 }

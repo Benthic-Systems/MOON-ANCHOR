@@ -7,6 +7,7 @@
 
 class ACameraActor;
 class SMoonAnchorTextView;
+class UGameViewportClient;
 class UMoonAnchorContentAsset;
 
 /**
@@ -44,6 +45,10 @@ private:
 
     UPROPERTY(Transient)
     ACameraActor* ViewCamera;
+
+    /** The world's viewport that owns ContentWidget, retained for cleanup. */
+    UPROPERTY(Transient)
+    UGameViewportClient* ContentViewport;
 
     TSharedPtr<SMoonAnchorTextView> ContentWidget;
     FString LoadError;

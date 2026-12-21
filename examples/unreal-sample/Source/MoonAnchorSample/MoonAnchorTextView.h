@@ -10,10 +10,16 @@
 
 class FSlateFontCache;
 
+/** One shaped bidirectional run within a wrapped display line. */
+struct FMoonAnchorDisplayRun
+{
+    FShapedGlyphSequenceRef Shaped;
+};
+
 /** One wrapped line in the sample's scrollable text layout. */
 struct FMoonAnchorDisplayLine
 {
-    FString Text;
+    TArray<FMoonAnchorDisplayRun> Runs;
     FLinearColor Color = FLinearColor::White;
     float Y = 0.0f;
     float Width = 0.0f;
@@ -53,12 +59,20 @@ public:
     virtual FVector2D ComputeDesiredSize(float LayoutScaleMultiplier) const override;
 
 private:
-    void RebuildLayout(FSlateFontCache& FontCache, const FVector2D& Size) const;
+    void RebuildLayout(FSlateFontCache& FontCache, const FVector2D& Size, float FontScale) const;
     void ScrollTo(float Position);
+    void DrawLine(
+        FSlateWindowElementList& OutDrawElements,
+        int32 LayerId,
+        const FGeometry& Geometry,
+        float FontScale,
+        const FMoonAnchorDisplayLine& Line,
+        const FVector2D& Position) const;
     void DrawText(
         FSlateWindowElementList& OutDrawElements,
         int32 LayerId,
         const FGeometry& Geometry,
+        float FontScale,
         FSlateFontCache& FontCache,
         const FString& Text,
         int32 FontSize,
@@ -69,14 +83,24 @@ private:
         const FString& Text,
         int32 FontSize,
         bool bRightToLeft,
+        float FontScale,
+        FSlateFontCache& FontCache) const;
+    FShapedGlyphSequenceRef ShapeRun(
+        const FString& Paragraph,
+        int32 Start,
+        int32 Length,
+        int32 FontSize,
+        bool bRightToLeft,
+        float FontScale,
         FSlateFontCache& FontCache) const;
     FSlateFontInfo MakeFont(int32 Size) const;
     float MeasureWidth(
         FSlateFontCache& FontCache,
         const FString& Text,
         int32 Size,
-        bool bRightToLeft) const;
-    float MeasureHeight(FSlateFontCache& FontCache, int32 Size) const;
+        bool bRightToLeft,
+        float FontScale) const;
+    float MeasureHeight(FSlateFontCache& FontCache, int32 Size, float FontScale) const;
 
     TArray<FMoonAnchorContentEntry> Entries;
     FString LoadError;
@@ -90,6 +114,7 @@ private:
     mutable float ScrollMax = 0.0f;
     mutable float ScrollPosition = 0.0f;
     mutable FVector2D LayoutSize = FVector2D::ZeroVector;
+    mutable float LayoutScale = 1.0f;
     mutable bool bLayoutValid = false;
     mutable bool bHasScrollPosition = false;
 };
