@@ -83,6 +83,20 @@ struct FMoonAnchorContentEntry
 `Entries` array. Packaged builds stage `Content/MoonAnchor` as UFS through
 `DefaultGame.ini`, so the same reads work from loose files or a pak.
 
+## Display
+
+The scene is built in code on the engine `Entry` map:
+
+- Two movable directional lights illuminate the text. The engine's default text
+  material is lit, so an unlit empty map would leave it dark.
+- Title and description text is wrapped to fixed column widths without
+  splitting UTF-8 sequences, and each entry's vertical slot is sized from its
+  wrapped line count.
+- The camera distance follows the total content height, so long valid entries
+  stay in frame.
+- Load failures are shown as in-world error text (not only debug messages or
+  logs), so they remain visible in Shipping builds.
+
 ## Validate and test
 
 From the repository root, run the Python preflight and importer:
@@ -136,7 +150,7 @@ Verified in this repository without an engine:
 - The sample manifest and every content file pass the Python validator and
   importer.
 - `MoonAnchorManifestCore` compiles with a plain C++17 compiler and its
-  synthetic suite (195 checks) passes.
+  synthetic suite (226 checks) passes, including UTF-8-aware text wrapping.
 - The `.uproject`, module wiring, config references, and declarative content
   extensions are checked by `tests/test_unreal_sample.py`.
 
@@ -144,8 +158,10 @@ Remaining engine-side acceptance tests, which require Unreal Engine 4.27 plus a
 C++ toolchain:
 
 - Compile and link `MoonAnchorSample` with Unreal Build Tool.
-- Play the scene and confirm camera framing, text placement, and the summary.
-- Point the loader at an invalid manifest and confirm the red on-screen error.
+- Play the scene and confirm lighting, camera framing, text placement, and
+  wrapped long entries.
+- Point the loader at an invalid manifest and confirm the in-world red error
+  text is readable.
 - Package the project and confirm `Content/MoonAnchor` is staged and readable
   through UFS from a pak.
 - Confirm link/junction rejection with a loose content directory on Windows.

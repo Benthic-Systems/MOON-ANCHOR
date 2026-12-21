@@ -798,6 +798,100 @@ FValidationResult ValidateTextField(
     }
     return FValidationResult::Ok();
 }
+
+std::size_t AdvanceCodePoint(const std::string& Text, std::size_t Offset)
+{
+    const unsigned char Lead = static_cast<unsigned char>(Text[Offset]);
+    std::size_t Length = 1;
+    if ((Lead & 0xE0) == 0xC0)
+    {
+        Length = 2;
+    }
+    else if ((Lead & 0xF0) == 0xE0)
+    {
+        Length = 3;
+    }
+    else if ((Lead & 0xF8) == 0xF0)
+    {
+        Length = 4;
+    }
+    return Offset + Length <= Text.size() ? Offset + Length : Text.size();
+}
+
+bool IsDisplaySpace(char Character)
+{
+    return Character == ' ' || Character == '\t' || Character == '\r';
+}
+
+std::vector<std::string> WrapParagraph(const std::string& Paragraph, std::size_t MaxColumns)
+{
+    std::vector<std::string> Lines;
+    if (Paragraph.empty())
+    {
+        Lines.emplace_back();
+        return Lines;
+    }
+    if (MaxColumns == 0)
+    {
+        Lines.push_back(Paragraph);
+        return Lines;
+    }
+
+    std::size_t Start = 0;
+    while (Start < Paragraph.size())
+    {
+        while (Start < Paragraph.size() && IsDisplaySpace(Paragraph[Start]))
+        {
+            ++Start;
+        }
+        if (Start >= Paragraph.size())
+        {
+            break;
+        }
+
+        std::size_t Offset = Start;
+        std::size_t Columns = 0;
+        while (Offset < Paragraph.size() && Columns < MaxColumns)
+        {
+            Offset = AdvanceCodePoint(Paragraph, Offset);
+            ++Columns;
+        }
+
+        std::size_t End = Offset;
+        if (Offset < Paragraph.size())
+        {
+            std::size_t Break = std::string::npos;
+            for (std::size_t Scan = Start; Scan < Offset; Scan = AdvanceCodePoint(Paragraph, Scan))
+            {
+                if (IsDisplaySpace(Paragraph[Scan]))
+                {
+                    Break = Scan;
+                }
+            }
+            if (IsDisplaySpace(Paragraph[Offset]))
+            {
+                Break = Offset;
+            }
+            if (Break != std::string::npos && Break > Start)
+            {
+                End = Break;
+            }
+        }
+
+        std::string Line = Paragraph.substr(Start, End - Start);
+        while (!Line.empty() && IsDisplaySpace(Line.back()))
+        {
+            Line.pop_back();
+        }
+        Lines.push_back(Line);
+        Start = End;
+    }
+    if (Lines.empty())
+    {
+        Lines.emplace_back();
+    }
+    return Lines;
+}
 }
 
 FValidationResult FValidationResult::Ok()
@@ -991,5 +1085,25 @@ FValidationResult ReadManifest(
 
     OutManifest = std::move(Manifest);
     return FValidationResult::Ok();
+}
+
+std::vector<std::string> WrapText(const std::string& Text, std::size_t MaxColumns)
+{
+    std::vector<std::string> Lines;
+    std::size_t Start = 0;
+    while (true)
+    {
+        const std::size_t Newline = Text.find('\n', Start);
+        const std::string Paragraph = Text.substr(
+            Start, Newline == std::string::npos ? std::string::npos : Newline - Start);
+        const std::vector<std::string> Wrapped = WrapParagraph(Paragraph, MaxColumns);
+        Lines.insert(Lines.end(), Wrapped.begin(), Wrapped.end());
+        if (Newline == std::string::npos)
+        {
+            break;
+        }
+        Start = Newline + 1;
+    }
+    return Lines;
 }
 }

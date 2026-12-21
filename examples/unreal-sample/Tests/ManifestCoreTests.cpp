@@ -347,6 +347,43 @@ void TestDepthLimit()
     ExpectContentRejected(Nested);
 }
 
+void ExpectLines(
+    const std::vector<std::string>& Actual,
+    const std::vector<std::string>& Expected)
+{
+    EXPECT(Actual.size() == Expected.size());
+    if (Actual.size() != Expected.size())
+    {
+        return;
+    }
+    for (std::size_t Index = 0; Index < Expected.size(); ++Index)
+    {
+        if (Actual[Index] != Expected[Index])
+        {
+            std::cerr << "line " << Index << ": got '" << Actual[Index]
+                      << "', expected '" << Expected[Index] << "'\n";
+        }
+        EXPECT(Actual[Index] == Expected[Index]);
+    }
+}
+
+void TestWrapText()
+{
+    ExpectLines(WrapText("", 10), {""});
+    ExpectLines(WrapText("one two three", 7), {"one two", "three"});
+    ExpectLines(WrapText("abcdefgh", 3), {"abc", "def", "gh"});
+    ExpectLines(WrapText("a\n\nb", 10), {"a", "", "b"});
+    ExpectLines(WrapText("a\n", 10), {"a", ""});
+    ExpectLines(WrapText("one two", 0), {"one two"});
+    ExpectLines(WrapText("  a   b  ", 10), {"a   b"});
+    ExpectLines(
+        WrapText(std::string("\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9"), 2),
+        {"\xC3\xA9\xC3\xA9", "\xC3\xA9\xC3\xA9"});
+    ExpectLines(WrapText("word", 4), {"word"});
+    ExpectLines(WrapText("word", 5), {"word"});
+    ExpectLines(WrapText("a b c", 1), {"a", "b", "c"});
+}
+
 void TestSourceRules()
 {
     FContentRecord Record;
@@ -370,6 +407,7 @@ int main()
     TestLimits();
     TestFileListRules();
     TestDepthLimit();
+    TestWrapText();
     TestSourceRules();
 
     std::cout << Checks << " checks, " << Failures << " failure(s)\n";

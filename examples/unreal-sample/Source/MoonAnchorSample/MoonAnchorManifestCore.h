@@ -70,4 +70,12 @@ FValidationResult ReadManifest(
     const std::string& ManifestText,
     const std::vector<FContentFile>& ContentFiles,
     FManifestData& OutManifest);
+
+/**
+ * Wrap display text into lines of at most MaxColumns Unicode code points.
+ *
+ * Explicit newlines are preserved. A value of 0 disables wrapping but still
+ * splits explicit newlines. UTF-8 sequences are never split.
+ */
+std::vector<std::string> WrapText(const std::string& Text, std::size_t MaxColumns);
 }
