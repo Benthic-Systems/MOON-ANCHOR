@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from moonanchor import (
+    API_VERSION,
     AssetBundle,
     BuildError,
     MemoryAssetSource,
@@ -475,6 +476,40 @@ def first_effect(asset):
 
 def operation(params, *, op=OP, target=TARGET):
     return ModOperation(op, target, params)
+
+
+class PluginDataAssetSetHandler:
+    op = "plugin.dataasset_set"
+    codec_id = "record.dataasset"
+    api_version = API_VERSION
+
+    def __init__(self):
+        self._inner = DataAssetSetPropertyHandler()
+
+    def _translated(self, operation):
+        if operation.op != self.op:
+            raise DataTableOperationError("plugin operation mismatch")
+        return ModOperation(
+            "dataasset.set_property", operation.target, operation.params
+        )
+
+    def validate(self, operation):
+        self._inner.validate(self._translated(operation))
+
+    def apply(self, value, operation):
+        return self._inner.apply(value, self._translated(operation))
+
+
+class HookedPluginDataAssetSetHandler(PluginDataAssetSetHandler):
+    op = "plugin.hooked_dataasset_set"
+
+    def conflicts_with(self, operation, other_operation):
+        if (
+            operation.op != self.op
+            or other_operation.op != self.op
+        ):
+            raise ValueError("plugin hook only understands its own operations")
+        return False
 
 
 class DataAssetCodecTests(unittest.TestCase):
@@ -1187,6 +1222,83 @@ class DataAssetBuildPipelineTests(unittest.TestCase):
         })
         decoded = DataAssetCodec().decode(output_bundle)
         self.assertEqual(top(decoded, "Numbers"), (7, 2, 9))
+
+    def test_cross_handler_conflicts_are_order_independent(self):
+        for handler_class in (
+            PluginDataAssetSetHandler,
+            HookedPluginDataAssetSetHandler,
+        ):
+            plugin_op = handler_class.op
+            registry = record_registry()
+            registry.register_operation(handler_class())
+            unrelated = [
+                {
+                    "op": plugin_op,
+                    "target": TARGET,
+                    "params": {"path": "Title", "value": "Plugin title"},
+                },
+                {
+                    "op": OP,
+                    "target": TARGET,
+                    "params": {"path": "ScalarInt", "value": 9},
+                },
+            ]
+            for order, operations in (
+                ("plugin-first", unrelated),
+                ("dataasset-first", list(reversed(unrelated))),
+            ):
+                with self.subTest(handler=plugin_op, order=order):
+                    manifest = write_mod(
+                        self.base / f"cross-{plugin_op}-{order}",
+                        operations,
+                    )
+                    result = build_mod(manifest, self.source, registry)
+                    files = {item.path: item.data for item in result.files}
+                    output = AssetBundle({
+                        "DA_ITEM_CON_0001.uasset": files[TARGET],
+                        "DA_ITEM_CON_0001.uexp": files[
+                            "Record/Content/Record/Data/Item/"
+                            "DA_ITEM_CON_0001.uexp"
+                        ],
+                    })
+                    decoded = DataAssetCodec().decode(output)
+                    self.assertEqual(top(decoded, "Title"), "Plugin title")
+                    self.assertEqual(top(decoded, "ScalarInt"), 9)
+            overlapping = [
+                {
+                    "op": plugin_op,
+                    "target": TARGET,
+                    "params": {
+                        "path": "InFieldUse.InFieldEffects[0].NumericValues",
+                        "value": [50.0],
+                    },
+                },
+                {
+                    "op": OP,
+                    "target": TARGET,
+                    "params": {
+                        "path": "InFieldUse.InFieldEffects[0].NumericValues[0]",
+                        "value": 60.0,
+                    },
+                },
+            ]
+            for order, operations in (
+                ("plugin-first", overlapping),
+                ("dataasset-first", list(reversed(overlapping))),
+            ):
+                with self.subTest(
+                    handler=plugin_op, order=f"overlap-{order}"
+                ):
+                    manifest = write_mod(
+                        self.base / f"cross-overlap-{plugin_op}-{order}",
+                        operations,
+                    )
+                    with self.assertRaises(BuildError) as ctx:
+                        build_mod(manifest, self.source, registry)
+                    self.assertIn(
+                        "conflicting operations", str(ctx.exception)
+                    )
+                    self.assertIn("overlapping locations", str(ctx.exception))
 
     def test_distinct_paths_on_one_asset_apply_together(self):
         path = "InFieldUse.InFieldEffects[0].NumericValues[0]"

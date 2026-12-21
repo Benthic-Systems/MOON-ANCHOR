@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from functools import lru_cache
 import math
 import struct
 
@@ -819,6 +820,13 @@ def _parse_property_path(
     return tuple(steps)
 
 
+@lru_cache(maxsize=4096)
+def _parse_cached_data_asset_path(
+    path: str,
+) -> tuple[tuple[str, object], ...]:
+    return _parse_property_path(path, op_name="dataasset.set_property")
+
+
 def _format_property_path(steps: tuple[tuple[str, object], ...]) -> str:
     parts: list[str] = []
     for kind, argument in steps:
@@ -1203,6 +1211,15 @@ class DataAssetSetPropertyHandler:
     _REQUIRED_PARAMS = frozenset({"path", "value"})
     _ALLOWED_PARAMS = _REQUIRED_PARAMS | {"array_index"}
 
+    def __init__(self) -> None:
+        self._conflict_location_cache: dict[
+            int,
+            tuple[
+                ModOperation,
+                tuple[tuple[tuple[str, object], ...], int] | None,
+            ],
+        ] = {}
+
     @staticmethod
     def _params(
         operation: object,
@@ -1256,11 +1273,55 @@ class DataAssetSetPropertyHandler:
             f"array_index {array_index}"
         )
 
+    def conflict_path(self, operation: ModOperation) -> tuple[object, ...]:
+        steps, array_index, _ = self._params(operation)
+        return (("root_array_index", array_index), *steps)
+
+    def _remember_conflict_location(
+        self,
+        operation: ModOperation,
+        location: tuple[tuple[tuple[str, object], ...], int] | None,
+    ) -> tuple[tuple[tuple[str, object], ...], int] | None:
+        if len(self._conflict_location_cache) >= 4096:
+            self._conflict_location_cache.clear()
+        self._conflict_location_cache[id(operation)] = (operation, location)
+        return location
+
+    def _conflict_location(
+        self, operation: object
+    ) -> tuple[tuple[tuple[str, object], ...], int] | None:
+        if not isinstance(operation, ModOperation):
+            return None
+        cached = self._conflict_location_cache.get(id(operation))
+        if cached is not None and cached[0] is operation:
+            return cached[1]
+        params = operation.params
+        if operation.op == self.op:
+            steps, array_index, _ = self._params(operation)
+            location = (steps, array_index)
+        else:
+            location = None
+            if "path" in params and isinstance(params["path"], str):
+                try:
+                    steps = _parse_cached_data_asset_path(params["path"])
+                    array_index = _validate_array_index(
+                        params.get("array_index", 0)
+                    )
+                except DataTableOperationError:
+                    pass
+                else:
+                    location = (steps, array_index)
+        return self._remember_conflict_location(operation, location)
+
     def conflicts_with(
         self, operation: ModOperation, other_operation: ModOperation
     ) -> bool:
-        steps, array_index, _ = self._params(operation)
-        other_steps, other_array_index, _ = self._params(other_operation)
+        first = self._conflict_location(operation)
+        second = self._conflict_location(other_operation)
+        if first is None or second is None:
+            return False
+        steps, array_index = first
+        other_steps, other_array_index = second
         if array_index != other_array_index:
             return False
         shorter = min(len(steps), len(other_steps))

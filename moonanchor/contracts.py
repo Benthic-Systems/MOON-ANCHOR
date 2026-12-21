@@ -315,11 +315,12 @@ class OperationConflictHandler(Protocol):
     operation's target (for example one DataTable cell). The build pipeline
     rejects two operations with the same target and conflict key before
     applying either, even when their parameters differ. Handlers whose
-    locations can overlap hierarchically may also implement
-    ``conflicts_with(operation, other_operation)`` returning a boolean; the
-    pipeline compares each new operation with earlier operations on the same
-    target. Handlers without these methods remain valid
-    ``OperationHandler`` adapters.
+    locations form a hierarchy may also implement
+    ``conflict_path(operation)`` returning a non-empty tuple of hashable
+    path tokens, or ``conflicts_with(operation, other_operation)`` returning
+    a boolean for arbitrary pairwise overlap rules; cross-handler comparisons
+    check both handlers symmetrically. Handlers without these methods remain
+    valid ``OperationHandler`` adapters.
     """
 
     def conflict_key(self, operation: ModOperation) -> str:

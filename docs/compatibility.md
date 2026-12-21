@@ -154,9 +154,9 @@ schemas, and conflict rules. In summary:
   validated metadata without loading plugin code, and CLI `build`/`preflight`
   only load plugins when `--plugins` is passed.
 - Additive optional capabilities (for example `conflict_key`,
-  `conflicts_with`, `describe_change`, `apply_with_payloads` via
-  `OperationPayloadHandler`, and `apply_asset_pack` via
-  `OperationAssetPackHandler`) stay within
+  `conflict_path`, `conflicts_with`, `describe_change`,
+  `apply_with_payloads` via `OperationPayloadHandler`, and
+  `apply_asset_pack` via `OperationAssetPackHandler`) stay within
   `API_VERSION = 1`; breaking protocol
   changes require a version bump and compatibility tests.
 - Public package exports are `moonanchor.__all__`; Record adapter exports are
@@ -209,8 +209,8 @@ Stable under `API_VERSION = 1` for the `1.x` series:
   `PluginEntryPoint` fields (`name`, `group`, `value`,
   `distribution_name`, `distribution_version`) and the JSON top-level keys.
 - Documented public exports in `moonanchor.__all__`; additive optional
-  capabilities such as `conflict_key`, `conflicts_with`, `describe_change`,
-  and `apply_with_payloads` remain optional.
+  capabilities such as `conflict_key`, `conflict_path`, `conflicts_with`,
+  `describe_change`, and `apply_with_payloads` remain optional.
 
 Within `1.x`, plugin-facing changes are additive or fix incorrect behavior;
 breaking changes to these contracts require a new `API_VERSION` and a
