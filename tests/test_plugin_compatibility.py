@@ -1454,6 +1454,23 @@ class PluginAuthorTemplateTests(unittest.TestCase):
         self.assertIn("OK", completed.stderr)
         self.assertNotIn("skipped", completed.stderr)
 
+    def test_template_allows_plugin_output_during_import_and_registration(self):
+        site = self.write_template_distribution("sample_plugin:register")
+        module = site / "sample_plugin.py"
+        module.write_text(
+            module.read_text(encoding="utf-8")
+            + "\nprint('import noise')\n"
+            "_original_register = register\n"
+            "def register(registry):\n"
+            "    print('registration noise')\n"
+            "    _original_register(registry)\n",
+            encoding="utf-8",
+        )
+        completed = self.run_template(site=site)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("OK", completed.stderr)
+        self.assertNotIn("skipped", completed.stderr)
+
     def test_template_fails_when_installed_distribution_omits_plugin_module(self):
         site = self.write_template_distribution(
             "sample_plugin:register", provide_module=False

@@ -117,25 +117,29 @@ class SamplePluginCompatibilityTests(unittest.TestCase):
         # Load in a clean interpreter without the source directory on
         # sys.path, so a wheel that omits the plugin module cannot pass by
         # importing the checkout instead.
-        script = (
-            "import importlib.metadata, json\n"
-            "from moonanchor import AdapterRegistry\n"
-            f"distribution = importlib.metadata.distribution({DISTRIBUTION_NAME!r})\n"
-            f"entry = next(entry for entry in distribution.entry_points "
-            f"if entry.group == {PLUGIN_ENTRY_POINT_GROUP!r} "
-            f"and entry.value == {expected[0].value!r})\n"
-            "loaded = entry.load()\n"
-            "registry = AdapterRegistry()\n"
-            "loaded(registry)\n"
-            "print(json.dumps([list(registry.profile_ids), "
-            "list(registry.codec_ids), list(registry.operation_ids)]))\n"
-        )
         framework_root = Path(moonanchor.__file__).resolve().parent.parent
         env = os.environ.copy()
         env["PYTHONPATH"] = os.pathsep.join(
             (str(framework_root), str(distribution.locate_file("")))
         )
         with tempfile.TemporaryDirectory() as working_directory:
+            # Plugin output during import/registration must not corrupt the
+            # result, so the subprocess writes JSON to a file instead of stdout.
+            result_path = Path(working_directory) / "result.json"
+            script = (
+                "import importlib.metadata, json\n"
+                "from moonanchor import AdapterRegistry\n"
+                f"distribution = importlib.metadata.distribution({DISTRIBUTION_NAME!r})\n"
+                f"entry = next(entry for entry in distribution.entry_points "
+                f"if entry.group == {PLUGIN_ENTRY_POINT_GROUP!r} "
+                f"and entry.value == {expected[0].value!r})\n"
+                "loaded = entry.load()\n"
+                "registry = AdapterRegistry()\n"
+                "loaded(registry)\n"
+                f"with open({str(result_path)!r}, 'w', encoding='utf-8') as stream:\n"
+                "    json.dump([list(registry.profile_ids), "
+                "list(registry.codec_ids), list(registry.operation_ids)], stream)\n"
+            )
             completed = subprocess.run(
                 [sys.executable, "-B", "-c", script],
                 cwd=working_directory,
@@ -145,11 +149,17 @@ class SamplePluginCompatibilityTests(unittest.TestCase):
                 encoding="utf-8",
                 timeout=60,
             )
-        self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            installed_ids = tuple(
+                tuple(item)
+                for item in json.loads(
+                    result_path.read_text(encoding="utf-8")
+                )
+            )
         direct = AdapterRegistry()
         plugin.register(direct)
         self.assertEqual(
-            tuple(tuple(item) for item in json.loads(completed.stdout)),
+            installed_ids,
             (
                 tuple(direct.profile_ids),
                 tuple(direct.codec_ids),
