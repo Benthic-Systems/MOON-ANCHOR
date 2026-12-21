@@ -330,7 +330,9 @@ For arbitrary pairwise location rules, handlers may implement
 `conflicts_with(operation, other_operation)` returning a boolean. The pipeline
 checks both handlers from two operations on the same target symmetrically,
 always passing each hook its own operation first, so conflicting results do not
-depend on manifest order. A hook that cannot compare another handler's
+depend on manifest order. When an operation also implements `conflict_path()`,
+indexed path checks run first and pairwise `conflicts_with()` checks still run
+against all earlier operations on the target, including other pathful ones. A hook that cannot compare another handler's
 operation should return `False`; raising or returning a non-boolean for a
 foreign operation is treated as no match, while invalid results on a handler's
 own operation are reported as build errors. Non-callable hooks, invalid path

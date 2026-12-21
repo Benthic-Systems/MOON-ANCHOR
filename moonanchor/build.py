@@ -682,6 +682,10 @@ def build_mod(
         str,
         list[tuple[int, ModOperation, object, str | None, object]],
     ] = {}
+    target_hooked_history: dict[
+        str,
+        list[tuple[int, ModOperation, object, str | None, object]],
+    ] = {}
     target_order: list[str] = []
     target_codecs: dict[str, str] = {}
     target_operations: dict[str, list[tuple[int, ModOperation]]] = {}
@@ -770,13 +774,21 @@ def build_mod(
                         location,
                         operation.target,
                     )
+        if overlap_method is not None:
+            histories = (
+                target_plain_history.get(operation.target, ()),
+                target_path_history.get(operation.target, ()),
+            )
+        else:
+            histories = (target_hooked_history.get(operation.target, ()),)
+        for history in histories:
             for (
                 previous_index,
                 previous_operation,
                 previous_handler,
                 previous_location,
                 previous_overlap_method,
-            ) in target_plain_history.get(operation.target, ()):
+            ) in history:
                 if _operation_overlaps(
                     operation,
                     index,
@@ -795,36 +807,6 @@ def build_mod(
                         location,
                         operation.target,
                     )
-        else:
-            for history in (
-                target_plain_history.get(operation.target, ()),
-                target_path_history.get(operation.target, ()),
-            ):
-                for (
-                    previous_index,
-                    previous_operation,
-                    previous_handler,
-                    previous_location,
-                    previous_overlap_method,
-                ) in history:
-                    if _operation_overlaps(
-                        operation,
-                        index,
-                        overlap_method,
-                        previous_operation,
-                        previous_index,
-                        previous_overlap_method,
-                        same_handler=handler is previous_handler,
-                    ):
-                        raise _overlapping_operations_error(
-                            previous_index,
-                            previous_operation,
-                            previous_location,
-                            index,
-                            operation,
-                            location,
-                            operation.target,
-                        )
         history_record = (
             index,
             operation,
@@ -847,6 +829,10 @@ def build_mod(
             )
         else:
             target_plain_history.setdefault(operation.target, []).append(
+                history_record
+            )
+        if overlap_method is not None:
+            target_hooked_history.setdefault(operation.target, []).append(
                 history_record
             )
         if pack_method is not None:
