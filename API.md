@@ -16,7 +16,8 @@ from moonanchor import LoadedMod, ContentRecord
 ## Stability policy
 
 - `API_VERSION = 1` is the adapter contract version; plugins and handlers must
-  declare `api_version = API_VERSION`.
+  declare `api_version = API_VERSION` as an integer (booleans and floats are
+  rejected).
 - Additive optional capabilities (such as `conflict_key`,
   `describe_change`, `OperationPayloadHandler.apply_with_payloads`, and
   `OperationAssetPackHandler.apply_asset_pack`) stay within
@@ -135,13 +136,15 @@ by `moonanchor self-update` and the desktop window:
   validate installed entry point metadata without importing plugin modules or
   executing plugin code. Returns a tuple of `PluginEntryPoint` sorted by name;
   raises `ContractError` on discovery failures, invalid groups/names,
-  duplicate names, or malformed value metadata.
+  duplicate names, entry points reported for another group, or malformed
+  value metadata.
 - `AdapterRegistry.load_plugin_entry_points(group=PLUGIN_ENTRY_POINT_GROUP)` -
   discover installed entry points in *group* through
   `importlib.metadata.entry_points`, sort them by name, and call each loaded
   callable as `register(registry)` to register adapters. Fails with
   `ContractError` on discovery errors, invalid entry point groups/names,
-  duplicate names, non-callable targets, or registration errors; any failure
+  duplicate names, entry points reported for another group, non-callable
+  targets, or registration errors; any failure
   rolls back all adapters registered by that call. Returns the loaded entry
   point names in load order. Calling this method explicitly executes installed
   third-party plugin code; the core never loads entry points automatically.

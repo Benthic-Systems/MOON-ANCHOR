@@ -181,9 +181,10 @@ compatibility guarantees beyond `API_VERSION = 1`.
 
 Stable under `API_VERSION = 1` for the `1.x` series:
 
-- Required adapter attributes and methods, `api_version = API_VERSION` checks,
-  identifier validation, duplicate rejection, and registration in
-  `AdapterRegistry` for profiles, codecs, and operation handlers.
+- Required adapter attributes and methods, `api_version = API_VERSION` checks
+  (the value must be an integer; booleans and floats are rejected), identifier
+  validation, duplicate rejection, and registration in `AdapterRegistry` for
+  profiles, codecs, and operation handlers.
 - The `moonanchor.plugins` entry point group (exposed as
   `PLUGIN_ENTRY_POINT_GROUP`), the `register(registry)` target signature,
   explicit sorted loading through `AdapterRegistry.load_plugin_entry_points`
@@ -207,8 +208,11 @@ migration guidance; optional capabilities never become required within
 such as `moonanchor>=1.4.0,<2` and run their compatibility tests against each
 minor release using the copyable
 [`examples/sample-plugin/tests/test_plugin_compatibility.py`](../examples/sample-plugin/tests/test_plugin_compatibility.py)
-template. The repository compatibility suite covers public protocols and
-exports, registration and metadata validation, atomic rollback, every optional
+template. The template pins the adapter API version it was written against,
+canaries the registry's rejection of mismatched versions, and verifies
+installed entry point registration when the plugin distribution is installed.
+The repository compatibility suite covers public protocols and exports,
+registration and metadata validation, atomic rollback, every optional
 capability combination, installed distribution metadata, and an end-to-end CLI
 `build --plugins` run against installed plugin metadata. Not yet provided: a
 plugin index or marketplace, automatic loading without opt-in, code signing or

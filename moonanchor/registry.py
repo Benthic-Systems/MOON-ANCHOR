@@ -67,6 +67,12 @@ def _discover_entry_points(
         name = _validate_entry_point_name(
             getattr(entry_point, "name", None), validated_group
         )
+        entry_group = getattr(entry_point, "group", None)
+        if entry_group != validated_group:
+            raise ContractError(
+                f"plugin entry point {name!r} belongs to group "
+                f"{entry_group!r}, not requested group {validated_group!r}"
+            )
         if name in seen:
             raise ContractError(
                 f"duplicate plugin entry point name {name!r} in group "
@@ -160,6 +166,11 @@ class AdapterRegistry:
     def _checked(self, plugin: object, kind: str, identifier: object) -> str:
         name = validate_identifier(identifier, kind)
         version = getattr(plugin, "api_version", None)
+        if isinstance(version, bool) or not isinstance(version, int):
+            raise ContractError(
+                f"{kind} {name!r} must declare an integer api_version; "
+                f"got {version!r}"
+            )
         if version != self.api_version:
             raise ContractError(
                 f"{kind} {name!r} requires adapter API version {version!r}; "

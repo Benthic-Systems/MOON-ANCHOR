@@ -603,6 +603,28 @@ class OptionalCapabilityMatrixTests(unittest.TestCase):
                     getattr(registry, register)(plugin)
                 self.assertIn("API version", str(ctx.exception))
 
+    def test_registry_rejects_non_integer_api_version_for_every_adapter_kind(self):
+        for kind, make, register in (
+            ("profile", self.example.SampleProfile, "register_profile"),
+            ("codec", self.example.SampleCodec, "register_codec"),
+            (
+                "operation",
+                self.example.SampleSetTitleHandler,
+                "register_operation",
+            ),
+        ):
+            for version in (True, False, 1.0, "1", None):
+                with self.subTest(kind=kind, version=version):
+                    plugin = make()
+                    plugin.api_version = version
+                    registry = AdapterRegistry()
+                    with self.assertRaises(ContractError) as ctx:
+                        getattr(registry, register)(plugin)
+                    self.assertIn("integer api_version", str(ctx.exception))
+                    self.assertEqual(registry.profile_ids, ())
+                    self.assertEqual(registry.codec_ids, ())
+                    self.assertEqual(registry.operation_ids, ())
+
     def test_registry_rejects_incomplete_and_non_callable_adapters(self):
         class MissingAssetSource:
             profile_id = "sample.profile"
@@ -694,8 +716,17 @@ class FakeDistribution:
 
 
 class FakeEntryPoint:
-    def __init__(self, name, target, *, value=None, dist=None):
+    def __init__(
+        self,
+        name,
+        target,
+        *,
+        value=None,
+        dist=None,
+        group=PLUGIN_ENTRY_POINT_GROUP,
+    ):
         self.name = name
+        self.group = group
         self._target = target
         self.value = value if value is not None else f"fake:{name}"
         self.dist = dist
@@ -844,6 +875,37 @@ class PluginEntryPointTests(unittest.TestCase):
         self.assertEqual(registry.profile_ids, ())
         self.assertEqual(registry.codec_ids, ())
         self.assertEqual(registry.operation_ids, ())
+
+    def test_entry_points_roll_back_when_registration_is_interrupted(self):
+        example = self.example
+
+        def register_then_interrupt(target):
+            target.register_codec(example.SampleCodec())
+            raise KeyboardInterrupt()
+
+        registry = AdapterRegistry()
+        entry_points = [FakeEntryPoint("interrupt", register_then_interrupt)]
+        with self.discover(entry_points):
+            with self.assertRaises(KeyboardInterrupt):
+                registry.load_plugin_entry_points()
+        self.assertEqual(registry.profile_ids, ())
+        self.assertEqual(registry.codec_ids, ())
+        self.assertEqual(registry.operation_ids, ())
+
+    def test_entry_points_reject_entries_from_another_group(self):
+        entry_point = FakeEntryPoint(
+            "wrong", self.example.register, group="moonanchor.other"
+        )
+        with self.discover([entry_point]):
+            with self.assertRaisesRegex(
+                ContractError, "belongs to group 'moonanchor.other'"
+            ):
+                AdapterRegistry().load_plugin_entry_points()
+        self.assertEqual(entry_point.load_calls, 0)
+
+        with self.discover([entry_point]):
+            with self.assertRaisesRegex(ContractError, "belongs to group"):
+                discover_plugin_entry_points()
 
     def test_entry_points_validate_group_discovery_and_names(self):
         for bad_group in ("", "has space", "bad/group", "x" * 129, 5, None, b"x"):
@@ -1319,6 +1381,51 @@ class PluginCliTests(unittest.TestCase):
 
 
 class PluginAuthorTemplateTests(unittest.TestCase):
+    def run_template(self, *, site=None, extra_env=None):
+        env = os.environ.copy()
+        if site is not None:
+            env["PYTHONPATH"] = str(site)
+        if extra_env:
+            env.update(extra_env)
+        return subprocess.run(
+            [
+                sys.executable,
+                "-S",
+                "-B",
+                str(EXAMPLE_DIR / "tests" / "test_plugin_compatibility.py"),
+            ],
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+        )
+
+    def write_template_distribution(self, entry_value, *, provide_module=True):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        site = Path(temp.name)
+        if provide_module:
+            (site / "sample_plugin.py").write_bytes(
+                (EXAMPLE_DIR / "sample_plugin.py").read_bytes()
+            )
+        dist_info = site / "moonanchor_sample_plugin-0.1.0.dist-info"
+        dist_info.mkdir()
+        (dist_info / "METADATA").write_text(
+            "Metadata-Version: 2.1\n"
+            "Name: moonanchor-sample-plugin\n"
+            "Version: 0.1.0\n",
+            encoding="utf-8",
+        )
+        (dist_info / "entry_points.txt").write_text(
+            "[moonanchor.plugins]\n"
+            f"sample = {entry_value}\n",
+            encoding="utf-8",
+        )
+        return site
+
     def test_sample_plugin_compatibility_template_runs(self):
         completed = subprocess.run(
             [
@@ -1333,6 +1440,60 @@ class PluginAuthorTemplateTests(unittest.TestCase):
             timeout=60,
         )
         self.assertEqual(completed.returncode, 0, completed.stderr)
+
+    def test_template_fails_when_installed_entry_point_targets_another_module(self):
+        site = self.write_template_distribution("sample_plugin_typo:register")
+        completed = self.run_template(site=site)
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn(
+            "declares no moonanchor.plugins entry point for 'sample_plugin'",
+            completed.stderr,
+        )
+
+    def test_template_verifies_matching_installed_entry_point(self):
+        site = self.write_template_distribution("sample_plugin:register")
+        completed = self.run_template(site=site)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("OK", completed.stderr)
+        self.assertNotIn("skipped", completed.stderr)
+
+    def test_template_allows_plugin_output_during_import_and_registration(self):
+        site = self.write_template_distribution("sample_plugin:register")
+        module = site / "sample_plugin.py"
+        module.write_text(
+            module.read_text(encoding="utf-8")
+            + "\nprint('import noise')\n"
+            "_original_register = register\n"
+            "def register(registry):\n"
+            "    print('registration noise')\n"
+            "    _original_register(registry)\n",
+            encoding="utf-8",
+        )
+        completed = self.run_template(site=site)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("OK", completed.stderr)
+        self.assertNotIn("skipped", completed.stderr)
+
+    def test_template_tolerates_non_utf8_plugin_output(self):
+        site = self.write_template_distribution("sample_plugin:register")
+        module = site / "sample_plugin.py"
+        module.write_text(
+            module.read_text(encoding="utf-8") + "\nprint('caf\u00e9')\n",
+            encoding="utf-8",
+        )
+        completed = self.run_template(
+            site=site, extra_env={"PYTHONIOENCODING": "cp1252"}
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertNotIn("UnicodeDecodeError", completed.stderr)
+
+    def test_template_fails_when_installed_distribution_omits_plugin_module(self):
+        site = self.write_template_distribution(
+            "sample_plugin:register", provide_module=False
+        )
+        completed = self.run_template(site=site)
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn("No module named 'sample_plugin'", completed.stderr)
 
 
 class PluginApiStabilityContractTests(unittest.TestCase):

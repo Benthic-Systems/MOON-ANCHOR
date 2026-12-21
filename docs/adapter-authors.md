@@ -6,7 +6,9 @@ library.
 
 ## API version and stability
 
-- Adapters declare `api_version = API_VERSION` (currently `1`).
+- Adapters declare `api_version = API_VERSION` (currently `1`). The value
+  must be an integer; booleans and floats such as `True` or `1.0` are
+  rejected.
 - `AdapterRegistry` rejects adapters with a mismatched `api_version`, invalid
   identifiers, duplicate registrations, and objects missing required methods.
 - Within `API_VERSION = 1`, compatible additions are optional capabilities
@@ -107,6 +109,81 @@ points automatically and still validates every adapter's `api_version`,
 identifiers, and required methods through `AdapterRegistry`. Plugins should
 not perform network access or game file changes during `register`.
 
+### Minimal plugin
+
+The smallest useful plugin registers one codec and one operation handler. Save
+this as `greeting_plugin.py`:
+
+```python
+from moonanchor import API_VERSION, AssetBundle, ContractError
+
+
+class GreetingCodec:
+    codec_id = "community.greeting"
+    api_version = API_VERSION
+
+    def decode(self, bundle):
+        if set(bundle.files) != {"greeting.txt"}:
+            raise ContractError("greeting bundle must contain only greeting.txt")
+        return bundle.read("greeting.txt").decode("utf-8")
+
+    def encode(self, value, original):
+        if not isinstance(value, str):
+            raise ContractError("greeting value must be a string")
+        return AssetBundle({"greeting.txt": value.encode("utf-8")})
+
+
+class SetGreetingHandler:
+    op = "community.set_greeting"
+    codec_id = GreetingCodec.codec_id
+    api_version = API_VERSION
+
+    def validate(self, operation):
+        if operation.op != self.op:
+            raise ContractError(f"expected a {self.op!r} operation")
+        if set(operation.params) != {"text"}:
+            raise ContractError(f"{self.op} requires exactly one 'text' parameter")
+        if not isinstance(operation.params["text"], str):
+            raise ContractError("'text' must be a string")
+
+    def apply(self, value, operation):
+        self.validate(operation)
+        return operation.params["text"]
+
+
+def register(registry):
+    registry.register_codec(GreetingCodec())
+    registry.register_operation(SetGreetingHandler())
+```
+
+Declare it in `pyproject.toml` with the entry point shown above
+(`greeting = "greeting_plugin:register"`), then use it like any built-in
+adapter:
+
+```python
+from moonanchor import (
+    AdapterRegistry,
+    AssetBundle,
+    MemoryAssetSource,
+    preflight_mod,
+)
+from greeting_plugin import register
+
+registry = AdapterRegistry()
+register(registry)  # or registry.load_plugin_entry_points() when installed
+source = MemoryAssetSource(
+    {"Greeting/Example.txt": AssetBundle({"greeting.txt": b"hello"})}
+)
+# preflight_mod(manifest, source, registry) for a manifest containing:
+# {"op": "community.set_greeting", "target": "Greeting/Example.txt",
+#  "params": {"text": "hello beta"}}
+```
+
+The handler receives the value returned by the codec's `decode()`, and its
+`apply()` result is passed back to `encode()`. The full
+[example plugin](../examples/sample-plugin) adds a game profile, conflict and
+diagnostic hooks, a runnable demo, packaging, and an installable entry point.
+
 ### Inspecting installed plugins
 
 Plugin authors and users can inspect installed entry point metadata without
@@ -126,9 +203,9 @@ python -B -m moonanchor plugins list
 python -B -m moonanchor plugins list --group moonanchor.plugins --json
 ```
 
-Discovery validates the group, entry point names, duplicates, and value
-metadata through `importlib.metadata` and never calls `EntryPoint.load()` or
-imports plugin modules. A distribution whose metadata contains control
+Discovery validates the group, entry point names, duplicates, entry point
+groups, and value metadata through `importlib.metadata` and never calls
+`EntryPoint.load()` or imports plugin modules. A distribution whose metadata contains control
 characters has that field omitted rather than rendered raw.
 
 `moonanchor build` and `moonanchor preflight` accept an explicit `--plugins`
@@ -177,23 +254,47 @@ and pipeline end to end in Python with `AdapterRegistry.load_plugin_entry_points
 Remove the example package from the environment with
 `python -m pip uninstall moonanchor-sample-plugin`.
 
+### Troubleshooting plugin loading
+
+`moonanchor plugins list` only reads metadata: a listed plugin can still fail
+to import or register. Exercise the real path with `--plugins` or
+`AdapterRegistry.load_plugin_entry_points()`.
+
+| Message | Likely cause | Fix |
+| --- | --- | --- |
+| `invalid plugin entry point name ...` | Name has leading/trailing whitespace or control characters | Rename the entry point in `pyproject.toml` |
+| `duplicate plugin entry point name ...` | Two installed distributions declare the same entry point name | Rename one entry point |
+| `plugin entry point 'x' failed to load: ...` | Import error, missing dependency, or syntax error in the plugin module | Run `python -c "import your_module"` in the same environment |
+| `plugin entry point 'x' must load a callable register(registry)` | The entry point target is not callable | Point it at the `register` function |
+| `plugin entry point 'x' failed to register: ... already registered` | Adapter identifier collides with a built-in or another plugin | Use a unique identifier |
+| `... requires adapter API version N; registry supports version M` | Plugin targets a different adapter API | Install a compatible plugin or MOON ANCHOR release |
+| `unknown operation: 'your.op'` | `--plugins` omitted, plugin not installed here, or entry point not discovered | Install it, pass `--plugins`, and check `plugins list` |
+| `cannot discover plugin entry points for group ...` | Broken installed metadata | Reinstall the offending distribution |
+
+Plugin profiles are registered like any other adapter, but the CLI always runs
+with the built-in Record profile; profiles are mainly useful from Python code.
+
 ### Plugin compatibility tests
 
 Copy the author-side compatibility test template from
 [`examples/sample-plugin/tests/test_plugin_compatibility.py`](../examples/sample-plugin/tests/test_plugin_compatibility.py)
-into your plugin repository and adapt the synthetic target and bundle. Run the
-reference copy from a repository checkout:
+into your plugin repository and adapt `DISTRIBUTION_NAME`, the synthetic
+target, and the bundle. Run the reference copy from a repository checkout:
 
 ```powershell
 python -B examples\sample-plugin\tests\test_plugin_compatibility.py
 ```
 
 The template uses only documented public imports and checks the
-`register(registry)` entry point, adapter `api_version` and runtime protocol
-conformance, optional capability detection, codec lossless round trips with
-`check_codec_roundtrip()`, and a synthetic manifest through `preflight_mod()`
-and `build_mod()`. Run your adapted tests against every MOON ANCHOR minor
-release in CI. The repository's own
+`register(registry)` entry point, a pinned supported adapter `API_VERSION`,
+registry rejection of mismatched versions, runtime protocol conformance,
+optional capability detection, codec lossless round trips with
+`check_codec_roundtrip()`, a synthetic manifest through `preflight_mod()`
+and `build_mod()`, and, when the plugin distribution is installed, its entry
+point loaded in a clean interpreter without the source checkout on `sys.path`
+(so a wheel that omits the plugin module fails instead of importing the source
+tree; the result is read from a temporary JSON file and diagnostic output is
+decoded leniently so plugin output does not interfere). Run your adapted tests against every MOON ANCHOR minor release in CI. The repository's own
 [`tests/test_plugin_compatibility.py`](../tests/test_plugin_compatibility.py)
 adds installed distribution metadata, explicit CLI `--plugins` loading and
 rollback, public plugin API contract checks, and an end-to-end CLI build using

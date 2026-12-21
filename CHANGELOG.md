@@ -12,11 +12,30 @@ All notable changes to MOON ANCHOR are documented here.
   validation and size/entry bounds.
 
 ### Changed
+- Plugin author tooling and documentation: the copyable compatibility template
+  now pins the adapter API version it supports, canaries mismatched-version
+  rejection, verifies installed entry point registration when available
+  (failing when the installed distribution declares no entry point for the
+  plugin module, and loading it in a clean interpreter so the source checkout
+  cannot mask a wheel that omits the module, with results exchanged through a
+  temporary JSON file and diagnostic output decoded leniently so plugin output
+  cannot corrupt or crash the check), and no longer assumes a fixed repository
+  depth for `sys.path`; the adapter author
+  guide adds a minimal working plugin, loading troubleshooting, and notes that
+  `plugins list` is metadata-only and plugin profiles are not used by the CLI.
 - Split the static project site from the AP Planner sources: `tools/website/`
   now owns the landing page, guides, Mod Browser, site build, visual regression,
   and `SITE.md`; `tools/ap-planner/` keeps the planner page, card data, icons,
   planner tests, shared font/brand assets, and roadmap. Published URLs are
   unchanged.
+
+### Fixed
+- `AdapterRegistry` now rejects non-integer adapter `api_version` values:
+  booleans (`True`) and floats (`1.0`) were previously accepted as API
+  version 1, while strings and `None` were already rejected.
+- Plugin discovery and explicit loading now reject entry points reported for a
+  different entry point group instead of trusting the metadata backend's
+  filtering.
 
 ## [1.12.1] - 2026-12-20
 
