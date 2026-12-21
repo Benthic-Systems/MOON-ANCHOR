@@ -1381,10 +1381,12 @@ class PluginCliTests(unittest.TestCase):
 
 
 class PluginAuthorTemplateTests(unittest.TestCase):
-    def run_template(self, *, site=None):
+    def run_template(self, *, site=None, extra_env=None):
         env = os.environ.copy()
         if site is not None:
             env["PYTHONPATH"] = str(site)
+        if extra_env:
+            env.update(extra_env)
         return subprocess.run(
             [
                 sys.executable,
@@ -1397,6 +1399,7 @@ class PluginAuthorTemplateTests(unittest.TestCase):
             capture_output=True,
             text=True,
             encoding="utf-8",
+            errors="replace",
             timeout=60,
         )
 
@@ -1470,6 +1473,19 @@ class PluginAuthorTemplateTests(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertIn("OK", completed.stderr)
         self.assertNotIn("skipped", completed.stderr)
+
+    def test_template_tolerates_non_utf8_plugin_output(self):
+        site = self.write_template_distribution("sample_plugin:register")
+        module = site / "sample_plugin.py"
+        module.write_text(
+            module.read_text(encoding="utf-8") + "\nprint('caf\u00e9')\n",
+            encoding="utf-8",
+        )
+        completed = self.run_template(
+            site=site, extra_env={"PYTHONIOENCODING": "cp1252"}
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertNotIn("UnicodeDecodeError", completed.stderr)
 
     def test_template_fails_when_installed_distribution_omits_plugin_module(self):
         site = self.write_template_distribution(

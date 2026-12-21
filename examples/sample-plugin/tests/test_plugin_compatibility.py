@@ -145,11 +145,15 @@ class SamplePluginCompatibilityTests(unittest.TestCase):
                 cwd=working_directory,
                 env=env,
                 capture_output=True,
-                text=True,
-                encoding="utf-8",
                 timeout=60,
             )
-            self.assertEqual(completed.returncode, 0, completed.stderr)
+            # Capture bytes: plugin output may use any encoding, and it is
+            # diagnostic only. Decode leniently so it can never mask the result.
+            self.assertEqual(
+                completed.returncode,
+                0,
+                completed.stderr.decode("utf-8", errors="replace"),
+            )
             installed_ids = tuple(
                 tuple(item)
                 for item in json.loads(

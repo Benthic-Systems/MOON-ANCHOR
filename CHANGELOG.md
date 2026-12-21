@@ -18,8 +18,9 @@ All notable changes to MOON ANCHOR are documented here.
   (failing when the installed distribution declares no entry point for the
   plugin module, and loading it in a clean interpreter so the source checkout
   cannot mask a wheel that omits the module, with results exchanged through a
-  temporary JSON file so plugin output cannot corrupt them), and no longer
-  assumes a fixed repository depth for `sys.path`; the adapter author
+  temporary JSON file and diagnostic output decoded leniently so plugin output
+  cannot corrupt or crash the check), and no longer assumes a fixed repository
+  depth for `sys.path`; the adapter author
   guide adds a minimal working plugin, loading troubleshooting, and notes that
   `plugins list` is metadata-only and plugin profiles are not used by the CLI.
 - Split the static project site from the AP Planner sources: `tools/website/`

@@ -293,8 +293,8 @@ optional capability detection, codec lossless round trips with
 and `build_mod()`, and, when the plugin distribution is installed, its entry
 point loaded in a clean interpreter without the source checkout on `sys.path`
 (so a wheel that omits the plugin module fails instead of importing the source
-tree; the result is read from a temporary JSON file so plugin output does not
-interfere). Run your adapted tests against every MOON ANCHOR minor release in CI. The repository's own
+tree; the result is read from a temporary JSON file and diagnostic output is
+decoded leniently so plugin output does not interfere). Run your adapted tests against every MOON ANCHOR minor release in CI. The repository's own
 [`tests/test_plugin_compatibility.py`](../tests/test_plugin_compatibility.py)
 adds installed distribution metadata, explicit CLI `--plugins` loading and
 rollback, public plugin API contract checks, and an end-to-end CLI build using

@@ -87,8 +87,9 @@ plugin distribution is installed (the check is skipped otherwise) and fails
 when that distribution declares no entry point for the plugin module. The
 entry point is loaded in a clean interpreter without the source checkout on
 `sys.path`, so a wheel that omits the plugin module fails instead of importing
-the source tree; its result is exchanged through a temporary JSON file, so
-plugin output during import or registration does not interfere. Copy it
+the source tree; its result is exchanged through a temporary JSON file and its
+diagnostic output is decoded leniently, so plugin output during import or
+registration cannot interfere. Copy it
 into your plugin repository, replace `sample_plugin`, `DISTRIBUTION_NAME`,
 and the synthetic target/bundle, and run it against each MOON ANCHOR minor
 release in CI.
