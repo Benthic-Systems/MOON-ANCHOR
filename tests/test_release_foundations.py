@@ -20,6 +20,9 @@ def load_tool_module(name: str, filename: str):
     path = ROOT / "tools" / filename
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
+    tools_dir = str(path.parent)
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
     spec.loader.exec_module(module)
     return module
 
@@ -397,7 +400,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
             "vars.PYPI_AUTHORIZED == 'true' }}",
             job,
         )
-        self.assertIn("needs: [build]", job)
+        self.assertIn("needs: [build, publish]", job)
         self.assertIn("environment: pypi", job)
         self.assertIn("id-token: write", job)
         self.assertIn("contents: read", job)
@@ -551,10 +554,17 @@ class PyPIArtifactSelectionTests(unittest.TestCase):
     def _source(self, directory: Path, version: str = "1.2.3") -> Path:
         source = directory / "release-assets"
         source.mkdir()
-        (source / f"moonanchor-{version}-py3-none-any.whl").write_bytes(
-            b"wheel"
+        wheel = source / f"moonanchor-{version}-py3-none-any.whl"
+        sdist = source / f"moonanchor-{version}.tar.gz"
+        wheel.write_bytes(b"wheel")
+        sdist.write_bytes(b"sdist")
+        lines = [
+            f"{hashlib.sha256(item.read_bytes()).hexdigest()}  {item.name}"
+            for item in (wheel, sdist)
+        ]
+        (source / "SHA256SUMS").write_text(
+            "\n".join(lines) + "\n", encoding="utf-8"
         )
-        (source / f"moonanchor-{version}.tar.gz").write_bytes(b"sdist")
         (source / "release-notes.md").write_text(
             "notes\n", encoding="utf-8"
         )
@@ -631,6 +641,55 @@ class PyPIArtifactSelectionTests(unittest.TestCase):
             ):
                 self.module.select_artifacts(
                     source, destination, "1.2.3"
+                )
+
+    def test_requires_both_selected_files_in_checksum_manifest(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = self._source(root)
+            checksums = source / "SHA256SUMS"
+            first_line = checksums.read_text(
+                encoding="utf-8"
+            ).splitlines()[0]
+            checksums.write_text(
+                first_line + "\n", encoding="utf-8"
+            )
+            with self.assertRaisesRegex(
+                ValueError, "is not covered by SHA256SUMS"
+            ):
+                self.module.select_artifacts(
+                    source, root / "out", "1.2.3"
+                )
+
+    def test_rejects_missing_or_malformed_checksum_manifest(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = self._source(root)
+            (source / "SHA256SUMS").unlink()
+            with self.assertRaisesRegex(ValueError, "cannot read"):
+                self.module.select_artifacts(
+                    source, root / "out", "1.2.3"
+                )
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = self._source(root)
+            (source / "SHA256SUMS").write_text(
+                "not a checksum\n", encoding="utf-8"
+            )
+            with self.assertRaisesRegex(ValueError, "malformed"):
+                self.module.select_artifacts(
+                    source, root / "out", "1.2.3"
+                )
+
+    def test_rejects_checksum_mismatch(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = self._source(root)
+            wheel = next(source.glob("*.whl"))
+            wheel.write_bytes(b"tampered")
+            with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                self.module.select_artifacts(
+                    source, root / "out", "1.2.3"
                 )
 
     def test_cli_selects_artifacts(self):

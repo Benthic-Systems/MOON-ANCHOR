@@ -28,9 +28,10 @@ The live check runbook and evidence template live in
 
 Publishing is disabled by default. The `publish` job only runs on a tag
 push when the repository variable `RELEASE_AUTHORIZED` is `true` and uses the
-GitHub environment `release`. The separate `pypi-publish` job only runs on a
-tag push when `PYPI_AUTHORIZED` is `true` and uses the protected GitHub
-environment `pypi`. Both variables are unset by default. A `workflow_dispatch`
+GitHub environment `release`. The separate `pypi-publish` job runs only
+after the GitHub Release succeeds, on a tag push when `PYPI_AUTHORIZED` is
+`true`, and uses the protected GitHub environment `pypi`. Both variables are
+unset by default. A `workflow_dispatch`
 run on a branch is a non-publishing rehearsal: it verifies the package
 version, runs the same tests, builds and verifies the wheel and sdist,
 extracts release notes, and verifies `SHA256SUMS`, but never publishes. Before
@@ -90,10 +91,10 @@ The `Release` workflow in `.github/workflows/release.yml` then:
   byte-identical), verifies its checksums, smoke-tests it without system
   Python with `--require-repak`, and uploads the archive as the
   `windows-exe` artifact;
-- verifies `SHA256SUMS` for the wheel and sdist, then, when
-  `PYPI_AUTHORIZED` is `true` and the `pypi` environment approves the
-  deployment, publishes exactly that wheel and sdist to PyPI with Trusted
-  Publishing.
+- verifies `SHA256SUMS` for the wheel and sdist, then, after the GitHub
+  Release succeeds and when `PYPI_AUTHORIZED` is `true` and the `pypi`
+  environment approves the deployment, publishes exactly that wheel and
+  sdist to PyPI with Trusted Publishing.
 
 When `RELEASE_AUTHORIZED` is `true` and the `release` environment approves the
 deployment, the `publish` job creates the GitHub Release with those assets,
@@ -101,9 +102,9 @@ including `moonanchor-<version>-win64.zip`, the stable `moonanchor-win64.zip`
 alias, and `SHA256SUMS-windows-exe` covering both names. The Windows archive
 includes `moonanchor.exe`, bundled pinned `repak.exe` and licenses, and
 `QUICKSTART.txt`. Otherwise the artifacts remain available from the workflow
-run only. GitHub Release creation and PyPI publishing are independent jobs
-with separate authorization; PyPI publishing is optional and disabled by
-default.
+run only. PyPI publishing is optional and disabled by default; it is a
+separate job with its own authorization that runs only after the GitHub
+Release succeeds.
 
 ## PyPI trusted publishing (optional)
 
@@ -112,14 +113,17 @@ PyPI publishing is optional and off by default. When enabled, the
 GitHub Release, authenticated with PyPI Trusted Publishing (OpenID Connect)
 instead of a stored API token. The job:
 
-- runs only on a `v*` tag push, never on `workflow_dispatch`;
-- requires the repository variable `PYPI_AUTHORIZED` to be exactly `true`;
+- runs only on a `v*` tag push after the GitHub Release job
+  succeeds, never on `workflow_dispatch`;
+- requires the repository variable `PYPI_AUTHORIZED` to be exactly `true`
+  (and the GitHub Release gate, including `RELEASE_AUTHORIZED`, to pass);
 - deploys through the protected GitHub environment `pypi`; configure required
   reviewers before enabling it;
 - requests only `contents: read` and `id-token: write` permissions;
 - downloads the `release-assets` artifact, verifies `SHA256SUMS`, then copies
   exactly one wheel and one sdist matching the release version into a clean
-  `pypi-dist` directory before invoking `pypa/gh-action-pypi-publish`.
+  `pypi-dist` directory; both selected files must be covered by the checksum
+  manifest before `pypa/gh-action-pypi-publish` runs.
 
 No PyPI token or password is stored in the repository.
 
@@ -145,7 +149,9 @@ is ready to publish to PyPI.
 3. **Authorize the workflow.** Only after steps 1-2 and the release gates are
    complete, set the repository variable `PYPI_AUTHORIZED` to `true`
    (Settings > Secrets and variables > Actions > Variables). Leave it unset or
-   `false` to keep PyPI publishing disabled.
+   `false` to keep PyPI publishing disabled. Because the PyPI job runs after
+   the GitHub Release, `RELEASE_AUTHORIZED` and the `release` environment
+   approval must also be in place.
 
 To disable PyPI publishing again, delete `PYPI_AUTHORIZED` or set it to
 `false`.

@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import re
 import shutil
 import sys
 from pathlib import Path
+
+from verify_checksums import parse_checksums
 
 _WHEEL_RE = re.compile(r"^moonanchor-([^-]+)-.*\.whl$")
 _SDIST_RE = re.compile(r"^moonanchor-([^-]+)\.tar\.gz$")
@@ -18,6 +21,14 @@ def _find_distribution(directory: Path, pattern: str, kind: str) -> Path:
             f"expected one moonanchor {kind} in {directory}, found {len(matches)}"
         )
     return matches[0]
+
+
+def _read_checksums(manifest: Path) -> dict[str, str]:
+    try:
+        text = manifest.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise ValueError(f"cannot read {manifest}: {exc}") from exc
+    return {name: digest for digest, name in parse_checksums(text)}
 
 
 def select_artifacts(
@@ -42,6 +53,19 @@ def select_artifacts(
             raise ValueError(
                 f"{kind} version {found!r} does not match release version "
                 f"{version!r}"
+            )
+    checksums = _read_checksums(source / "SHA256SUMS")
+    for item in (wheel, sdist):
+        expected = checksums.get(item.name)
+        if expected is None:
+            raise ValueError(
+                f"{item.name} is not covered by SHA256SUMS"
+            )
+        actual = hashlib.sha256(item.read_bytes()).hexdigest()
+        if actual != expected:
+            raise ValueError(
+                f"checksum mismatch for {item.name}: "
+                f"expected {expected}, got {actual}"
             )
     if destination.exists() and (
         not destination.is_dir() or any(destination.iterdir())
