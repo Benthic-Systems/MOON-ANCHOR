@@ -246,6 +246,35 @@ data: never execute or render them, return errors for missing/undeclared
 payload names or unsupported shapes, and keep result values immutable.
 Non-callable `apply_with_payloads` attributes are reported as build errors.
 
+## Multi-file opaque asset packs
+
+Handlers that install multiple opaque asset files from verified payload bytes
+may implement the optional `OperationAssetPackHandler` capability:
+
+```python
+def apply_asset_pack(self, operation, payloads):
+    return {"Sub/Asset.uasset": b"...", "Sub/Asset.uexp": b"..."}
+```
+
+The method receives the operation and the read-only mapping of manifest-
+declared, size- and SHA-256-verified payload paths to bytes (empty when the
+manifest has no payloads). It returns a non-empty mapping of safe paths
+relative to the operation target prefix to exact output bytes; the pipeline
+stages each file at `<target>/<relative path>`. Because these handlers produce
+their own target files, the operation target does not need to exist in the
+asset source, so packs can add new asset packages as well as replace existing
+ones. The handler's `apply()` method must still exist to satisfy
+`OperationHandler`; built-in pack handlers reject direct calls lacking
+pipeline-verified payloads.
+
+The pipeline validates returned relative paths, byte values, case collisions,
+and global staged path collisions, and reports `asset pack: N file(s), M bytes`
+as the operation description. Handlers own format parsing and bounds (the
+built-in `RawAssetPackHandler` enforces strict ZIP limits); treat payloads as
+opaque data and never execute or render them. Non-callable
+`apply_asset_pack` attributes are reported as build errors. This optional
+capability stays within `API_VERSION = 1`.
+
 ## Operation change descriptions
 
 Handlers may optionally implement `describe_change(operation, before, after)`

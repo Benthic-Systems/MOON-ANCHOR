@@ -104,6 +104,15 @@ schemas, and conflict rules. In summary:
   cross-package translation or typed/engine-version validation, and reports
   bundle size changes. Payload files are verified for size and SHA-256 before
   use; manifest `inspect`/`preview` never read payload bytes.
+- Multi-file opaque asset packs: `raw.asset_pack` (codec `record.raw`)
+  installs a ZIP payload of asset files beneath one target prefix from a
+  manifest 1.2.0 hash-pinned payload. Entries must be safe relative paths;
+  traversal, absolute paths, links, encryption, duplicate or case-colliding
+  names, unsupported compression, and end-record/entry-count/per-file/total
+  size bounds are enforced. It can add new asset packages or replace existing
+  files, shares the normal staged path collision checks, cannot mix with
+  single-target operations on the exact same target, and makes no typed or
+  engine-version compatibility claim.
 - MCPK container entry replacement: `mcpk.replace_entry` (codec
   `record.mcpk`) replaces one opaque stored entry in the single-file
   `Record/Content/Script.uep` bundle from a manifest 1.2.0 hash-pinned
@@ -132,8 +141,9 @@ schemas, and conflict rules. In summary:
   validated metadata without loading plugin code, and CLI `build`/`preflight`
   only load plugins when `--plugins` is passed.
 - Additive optional capabilities (for example `conflict_key`,
-  `describe_change`, and `apply_with_payloads` via
-  `OperationPayloadHandler`) stay within `API_VERSION = 1`; breaking protocol
+  `describe_change`, `apply_with_payloads` via `OperationPayloadHandler`, and
+  `apply_asset_pack` via `OperationAssetPackHandler`) stay within
+  `API_VERSION = 1`; breaking protocol
   changes require a version bump and compatibility tests.
 - Public package exports are `moonanchor.__all__`; Record adapter exports are
   `moonanchor.adapters.record.__all__` (see [API.md](../API.md)). Compatibility
@@ -225,6 +235,11 @@ distribution.
   and byte-exact round trips, but does not validate UE asset structure, import/
   export tables, engine version, or cross-package compatibility. Authors are
   responsible for supplying bytes that match the target game build.
+- `raw.asset_pack` treats pack contents as opaque: the framework verifies the
+  payload pin, ZIP structure, entry bounds, and safe staged paths, but does not
+  validate UE asset structure, package contents, engine version, or in-game
+  compatibility. Authors are responsible for supplying assets that match the
+  target game build.
 - `mcpk.replace_entry` treats stored MCPK payloads as opaque: the framework
   verifies container structure, typed bounds, unique selection, optional
   stored-size/SHA-256 stale guards, and payload pins, preserves untouched

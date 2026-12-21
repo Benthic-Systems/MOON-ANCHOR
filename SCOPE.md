@@ -20,7 +20,9 @@ framework core plus an offline browser AP planner.
   container-level opaque entry replacement.
 - Declarative Record operations for DataTable scalar/FText/struct/array/row
   edits, reference-bearing map entries and arrays, LocRes string updates,
-  opaque whole-bundle raw asset replacement, and strict `mcpk.replace_entry`
+  opaque whole-bundle raw asset replacement, `raw.asset_pack` opaque
+  multi-file asset packs staged beneath one target prefix (new or replaced
+  assets from one hash-pinned ZIP payload), and strict `mcpk.replace_entry`
   opaque entry replacement from manifest 1.2.0 size- and SHA-256-pinned
   payload files, with conflict and resolved-change diagnostics.
 - A deterministic declarative build pipeline (`format 1.1.0`) with staged

@@ -145,6 +145,17 @@ The initial Record adapter package lives in `moonanchor/adapters/record/`:
   validation while keeping file-set, payload pin, conflict, and byte-exact
   round-trip checks; the handler uses the whole-target `raw asset bundle`
   conflict location and cannot share a target with typed/other codec edits;
+- `RawAssetPackHandler` (`raw.asset_pack`) installs multiple opaque asset
+  files from one manifest 1.2.0 ZIP payload beneath a target prefix using the
+  `record.raw` codec: archive entries are safe relative paths staged at
+  `<target>/<entry>`, so packs can add new asset packages or replace existing
+  files without the target existing in the source. Strict ZIP validation
+  rejects traversal, absolute paths, links, encryption, duplicate or
+  case-colliding names, and unsupported compression, and enforces end-record,
+  entry-count, per-file (64 MiB), and total (256 MiB) bounds; payload bytes are
+  never parsed or executed. It uses the `asset pack` conflict location, cannot
+  mix with single-target operations on the same target, and reports staged
+  file count and total bytes;
 - `McpkReplaceEntryHandler` (`mcpk.replace_entry`) replaces one opaque
   stored entry in the single-file `Record/Content/Script.uep` MCPK container
   using the `record.mcpk` codec from a manifest 1.2.0 verified payload:
@@ -166,6 +177,13 @@ The initial Record adapter package lives in `moonanchor/adapters/record/`:
   `apply_with_payloads(value, operation, payloads)` receives a read-only mapping
   of verified manifest payload paths to bytes; build/preflight call it instead
   of `apply()` when present, and handlers without it remain valid;
+- `OperationAssetPackHandler` is an optional handler capability whose
+  `apply_asset_pack(operation, payloads)` receives the same read-only mapping
+  of verified manifest payload paths to bytes and returns a non-empty mapping
+  of safe target-relative paths to output bytes; build/preflight stage each
+  file beneath the operation target and validate returned paths, byte values,
+  case collisions, and global staged path collisions, while handlers without
+  it remain valid;
 - `OperationConflictHandler` is an optional handler capability whose
   `conflict_key()` identifies the logical edit location (for example one cell,
   map key, or row) so the build pipeline rejects conflicting operations on one

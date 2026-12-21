@@ -18,9 +18,10 @@ from moonanchor import LoadedMod, ContentRecord
 - `API_VERSION = 1` is the adapter contract version; plugins and handlers must
   declare `api_version = API_VERSION`.
 - Additive optional capabilities (such as `conflict_key`,
-  `describe_change`, and `OperationPayloadHandler.apply_with_payloads`) stay
-  within `API_VERSION = 1`; breaking protocol changes require a version bump
-  and compatibility tests.
+  `describe_change`, `OperationPayloadHandler.apply_with_payloads`, and
+  `OperationAssetPackHandler.apply_asset_pack`) stay within
+  `API_VERSION = 1`; breaking protocol changes require a version bump and
+  compatibility tests.
 - Plugin-facing changes within `API_VERSION = 1` and the `1.x` series are
   additive or fix incorrect behavior. Deprecated public API, plugin contracts,
   or behavior are announced in `CHANGELOG.md` and the relevant author guide,
@@ -120,7 +121,10 @@ by `moonanchor self-update` and the desktop window:
   `OperationHandler`, `OperationPayloadHandler` (optional
   `apply_with_payloads(value, operation, payloads)` capability; build and
   preflight pass a read-only mapping of verified manifest payload paths to
-  bytes).
+  bytes), and `OperationAssetPackHandler` (optional
+  `apply_asset_pack(operation, payloads)` capability returning a non-empty
+  mapping of safe target-relative paths to output bytes for multi-file opaque
+  asset packs; targets do not need to exist in the asset source).
 - `AdapterRegistry`.
 - `PLUGIN_ENTRY_POINT_GROUP` - entry point group name for installed plugins
   (currently `moonanchor.plugins`).
@@ -167,10 +171,17 @@ target.
 
 Record raw replacement exports (all in `moonanchor.adapters.record`) are
 `RawAssetCodec` (codec `record.raw`), `RawReplaceAssetHandler` (operation
-`raw.replace_asset`; manifest 1.2.0 `files` mapping), `RawAssetError`, and
-`RawAssetOperationError`. `RawReplaceAssetHandler` implements the optional
-`OperationPayloadHandler` capability and replaces whole uninterpreted bundles
-only from manifest-declared, size/SHA-256-verified payloads.
+`raw.replace_asset`; manifest 1.2.0 `files` mapping), `RawAssetPackHandler`
+(operation `raw.asset_pack`; one manifest 1.2.0 ZIP payload staged beneath a
+target prefix, adding or replacing multiple asset files), `RawAssetError`,
+`RawAssetOperationError`, `RawAssetPackError`, and the asset pack bounds
+`MAX_ASSET_PACK_FILES` (4,096), `MAX_ASSET_PACK_FILE_BYTES` (64 MiB), and
+`MAX_ASSET_PACK_TOTAL_BYTES` (256 MiB). `RawReplaceAssetHandler` implements
+the optional `OperationPayloadHandler` capability and replaces whole
+uninterpreted bundles only from manifest-declared, size/SHA-256-verified
+payloads. `RawAssetPackHandler` implements the optional
+`OperationAssetPackHandler` capability and never parses engine assets or
+executes payload bytes.
 
 Record MCPK entry replacement exports (all in `moonanchor.adapters.record`)
 are `McpkCodec` (codec `record.mcpk`), `McpkArchive`, `McpkDirectory`,

@@ -103,9 +103,14 @@ from .profile import (
     find_record_game_roots,
 )
 from .raw import (
+    MAX_ASSET_PACK_FILES,
+    MAX_ASSET_PACK_FILE_BYTES,
+    MAX_ASSET_PACK_TOTAL_BYTES,
     RawAssetCodec,
     RawAssetError,
     RawAssetOperationError,
+    RawAssetPackError,
+    RawAssetPackHandler,
     RawReplaceAssetHandler,
 )
 from .repak import (
@@ -170,6 +175,9 @@ __all__ = [
     "LocResRemoveStringHandler",
     "LocResReplaceStringHandler",
     "LocResString",
+    "MAX_ASSET_PACK_FILES",
+    "MAX_ASSET_PACK_FILE_BYTES",
+    "MAX_ASSET_PACK_TOTAL_BYTES",
     "MAX_MCPK_ARCHIVE_BYTES",
     "MAX_MCPK_DIRECTORIES",
     "MAX_MCPK_FILES",
@@ -203,6 +211,8 @@ __all__ = [
     "RawAssetCodec",
     "RawAssetError",
     "RawAssetOperationError",
+    "RawAssetPackError",
+    "RawAssetPackHandler",
     "RawReplaceAssetHandler",
     "RecordProfile",
     "RepakCli",
@@ -259,6 +269,7 @@ def record_registry(profile=None):
     registry.register_operation(LocResAddStringHandler())
     registry.register_operation(LocResRemoveStringHandler())
     registry.register_operation(RawReplaceAssetHandler())
+    registry.register_operation(RawAssetPackHandler())
     registry.register_operation(McpkReplaceEntryHandler())
     if profile is not None:
         registry.register_profile(profile)

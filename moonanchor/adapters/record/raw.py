@@ -7,6 +7,10 @@ bundle file supplied through manifest-declared, hash-verified payloads.
 from __future__ import annotations
 
 from collections.abc import Mapping
+import io
+import stat
+import struct
+import zipfile
 
 from ...contracts import (
     API_VERSION,
@@ -239,9 +243,286 @@ class RawReplaceAssetHandler:
         )
 
 
+class RawAssetPackError(RawAssetOperationError):
+    """Raised when an opaque asset pack payload is invalid or unsupported."""
+
+
+MAX_ASSET_PACK_FILES = 4096
+MAX_ASSET_PACK_FILE_BYTES = 64 * 1024 * 1024
+MAX_ASSET_PACK_TOTAL_BYTES = 256 * 1024 * 1024
+_ZIP_METHODS = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+_EOCD_SIGNATURE = b"PK\x05\x06"
+_EOCD_SIZE = 22
+_ZIP64_EOCD_SIGNATURE = b"PK\x06\x06"
+_ZIP64_EOCD_SIZE = 56
+_ZIP64_LOCATOR_SIGNATURE = b"PK\x06\x07"
+_ZIP64_LOCATOR_SIZE = 20
+_ZIP_MAX_COMMENT = 0xFFFF
+_MAX_CENTRAL_DIRECTORY_BYTES = 8 * 1024 * 1024
+
+
+def _check_archive_end(data: bytes) -> None:
+    """Bound EOCD-declared entries and central-directory size before parsing.
+
+    ``zipfile`` allocates one ``ZipInfo`` per central-directory entry before
+    the entry-count limit can be applied, so inspect the end record first.
+    Archives whose end record cannot be located are left for ``zipfile`` to
+    accept or reject with its own error.
+    """
+    if len(data) < _EOCD_SIZE:
+        return
+    search_start = max(0, len(data) - (_ZIP_MAX_COMMENT + _EOCD_SIZE))
+    position = data.rfind(_EOCD_SIGNATURE, search_start)
+    if position < 0:
+        return
+    (
+        _signature,
+        disk,
+        directory_disk,
+        disk_entries,
+        entries,
+        directory_size,
+        directory_offset,
+        comment_size,
+    ) = struct.unpack("<4sHHHHIIH", data[position : position + _EOCD_SIZE])
+    if position + _EOCD_SIZE + comment_size != len(data):
+        return
+    if (
+        0xFFFF in (disk, directory_disk, disk_entries, entries)
+        or 0xFFFFFFFF in (directory_size, directory_offset)
+    ):
+        locator = position - _ZIP64_LOCATOR_SIZE
+        if (
+            locator < 0
+            or data[locator : locator + 4] != _ZIP64_LOCATOR_SIGNATURE
+        ):
+            raise RawAssetPackError("asset pack ZIP64 end record is missing")
+        zip64_offset = struct.unpack("<Q", data[locator + 8 : locator + 16])[0]
+        # zipfile reads the record immediately before the locator and ignores
+        # the locator's recorded offset, so bound the same bytes.
+        expected_offset = locator - _ZIP64_EOCD_SIZE
+        if zip64_offset > expected_offset:
+            raise RawAssetPackError("asset pack ZIP64 end offset is invalid")
+        record = data[expected_offset : expected_offset + _ZIP64_EOCD_SIZE]
+        if not record.startswith(_ZIP64_EOCD_SIGNATURE):
+            raise RawAssetPackError("asset pack ZIP64 end record is invalid")
+        entries = struct.unpack("<Q", record[32:40])[0]
+        directory_size = struct.unpack("<Q", record[40:48])[0]
+    if entries > MAX_ASSET_PACK_FILES:
+        raise RawAssetPackError(
+            f"asset pack has too many entries (maximum {MAX_ASSET_PACK_FILES})"
+        )
+    if directory_size > _MAX_CENTRAL_DIRECTORY_BYTES:
+        raise RawAssetPackError("asset pack central directory is too large")
+
+
+def _read_asset_pack(data: bytes) -> dict[str, bytes]:
+    _check_archive_end(data)
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(data), "r")
+    except (zipfile.BadZipFile, OSError, ValueError, EOFError) as exc:
+        raise RawAssetPackError(
+            f"asset pack payload is not a valid ZIP archive: {exc}"
+        ) from exc
+    with archive:
+        try:
+            infos = archive.infolist()
+        except (zipfile.BadZipFile, OSError, ValueError, EOFError) as exc:
+            raise RawAssetPackError(
+                f"cannot list asset pack archive entries: {exc}"
+            ) from exc
+        if len(infos) > MAX_ASSET_PACK_FILES:
+            raise RawAssetPackError(
+                f"asset pack has too many entries (maximum {MAX_ASSET_PACK_FILES})"
+            )
+        files: dict[str, bytes] = {}
+        seen: set[str] = set()
+        declared_total = 0
+        actual_total = 0
+        for info in infos:
+            filename = info.filename
+            if info.is_dir():
+                if filename.endswith("/") and filename[:-1]:
+                    try:
+                        validate_asset_path(filename[:-1])
+                    except ContractError as exc:
+                        raise RawAssetPackError(
+                            f"asset pack has an unsafe directory entry "
+                            f"{filename!r}: {exc}"
+                        ) from exc
+                continue
+            try:
+                relative = validate_asset_path(filename)
+            except ContractError as exc:
+                raise RawAssetPackError(
+                    f"asset pack entry path {filename!r} is unsafe: {exc}"
+                ) from exc
+            if relative != filename:
+                raise RawAssetPackError(
+                    f"asset pack entry path {filename!r} is not canonical: "
+                    f"{relative!r}"
+                )
+            if info.flag_bits & 0x1:
+                raise RawAssetPackError(
+                    f"asset pack entry {relative!r} is encrypted"
+                )
+            if info.compress_type not in _ZIP_METHODS:
+                raise RawAssetPackError(
+                    f"asset pack entry {relative!r} uses unsupported "
+                    f"compression method {info.compress_type}"
+                )
+            mode = (info.external_attr >> 16) & 0xFFFF
+            if stat.S_ISLNK(mode):
+                raise RawAssetPackError(
+                    f"asset pack entry {relative!r} is a symbolic link"
+                )
+            folded = relative.casefold()
+            if folded in seen:
+                raise RawAssetPackError(
+                    f"asset pack has duplicate or case-colliding entry "
+                    f"{relative!r}"
+                )
+            seen.add(folded)
+            if info.file_size > MAX_ASSET_PACK_FILE_BYTES:
+                raise RawAssetPackError(
+                    f"asset pack entry {relative!r} exceeds "
+                    f"{MAX_ASSET_PACK_FILE_BYTES} bytes"
+                )
+            declared_total += info.file_size
+            if declared_total > MAX_ASSET_PACK_TOTAL_BYTES:
+                raise RawAssetPackError(
+                    "asset pack uncompressed data exceeds "
+                    f"{MAX_ASSET_PACK_TOTAL_BYTES} bytes"
+                )
+            try:
+                with archive.open(info, "r") as stream:
+                    chunks: list[bytes] = []
+                    remaining = MAX_ASSET_PACK_FILE_BYTES + 1
+                    while remaining > 0:
+                        chunk = stream.read(min(1024 * 1024, remaining))
+                        if not chunk:
+                            break
+                        chunks.append(chunk)
+                        remaining -= len(chunk)
+                content = b"".join(chunks)
+            except (
+                zipfile.BadZipFile,
+                RuntimeError,
+                OSError,
+                ValueError,
+                EOFError,
+                NotImplementedError,
+            ) as exc:
+                raise RawAssetPackError(
+                    f"cannot read asset pack entry {relative!r}: {exc}"
+                ) from exc
+            if len(content) != info.file_size:
+                raise RawAssetPackError(
+                    f"asset pack entry {relative!r} size mismatch: expected "
+                    f"{info.file_size} bytes, read {len(content)}"
+                )
+            actual_total += len(content)
+            if actual_total > MAX_ASSET_PACK_TOTAL_BYTES:
+                raise RawAssetPackError(
+                    "asset pack uncompressed data exceeds "
+                    f"{MAX_ASSET_PACK_TOTAL_BYTES} bytes"
+                )
+            files[relative] = content
+        if not files:
+            raise RawAssetPackError(
+                "asset pack archive contains no asset files"
+            )
+        return files
+
+
+class RawAssetPackHandler:
+    """Install opaque asset files beneath one target prefix.
+
+    Entries in the manifest-declared ZIP payload are safe paths relative to the
+    operation target prefix. This operation can add new asset packages as well
+    as replace existing ones; bytes are never parsed or executed. Payload sizes
+    and SHA-256 digests are verified by the build pipeline before this handler
+    is called.
+    """
+
+    op = "raw.asset_pack"
+    codec_id = "record.raw"
+    api_version = API_VERSION
+
+    @staticmethod
+    def _payload_name(operation: object) -> str:
+        if not isinstance(operation, ModOperation):
+            raise RawAssetOperationError("operation must be a ModOperation")
+        if operation.op != RawAssetPackHandler.op:
+            raise RawAssetOperationError(
+                "raw.asset_pack cannot apply operation "
+                f"{operation.op!r}"
+            )
+        keys = set(operation.params)
+        if keys != {"payload"}:
+            missing = {"payload"} - keys
+            unknown = keys - {"payload"}
+            parts = []
+            if missing:
+                parts.append("is missing parameter(s): " + ", ".join(sorted(missing)))
+            if unknown:
+                parts.append("has unknown parameter(s): " + ", ".join(sorted(unknown)))
+            raise RawAssetOperationError("raw.asset_pack " + "; ".join(parts))
+        payload = operation.params["payload"]
+        if not isinstance(payload, str):
+            raise RawAssetOperationError(
+                "raw.asset_pack payload must be a path string"
+            )
+        try:
+            return validate_asset_path(payload)
+        except ContractError as exc:
+            raise RawAssetOperationError(
+                "raw.asset_pack payload path is invalid: " + str(exc)
+            ) from exc
+
+    def validate(self, operation: ModOperation) -> None:
+        self._payload_name(operation)
+
+    def conflict_key(self, operation: ModOperation) -> str:
+        self._payload_name(operation)
+        return "asset pack"
+
+    def apply(self, value: object, operation: ModOperation) -> object:
+        self._payload_name(operation)
+        raise RawAssetOperationError(
+            "raw.asset_pack requires manifest-declared payloads; use the "
+            "build or preflight pipeline"
+        )
+
+    def apply_asset_pack(
+        self,
+        operation: ModOperation,
+        payloads: Mapping[str, bytes],
+    ) -> Mapping[str, bytes]:
+        payload_name = self._payload_name(operation)
+        if not isinstance(payloads, Mapping):
+            raise RawAssetOperationError("raw.asset_pack payloads must be a mapping")
+        if payload_name not in payloads:
+            raise RawAssetOperationError(
+                f"raw.asset_pack payload {payload_name!r} is not declared in "
+                "manifest payloads"
+            )
+        data = payloads[payload_name]
+        if not isinstance(data, (bytes, bytearray, memoryview)):
+            raise RawAssetOperationError(
+                f"raw.asset_pack payload {payload_name!r} must contain bytes"
+            )
+        return _read_asset_pack(bytes(data))
+
+
 __all__ = [
+    "MAX_ASSET_PACK_FILES",
+    "MAX_ASSET_PACK_FILE_BYTES",
+    "MAX_ASSET_PACK_TOTAL_BYTES",
     "RawAssetCodec",
     "RawAssetError",
     "RawAssetOperationError",
+    "RawAssetPackError",
+    "RawAssetPackHandler",
     "RawReplaceAssetHandler",
 ]
