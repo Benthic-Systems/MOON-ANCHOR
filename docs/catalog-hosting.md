@@ -165,8 +165,13 @@ many remote entries were skipped.
 
 - Publish the `site/` directory (or its `catalog/` subdirectory) through a
   static Pages workflow. The repository's existing `pages.yml` publishes the
-  AP planner build only; copy catalog files into that Pages artifact or use a
-  separate Pages source if you want them on the same site.
+  static site build from `tools/website`; copy catalog files into that Pages
+  artifact or use a separate Pages source if you want them on the same site.
+- The project site's Mod Browser can render a catalog at build time:
+  `node tools/website/build-site.cjs --catalog path\to\catalog.json`.
+  It validates the catalog metadata and shows display names, versions, tags,
+  sizes, and SHA-256 fingerprints, but it never copies or downloads bundles.
+  See `tools/website/SITE.md` for details and limitations.
 - GitHub Pages serves files over HTTPS, which matches the catalog's allowed
   `https://` catalog and bundle URLs.
 - Do not commit bundles, keys, extracted game assets, or decompiled scripts to

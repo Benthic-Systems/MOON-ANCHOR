@@ -5,6 +5,7 @@ Use these guides for authoring, extending and reviewing the framework.
 ## Start here
 
 - [Mod authors](mod-authors.md). Explains manifest operations and conflicts.
+- [Project site](../tools/website/SITE.md). Describes the static website build, Mod Browser, shared assets, and tests.
 - [Adapter authors](adapter-authors.md). Describes adapter contracts.
 
 ## Reference

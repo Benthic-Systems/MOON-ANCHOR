@@ -47,6 +47,9 @@ pre code{color:inherit;font-size:inherit}
 .section ul,.section ol{margin:0 0 14px;padding-left:22px}
 .section li{margin:6px 0}
 .muted{color:var(--muted)}
+.badge{display:inline-block;border:1px solid var(--border);border-radius:999px;padding:1px 8px;font:500 .68rem/1.6 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);vertical-align:middle;white-space:nowrap}
+.badge-unreleased{border-color:var(--accent);color:var(--accent)}
+.badge-stable{border-color:var(--ok);color:var(--ok)}
 .callout{border-left:3px solid var(--accent);background:var(--surface);padding:12px 14px;margin:14px 0;border-radius:0 3px 3px 0}
 .callout.tip{border-left-color:var(--value)}
 .callout.ok{border-left-color:var(--ok)}

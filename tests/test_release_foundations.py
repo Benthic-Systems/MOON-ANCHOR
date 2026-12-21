@@ -244,6 +244,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
             "GITHUB_REF_NAME",
             "moonanchor.__version__",
             "python -B -m unittest discover -s tests",
+            "node tools/website/test-site-build.cjs",
             "node tools/ap-planner/test-card-ledger-v2.cjs",
             "workflow_dispatch:",
             "python -m build",
@@ -291,6 +292,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
             "tools/verify_windows_exe.py",
             "--require-repak",
             'node-version: "24"',
+            "tools/website/test-site-build.cjs",
+            "tools/ap-planner/test-card-ledger-v2.cjs",
         ):
             with self.subTest(needle=needle):
                 self.assertIn(needle, tests_workflow)

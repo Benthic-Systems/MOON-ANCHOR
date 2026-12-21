@@ -4,6 +4,13 @@ All notable changes to MOON ANCHOR are documented here.
 
 ## [Unreleased]
 
+### Changed
+- Split the static project site from the AP Planner sources: `tools/website/`
+  now owns the landing page, guides, Mod Browser, site build, visual regression,
+  and `SITE.md`; `tools/ap-planner/` keeps the planner page, card data, icons,
+  planner tests, shared font/brand assets, and roadmap. Published URLs are
+  unchanged.
+
 ## [1.12.1] - 2026-12-20
 
 ### Added
@@ -123,7 +130,7 @@ All notable changes to MOON ANCHOR are documented here.
   canonical/Open Graph/Twitter metadata, a restrictive Content-Security-Policy
   that blocks external resources on the landing page, a skip link, a navigation
   brand mark, and footer Documentation/Releases links.
-- Node site-build tests (`tools/ap-planner/test-site-build.cjs`) covering
+- Node site-build tests (now `tools/website/test-site-build.cjs`) covering
   landing-page metadata/self-containment, favicon bundling, and deterministic
   site output; wired into the Tests, Release, and Pages workflows.
 - Repository hygiene tests (`tests/test_repository_hygiene.py`) validating

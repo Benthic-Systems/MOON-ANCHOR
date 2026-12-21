@@ -39,12 +39,13 @@ the workflow artifacts, but does not create a GitHub Release.
 ## Cut a release
 
 1. Bump `__version__` in `moonanchor/__init__.py` and update the version
-   references in `API.md`, `README.md`, `SCOPE.md`, and `CHANGELOG.md`.
+   references in `API.md`, `README.md`, `SCOPE.md`,
+   `tools/website/landing.html`, and `CHANGELOG.md`.
 2. Run the full checks:
 
    ```powershell
    python -B -m unittest discover -s tests
-   node tools/ap-planner/test-site-build.cjs
+   node tools/website/test-site-build.cjs
    node tools/ap-planner/test-card-ledger-v2.cjs
    python -B tools/release_notes.py v<version>
    ```

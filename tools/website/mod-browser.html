@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#07070a">
+<meta name="description" content="Browse the static MOON ANCHOR mod catalog for Fate/EXTRA Record: verified metadata, versions, tags, bundle sizes, and SHA-256 fingerprints.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<link rel="canonical" href="https://benthic-systems.github.io/MOON-ANCHOR/mods/">
+<link rel="icon" type="image/svg+xml" href="../favicon.svg">
+<link rel="stylesheet" href="mod-browser.css">
+<title>Mod Browser - MOON ANCHOR</title>
+</head>
+<body id="top">
+<a class="skip-link" href="#main">Skip to main content</a>
+<header class="site-header"><nav class="wrap nav" aria-label="Main navigation">
+<a class="mark" href="../"><img class="mark-icon" src="../logo.svg" alt="" width="28" height="28"><span>MOON ANCHOR</span></a>
+<div class="nav-links"><a href="../">Home</a><a href="../AP-PLANNER/">AP Planner</a><a href="./" aria-current="page">Mod Browser</a><a class="nav-hide-small" href="../guides/install-mods.html">Install mods</a><a class="nav-hide-small" href="../guides/make-mods.html">Make mods</a><a href="https://github.com/Benthic-Systems/MOON-ANCHOR/releases">Releases</a><a class="nav-action" href="https://github.com/Benthic-Systems/MOON-ANCHOR">GitHub</a></div>
+</nav></header>
+<main id="main">
+<section class="hero"><div class="wrap">
+<p class="stamp">Browser tool / static catalog</p>
+<h1>Mod Browser</h1>
+<p class="lead">Inspect the mod catalog published with the MOON ANCHOR site. Each entry is validated catalog metadata with its bundle size and SHA-256 fingerprint; nothing downloads or installs from this page.</p>
+<div class="meta"><span>Discovery metadata only</span><span>No automatic downloads</span><span>Works offline</span><span>Catalog format 1 or 2</span></div>
+</div></section>
+<div class="wrap browser-layout">
+<section class="panel" aria-labelledby="catalog-heading">
+<div class="panel-head">
+<div><h2 id="catalog-heading">Catalog</h2><p>Validated at build time from a static <code>catalog.json</code>.</p></div>
+<!-- CATALOG_STATUS_START -->
+<span class="status-badge">No catalog bundled</span>
+<!-- CATALOG_STATUS_END -->
+</div>
+<!-- CATALOG_CONTENT_START -->
+<div class="empty-state">
+<strong>No verified catalog is bundled with this build.</strong>
+<p>The Mod Browser only lists catalogs that were validated when the site was built. An empty page is intentional: no mod downloads are published here without catalog metadata.</p>
+<p>To browse a catalog today, use the desktop manager's <strong>Updates...</strong> dialog with an HTTPS catalog URL, or run <code>moonanchor catalog list &lt;catalog.json&gt;</code>.</p>
+<p>Site maintainers can publish one by passing <code>--catalog path\to\catalog.json</code> to <code>build-site.cjs</code>; see <a href="https://github.com/Benthic-Systems/MOON-ANCHOR/blob/main/docs/catalog-hosting.md">catalog hosting</a> for the static layout.</p>
+</div>
+<!-- CATALOG_CONTENT_END -->
+</section>
+<aside class="side-notes" aria-label="Catalog notes">
+<section class="note"><h2>What a catalog is</h2><p>A deterministic JSON list of <code>.moonmod</code> bundles with sizes, SHA-256 checksums, pak metadata, and optional display names, versions, authors, and tags.</p></section>
+<section class="note"><h2>What it is not</h2><p>A trust grant. The desktop manager still validates the whole bundle and verifies the patch pak with <code>repak</code> before anything is installed. Review the install plan before applying.</p></section>
+<section class="note"><h2>No downloads here</h2><p>This page is read-only and script-free. It never fetches a bundle or changes game files; installation happens in the desktop manager or CLI.</p></section>
+</aside>
+</div>
+</main>
+<footer class="footer"><div class="wrap"><span>MOON ANCHOR is an unofficial community project for Fate/EXTRA Record. Not affiliated with or endorsed by the game's creators or publishers.</span><span><a href="../">Home</a> / <a href="../AP-PLANNER/">AP Planner</a> / <a href="../guides/install-mods.html">Install mods</a> / <a href="../guides/make-mods.html">Make mods</a> / <a href="https://github.com/Benthic-Systems/MOON-ANCHOR">GitHub</a></span></div></footer>
+</body>
+</html>

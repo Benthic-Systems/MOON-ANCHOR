@@ -31,6 +31,3 @@ scope; entries are grouped by theme and roughly ordered by value.
   required.
 - **Inline validation** - numeric fields and card slots report errors next to
   the field instead of only in the shared status line.
-- **Visual regression test** - `visual-regression.cjs` hashes viewport
-  screenshots at 360/768/1440 against committed baselines and skips when no
-  browser is installed.

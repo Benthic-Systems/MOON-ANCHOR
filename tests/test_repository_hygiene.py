@@ -21,6 +21,7 @@ def markdown_documents() -> list[Path]:
     documents.update((ROOT / "docs").glob("*.md"))
     documents.update((ROOT / "data" / "ap-planner").glob("*.md"))
     documents.update((ROOT / "tools" / "ap-planner").glob("*.md"))
+    documents.update((ROOT / "tools" / "website").glob("*.md"))
     documents.update((ROOT / ".github").rglob("*.md"))
     sample_readme = ROOT / "examples" / "sample-plugin" / "README.md"
     if sample_readme.exists():
@@ -84,8 +85,8 @@ class VersionReferenceHygieneTests(unittest.TestCase):
     def test_homepage_and_history_docs_match_package_version(self):
         version = moonanchor.__version__
         expectations = (
-            ("tools/ap-planner/landing.html", f"Modding framework / v{version}"),
-            ("tools/ap-planner/landing.html", f"stable (v{version})"),
+            ("tools/website/landing.html", f"Framework + desktop manager / v{version} stable"),
+            ("tools/website/landing.html", f"<strong>v{version}</strong>"),
             ("docs/compatibility.md", f"`{version}`"),
             ("FRAMEWORK.md", f"`v{version}`"),
         )
