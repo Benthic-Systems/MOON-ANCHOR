@@ -379,6 +379,10 @@ test('build rejects malformed catalogs instead of publishing them', () => {
       value: catalog([catalogEntry({ bundle: { path: '../example-mod.moonmod', sha256: 'a'.repeat(64), size: 2048 } })]),
     },
     {
+      name: 'relative bundle path over 2048 characters',
+      value: catalog([catalogEntry({ bundle: { path: 'a'.repeat(2050) + '.moonmod', sha256: 'a'.repeat(64), size: 2048 } })]),
+    },
+    {
       name: 'unsorted entries',
       value: catalog([catalogEntry({ mod_id: 'zeta-mod' }), catalogEntry({ mod_id: 'alpha-mod', bundle: { path: 'bundles/alpha-mod.moonmod', sha256: 'a'.repeat(64), size: 2048 } })]),
     },
@@ -438,6 +442,12 @@ test('catalog display names match the shared Python/JS Unicode fixture', () => {
     assert.throws(
       () => site.parseModCatalog(catalog([catalogEntry({ display: { name: 'Example', tags } })])),
       'should reject case-folded duplicate tags ' + JSON.stringify(tags)
+    );
+  }
+  for (const tags of fixture.distinct_tags) {
+    assert.doesNotThrow(
+      () => site.parseModCatalog(catalog([catalogEntry({ display: { name: 'Example', tags } })])),
+      'should accept distinct tags ' + JSON.stringify(tags)
     );
   }
 });

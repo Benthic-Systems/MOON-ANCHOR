@@ -216,7 +216,17 @@ function codePointLength(value) {
 // multi-character folds (for example ß -> SS -> ss and ﬁ -> FI -> fi); the
 // final replacement covers the capital sharp s, which lowercases to ß.
 function caseFold(value) {
-  return value.toUpperCase().toLowerCase().replace(/\u00df/g, 'ss');
+  let folded = '';
+  for (const char of value) {
+    // Python casefold leaves dotless i unchanged; whole-string casing would
+    // turn it into "i" and falsely collide with "I".
+    if (char === '\u0131') {
+      folded += char;
+      continue;
+    }
+    folded += char.toUpperCase().toLowerCase().replace(/\u00df/g, 'ss');
+  }
+  return folded;
 }
 
 function displayText(value, label, maxLength) {
@@ -289,7 +299,10 @@ function parseHttpsUrl(value, label, suffix) {
 }
 
 function validateBundleUrl(value, label) {
-  if (typeof value !== 'string' || !value || value !== value.trim() || value.includes('\u0000') || value.includes('\\')) {
+  if (typeof value !== 'string' || codePointLength(value) > CATALOG_MAX_URL_LENGTH) {
+    catalogFail(label + ' must be at most ' + CATALOG_MAX_URL_LENGTH + ' characters');
+  }
+  if (!value || value !== value.trim() || value.includes('\u0000') || value.includes('\\')) {
     catalogFail(label + ' contains unsafe characters');
   }
   if (value.startsWith('https://')) {
