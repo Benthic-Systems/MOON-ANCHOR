@@ -10,6 +10,14 @@ All notable changes to MOON ANCHOR are documented here.
   beneath one virtual target prefix, supporting new and replaced asset files
   in a single build, patch pak, or `.moonmod` bundle. Includes strict archive
   validation and size/entry bounds.
+- Optional PyPI Trusted Publishing: the Release workflow gains a
+  `pypi-publish` job that runs after the GitHub Release and is gated by the
+  `PYPI_AUTHORIZED` repository variable and the protected `pypi` GitHub
+  environment. It verifies the release checksums and uploads only the matching
+  wheel and sdist; publishing stays disabled by default. Includes
+  `tools/select_pypi_artifacts.py` (which also requires both selected files
+  to be covered by `SHA256SUMS`), release-gate and artifact-selection tests,
+  and manual setup/rehearsal documentation in `docs/releasing.md`.
 
 ### Changed
 - Plugin author tooling and documentation: the copyable compatibility template

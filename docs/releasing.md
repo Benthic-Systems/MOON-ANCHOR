@@ -28,13 +28,19 @@ The live check runbook and evidence template live in
 
 Publishing is disabled by default. The `publish` job only runs on a tag
 push when the repository variable `RELEASE_AUTHORIZED` is `true` and uses the
-GitHub environment `release`. A `workflow_dispatch` run on a branch is a
-non-publishing rehearsal: it verifies the package version, runs the same tests,
-builds and verifies the wheel and sdist, extracts release notes, and verifies
-`SHA256SUMS`, but never publishes. Before setting the variable, configure `release` with
-required reviewers. Set `RELEASE_AUTHORIZED=true` only after gates 1-4 are
-resolved. A tag push without the variable still runs all checks and uploads
-the workflow artifacts, but does not create a GitHub Release.
+GitHub environment `release`. The separate `pypi-publish` job runs only
+after the GitHub Release succeeds, on a tag push when `PYPI_AUTHORIZED` is
+`true`, and uses the protected GitHub environment `pypi`. Both variables are
+unset by default. A `workflow_dispatch`
+run on a branch is a non-publishing rehearsal: it verifies the package
+version, runs the same tests, builds and verifies the wheel and sdist,
+extracts release notes, and verifies `SHA256SUMS`, but never publishes. Before
+setting a variable, configure the matching environment with required
+reviewers. Set `RELEASE_AUTHORIZED=true` only after gates 1-4 are resolved,
+and `PYPI_AUTHORIZED=true` only after the PyPI trusted publisher is configured
+(see below). A tag push without the variables still runs all checks and
+uploads the workflow artifacts, but does not create a GitHub Release or
+publish to PyPI.
 
 ## Cut a release
 
@@ -84,7 +90,11 @@ The `Release` workflow in `.github/workflows/release.yml` then:
   `PYTHONHASHSEED`/`SOURCE_DATE_EPOCH`; repeated builds must be
   byte-identical), verifies its checksums, smoke-tests it without system
   Python with `--require-repak`, and uploads the archive as the
-  `windows-exe` artifact.
+  `windows-exe` artifact;
+- verifies `SHA256SUMS` for the wheel and sdist, then, after the GitHub
+  Release succeeds and when `PYPI_AUTHORIZED` is `true` and the `pypi`
+  environment approves the deployment, publishes exactly that wheel and
+  sdist to PyPI with Trusted Publishing.
 
 When `RELEASE_AUTHORIZED` is `true` and the `release` environment approves the
 deployment, the `publish` job creates the GitHub Release with those assets,
@@ -92,7 +102,84 @@ including `moonanchor-<version>-win64.zip`, the stable `moonanchor-win64.zip`
 alias, and `SHA256SUMS-windows-exe` covering both names. The Windows archive
 includes `moonanchor.exe`, bundled pinned `repak.exe` and licenses, and
 `QUICKSTART.txt`. Otherwise the artifacts remain available from the workflow
-run only. GitHub releases come first; PyPI publishing is not enabled yet.
+run only. PyPI publishing is optional and disabled by default; it is a
+separate job with its own authorization that runs only after the GitHub
+Release succeeds.
+
+## PyPI trusted publishing (optional)
+
+PyPI publishing is optional and off by default. When enabled, the
+`pypi-publish` job uploads the same verified wheel and sdist used for the
+GitHub Release, authenticated with PyPI Trusted Publishing (OpenID Connect)
+instead of a stored API token. The job:
+
+- runs only on a `v*` tag push after the GitHub Release job
+  succeeds, never on `workflow_dispatch`;
+- requires the repository variable `PYPI_AUTHORIZED` to be exactly `true`
+  (and the GitHub Release gate, including `RELEASE_AUTHORIZED`, to pass);
+- deploys through the protected GitHub environment `pypi`; configure required
+  reviewers before enabling it;
+- requests only `contents: read` and `id-token: write` permissions;
+- downloads the `release-assets` artifact, verifies `SHA256SUMS`, then copies
+  exactly one wheel and one sdist matching the release version into a clean
+  `pypi-dist` directory; both selected files must be covered by the checksum
+  manifest before `pypa/gh-action-pypi-publish` runs.
+
+No PyPI token or password is stored in the repository.
+
+### One-time setup (manual)
+
+The workflow is repository-ready, but publishing stays disabled until the
+environment and variable below are configured. Do this only when the project
+is ready to publish to PyPI.
+
+1. **Create the GitHub environment.** In the repository settings, create an
+   environment named `pypi`. Add required reviewers and restrict deployment
+   branches and tags to `v*` tags. Do not reuse the `release` environment:
+   PyPI deployments should require their own approval.
+2. **Configure the PyPI trusted publisher.** On PyPI, add a trusted publisher
+   for the `moonanchor` project (or a pending publisher if the project does
+   not exist yet) with:
+   - owner: `Benthic-Systems`
+   - repository: `MOON-ANCHOR`
+   - workflow: `release.yml`
+   - environment: `pypi`
+
+   No API token is needed.
+3. **Authorize the workflow.** Only after steps 1-2 and the release gates are
+   complete, set the repository variable `PYPI_AUTHORIZED` to `true`
+   (Settings > Secrets and variables > Actions > Variables). Leave it unset or
+   `false` to keep PyPI publishing disabled. Because the PyPI job runs after
+   the GitHub Release, `RELEASE_AUTHORIZED` and the `release` environment
+   approval must also be in place.
+
+To disable PyPI publishing again, delete `PYPI_AUTHORIZED` or set it to
+`false`.
+
+### Non-publishing rehearsal
+
+A `workflow_dispatch` run of the Release workflow is the rehearsal. Because
+both publishing jobs require a tag push, it builds, tests, and verifies the
+wheel and sdist without uploading anything:
+
+1. Run **Release** from the Actions tab against a branch (not a tag).
+2. Confirm the `publish` and `pypi-publish` jobs are skipped.
+3. Download the `release-assets` workflow artifact and run the same selection
+   and checks locally:
+
+   ```powershell
+   python -B tools/verify_checksums.py release-assets --require "*.whl" --require "*.tar.gz"
+   python -B tools/select_pypi_artifacts.py release-assets --version <version> --output pypi-dist
+   python -m pip install twine
+   python -m twine check (Get-ChildItem pypi-dist -File | ForEach-Object FullName)
+   ```
+
+   `pypi-dist` must contain exactly one wheel and one sdist; `twine check`
+   validates the package metadata without contacting PyPI.
+
+The rehearsal does not exercise the `pypi` environment approval, because
+that only happens on an authorized tag push. Treat the first authorized tag
+push as a supervised production run.
 
 ## Release candidate and 1.0 gate
 
