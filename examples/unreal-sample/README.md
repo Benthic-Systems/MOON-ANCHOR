@@ -96,8 +96,12 @@ The HUD draws all text through the Canvas/Slate runtime font path:
   text.
 - `<br>`, `<br/>`, `<br />`, CRLF, and lone CR are normalized to newlines in
   the portable core before wrapping, matching UE's line-break semantics.
-- Lines wrap to a column count derived from the widest measured glyph without
-  splitting UTF-8 sequences, so every draw item stays small and bounded.
+- Lines wrap against the measured width of each candidate line, so wide
+  glyphs such as `№` cannot overflow, and UTF-8 sequences are never split.
+- Text is drawn as Slate shaped glyph sequences with bidirectional layout and
+  full shaping, so Arabic and other complex scripts render in the right order.
+- Drawing is clipped to the content viewport, so partially visible lines never
+  overlap the header or status text.
 - Text keeps a fixed size. Up/Down, PageUp/PageDown, and Home/End scroll the
   view; the HUD shows the controls and scroll percentage.
 - Load failures use the same wrapped, scrollable layout, so long errors stay
@@ -158,8 +162,8 @@ Verified in this repository without an engine:
 - The sample manifest and every content file pass the Python validator and
   importer.
 - `MoonAnchorManifestCore` compiles with a plain C++17 compiler and its
-  synthetic suite (254 checks) passes, including `<br>`/CRLF normalization,
-  UTF-8-aware text wrapping, and scroll-range math.
+  synthetic suite (281 checks) passes, including `<br>`/CRLF normalization,
+  measured-width wrapping, UTF-8-aware text wrapping, and scroll-range math.
 - The `.uproject`, module wiring, config references, and declarative content
   extensions are checked by `tests/test_unreal_sample.py`.
 

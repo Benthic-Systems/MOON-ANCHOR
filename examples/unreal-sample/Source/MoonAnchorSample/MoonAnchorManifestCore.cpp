@@ -823,7 +823,10 @@ bool IsDisplaySpace(char Character)
     return Character == ' ' || Character == '\t' || Character == '\r';
 }
 
-std::vector<std::string> WrapParagraph(const std::string& Paragraph, std::size_t MaxColumns)
+std::vector<std::string> WrapParagraphToWidth(
+    const std::string& Paragraph,
+    float MaxWidth,
+    const FTextMeasure& Measure)
 {
     std::vector<std::string> Lines;
     if (Paragraph.empty())
@@ -831,7 +834,7 @@ std::vector<std::string> WrapParagraph(const std::string& Paragraph, std::size_t
         Lines.emplace_back();
         return Lines;
     }
-    if (MaxColumns == 0)
+    if (!(MaxWidth > 0.0f))
     {
         Lines.push_back(Paragraph);
         return Lines;
@@ -849,28 +852,42 @@ std::vector<std::string> WrapParagraph(const std::string& Paragraph, std::size_t
             break;
         }
 
-        std::size_t Offset = Start;
-        std::size_t Columns = 0;
-        while (Offset < Paragraph.size() && Columns < MaxColumns)
+        std::vector<std::size_t> Offsets;
+        for (std::size_t Offset = Start; Offset < Paragraph.size();
+             Offset = AdvanceCodePoint(Paragraph, Offset))
         {
-            Offset = AdvanceCodePoint(Paragraph, Offset);
-            ++Columns;
+            Offsets.push_back(Offset);
+        }
+        Offsets.push_back(Paragraph.size());
+
+        std::size_t Best = 1;
+        std::size_t Low = 1;
+        std::size_t High = Offsets.size() - 1;
+        while (Low <= High)
+        {
+            const std::size_t Mid = Low + (High - Low) / 2;
+            const std::string Candidate = Paragraph.substr(Start, Offsets[Mid] - Start);
+            if (Measure(Candidate) <= MaxWidth)
+            {
+                Best = Mid;
+                Low = Mid + 1;
+            }
+            else
+            {
+                High = Mid - 1;
+            }
         }
 
-        std::size_t End = Offset;
-        if (Offset < Paragraph.size())
+        std::size_t End = Offsets[Best];
+        if (End < Paragraph.size() && !IsDisplaySpace(Paragraph[End]))
         {
             std::size_t Break = std::string::npos;
-            for (std::size_t Scan = Start; Scan < Offset; Scan = AdvanceCodePoint(Paragraph, Scan))
+            for (std::size_t Scan = Start; Scan < End; Scan = AdvanceCodePoint(Paragraph, Scan))
             {
                 if (IsDisplaySpace(Paragraph[Scan]))
                 {
                     Break = Scan;
                 }
-            }
-            if (IsDisplaySpace(Paragraph[Offset]))
-            {
-                Break = Offset;
             }
             if (Break != std::string::npos && Break > Start)
             {
@@ -1142,6 +1159,19 @@ std::string NormalizeLineBreaks(const std::string& Text)
 
 std::vector<std::string> WrapText(const std::string& Text, std::size_t MaxColumns)
 {
+    return WrapTextToWidth(
+        Text,
+        static_cast<float>(MaxColumns),
+        [](const std::string& Line) {
+            return static_cast<float>(CountCodePoints(Line));
+        });
+}
+
+std::vector<std::string> WrapTextToWidth(
+    const std::string& Text,
+    float MaxWidth,
+    const FTextMeasure& Measure)
+{
     const std::string Normalized = NormalizeLineBreaks(Text);
     std::vector<std::string> Lines;
     std::size_t Start = 0;
@@ -1150,7 +1180,8 @@ std::vector<std::string> WrapText(const std::string& Text, std::size_t MaxColumn
         const std::size_t Newline = Normalized.find('\n', Start);
         const std::string Paragraph = Normalized.substr(
             Start, Newline == std::string::npos ? std::string::npos : Newline - Start);
-        const std::vector<std::string> Wrapped = WrapParagraph(Paragraph, MaxColumns);
+        const std::vector<std::string> Wrapped =
+            WrapParagraphToWidth(Paragraph, MaxWidth, Measure);
         Lines.insert(Lines.end(), Wrapped.begin(), Wrapped.end());
         if (Newline == std::string::npos)
         {

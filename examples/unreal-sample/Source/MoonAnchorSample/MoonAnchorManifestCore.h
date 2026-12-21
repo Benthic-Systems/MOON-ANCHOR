@@ -6,6 +6,7 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -87,6 +88,22 @@ std::string NormalizeLineBreaks(const std::string& Text);
  * never split.
  */
 std::vector<std::string> WrapText(const std::string& Text, std::size_t MaxColumns);
+
+/** Measures the display width of a UTF-8 candidate line. */
+using FTextMeasure = std::function<float(const std::string&)>;
+
+/**
+ * Wrap display text into lines no wider than MaxWidth.
+ *
+ * Line breaks are normalized first. The callback measures each candidate line
+ * with the real display font, so wide glyphs and kerning are accounted for.
+ * A single code point wider than MaxWidth gets its own line so progress is
+ * guaranteed.
+ */
+std::vector<std::string> WrapTextToWidth(
+    const std::string& Text,
+    float MaxWidth,
+    const FTextMeasure& Measure);
 
 /** Vertical scroll range for content laid out downward from Z=0. */
 struct FScrollBounds

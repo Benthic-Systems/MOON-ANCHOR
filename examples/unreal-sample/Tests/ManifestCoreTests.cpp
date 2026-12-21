@@ -399,6 +399,46 @@ void TestNormalizeLineBreaks()
     ExpectLines(WrapText("one<br />two<br/>three", 20), {"one", "two", "three"});
 }
 
+void TestWrapTextToWidth()
+{
+    const auto Measure = [](const std::string& Text) {
+        float Width = 0.0f;
+        for (std::size_t Index = 0; Index < Text.size();)
+        {
+            const unsigned char Lead = static_cast<unsigned char>(Text[Index]);
+            if (Text.compare(Index, 3, "\xE2\x84\x96") == 0)
+            {
+                Width += 3.0f;
+                Index += 3;
+            }
+            else if (Lead < 0x80)
+            {
+                Width += 1.0f;
+                ++Index;
+            }
+            else
+            {
+                const std::size_t Length =
+                    (Lead & 0xE0) == 0xC0 ? 2 : (Lead & 0xF0) == 0xE0 ? 3 : 4;
+                Width += 2.0f;
+                Index += Length;
+            }
+        }
+        return Width;
+    };
+
+    const std::string Wide = "\xE2\x84\x96";
+    ExpectLines(WrapTextToWidth("abc def", 5.0f, Measure), {"abc", "def"});
+    ExpectLines(WrapTextToWidth("one two three", 7.0f, Measure), {"one two", "three"});
+    ExpectLines(WrapTextToWidth("a" + Wide + "b", 4.0f, Measure), {"a" + Wide, "b"});
+    ExpectLines(WrapTextToWidth(Wide + "a", 2.0f, Measure), {Wide, "a"});
+    ExpectLines(WrapTextToWidth("abcdef", 2.0f, Measure), {"ab", "cd", "ef"});
+    ExpectLines(WrapTextToWidth("one<br>two", 20.0f, Measure), {"one", "two"});
+    ExpectLines(WrapTextToWidth("", 10.0f, Measure), {""});
+    ExpectLines(WrapTextToWidth("abc", 0.0f, Measure), {"abc"});
+    ExpectLines(WrapTextToWidth("a\n\nb", 10.0f, Measure), {"a", "", "b"});
+}
+
 void TestScrollBounds()
 {
     FScrollBounds Bounds = ComputeScrollBounds(100.0f, 500.0f);
@@ -449,6 +489,7 @@ int main()
     TestDepthLimit();
     TestWrapText();
     TestNormalizeLineBreaks();
+    TestWrapTextToWidth();
     TestScrollBounds();
     TestSourceRules();
 

@@ -1,12 +1,13 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Fonts/ShapedTextFwd.h"
 #include "Fonts/SlateFontInfo.h"
 #include "GameFramework/HUD.h"
 #include "MoonAnchorSampleHUD.generated.h"
 
 class AMoonAnchorSampleGameMode;
-class FSlateFontMeasure;
+class FSlateFontCache;
 class UFont;
 
 /** One wrapped line in the sample's scrollable text layout. */
@@ -20,7 +21,7 @@ struct FMoonAnchorDisplayLine
     int32 FontSize = 16;
 };
 
-/** Draws imported content with the Slate runtime font cache and handles scrolling. */
+/** Draws imported content with Slate shaped text and handles scrolling. */
 UCLASS()
 class MOONANCHORSAMPLE_API AMoonAnchorSampleHUD : public AHUD
 {
@@ -37,7 +38,7 @@ public:
 private:
     void RebuildLayout(
         AMoonAnchorSampleGameMode& GameMode,
-        FSlateFontMeasure& Measure,
+        FSlateFontCache& FontCache,
         float Width,
         float Height);
     void ScrollTo(float Position);
@@ -46,10 +47,15 @@ private:
         const FLinearColor& Color,
         int32 FontSize,
         float X,
-        float Y);
+        float Y,
+        FSlateFontCache& FontCache);
+    FShapedGlyphSequenceRef ShapeText(
+        const FString& Text,
+        int32 FontSize,
+        FSlateFontCache& FontCache);
     FSlateFontInfo MakeFont(int32 Size);
-    float MeasureWidth(FSlateFontMeasure& Measure, const FString& Text, int32 Size);
-    float MeasureHeight(FSlateFontMeasure& Measure, int32 Size);
+    float MeasureWidth(FSlateFontCache& FontCache, const FString& Text, int32 Size);
+    float MeasureHeight(FSlateFontCache& FontCache, int32 Size);
 
     UPROPERTY(Transient)
     UFont* DisplayFont;

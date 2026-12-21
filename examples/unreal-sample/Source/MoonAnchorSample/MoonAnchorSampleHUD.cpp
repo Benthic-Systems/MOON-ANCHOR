@@ -4,8 +4,9 @@
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/Font.h"
-#include "Fonts/FontMeasure.h"
+#include "Fonts/FontCache.h"
 #include "Framework/Application/SlateApplication.h"
+#include "Internationalization/Text.h"
 #include "Kismet/GameplayStatics.h"
 #include "MoonAnchorManifestCore.h"
 #include "MoonAnchorSampleGameMode.h"
@@ -24,6 +25,7 @@ constexpr int32 BodyFontSize = 16;
 constexpr int32 ChromeFontSize = 14;
 constexpr float ScrollLineStep = 26.0f;
 
+const FLinearColor BackgroundColor(0.01f, 0.02f, 0.05f, 0.82f);
 const FLinearColor TitleColor(1.0f, 0.84f, 0.55f, 1.0f);
 const FLinearColor BodyColor(0.66f, 0.80f, 1.0f, 1.0f);
 const FLinearColor ErrorTitleColor(1.0f, 0.35f, 0.30f, 1.0f);
@@ -33,7 +35,7 @@ const FLinearColor ErrorBodyColor(1.0f, 0.72f, 0.68f, 1.0f);
 void AMoonAnchorSampleHUD::DrawHUD()
 {
     Super::DrawHUD();
-    if (Canvas == nullptr || !FSlateApplication::IsInitialized())
+    if (Canvas == nullptr || Canvas->Canvas == nullptr || !FSlateApplication::IsInitialized())
     {
         return;
     }
@@ -43,7 +45,7 @@ void AMoonAnchorSampleHUD::DrawHUD()
     {
         return;
     }
-    const TSharedRef<FSlateFontMeasure> FontMeasure = Renderer->GetFontMeasureService();
+    const TSharedRef<FSlateFontCache> FontCache = Renderer->GetFontCache();
 
     AMoonAnchorSampleGameMode* GameMode =
         Cast<AMoonAnchorSampleGameMode>(UGameplayStatics::GetGameMode(this));
@@ -58,38 +60,91 @@ void AMoonAnchorSampleHUD::DrawHUD()
         !FMath::IsNearlyEqual(LayoutWidth, Width) ||
         !FMath::IsNearlyEqual(LayoutHeight, Height))
     {
-        RebuildLayout(*GameMode, FontMeasure.Get(), Width, Height);
+        RebuildLayout(*GameMode, FontCache.Get(), Width, Height);
     }
+
+    const int32 ContentTop = FMath::RoundToInt(ChromeHeight);
+    const int32 ContentBottom =
+        FMath::Max(ContentTop, FMath::RoundToInt(Height - BottomMargin));
+    const float ViewHeight =
+        FMath::Max(1.0f, static_cast<float>(ContentBottom - ContentTop));
+    const float HalfView = ViewHeight * 0.5f;
+    const float Top = -ScrollPosition - HalfView;
 
     FCanvasTileItem Background(
         FVector2D::ZeroVector,
         FVector2D(Width, Height),
-        FLinearColor(0.01f, 0.02f, 0.05f, 0.82f));
+        BackgroundColor);
     Background.BlendMode = SE_BLEND_Translucent;
     Canvas->DrawItem(Background);
 
-    const float ViewHeight = FMath::Max(1.0f, Height - ChromeHeight - BottomMargin);
-    const float HalfView = ViewHeight * 0.5f;
-    const float Top = -ScrollPosition - HalfView;
+    FCanvas* SceneCanvas = Canvas->Canvas;
+    const bool bCanClip =
+        (SceneCanvas->GetAllowedModes() & FCanvas::Allow_DeleteOnRender) != 0;
+    if (bCanClip)
+    {
+        SceneCanvas->SetRenderTargetScissorRect(FIntRect(
+            FIntPoint(0, ContentTop),
+            FIntPoint(FMath::RoundToInt(Width), ContentBottom)));
+    }
 
     for (const FMoonAnchorDisplayLine& Line : Lines)
     {
-        const float ScreenY = ChromeHeight + (Line.Y - Top);
-        if (ScreenY + Line.Height < ChromeHeight || ScreenY > Height - BottomMargin)
+        const float ScreenY = static_cast<float>(ContentTop) + (Line.Y - Top);
+        if (bCanClip)
         {
+            if (ScreenY + Line.Height < static_cast<float>(ContentTop) ||
+                ScreenY > static_cast<float>(ContentBottom))
+            {
+                continue;
+            }
+        }
+        else if (ScreenY < static_cast<float>(ContentTop) ||
+                 ScreenY + Line.Height > static_cast<float>(ContentBottom))
+        {
+            // Without a scissor, only draw lines that are fully inside the view.
             continue;
         }
+
         const float X = FMath::Max(SideMargin, (Width - Line.Width) * 0.5f);
-        DrawLine(Line.Text, Line.Color, Line.FontSize, X, ScreenY);
+        DrawLine(Line.Text, Line.Color, Line.FontSize, X, ScreenY, FontCache.Get());
     }
 
-    DrawLine(TEXT("MOON ANCHOR - Unreal sample"), TitleColor, 20, SideMargin, 18.0f);
+    if (bCanClip)
+    {
+        // Render the clipped content before drawing the header and footer.
+        SceneCanvas->Flush_GameThread(true);
+        SceneCanvas->SetRenderTargetScissorRect(FIntRect());
+
+        FCanvasTileItem TopBar(
+            FVector2D::ZeroVector,
+            FVector2D(Width, ChromeHeight),
+            BackgroundColor);
+        TopBar.BlendMode = SE_BLEND_Translucent;
+        Canvas->DrawItem(TopBar);
+
+        FCanvasTileItem BottomBar(
+            FVector2D(0.0f, Height - BottomMargin),
+            FVector2D(Width, BottomMargin),
+            BackgroundColor);
+        BottomBar.BlendMode = SE_BLEND_Translucent;
+        Canvas->DrawItem(BottomBar);
+    }
+
+    DrawLine(
+        TEXT("MOON ANCHOR - Unreal sample"),
+        TitleColor,
+        20,
+        SideMargin,
+        18.0f,
+        FontCache.Get());
     DrawLine(
         TEXT("Up/Down or PageUp/PageDown to scroll; Home/End to jump"),
         BodyColor,
         ChromeFontSize,
         SideMargin,
-        44.0f);
+        44.0f,
+        FontCache.Get());
 
     const float Span = ScrollMax - ScrollMin;
     const FString Status = Span > KINDA_SMALL_NUMBER
@@ -97,7 +152,7 @@ void AMoonAnchorSampleHUD::DrawHUD()
               TEXT("Scroll %.0f%%"),
               (ScrollMax - ScrollPosition) / Span * 100.0f)
         : FString(TEXT("All content visible"));
-    DrawLine(Status, FLinearColor::White, ChromeFontSize, SideMargin, 64.0f);
+    DrawLine(Status, FLinearColor::White, ChromeFontSize, SideMargin, 64.0f, FontCache.Get());
 }
 
 void AMoonAnchorSampleHUD::ScrollByLines(int32 Count)
@@ -146,7 +201,7 @@ void AMoonAnchorSampleHUD::ScrollTo(float Position)
 
 void AMoonAnchorSampleHUD::RebuildLayout(
     AMoonAnchorSampleGameMode& GameMode,
-    FSlateFontMeasure& Measure,
+    FSlateFontCache& FontCache,
     float Width,
     float Height)
 {
@@ -156,24 +211,34 @@ void AMoonAnchorSampleHUD::RebuildLayout(
     const float MaxWidth = FMath::Max(120.0f, Width - 2.0f * SideMargin);
     const auto AddBlock = [&](const FString& Text, int32 FontSize, const FLinearColor& Color, float GapAfter)
     {
-        const float WideWidth = FMath::Max3(
-            MeasureWidth(Measure, TEXT("W"), FontSize),
-            MeasureWidth(Measure, TEXT("あ"), FontSize),
-            1.0f);
-        const int32 Columns = FMath::Max(8, FMath::FloorToInt(MaxWidth / WideWidth));
-        const std::vector<std::string> Wrapped = MoonAnchorSample::WrapText(
-            TCHAR_TO_UTF8(*Text), static_cast<std::size_t>(Columns));
-        const float LineHeight = MeasureHeight(Measure, FontSize);
+        const std::vector<std::string> Wrapped = MoonAnchorSample::WrapTextToWidth(
+            TCHAR_TO_UTF8(*Text),
+            MaxWidth,
+            [this, FontSize, &FontCache](const std::string& Candidate) {
+                return MeasureWidth(FontCache, UTF8_TO_TCHAR(Candidate.c_str()), FontSize);
+            });
+        const float BaseHeight = MeasureHeight(FontCache, FontSize);
         for (const std::string& WrappedLine : Wrapped)
         {
             FMoonAnchorDisplayLine& Line = Lines.AddDefaulted_GetRef();
             Line.Text = UTF8_TO_TCHAR(WrappedLine.c_str());
             Line.Color = Color;
             Line.Y = ContentHeight;
-            Line.Height = LineHeight;
             Line.FontSize = FontSize;
-            Line.Width = MeasureWidth(Measure, Line.Text, FontSize);
-            ContentHeight += LineHeight;
+            if (Line.Text.IsEmpty())
+            {
+                Line.Height = BaseHeight;
+            }
+            else
+            {
+                const FShapedGlyphSequenceRef Shaped =
+                    ShapeText(Line.Text, FontSize, FontCache);
+                Line.Width = static_cast<float>(Shaped->GetMeasuredWidth());
+                Line.Height = FMath::Max(
+                    BaseHeight,
+                    static_cast<float>(Shaped->GetMaxTextHeight()) + 2.0f);
+            }
+            ContentHeight += Line.Height;
         }
         ContentHeight += GapAfter;
     };
@@ -197,7 +262,11 @@ void AMoonAnchorSampleHUD::RebuildLayout(
         }
     }
 
-    const float ViewHeight = FMath::Max(1.0f, Height - ChromeHeight - BottomMargin);
+    const int32 ContentTop = FMath::RoundToInt(ChromeHeight);
+    const int32 ContentBottom =
+        FMath::Max(ContentTop, FMath::RoundToInt(Height - BottomMargin));
+    const float ViewHeight =
+        FMath::Max(1.0f, static_cast<float>(ContentBottom - ContentTop));
     const MoonAnchorSample::FScrollBounds Bounds =
         MoonAnchorSample::ComputeScrollBounds(ContentHeight, ViewHeight * 0.5f);
     ScrollMin = Bounds.Min;
@@ -222,14 +291,34 @@ void AMoonAnchorSampleHUD::DrawLine(
     const FLinearColor& Color,
     int32 FontSize,
     float X,
-    float Y)
+    float Y,
+    FSlateFontCache& FontCache)
 {
     if (Canvas == nullptr || Text.IsEmpty())
     {
         return;
     }
-    FCanvasTextItem Item(FVector2D(X, Y), FText::FromString(Text), MakeFont(FontSize), Color);
+    FCanvasShapedTextItem Item(
+        FVector2D(X, Y),
+        ShapeText(Text, FontSize, FontCache),
+        Color);
     Canvas->DrawItem(Item);
+}
+
+FShapedGlyphSequenceRef AMoonAnchorSampleHUD::ShapeText(
+    const FString& Text,
+    int32 FontSize,
+    FSlateFontCache& FontCache)
+{
+    const FSlateFontInfo Font = MakeFont(FontSize);
+    const float DPIScale = Canvas != nullptr ? Canvas->GetDPIScale() : 1.0f;
+    const TextBiDi::ETextDirection BaseDirection = TextBiDi::ComputeBaseDirection(Text);
+    return FontCache.ShapeBidirectionalText(
+        Text,
+        Font,
+        DPIScale,
+        BaseDirection,
+        ETextShapingMethod::FullShaping);
 }
 
 FSlateFontInfo AMoonAnchorSampleHUD::MakeFont(int32 Size)
@@ -246,19 +335,22 @@ FSlateFontInfo AMoonAnchorSampleHUD::MakeFont(int32 Size)
 }
 
 float AMoonAnchorSampleHUD::MeasureWidth(
-    FSlateFontMeasure& Measure,
+    FSlateFontCache& FontCache,
     const FString& Text,
     int32 Size)
 {
-    const float DPIScale = Canvas != nullptr ? Canvas->GetDPIScale() : 1.0f;
-    return Measure.Measure(Text, MakeFont(Size), DPIScale).X;
+    if (Text.IsEmpty())
+    {
+        return 0.0f;
+    }
+    return static_cast<float>(ShapeText(Text, Size, FontCache)->GetMeasuredWidth());
 }
 
-float AMoonAnchorSampleHUD::MeasureHeight(FSlateFontMeasure& Measure, int32 Size)
+float AMoonAnchorSampleHUD::MeasureHeight(FSlateFontCache& FontCache, int32 Size)
 {
-    const FSlateFontInfo Font = MakeFont(Size);
-    const float DPIScale = Canvas != nullptr ? Canvas->GetDPIScale() : 1.0f;
-    const float LatinHeight = Measure.Measure(TEXT("Ag"), Font, DPIScale).Y;
-    const float FallbackHeight = Measure.Measure(TEXT("あ"), Font, DPIScale).Y;
+    const float LatinHeight =
+        static_cast<float>(ShapeText(TEXT("Ag"), Size, FontCache)->GetMaxTextHeight());
+    const float FallbackHeight =
+        static_cast<float>(ShapeText(TEXT("あ"), Size, FontCache)->GetMaxTextHeight());
     return FMath::Max(LatinHeight, FallbackHeight) + 2.0f;
 }
