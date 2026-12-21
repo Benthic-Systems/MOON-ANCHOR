@@ -1,0 +1,377 @@
+// Synthetic tests for the portable MOON ANCHOR sample validation core.
+//
+// Build without Unreal Engine:
+//   g++ -std=c++17 -I Source/MoonAnchorSample Tests/ManifestCoreTests.cpp Source/MoonAnchorSample/MoonAnchorManifestCore.cpp
+#include "MoonAnchorManifestCore.h"
+
+#include <iostream>
+#include <string>
+#include <vector>
+
+using namespace MoonAnchorSample;
+
+namespace
+{
+int Checks = 0;
+int Failures = 0;
+}
+
+#define EXPECT(Expression) \
+    do \
+    { \
+        ++Checks; \
+        if (!(Expression)) \
+        { \
+            ++Failures; \
+            std::cerr << __FILE__ << ":" << __LINE__ << ": expected " #Expression "\n"; \
+        } \
+    } while (false)
+
+#define EXPECT_OK(Result) EXPECT((Result).bOk)
+#define EXPECT_FAIL(Result) \
+    do \
+    { \
+        const auto& Evaluated = (Result); \
+        EXPECT(!Evaluated.bOk); \
+        EXPECT(!Evaluated.Error.empty()); \
+    } while (false)
+
+namespace
+{
+std::string Quote(const std::string& Value)
+{
+    return "\"" + Value + "\"";
+}
+
+std::string Repeat(const std::string& Unit, std::size_t Count)
+{
+    std::string Result;
+    Result.reserve(Unit.size() * Count);
+    for (std::size_t Index = 0; Index < Count; ++Index)
+    {
+        Result += Unit;
+    }
+    return Result;
+}
+
+std::string Manifest(
+    const std::string& Version = "1.0.0",
+    const std::string& Id = "sample",
+    const std::vector<std::string>& Paths = {"one.json"})
+{
+    std::string List = "[";
+    for (std::size_t Index = 0; Index < Paths.size(); ++Index)
+    {
+        if (Index != 0)
+        {
+            List += ",";
+        }
+        List += Quote(Paths[Index]);
+    }
+    List += "]";
+    return "{\"format_version\":" + Quote(Version) +
+           ",\"id\":" + Quote(Id) + ",\"content\":" + List + "}";
+}
+
+std::string Content(
+    const std::string& Title = "Title",
+    const std::string& Description = "Description")
+{
+    return "{\"title\":" + Quote(Title) + ",\"description\":" + Quote(Description) + "}";
+}
+
+void ExpectHeaderRejected(const std::string& ManifestText)
+{
+    std::string Version;
+    std::string Id;
+    std::vector<std::string> Paths;
+    const FValidationResult Result = ReadManifestHeader(ManifestText, Version, Id, Paths);
+    EXPECT_FAIL(Result);
+}
+
+void ExpectContentRejected(const std::string& ContentText, const std::string& Source = "one.json")
+{
+    FContentRecord Record;
+    const FValidationResult Result = ReadContentFile(Source, ContentText, Record);
+    EXPECT_FAIL(Result);
+}
+
+void ExpectContentAccepted(const std::string& ContentText, const std::string& Source = "one.json")
+{
+    FContentRecord Record;
+    const FValidationResult Result = ReadContentFile(Source, ContentText, Record);
+    if (!Result.bOk)
+    {
+        std::cerr << "unexpected rejection: " << Result.Error << "\n";
+    }
+    EXPECT_OK(Result);
+}
+
+void TestValidManifest()
+{
+    const std::vector<FContentFile> Files = {
+        {"one.json", Content("First", "One.")},
+        {"nested/two.json", Content("Second", "Two.")},
+    };
+    FManifestData Data;
+    const FValidationResult Result = ReadManifest(
+        Manifest("1.0.0", "moon-anchor-sample", {"one.json", "nested/two.json"}),
+        Files,
+        Data);
+    EXPECT_OK(Result);
+    EXPECT(Data.FormatVersion == "1.0.0");
+    EXPECT(Data.Id == "moon-anchor-sample");
+    EXPECT(Data.Content.size() == 2);
+    EXPECT(Data.Content[0].Source == "one.json");
+    EXPECT(Data.Content[0].Title == "First");
+    EXPECT(Data.Content[1].Description == "Two.");
+}
+
+void TestVersionRules()
+{
+    ExpectHeaderRejected(Manifest("1.1.0"));
+    ExpectHeaderRejected(Manifest("1.2.0"));
+    ExpectHeaderRejected(Manifest("2.0.0"));
+    ExpectHeaderRejected(Manifest("1.0"));
+    ExpectHeaderRejected(Manifest(""));
+    ExpectHeaderRejected("{\"id\":\"sample\",\"content\":[\"one.json\"]}");
+    ExpectHeaderRejected("{\"format_version\":100,\"id\":\"sample\",\"content\":[\"one.json\"]}");
+    ExpectHeaderRejected(
+        "{\"format_version\":\"1.0.0\",\"id\":\"sample\",\"content\":[\"one.json\"],"
+        "\"operations\":[]}");
+}
+
+void TestManifestFieldSet()
+{
+    ExpectHeaderRejected("{\"format_version\":\"1.0.0\",\"id\":\"sample\"}");
+    ExpectHeaderRejected("{\"format_version\":\"1.0.0\",\"content\":[\"one.json\"]}");
+    ExpectHeaderRejected("[]");
+    ExpectHeaderRejected("\"manifest\"");
+    ExpectHeaderRejected(
+        "{\"format_version\":\"1.0.0\",\"id\":\"sample\",\"content\":[\"one.json\"],"
+        "\"extra\":true}");
+}
+
+void TestModIdRules()
+{
+    const std::vector<std::string> Valid = {
+        "a",
+        "moon-anchor-sample",
+        "a1-b2",
+        Repeat("a", 64),
+    };
+    for (const std::string& Id : Valid)
+    {
+        std::string Version;
+        std::string LoadedId;
+        std::vector<std::string> Paths;
+        const FValidationResult Result = ReadManifestHeader(Manifest("1.0.0", Id), Version, LoadedId, Paths);
+        EXPECT_OK(Result);
+        EXPECT(LoadedId == Id);
+    }
+
+    const std::vector<std::string> Invalid = {
+        "",
+        "Moon",
+        "1moon",
+        "moon_id",
+        "moon.space",
+        "moon space",
+        "con",
+        "lpt9",
+        Repeat("a", 65),
+    };
+    for (const std::string& Id : Invalid)
+    {
+        ExpectHeaderRejected(Manifest("1.0.0", Id));
+    }
+    ExpectHeaderRejected("{\"format_version\":\"1.0.0\",\"id\":7,\"content\":[\"one.json\"]}");
+}
+
+void TestContentListRules()
+{
+    ExpectHeaderRejected(Manifest("1.0.0", "sample", {}));
+    ExpectHeaderRejected(Manifest("1.0.0", "sample", {"one.json", "one.json"}));
+    ExpectHeaderRejected("{\"format_version\":\"1.0.0\",\"id\":\"sample\",\"content\":\"one.json\"}");
+    ExpectHeaderRejected("{\"format_version\":\"1.0.0\",\"id\":\"sample\",\"content\":[7]}");
+
+    std::vector<std::string> TooMany;
+    for (int Index = 0; Index < 101; ++Index)
+    {
+        TooMany.push_back("file" + std::to_string(Index) + ".json");
+    }
+    ExpectHeaderRejected(Manifest("1.0.0", "sample", TooMany));
+
+    std::vector<std::string> ExactlyMax;
+    for (int Index = 0; Index < 100; ++Index)
+    {
+        ExactlyMax.push_back("file" + std::to_string(Index) + ".json");
+    }
+    std::string Version;
+    std::string Id;
+    std::vector<std::string> Paths;
+    EXPECT_OK(ReadManifestHeader(Manifest("1.0.0", "sample", ExactlyMax), Version, Id, Paths));
+    EXPECT(Paths.size() == 100);
+}
+
+void TestContentPathRules()
+{
+    const std::vector<std::string> Unsafe = {
+        "../one.json",
+        "/one.json",
+        "C:/one.json",
+        "a\\one.json",
+        "a//one.json",
+        "./one.json",
+        "one.py",
+        "CON.json",
+        "content/CON/data.json",
+        "One.json",
+        "one.json:stream",
+        "one..json",
+        "manifest.json",
+        "",
+    };
+    for (const std::string& Path : Unsafe)
+    {
+        ExpectHeaderRejected(Manifest("1.0.0", "sample", {Path}));
+    }
+
+    std::string Version;
+    std::string Id;
+    std::vector<std::string> Paths;
+    EXPECT_OK(ReadManifestHeader(
+        Manifest("1.0.0", "sample", {"a.json", "dir/sub/file_1-2.json"}),
+        Version,
+        Id,
+        Paths));
+    EXPECT(Paths.size() == 2);
+}
+
+void TestContentDocumentRules()
+{
+    ExpectContentRejected("{}");
+    ExpectContentRejected("{\"title\":\"Title\"}");
+    ExpectContentRejected("{\"title\":\"Title\",\"description\":\"Text\",\"script\":\"code\"}");
+    ExpectContentRejected("[]");
+    ExpectContentRejected("null");
+    ExpectContentRejected("{\"title\":7,\"description\":\"Text\"}");
+    ExpectContentRejected("{\"title\":true,\"description\":\"Text\"}");
+    ExpectContentRejected("{\"title\":\"Title\",\"description\":null}");
+    ExpectContentRejected(Content("", "Text"));
+    ExpectContentRejected(Content("   ", "Text"));
+    ExpectContentRejected("{\"title\":\"\\u0009\",\"description\":\"Text\"}");
+    ExpectContentRejected(Content("\\u0000", "Text"));
+    ExpectContentRejected("{\"title\":\"\\u00A0\",\"description\":\"Text\"}");
+    ExpectContentRejected("{\"title\":\"\\u2003\",\"description\":\"Text\"}");
+    ExpectContentRejected("{\"title\":\"\\u3000\",\"description\":\"Text\"}");
+
+    ExpectContentAccepted(Content(Repeat("a", 2000), "Text"));
+    ExpectContentRejected(Content(Repeat("a", 2001), "Text"));
+    ExpectContentAccepted(Content("Title", Repeat("\xC3\xA9", 2000)));
+    ExpectContentRejected(Content("Title", Repeat("\xC3\xA9", 2001)));
+    ExpectContentAccepted(Content("x\u00A0", "Text"));
+    ExpectContentAccepted(Content("line\\nbreak", "Text"));
+    ExpectContentAccepted(Content("\\uD83D\\uDE00", "Text"));
+    ExpectContentRejected(Content("\\uD800", "Text"));
+    ExpectContentRejected(Content("\\uDC00", "Text"));
+}
+
+void TestJsonSyntax()
+{
+    ExpectContentRejected("{");
+    ExpectContentRejected("{\"title\":\"a\",\"description\":\"b\",}");
+    ExpectContentRejected("{\"title\":\"a\",\"title\":\"b\",\"description\":\"c\"}");
+    ExpectContentRejected("{\"tit\\u006Ce\":\"a\",\"title\":\"b\",\"description\":\"c\"}");
+    ExpectContentRejected("{\"title\":\"a\",\"description\":\"b\"} trailing");
+    ExpectContentRejected("{\"title\":\"\\x\",\"description\":\"b\"}");
+    ExpectContentRejected("{\"title\":\"line\nbreak\",\"description\":\"b\"}");
+    ExpectContentRejected("{\"title\":01,\"description\":\"b\"}");
+    ExpectContentRejected("{\"title\":NaN,\"description\":\"b\"}");
+    ExpectContentRejected("\xEF\xBB\xBF" "{\"title\":\"a\",\"description\":\"b\"}");
+}
+
+void TestUtf8Rules()
+{
+    ExpectContentRejected(std::string("{\"title\":\"\xFF\",\"description\":\"b\"}"));
+    ExpectContentRejected(std::string("{\"title\":\"\xC0\xAF\",\"description\":\"b\"}"));
+    ExpectContentRejected(std::string("{\"title\":\"\xED\xA0\x80\",\"description\":\"b\"}"));
+
+    std::string Version;
+    std::string Id;
+    std::vector<std::string> Paths;
+    EXPECT_FAIL(ReadManifestHeader(std::string("{\"format_version\":\"1.0.0\",\"id\":\"\xFF\",\"content\":[\"one.json\"]}"), Version, Id, Paths));
+}
+
+void TestLimits()
+{
+    const std::string Padded = Manifest() + std::string(MaxJsonBytes, ' ');
+    ExpectHeaderRejected(Padded);
+
+    ExpectContentRejected(Content() + std::string(MaxJsonBytes, ' '));
+    ExpectContentAccepted(Content());
+}
+
+void TestFileListRules()
+{
+    FManifestData Data;
+    const std::string ManifestText = Manifest("1.0.0", "sample", {"one.json", "two.json"});
+    EXPECT_FAIL(ReadManifest(ManifestText, {{"one.json", Content()}}, Data));
+    EXPECT_FAIL(ReadManifest(
+        ManifestText,
+        {{"one.json", Content()}, {"two.json", Content()}, {"three.json", Content()}},
+        Data));
+    EXPECT_FAIL(ReadManifest(
+        ManifestText,
+        {{"one.json", Content()}, {"wrong.json", Content()}},
+        Data));
+    EXPECT_FAIL(ReadManifest(
+        ManifestText,
+        {{"two.json", Content()}, {"one.json", Content()}},
+        Data));
+}
+
+void TestDepthLimit()
+{
+    std::string Nested = "{\"title\":";
+    for (int Index = 0; Index < 200; ++Index)
+    {
+        Nested += "[";
+    }
+    Nested += "\"x\"";
+    for (int Index = 0; Index < 200; ++Index)
+    {
+        Nested += "]";
+    }
+    Nested += ",\"description\":\"Text\"}";
+    ExpectContentRejected(Nested);
+}
+
+void TestSourceRules()
+{
+    FContentRecord Record;
+    EXPECT_FAIL(ReadContentFile("../one.json", Content(), Record));
+    EXPECT_FAIL(ReadContentFile("one.py", Content(), Record));
+    EXPECT_FAIL(ReadContentFile("manifest.json", Content(), Record));
+}
+}
+
+int main()
+{
+    TestValidManifest();
+    TestVersionRules();
+    TestManifestFieldSet();
+    TestModIdRules();
+    TestContentListRules();
+    TestContentPathRules();
+    TestContentDocumentRules();
+    TestJsonSyntax();
+    TestUtf8Rules();
+    TestLimits();
+    TestFileListRules();
+    TestDepthLimit();
+    TestSourceRules();
+
+    std::cout << Checks << " checks, " << Failures << " failure(s)\n";
+    return Failures == 0 ? 0 : 1;
+}

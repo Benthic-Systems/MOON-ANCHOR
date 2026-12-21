@@ -1,0 +1,9 @@
+{
+  "format_version": "1.0.0",
+  "id": "moon-anchor-sample",
+  "content": [
+    "content/anchor-relay.json",
+    "content/tide-ledger.json",
+    "content/quiet-orbit.json"
+  ]
+}

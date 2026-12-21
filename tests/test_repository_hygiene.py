@@ -23,9 +23,7 @@ def markdown_documents() -> list[Path]:
     documents.update((ROOT / "tools" / "ap-planner").glob("*.md"))
     documents.update((ROOT / "tools" / "website").glob("*.md"))
     documents.update((ROOT / ".github").rglob("*.md"))
-    sample_readme = ROOT / "examples" / "sample-plugin" / "README.md"
-    if sample_readme.exists():
-        documents.add(sample_readme)
+    documents.update((ROOT / "examples").glob("*/README.md"))
     return sorted(documents)
 
 

@@ -7,6 +7,9 @@ Use these guides for authoring, extending and reviewing the framework.
 - [Mod authors](mod-authors.md). Explains manifest operations and conflicts.
 - [Project site](../tools/website/SITE.md). Describes the static website build, Mod Browser, shared assets, and tests.
 - [Adapter authors](adapter-authors.md). Describes adapter contracts.
+- [Unreal sample](../examples/unreal-sample/README.md). Describes the
+  self-owned sample project, its content loader, and portable validation
+  tests.
 
 ## Reference
 

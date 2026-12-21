@@ -1,0 +1,73 @@
+// Portable MOON ANCHOR sample manifest and content validation.
+//
+// This header deliberately has no Unreal Engine dependencies. The Unreal
+// module and the plain C++17 test harness compile the same rules, so the
+// import boundary can be verified without an engine installation.
+#pragma once
+
+#include <cstddef>
+#include <string>
+#include <vector>
+
+namespace MoonAnchorSample
+{
+constexpr std::size_t MaxContentFiles = 100;
+constexpr std::size_t MaxTextLength = 2000;
+constexpr std::size_t MaxJsonBytes = 64 * 1024;
+
+struct FValidationResult
+{
+    bool bOk = false;
+    std::string Error;
+
+    static FValidationResult Ok();
+    static FValidationResult Fail(std::string InError);
+};
+
+/** One content file read from disk, keyed by its manifest-relative path. */
+struct FContentFile
+{
+    std::string Source;
+    std::string Text;
+};
+
+/** One validated content entry in the fixed structure used by the sample. */
+struct FContentRecord
+{
+    std::string Source;
+    std::string Title;
+    std::string Description;
+};
+
+/** A fully validated manifest and its content, in manifest order. */
+struct FManifestData
+{
+    std::string FormatVersion;
+    std::string Id;
+    std::vector<FContentRecord> Content;
+};
+
+/**
+ * Parse and check only the manifest header.
+ *
+ * The sample loader accepts content-only format 1.0.0 manifests and rejects
+ * operations/payload versions it cannot display.
+ */
+FValidationResult ReadManifestHeader(
+    const std::string& ManifestText,
+    std::string& OutFormatVersion,
+    std::string& OutId,
+    std::vector<std::string>& OutContentPaths);
+
+/** Parse and check one content document, enforcing the path and data rules. */
+FValidationResult ReadContentFile(
+    const std::string& Source,
+    const std::string& ContentText,
+    FContentRecord& OutRecord);
+
+/** Validate a complete manifest and its content files in declared order. */
+FValidationResult ReadManifest(
+    const std::string& ManifestText,
+    const std::vector<FContentFile>& ContentFiles,
+    FManifestData& OutManifest);
+}

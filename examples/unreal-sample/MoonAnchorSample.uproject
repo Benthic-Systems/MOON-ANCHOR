@@ -1,0 +1,13 @@
+{
+  "FileVersion": 3,
+  "EngineAssociation": "4.27",
+  "Category": "Sample",
+  "Description": "Self-owned MOON ANCHOR Unreal sample: validated declarative JSON content in a simple scene.",
+  "Modules": [
+    {
+      "Name": "MoonAnchorSample",
+      "Type": "Runtime",
+      "LoadingPhase": "Default"
+    }
+  ]
+}
