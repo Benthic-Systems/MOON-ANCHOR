@@ -319,6 +319,14 @@ both operation indexes and the location description before either operation is
 applied. Return values must be deterministic and must distinguish locations
 that can be edited independently.
 
+Handlers whose edit locations can overlap hierarchically may also implement
+`conflicts_with(operation, other_operation)` returning a boolean. When
+present, the pipeline compares each new operation with earlier operations on
+the same target and rejects overlapping edits (for example a whole array and
+one of its elements) with both operation indexes. The method must be callable
+and return a boolean; invalid or raising hooks are reported as build errors.
+Handlers without it still use exact conflict-key matching.
+
 Handlers without `conflict_key` remain valid `OperationHandler` implementations;
 only exact duplicate operations and target codec conflicts are checked for
 them. Structurally invalid or raising conflict keys are reported as build
@@ -426,9 +434,9 @@ When contributing an adapter, verify this checklist:
   the decoded input value. Return equal structures for no-op edits so reports
   mark them `[unchanged]`.
 - Optional capabilities are independent. Handlers without `conflict_key()`,
-  `describe_change()`, `apply_with_payloads()`, or any combination remain
-  valid; implement only what you need and always satisfy the full
-  `OperationHandler` contract.
+  `conflicts_with()`, `describe_change()`, `apply_with_payloads()`, or any
+  combination remain valid; implement only what you need and always satisfy
+  the full `OperationHandler` contract.
 - Return deterministic, non-empty strings from `conflict_key()` and
   `describe_change()`. Raise `ContractError`/`ValueError` subclasses with
   actionable context for invalid parameters or unsupported decoded targets.

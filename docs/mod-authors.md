@@ -400,8 +400,10 @@ remain unsupported and are rejected.
 `dataasset.set_property` uses the conflict location
 `property path <canonical path> array_index <array_index>`. Two edits to the
 same path on one target conflict before either is applied, even when paths use
-different spellings of the same index; edits to different paths can be
-combined and apply in manifest order.
+different spellings of the same index. Parent and child paths also conflict
+when one targets a property, struct, or array and another targets a field or
+element inside it; non-overlapping edits to sibling fields or sibling array
+elements can be combined and apply in manifest order.
 
 ```json
 {
@@ -671,11 +673,12 @@ resolved in manifest order: later cell operations may edit a row after
 or prototypes are rejected when operations are applied.
 
 `dataasset.set_property` uses the canonical property path and root
-`array_index` as its conflict location. Two edits to the same path on one
-target conflict before either is applied, while edits to different properties
-or nested fields of the same data asset can be combined and applied in
-manifest order. DataTable packages and data asset packages use separate
-codecs (`record.datatable` and `record.dataasset`).
+`array_index` as its conflict location. Two edits to the same or overlapping
+parent/child paths on one target conflict before either is applied, while
+non-overlapping edits to different properties, sibling fields, or sibling
+array elements of the same data asset can be combined and applied in manifest
+order. DataTable packages and data asset packages use separate codecs
+(`record.datatable` and `record.dataasset`).
 
 `raw.replace_asset` uses the whole-target location `raw asset bundle`: two raw
 replacements of one target conflict before either is applied, and a raw

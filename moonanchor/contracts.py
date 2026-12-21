@@ -314,8 +314,12 @@ class OperationConflictHandler(Protocol):
     non-empty string that identifies the edited location inside the
     operation's target (for example one DataTable cell). The build pipeline
     rejects two operations with the same target and conflict key before
-    applying either, even when their parameters differ. Handlers without this
-    method remain valid ``OperationHandler`` adapters.
+    applying either, even when their parameters differ. Handlers whose
+    locations can overlap hierarchically may also implement
+    ``conflicts_with(operation, other_operation)`` returning a boolean; the
+    pipeline compares each new operation with earlier operations on the same
+    target. Handlers without these methods remain valid
+    ``OperationHandler`` adapters.
     """
 
     def conflict_key(self, operation: ModOperation) -> str:

@@ -194,7 +194,9 @@ The initial Record adapter package lives in `moonanchor/adapters/record/`:
 - `OperationConflictHandler` is an optional handler capability whose
   `conflict_key()` identifies the logical edit location (for example one cell,
   map key, or row) so the build pipeline rejects conflicting operations on one
-  target with both operation indexes before applying either;
+  target with both operation indexes before applying either; handlers with
+  hierarchical locations may also implement `conflicts_with()` so parent and
+  child paths conflict while siblings remain combinable;
 - `OperationDiagnosticHandler` is an optional handler capability whose
   `describe_change(operation, before, after)` returns a short resolved edit
   description (for example old and new values) that build and preflight

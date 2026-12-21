@@ -389,6 +389,26 @@ def _operation_conflict_key(handler, operation: ModOperation, index: int) -> str
     return location
 
 
+def _operation_conflict_overlap_method(
+    handler, operation: ModOperation, index: int
+):
+    try:
+        method = getattr(handler, "conflicts_with", None)
+    except Exception as exc:
+        raise BuildError(
+            f"operation {index} handler {operation.op!r} cannot inspect its "
+            f"conflicts_with hook: {exc}"
+        ) from exc
+    if method is None:
+        return None
+    if not callable(method):
+        raise BuildError(
+            f"operation {index} handler {operation.op!r} conflicts_with must "
+            "be callable"
+        )
+    return method
+
+
 def _operation_change_description(
     handler,
     operation: ModOperation,
@@ -507,6 +527,7 @@ def build_mod(
 
     seen_operations: dict[str, int] = {}
     seen_locations: dict[tuple[str, str], int] = {}
+    target_conflict_history: dict[str, list[tuple[int, ModOperation, str | None]]] = {}
     target_order: list[str] = []
     target_codecs: dict[str, str] = {}
     target_operations: dict[str, list[tuple[int, ModOperation]]] = {}
@@ -572,6 +593,46 @@ def build_mod(
                     "combine them into one operation"
                 )
             seen_locations[location_key] = index
+        overlap_method = _operation_conflict_overlap_method(
+            handler, operation, index
+        )
+        if overlap_method is not None:
+            for (
+                previous_index,
+                previous_operation,
+                previous_location,
+            ) in target_conflict_history.get(operation.target, ()):
+                try:
+                    overlaps = overlap_method(operation, previous_operation)
+                except Exception as exc:
+                    raise BuildError(
+                        f"operation {index} handler {operation.op!r} cannot "
+                        f"compare edit locations with operation "
+                        f"{previous_index}: {exc}"
+                    ) from exc
+                if not isinstance(overlaps, bool):
+                    raise BuildError(
+                        f"operation {index} handler {operation.op!r} "
+                        "conflicts_with must return a boolean"
+                    )
+                if overlaps:
+                    previous_desc = (
+                        previous_location
+                        if previous_location is not None
+                        else previous_operation.op
+                    )
+                    current_desc = (
+                        location if location is not None else operation.op
+                    )
+                    raise BuildError(
+                        f"conflicting operations {previous_index} and {index} "
+                        f"edit overlapping locations ({previous_desc} and "
+                        f"{current_desc}) on target {operation.target!r}; "
+                        "combine them into one operation"
+                    )
+        target_conflict_history.setdefault(operation.target, []).append(
+            (index, operation, location)
+        )
         if pack_method is not None:
             target_codecs.setdefault(operation.target, codec_id)
             asset_pack_targets.add(operation.target)

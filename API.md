@@ -19,7 +19,8 @@ from moonanchor import LoadedMod, ContentRecord
   declare `api_version = API_VERSION` as an integer (booleans and floats are
   rejected).
 - Additive optional capabilities (such as `conflict_key`,
-  `describe_change`, `OperationPayloadHandler.apply_with_payloads`, and
+  `conflicts_with`, `describe_change`,
+  `OperationPayloadHandler.apply_with_payloads`, and
   `OperationAssetPackHandler.apply_asset_pack`) stay within
   `API_VERSION = 1`; breaking protocol changes require a version bump and
   compatibility tests.

@@ -120,6 +120,11 @@ def fstring(value):
     return struct.pack("<i", -(len(data) // 2)) + data
 
 
+def fstring_utf16(value):
+    data = value.encode("utf-16-le") + b"\x00\x00"
+    return struct.pack("<i", -(len(data) // 2)) + data
+
+
 def fname(value, number=0):
     index = NAMES.index(value)
     return struct.pack("<II", index, number)
@@ -773,6 +778,129 @@ class DataAssetSetPropertyHandlerTests(unittest.TestCase):
                 _, decoded, _ = self.apply_and_roundtrip(params)
                 check(decoded)
 
+    def test_untouched_array_elements_preserve_original_wire_bytes(self):
+        kept = fstring_utf16("KeepMe")
+        edited = fstring("EditMe")
+        properties = [
+            array_prop(
+                "StringValues",
+                "StrProperty",
+                struct.pack("<i", 2) + kept + edited,
+            )
+        ]
+        fixture = build_asset_fixture(properties)
+        bundle = fixture["bundle"]
+        asset = self.codec.decode(bundle)
+        updated = self.handler.apply(
+            asset,
+            operation({"path": "StringValues[1]", "value": "Changed"}),
+        )
+        rebuilt = self.codec.encode(updated, bundle)
+        new_uexp = rebuilt.files["DA_ITEM_CON_0001.uexp"]
+        self.assertIn(kept, new_uexp)
+        self.assertNotIn(fstring("KeepMe"), new_uexp)
+        decoded = self.codec.decode(rebuilt)
+        self.assertEqual(top(decoded, "StringValues"), ("KeepMe", "Changed"))
+
+    def test_whole_struct_edits_accept_object_and_soft_object_fields(self):
+        properties = [
+            struct_prop(
+                "InFieldUse",
+                "RecInFieldItemUseData",
+                struct_body(
+                    prop("Ref", "ObjectProperty", struct.pack("<i", -1)),
+                    prop(
+                        "Icon",
+                        "SoftObjectProperty",
+                        fname("/Game/Test/Asset.Asset") + fstring(""),
+                    ),
+                ),
+            )
+        ]
+        fixture = build_asset_fixture(properties)
+        bundle = fixture["bundle"]
+        asset = self.codec.decode(bundle)
+        updated = self.handler.apply(
+            asset,
+            operation(
+                {
+                    "path": "InFieldUse",
+                    "value": {
+                        "Ref": -2,
+                        "Icon": {
+                            "asset_path": "/Game/Test/Asset.Asset",
+                            "sub_path": "Sub",
+                        },
+                    },
+                }
+            ),
+        )
+        rebuilt = self.codec.encode(updated, bundle)
+        decoded = self.codec.decode(rebuilt)
+        holder = top(decoded, "InFieldUse")
+        self.assertEqual(struct_field(holder, "Ref"), -2)
+        self.assertEqual(
+            struct_field(holder, "Icon"),
+            DataTableSoftObject("/Game/Test/Asset.Asset", "Sub"),
+        )
+
+    def test_whole_struct_array_edits_accept_object_and_soft_object_fields(self):
+        element = struct_body(
+            prop("Ref", "ObjectProperty", struct.pack("<i", -1)),
+            prop(
+                "Icon",
+                "SoftObjectProperty",
+                fname("/Game/Test/Asset.Asset") + fstring(""),
+            ),
+        )
+        properties = [
+            array_struct_prop(
+                "InFieldEffects", "RecInFieldItemEffect", [element]
+            )
+        ]
+        fixture = build_asset_fixture(properties)
+        bundle = fixture["bundle"]
+        asset = self.codec.decode(bundle)
+        updated = self.handler.apply(
+            asset,
+            operation(
+                {
+                    "path": "InFieldEffects",
+                    "value": [
+                        {
+                            "Ref": 1,
+                            "Icon": {
+                                "asset_path": "/Game/Test/Asset.Asset",
+                                "sub_path": "Nested",
+                            },
+                        }
+                    ],
+                }
+            ),
+        )
+        rebuilt = self.codec.encode(updated, bundle)
+        decoded = self.codec.decode(rebuilt)
+        effect = top(decoded, "InFieldEffects")[0]
+        self.assertEqual(struct_field(effect, "Ref"), 1)
+        self.assertEqual(
+            struct_field(effect, "Icon"),
+            DataTableSoftObject("/Game/Test/Asset.Asset", "Nested"),
+        )
+
+    def test_conflicts_with_detects_overlapping_paths_only(self):
+        parent = operation({"path": "InFieldUse.InFieldEffects[0].NumericValues", "value": [50.0]})
+        child = operation({"path": "InFieldUse.InFieldEffects[0].NumericValues[0]", "value": 50.0})
+        sibling = operation({"path": "InFieldUse.InFieldEffects[0].ActionType", "value": "ERecInFieldItemActionType::RestoreHPByPercentage"})
+        other_index = operation({"path": "InFieldUse.InFieldEffects[1]", "value": {}})
+        root_other_index = operation({"path": "Numbers", "value": [1, 2, 3], "array_index": 1})
+        root_default_index = operation({"path": "Numbers", "value": [1, 2, 3]})
+        self.assertTrue(self.handler.conflicts_with(parent, child))
+        self.assertTrue(self.handler.conflicts_with(child, parent))
+        self.assertFalse(self.handler.conflicts_with(parent, sibling))
+        self.assertFalse(self.handler.conflicts_with(sibling, parent))
+        self.assertFalse(self.handler.conflicts_with(child, other_index))
+        self.assertFalse(self.handler.conflicts_with(root_default_index, root_other_index))
+
     def test_noop_edit_preserves_original_bundle_bytes(self):
         path = "InFieldUse.InFieldEffects[0].NumericValues[0]"
         updated, decoded, rebuilt = self.apply_and_roundtrip(
@@ -1000,6 +1128,65 @@ class DataAssetBuildPipelineTests(unittest.TestCase):
         self.assertIn("conflicting operations", str(ctx.exception))
         with self.assertRaises(BuildError):
             preflight_mod(manifest, self.source, self.registry)
+
+    def test_overlapping_parent_and_child_paths_conflict_before_apply(self):
+        operations = [
+            {
+                "op": OP,
+                "target": TARGET,
+                "params": {
+                    "path": "InFieldUse.InFieldEffects[0].NumericValues",
+                    "value": [50.0],
+                },
+            },
+            {
+                "op": OP,
+                "target": TARGET,
+                "params": {
+                    "path": "InFieldUse.InFieldEffects[0].NumericValues[0]",
+                    "value": 60.0,
+                },
+            },
+        ]
+        for name, ordered in (
+            ("parent-first", operations),
+            ("child-first", list(reversed(operations))),
+        ):
+            with self.subTest(order=name):
+                manifest = write_mod(self.base / name, ordered)
+                with self.assertRaises(BuildError) as ctx:
+                    build_mod(manifest, self.source, self.registry)
+                self.assertIn("conflicting operations", str(ctx.exception))
+                self.assertIn("overlapping locations", str(ctx.exception))
+                with self.assertRaises(BuildError):
+                    preflight_mod(manifest, self.source, self.registry)
+
+    def test_sibling_array_elements_apply_together(self):
+        manifest = write_mod(
+            self.base / "siblings",
+            [
+                {
+                    "op": OP,
+                    "target": TARGET,
+                    "params": {"path": "Numbers[0]", "value": 7},
+                },
+                {
+                    "op": OP,
+                    "target": TARGET,
+                    "params": {"path": "Numbers[2]", "value": 9},
+                },
+            ],
+        )
+        result = build_mod(manifest, self.source, self.registry)
+        files = {item.path: item.data for item in result.files}
+        output_bundle = AssetBundle({
+            "DA_ITEM_CON_0001.uasset": files[TARGET],
+            "DA_ITEM_CON_0001.uexp": files[
+                "Record/Content/Record/Data/Item/DA_ITEM_CON_0001.uexp"
+            ],
+        })
+        decoded = DataAssetCodec().decode(output_bundle)
+        self.assertEqual(top(decoded, "Numbers"), (7, 2, 9))
 
     def test_distinct_paths_on_one_asset_apply_together(self):
         path = "InFieldUse.InFieldEffects[0].NumericValues[0]"

@@ -525,7 +525,11 @@ def _coerce_array_scalar(
 
 
 def _coerce_tagged_struct(
-    struct: DataTableStruct, value: object, *, op_name: str
+    struct: DataTableStruct,
+    value: object,
+    *,
+    op_name: str,
+    data_asset: bool = False,
 ) -> DataTableStruct:
     if not isinstance(struct, DataTableStruct):
         raise DataTableOperationError(
@@ -564,15 +568,24 @@ def _coerce_tagged_struct(
         )
     updated = []
     for child in properties:
-        coerced = _coerce_property_value(
-            child, value[child.name], op_name=op_name
-        )
+        if data_asset:
+            coerced = _coerce_data_asset_property_value(
+                child, value[child.name], op_name=op_name
+            )
+        else:
+            coerced = _coerce_property_value(
+                child, value[child.name], op_name=op_name
+            )
         updated.append(replace(child, value=coerced))
     return DataTableStruct(struct.struct_type, tuple(updated))
 
 
 def _coerce_array_property(
-    prop: DataTableProperty, value: object, *, op_name: str
+    prop: DataTableProperty,
+    value: object,
+    *,
+    op_name: str,
+    data_asset: bool = False,
 ) -> tuple[object, ...]:
     if prop.type != "ArrayProperty":
         raise DataTableOperationError(
@@ -640,7 +653,9 @@ def _coerce_array_property(
                 else template
             )
             result.append(
-                _coerce_tagged_struct(base, item, op_name=op_name)
+                _coerce_tagged_struct(
+                    base, item, op_name=op_name, data_asset=data_asset
+                )
             )
         return tuple(result)
     result = []
@@ -879,9 +894,13 @@ def _coerce_data_asset_property_value(
                 f"{op_name} requires a decoded DataTableStruct value for "
                 f"struct {prop.struct_type!r}"
             )
-        return _coerce_tagged_struct(prop.value, value, op_name=op_name)
+        return _coerce_tagged_struct(
+            prop.value, value, op_name=op_name, data_asset=True
+        )
     if kind == "ArrayProperty":
-        return _coerce_array_property(prop, value, op_name=op_name)
+        return _coerce_array_property(
+            prop, value, op_name=op_name, data_asset=True
+        )
     if kind == "ObjectProperty":
         if isinstance(prop.value, bool) or not isinstance(prop.value, int):
             raise DataTableOperationError(
@@ -939,7 +958,9 @@ def _coerce_data_asset_array_element(
                 f"{op_name} cannot edit struct array element {index} of "
                 f"property {prop.name!r}"
             )
-        return _coerce_tagged_struct(old_item, value, op_name=op_name)
+        return _coerce_tagged_struct(
+            old_item, value, op_name=op_name, data_asset=True
+        )
     if inner_type == "TextProperty":
         if not isinstance(old_item, DataTableText):
             raise DataTableOperationError(
@@ -1234,6 +1255,16 @@ class DataAssetSetPropertyHandler:
             f"property path {_format_property_path(steps)!r} "
             f"array_index {array_index}"
         )
+
+    def conflicts_with(
+        self, operation: ModOperation, other_operation: ModOperation
+    ) -> bool:
+        steps, array_index, _ = self._params(operation)
+        other_steps, other_array_index, _ = self._params(other_operation)
+        if array_index != other_array_index:
+            return False
+        shorter = min(len(steps), len(other_steps))
+        return steps[:shorter] == other_steps[:shorter]
 
     def apply(self, value: object, operation: ModOperation) -> DataAsset:
         steps, array_index, new_value = self._params(operation)
