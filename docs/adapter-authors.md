@@ -329,8 +329,8 @@ and target, so handlers sharing a codec must use the same path schema.
 For arbitrary pairwise location rules, handlers may implement
 `conflicts_with(operation, other_operation)` returning a boolean. The pipeline
 checks both handlers from two operations on the same target symmetrically,
-always passing each hook its own operation first, so conflicting results do not
-depend on manifest order. When an operation also implements `conflict_path()`,
+always passing each hook its own operation first, and calls same-handler hooks
+in both directions, so conflicting results do not depend on manifest order. When an operation also implements `conflict_path()`,
 indexed path checks run first and pairwise `conflicts_with()` checks still run
 against all earlier operations on the target, including other pathful ones. A hook that cannot compare another handler's
 operation should return `False`; raising or returning a non-boolean for a

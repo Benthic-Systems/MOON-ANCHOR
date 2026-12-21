@@ -48,6 +48,17 @@ class ConfigurableKeyHandler(UnkeyedHandler):
         return self.result
 
 
+class DirectionalConflictHandler(UnkeyedHandler):
+    op = "toy.directional"
+    conflict_order = ("Parent", "Child")
+
+    def conflicts_with(self, operation, other_operation):
+        return (
+            operation.params.get("path"),
+            other_operation.params.get("path"),
+        ) == self.conflict_order
+
+
 class PathfulNoopHandler:
     codec_id = "record.datatable"
     api_version = API_VERSION
@@ -196,6 +207,36 @@ class BuildConflictDiagnosticsTests(unittest.TestCase):
         with self.assertRaises(BuildError) as ctx:
             build_mod(manifest, self.source, registry)
         self.assertIn("conflict_key must be callable", str(ctx.exception))
+
+    def test_same_handler_hook_conflicts_are_checked_in_both_directions(self):
+        for order in (("Parent", "Child"), ("Child", "Parent")):
+            for conflict_order in (("Parent", "Child"), ("Child", "Parent")):
+                with self.subTest(
+                    manifest_order=order, hook_order=conflict_order
+                ):
+                    handler = DirectionalConflictHandler()
+                    handler.conflict_order = conflict_order
+                    registry = AdapterRegistry()
+                    registry.register_codec(DataTableCodec())
+                    registry.register_operation(handler)
+                    suffix = f"{order[0]}-{conflict_order[0]}"
+                    manifest = write_mod(
+                        self.base / f"directional-{suffix}",
+                        [
+                            {
+                                "op": "toy.directional",
+                                "target": TARGET,
+                                "params": {"path": path},
+                            }
+                            for path in order
+                        ],
+                        mod_id="directional-mod",
+                    )
+                    with self.assertRaises(BuildError) as ctx:
+                        build_mod(manifest, self.source, registry)
+                    self.assertIn(
+                        "conflicting operations 1 and 2", str(ctx.exception)
+                    )
 
     def test_hook_conflicts_are_checked_between_pathful_handlers(self):
         for label, first, second in (

@@ -319,9 +319,10 @@ class OperationConflictHandler(Protocol):
     ``conflict_path(operation)`` returning a non-empty tuple of hashable
     path tokens, or ``conflicts_with(operation, other_operation)`` returning
     a boolean for arbitrary pairwise overlap rules; cross-handler comparisons
-    check both handlers symmetrically, and pairwise hooks still run between
-    pathful operations on distinct paths. Handlers without these methods remain
-    valid ``OperationHandler`` adapters.
+    check both handlers symmetrically, same-handler hooks run in both
+    directions, and pairwise hooks still run between pathful operations on
+    distinct paths. Handlers without these methods remain valid
+    ``OperationHandler`` adapters.
     """
 
     def conflict_key(self, operation: ModOperation) -> str:

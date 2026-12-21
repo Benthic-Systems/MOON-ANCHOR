@@ -525,20 +525,33 @@ def _operation_overlaps(
     same_handler: bool,
 ) -> bool:
     if same_handler or operation.op == previous_operation.op:
-        if overlap_method is None:
+        hook = (
+            overlap_method
+            if overlap_method is not None
+            else previous_overlap_method
+        )
+        if hook is None:
             return False
-        try:
-            overlaps = overlap_method(operation, previous_operation)
-        except Exception as exc:
-            raise BuildError(
-                f"operation {index} handler {operation.op!r} cannot compare "
-                f"edit locations with operation {previous_index}: {exc}"
-            ) from exc
-        if not isinstance(overlaps, bool):
-            raise BuildError(
-                f"operation {index} handler {operation.op!r} conflicts_with "
-                "must return a boolean"
-            )
+        overlaps = False
+        for hook_operation, other_operation, hook_index, other_index in (
+            (operation, previous_operation, index, previous_index),
+            (previous_operation, operation, previous_index, index),
+        ):
+            try:
+                result = hook(hook_operation, other_operation)
+            except Exception as exc:
+                raise BuildError(
+                    f"operation {hook_index} handler "
+                    f"{hook_operation.op!r} cannot compare edit locations "
+                    f"with operation {other_index}: {exc}"
+                ) from exc
+            if not isinstance(result, bool):
+                raise BuildError(
+                    f"operation {hook_index} handler "
+                    f"{hook_operation.op!r} conflicts_with must return a "
+                    "boolean"
+                )
+            overlaps = overlaps or result
         return overlaps
     for hook, own_operation, other_operation in (
         (overlap_method, operation, previous_operation),
