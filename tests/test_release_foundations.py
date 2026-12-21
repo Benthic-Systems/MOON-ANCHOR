@@ -30,6 +30,17 @@ def load_release_notes_module():
     )
 
 
+def job_block(workflow: str, name: str) -> str:
+    match = re.search(
+        rf"^  {re.escape(name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\s*$|\Z)",
+        workflow,
+        re.MULTILINE | re.DOTALL,
+    )
+    if match is None:
+        raise AssertionError(f"job {name!r} not found in workflow")
+    return match.group(1)
+
+
 class ReleaseMetadataTests(unittest.TestCase):
     def setUp(self):
         self.pyproject = tomllib.loads(
@@ -379,6 +390,55 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("workflow_dispatch", self.guide)
         self.assertIn("non-publishing rehearsal", self.guide)
 
+    def test_pypi_publish_job_is_gated_and_disabled_by_default(self):
+        job = job_block(self.workflow, "pypi-publish")
+        self.assertIn(
+            "if: ${{ github.event_name == 'push' && "
+            "vars.PYPI_AUTHORIZED == 'true' }}",
+            job,
+        )
+        self.assertIn("needs: [build]", job)
+        self.assertIn("environment: pypi", job)
+        self.assertIn("id-token: write", job)
+        self.assertIn("contents: read", job)
+        self.assertNotIn("contents: write", job)
+        self.assertNotIn("password:", job)
+        self.assertNotIn("secrets.", job)
+        self.assertNotIn("workflow_dispatch", job)
+
+    def test_pypi_publish_uses_only_verified_wheel_and_sdist(self):
+        job = job_block(self.workflow, "pypi-publish")
+        self.assertIn("name: release-assets", job)
+        self.assertIn(
+            "python -B tools/verify_checksums.py release-assets "
+            '--require "*.whl" --require "*.tar.gz"',
+            job,
+        )
+        self.assertIn(
+            "python -B tools/select_pypi_artifacts.py release-assets",
+            job,
+        )
+        self.assertIn(
+            '--version "${{ needs.build.outputs.version }}"', job
+        )
+        self.assertIn("--output pypi-dist", job)
+        self.assertIn("pypa/gh-action-pypi-publish@", job)
+        self.assertIn("packages-dir: pypi-dist", job)
+        self.assertLess(
+            job.index("tools/verify_checksums.py release-assets"),
+            job.index("tools/select_pypi_artifacts.py release-assets"),
+        )
+
+    def test_github_release_job_remains_authorized_and_protected(self):
+        job = job_block(self.workflow, "publish")
+        self.assertIn(
+            "if: ${{ github.event_name == 'push' && "
+            "vars.RELEASE_AUTHORIZED == 'true' }}",
+            job,
+        )
+        self.assertIn("environment: release", job)
+        self.assertIn("gh release create", job)
+
     def test_verify_sdist_rejects_missing_or_ambiguous_sdists(self):
         script = ROOT / "tools" / "verify_sdist.py"
         with tempfile.TemporaryDirectory() as temp:
@@ -465,15 +525,139 @@ class ReleaseWorkflowTests(unittest.TestCase):
         for needle in (
             "Distribution authorization",
             "RELEASE_AUTHORIZED",
+            "PYPI_AUTHORIZED",
             "environment `release`",
+            "environment `pypi`",
+            "Trusted Publishing",
             "git tag -a v<version>",
             "SHA256SUMS",
-            "PyPI publishing is not enabled yet",
+            "PyPI publishing is optional",
+            "non-publishing rehearsal",
             "Get-FileHash",
             "moonanchor-release-check",
         ):
             with self.subTest(needle=needle):
                 self.assertIn(needle, self.guide)
+
+
+class PyPIArtifactSelectionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.module = load_tool_module(
+            "moonanchor_select_pypi_artifacts",
+            "select_pypi_artifacts.py",
+        )
+
+    def _source(self, directory: Path, version: str = "1.2.3") -> Path:
+        source = directory / "release-assets"
+        source.mkdir()
+        (source / f"moonanchor-{version}-py3-none-any.whl").write_bytes(
+            b"wheel"
+        )
+        (source / f"moonanchor-{version}.tar.gz").write_bytes(b"sdist")
+        (source / "release-notes.md").write_text(
+            "notes\n", encoding="utf-8"
+        )
+        return source
+
+    def test_selects_exactly_the_matching_wheel_and_sdist(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = self._source(root)
+            destination = root / "pypi-dist"
+            wheel, sdist = self.module.select_artifacts(
+                source, destination, "1.2.3"
+            )
+            self.assertEqual(
+                wheel, "moonanchor-1.2.3-py3-none-any.whl"
+            )
+            self.assertEqual(sdist, "moonanchor-1.2.3.tar.gz")
+            self.assertEqual(
+                sorted(item.name for item in destination.iterdir()),
+                [
+                    "moonanchor-1.2.3-py3-none-any.whl",
+                    "moonanchor-1.2.3.tar.gz",
+                ],
+            )
+
+    def test_rejects_missing_or_ambiguous_distributions(self):
+        cases = (
+            ("moonanchor-1.2.3-py3-none-any.whl", "wheel"),
+            ("moonanchor-1.2.3.tar.gz", "sdist"),
+        )
+        for name, kind in cases:
+            with self.subTest(kind=kind, state="missing"):
+                with tempfile.TemporaryDirectory() as temp:
+                    root = Path(temp)
+                    source = self._source(root)
+                    (source / name).unlink()
+                    with self.assertRaisesRegex(
+                        ValueError, f"expected one moonanchor {kind}"
+                    ):
+                        self.module.select_artifacts(
+                            source, root / "out", "1.2.3"
+                        )
+            with self.subTest(kind=kind, state="ambiguous"):
+                with tempfile.TemporaryDirectory() as temp:
+                    root = Path(temp)
+                    source = self._source(root)
+                    extra = name.replace("1.2.3", "1.2.4")
+                    (source / extra).write_bytes(b"extra")
+                    with self.assertRaisesRegex(ValueError, "found 2"):
+                        self.module.select_artifacts(
+                            source, root / "out", "1.2.3"
+                        )
+
+    def test_rejects_version_mismatch(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = self._source(root)
+            with self.assertRaisesRegex(
+                ValueError, "does not match release version"
+            ):
+                self.module.select_artifacts(
+                    source, root / "out", "9.9.9"
+                )
+
+    def test_rejects_non_empty_destination(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = self._source(root)
+            destination = root / "out"
+            destination.mkdir()
+            (destination / "stale.whl").write_bytes(b"stale")
+            with self.assertRaisesRegex(
+                ValueError, "not an empty directory"
+            ):
+                self.module.select_artifacts(
+                    source, destination, "1.2.3"
+                )
+
+    def test_cli_selects_artifacts(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = self._source(root)
+            destination = root / "pypi-dist"
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(ROOT / "tools" / "select_pypi_artifacts.py"),
+                    str(source),
+                    "--version",
+                    "1.2.3",
+                    "--output",
+                    str(destination),
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=10,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(
+                "Selected PyPI distributions:", result.stdout
+            )
 
 
 if __name__ == "__main__":

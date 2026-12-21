@@ -5,6 +5,7 @@ __pycache__/
 build/
 *.egg-info/
 dist/
+pypi-dist/
 data/reverse-engineering/
 tmp*/
 tmptp*/
