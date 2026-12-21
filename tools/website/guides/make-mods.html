@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#07070a">
-<meta name="description" content="Beginner guide: make, validate, build, bundle, and test your first MOON ANCHOR mod for Fate/EXTRA Record, including raw asset packs from verified ZIP payloads.">
+<meta name="description" content="Beginner guide: make, validate, build, bundle, and test your first MOON ANCHOR mod for Fate/EXTRA Record.">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
 <link rel="canonical" href="https://benthic-systems.github.io/MOON-ANCHOR/guides/make-mods.html">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
@@ -22,7 +22,7 @@
 <p class="stamp">Beginner guide / make mods</p>
 <h1>Make your first mod</h1>
 <p class="lead">MOON ANCHOR mods are small folders with a JSON manifest and, optionally, files you extracted or edited. You describe the change in plain data, run a few commands to validate and package it, then test the same <code>.moonmod</code> file a player would install.</p>
-<div class="meta"><span>For authors</span><span>Python 3.12+</span><span>Demo layout</span><span>No code in mods</span><span>Asset packs: unreleased</span></div>
+<div class="meta"><span>For authors</span><span>Python 3.12+</span><span>Demo layout</span><span>No code in mods</span></div>
 </div></section>
 <div class="wrap guide-layout">
 <nav class="toc" aria-label="On this page">
@@ -34,7 +34,6 @@
 <li><a href="#manifest">Write the manifest</a></li>
 <li><a href="#check">Validate and preflight</a></li>
 <li><a href="#build">Build and bundle</a></li>
-<li><a href="#asset-packs">Asset packs (unreleased)</a></li>
 <li><a href="#test">Test like a player</a></li>
 <li><a href="#share">Share and update</a></li>
 <li><a href="#trouble">Troubleshooting</a></li>
@@ -72,7 +71,7 @@ python -B -m moonanchor --version</code></pre>
 </section>
 <section class="section" id="pick">
 <h2>2. Pick a first edit</h2>
-<p>Start with one small, easy-to-see change. These recipes show the common edit styles: Options A-C work with the stable release, and Option D is an unreleased asset-pack flow. Pick one and copy the matching manifest in the next section.</p>
+<p>Start with one small, easy-to-see change. These recipes show the three common edit styles. Pick one and copy the matching manifest in the next section.</p>
 <details open><summary>Option A - Change localized text (locres.replace_string)</summary>
 <p>Good first mod: replace one interface or subtitle string. You need the target <code>.locres</code> path, the string's namespace and key, and the new text. Find namespace/key pairs with your extraction or editor tool.</p>
 <pre><code>{
@@ -149,9 +148,6 @@ Get-FileHash .\raw\DT_Example.uexp -Algorithm SHA256
 }</code></pre>
 <p>The supplied file set must match the target asset bundle exactly: include every bundle file, do not rename files, and keep hashes lowercase.</p>
 </details>
-<details><summary>Option D - Ship a ZIP asset pack (raw.asset_pack) <span class="badge badge-unreleased">Unreleased</span></summary>
-<p>Use this when you want to add and replace several asset files under one target prefix from a single verified ZIP payload. It is covered step by step in <a href="#asset-packs">Asset packs with raw.asset_pack</a> below.</p>
-</details>
 </section>
 <section class="section" id="manifest">
 <h2>3. Create the mod folder and notes file</h2>
@@ -187,60 +183,6 @@ python -B -m moonanchor bundle stage\my-first-mod --manifest my-first-mod\manife
 <div class="callout"><p><strong>Which file do players use?</strong> Share the <code>.moonmod</code> file. The <code>.pak</code> is the raw patch inside it. The bundle also records the verified source manifest and content for reproducibility. Omit <code>--repak</code> if <code>repak</code> is already on your PATH or you are using the standalone archive with its bundled copy.</p></div>
 <p>You can preview the install plan without touching the game:</p>
 <pre><code>python -B -m moonanchor install dist\my-first-mod.moonmod --repak C:\Path\To\repak.exe</code></pre>
-</section>
-<section class="section" id="asset-packs">
-<h2>Asset packs with <code>raw.asset_pack</code></h2>
-<div class="callout"><p><strong>Unreleased feature.</strong> <code>raw.asset_pack</code> is on the main branch and listed under <code>[Unreleased]</code> in the changelog; it is not part of the stable v1.12.1 release. Use a source checkout, or a later release that lists it in the changelog, before following this section. The rest of this guide works with v1.12.1.</p></div>
-<p><code>raw.asset_pack</code> installs a ZIP archive of asset files under one virtual target prefix. Unlike <code>raw.replace_asset</code>, it can both add new asset packages (for example cooked material and texture files) and replace existing ones, so a single declarative mod can ship a self-contained asset pack. MOON ANCHOR never parses the payload as engine assets and never executes it.</p>
-<h3>1. Prepare the ZIP payload</h3>
-<p>Create a staging folder that mirrors the paths you want under the target prefix, then zip its contents. Entry names must be relative, use forward slashes, and contain no links or encryption.</p>
-<pre><code>my-asset-pack/
-  manifest.json
-  content/
-    notes.json
-  raw/
-    assets.zip        &lt;- contains, for example:
-                          Material/MI_Example.uasset
-                          Material/MI_Example.uexp
-                          Texture/T_Example.uasset
-                          Texture/T_Example.uexp</code></pre>
-<p>PowerShell can build the archive from a staging folder:</p>
-<pre><code>Compress-Archive -Path .\pack\* -DestinationPath .\raw\assets.zip -Force</code></pre>
-<div class="callout tip"><p><strong>Archive rules:</strong> only stored and deflated ZIP compression; at least one file; at most 4,096 entries; at most 64 MiB per entry and 256 MiB total uncompressed. Absolute paths, <code>..</code> traversal, control characters, reserved Windows names, links, encrypted entries, duplicate or case-colliding names, and unsupported compression are rejected.</p></div>
-<h3>2. Record the payload SHA-256 and size</h3>
-<p>Manifest format 1.2.0 payloads are pinned by lowercase SHA-256 and exact byte size. Recompute both after every change to the ZIP:</p>
-<pre><code>Get-FileHash .\raw\assets.zip -Algorithm SHA256
-(Get-Item .\raw\assets.zip).Length</code></pre>
-<p>Use the hash exactly as printed (lowercase) and the size in bytes. A mismatch fails validation and build before anything is staged.</p>
-<h3>3. Write the manifest</h3>
-<pre><code>{
-  "format_version": "1.2.0",
-  "id": "my-asset-pack",
-  "content": ["content/notes.json"],
-  "payloads": [
-    {
-      "path": "raw/assets.zip",
-      "sha256": "REPLACE_WITH_64_CHAR_SHA256",
-      "size": 1234
-    }
-  ],
-  "operations": [
-    {
-      "op": "raw.asset_pack",
-      "target": "Record/Content/Example",
-      "params": {"payload": "raw/assets.zip"}
-    }
-  ]
-}</code></pre>
-<p>The target is a virtual prefix, not a file: an archive entry <code>Material/MI_Example.uasset</code> is staged at <code>Record/Content/Example/Material/MI_Example.uasset</code>. The prefix may be an existing asset path or a new directory, and the archive may mix files that already exist with new ones. Do not use the same exact target string for another single-target operation in the same manifest.</p>
-<h3>4. Validate, preflight, and build</h3>
-<pre><code>python -B -m moonanchor validate my-asset-pack\manifest.json
-python -B -m moonanchor preflight my-asset-pack\manifest.json
-python -B -m moonanchor build my-asset-pack\manifest.json --stage stage\my-asset-pack</code></pre>
-<p>Check that <code>build-report.txt</code> lists the operation as <code>[changed]</code>, then package and bundle exactly like any other mod:</p>
-<pre><code>python -B -m moonanchor package stage\my-asset-pack --output dist\my-asset-pack.pak --repak C:\Path\To\repak.exe
-python -B -m moonanchor bundle stage\my-asset-pack --manifest my-asset-pack\manifest.json --output dist\my-asset-pack.moonmod --repak C:\Path\To\repak.exe</code></pre>
-<div class="callout"><p><strong>Limits:</strong> MOON ANCHOR verifies payload hashes and ZIP structure, but makes no claim that the contained bytes are compatible with your game build. Test in game and remove the mod to restore originals. Do not share extracted game assets, pak keys, or files you do not have permission to redistribute.</p></div>
 </section>
 <section class="section" id="test">
 <h2>6. Test it like a player</h2>
@@ -293,10 +235,6 @@ python -B -m moonanchor catalog verify dist\catalog.json</code></pre>
 <p>Use <code>python -B -m moonanchor update-mod dist\my-first-mod.moonmod --apply --repak C:\Path\To\repak.exe</code> (after closing the game; omit <code>--repak</code> if it is on PATH) or the manager's <strong>Update selected...</strong> action instead of <code>install --apply</code>.</p></details>
 <details><summary>The change compiled but does not appear in game</summary>
 <p>Check that the target path and operation match the asset the game actually loads, verify the staged report says <code>[changed]</code>, and confirm the right mod id was installed. For raw replacements the bytes are copied directly, so an invalid edit can break an asset; remove the mod to restore the original.</p></details>
-<details><summary>raw.asset_pack ZIP is rejected</summary>
-<p>Check the archive rules: forward-slash relative entry names, no links or encryption, stored or deflated compression, at most 4,096 files, 64 MiB per file, and 256 MiB total. Duplicate or case-colliding names and reserved Windows names are rejected too. Rebuild the ZIP from a clean staging folder and recompute the payload SHA-256 and size.</p></details>
-<details><summary>"raw.asset_pack" is unknown</summary>
-<p>It is an unreleased operation: stable v1.12.1 does not include it. Use a source checkout of the main branch, or a later release that lists it in the changelog, and install that version.</p></details>
 </section>
 </article>
 </div>

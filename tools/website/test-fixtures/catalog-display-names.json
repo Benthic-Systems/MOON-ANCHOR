@@ -1,0 +1,20 @@
+{
+  "description": "Shared display-name cases for the Python catalog loader and the website catalog validator.",
+  "valid": [
+    "Alpha Mod",
+    "\u65e5\u672c\u8a9e",
+    "Emoji \ud83c\udfb4",
+    "Tag-1",
+    "Mod: Revised"
+  ],
+  "invalid": [
+    "",
+    "  outer whitespace  ",
+    "bad\nname",
+    "bad\u202ename",
+    "Safe\u061cName",
+    "line\u2028separator",
+    "paragraph\u2029separator",
+    "\ud800"
+  ]
+}

@@ -99,10 +99,9 @@ Done:
 
 - Split website sources into `tools/website/` while keeping published URLs
   (`/`, `/AP-PLANNER/`, `/mods/`, `/guides/`) unchanged.
-- Platform landing refresh with stable, supported, unvalidated, and unreleased
+- Platform landing refresh with explicit stable, supported, and unvalidated
   status cards.
 - Mod Browser with validated catalog rendering and an intentional empty state.
-- Asset-pack coverage in the mod-making guide, clearly marked unreleased.
 - Cross-navigation between downloads, guides, documentation, the AP Planner,
   and the Mod Browser.
 - Visual regression across the landing page, planner, Mod Browser, and both
@@ -124,7 +123,5 @@ Ideas (not committed scope):
   Python loader remains authoritative.
 - The supported, tested game layout is the Fate/EXTRA Record demo. The full
   game (scheduled 2027-01-28) is not validated.
-- `raw.asset_pack` is unreleased (main branch, `[Unreleased]` changelog) and
-  is marked as unreleased in the mod-making guide.
 - Guide screenshots use example paths and may lag the exact desktop UI text.
 - Visual baselines are sensitive to browser version and font rendering.

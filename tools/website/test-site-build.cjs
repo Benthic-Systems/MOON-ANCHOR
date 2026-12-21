@@ -160,8 +160,8 @@ test('landing page presents the platform and stays self-contained', () => {
     assert.match(landing, /href="https:\/\/github\.com\/Benthic-Systems\/MOON-ANCHOR\/blob\/main\/docs\/README\.md"/);
     assert.match(landing, /Demo layout/);
     assert.match(landing, /2027-01-28/);
-    assert.match(landing, /raw\.asset_pack/);
-    assert.match(landing, /Unreleased/);
+    assert.doesNotMatch(landing, /raw\.asset_pack/, 'unimplemented operations must not be advertised');
+    assert.match(landing, /Browser tools/);
     assert.match(landing, /Not yet validated/);
     assert.match(landing, /v1\.12\.1/);
 
@@ -242,21 +242,13 @@ test('beginner guides are copied with local resources and linked from the landin
     assert.ok(make.includes(expectedCsp), 'make guide must keep its CSP meta');
     assert.match(make, /href="install-mods\.html"/);
     assert.match(make, /href="\.\.\/mods\/"/);
-    assert.match(make, /href="#asset-packs"/);
-    assert.match(make, /id="asset-packs"/);
+    assert.doesNotMatch(make, /raw\.asset_pack/, 'unimplemented operations must not be documented');
+    assert.doesNotMatch(make, /asset-packs/);
     assert.match(make, /locres\.replace_string/);
     assert.match(make, /datatable\.set_cell/);
     assert.match(make, /raw\.replace_asset/);
-    assert.match(make, /raw\.asset_pack/);
-    assert.match(make, /assets\.zip/);
-    assert.match(make, /Compress-Archive/);
     assert.match(make, /Get-FileHash/);
     assert.match(make, /SHA-256/);
-    assert.match(make, /4,096 entries/);
-    assert.match(make, /64 MiB/);
-    assert.match(make, /256 MiB/);
-    assert.match(make, /badge-unreleased">Unreleased/);
-    assert.match(make, /\[Unreleased\]/);
     assert.match(make, /moonanchor preflight/);
     assert.match(make, /moonanchor bundle/);
     for (const html of [install, make]) {
@@ -273,7 +265,6 @@ test('beginner guides are copied with local resources and linked from the landin
     const css = fs.readFileSync(path.join(outDir, 'guides', 'guide.css'), 'utf8');
     assert.doesNotMatch(css, /https?:\/\//i);
     assert.match(css, /url\('\.\.\/AP-PLANNER\/fonts\//);
-    assert.match(css, /\.badge-unreleased/);
   } finally {
     fs.rmSync(outDir, { recursive: true, force: true });
   }
@@ -427,6 +418,22 @@ test('build rejects malformed catalogs instead of publishing them', () => {
   }
   const missing = buildExpectFailure(['--catalog', path.join(os.tmpdir(), 'moon-anchor-missing-catalog.json')]);
   assert.match(missing, /missing catalog source/i);
+});
+
+test('catalog display names match the shared Python/JS Unicode fixture', () => {
+  const fixture = JSON.parse(
+    fs.readFileSync(path.join(sourceDir, 'test-fixtures', 'catalog-display-names.json'), 'utf8')
+  );
+  for (const name of fixture.valid) {
+    const parsed = site.parseModCatalog(catalog([catalogEntry({ display: { name } })]));
+    assert.equal(parsed.entries[0].display.name, name);
+  }
+  for (const name of fixture.invalid) {
+    assert.throws(
+      () => site.parseModCatalog(catalog([catalogEntry({ display: { name } })])),
+      'should reject display name ' + JSON.stringify(name)
+    );
+  }
 });
 
 test('catalog parser unit checks', () => {

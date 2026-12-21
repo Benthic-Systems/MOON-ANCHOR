@@ -532,6 +532,19 @@ class CatalogUxTests(unittest.TestCase):
                 metadata=extra_metadata,
             )
 
+    def test_display_name_unicode_matches_shared_website_fixture(self):
+        fixture_path = (
+            ROOT / "tools" / "website" / "test-fixtures" / "catalog-display-names.json"
+        )
+        fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
+        for name in fixture["valid"]:
+            with self.subTest(name=name):
+                self.assertEqual(ModCatalogDisplay(name=name).name, name)
+        for name in fixture["invalid"]:
+            with self.subTest(name=name):
+                with self.assertRaises(ModCatalogError):
+                    ModCatalogDisplay(name=name)
+
     def test_build_catalog_metadata_coverage_and_input_errors(self):
         with self.assertRaisesRegex(ModCatalogError, "missing mod_id"):
             build_mod_catalog(

@@ -182,7 +182,8 @@ const SHA256_RE = /^[0-9a-f]{64}$/;
 const MOD_ID_RE = /^[a-z][a-z0-9-]{0,63}$/;
 const RELATIVE_SEGMENT_RE = /^[A-Za-z0-9._-]+$/;
 const RESERVED_NAME_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
-const UNSAFE_TEXT_RE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/;
+// Match the Python loader: reject Cc, Cf, Cs, Zl, and Zp code points.
+const UNSAFE_TEXT_RE = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
 const DISPLAY_FIELDS = new Set(['name', 'description', 'author', 'version', 'homepage', 'tags']);
 const MAX_DISPLAY_NAME = 120;
 const MAX_DISPLAY_DESCRIPTION = 500;
@@ -205,22 +206,13 @@ function isInt(value) {
   return typeof value === 'number' && Number.isSafeInteger(value);
 }
 
-function hasLoneSurrogate(value) {
-  for (const char of value) {
-    const code = char.codePointAt(0);
-    if (code >= 0xd800 && code <= 0xdfff) return true;
-  }
-  return false;
-}
-
 function displayText(value, label, maxLength) {
   if (
     typeof value !== 'string' ||
     !value ||
     value !== value.trim() ||
     value.length > maxLength ||
-    UNSAFE_TEXT_RE.test(value) ||
-    hasLoneSurrogate(value)
+    UNSAFE_TEXT_RE.test(value)
   ) {
     catalogFail(label + ' is invalid');
   }
