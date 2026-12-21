@@ -83,6 +83,8 @@ The file uses only documented public `moonanchor` imports and covers the
 `API_VERSION`, registry rejection of mismatched versions, codec round-trip
 conformance, and a synthetic preflight/build. It also loads the installed
 entry point and compares its registrations with `register(registry)` when the
-plugin distribution is installed (the check is skipped otherwise). Copy it
-into your plugin repository, replace `sample_plugin` and the synthetic
-target/bundle, and run it against each MOON ANCHOR minor release in CI.
+plugin distribution is installed (the check is skipped otherwise) and fails
+when that distribution declares no entry point for the plugin module. Copy it
+into your plugin repository, replace `sample_plugin`, `DISTRIBUTION_NAME`,
+and the synthetic target/bundle, and run it against each MOON ANCHOR minor
+release in CI.

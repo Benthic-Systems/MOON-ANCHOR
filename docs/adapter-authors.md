@@ -278,8 +278,8 @@ with the built-in Record profile; profiles are mainly useful from Python code.
 
 Copy the author-side compatibility test template from
 [`examples/sample-plugin/tests/test_plugin_compatibility.py`](../examples/sample-plugin/tests/test_plugin_compatibility.py)
-into your plugin repository and adapt the synthetic target and bundle. Run the
-reference copy from a repository checkout:
+into your plugin repository and adapt `DISTRIBUTION_NAME`, the synthetic
+target, and the bundle. Run the reference copy from a repository checkout:
 
 ```powershell
 python -B examples\sample-plugin\tests\test_plugin_compatibility.py

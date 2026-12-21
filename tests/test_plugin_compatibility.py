@@ -1381,6 +1381,44 @@ class PluginCliTests(unittest.TestCase):
 
 
 class PluginAuthorTemplateTests(unittest.TestCase):
+    def run_template(self, *, site=None):
+        env = os.environ.copy()
+        if site is not None:
+            env["PYTHONPATH"] = str(site)
+        return subprocess.run(
+            [
+                sys.executable,
+                "-S",
+                "-B",
+                str(EXAMPLE_DIR / "tests" / "test_plugin_compatibility.py"),
+            ],
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=60,
+        )
+
+    def write_template_distribution(self, entry_value):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        site = Path(temp.name)
+        dist_info = site / "moonanchor_sample_plugin-0.1.0.dist-info"
+        dist_info.mkdir()
+        (dist_info / "METADATA").write_text(
+            "Metadata-Version: 2.1\n"
+            "Name: moonanchor-sample-plugin\n"
+            "Version: 0.1.0\n",
+            encoding="utf-8",
+        )
+        (dist_info / "entry_points.txt").write_text(
+            "[moonanchor.plugins]\n"
+            f"sample = {entry_value}\n",
+            encoding="utf-8",
+        )
+        return site
+
     def test_sample_plugin_compatibility_template_runs(self):
         completed = subprocess.run(
             [
@@ -1395,6 +1433,22 @@ class PluginAuthorTemplateTests(unittest.TestCase):
             timeout=60,
         )
         self.assertEqual(completed.returncode, 0, completed.stderr)
+
+    def test_template_fails_when_installed_entry_point_targets_another_module(self):
+        site = self.write_template_distribution("sample_plugin_typo:register")
+        completed = self.run_template(site=site)
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn(
+            "declares no moonanchor.plugins entry point for 'sample_plugin'",
+            completed.stderr,
+        )
+
+    def test_template_verifies_matching_installed_entry_point(self):
+        site = self.write_template_distribution("sample_plugin:register")
+        completed = self.run_template(site=site)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("OK", completed.stderr)
+        self.assertNotIn("skipped", completed.stderr)
 
 
 class PluginApiStabilityContractTests(unittest.TestCase):

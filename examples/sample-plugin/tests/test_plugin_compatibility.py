@@ -1,9 +1,9 @@
 """Copyable compatibility tests for a third-party MOON ANCHOR plugin.
 
 This template imports only the documented public API. Copy the pattern into
-your plugin repository, replace the sample plugin import and synthetic
-target/bundle with your own adapters, and run it against each MOON ANCHOR
-release in your CI.
+your plugin repository, replace the sample plugin import,
+`DISTRIBUTION_NAME`, and the synthetic target/bundle with your own adapters,
+and run it against each MOON ANCHOR release in your CI.
 """
 from __future__ import annotations
 
@@ -44,6 +44,8 @@ from moonanchor import (
 # Update only after reviewing MOON ANCHOR's migration notes and adapting the
 # plugin to a new adapter API version.
 SUPPORTED_API_VERSION = 1
+# Replace with the distribution name from your pyproject.toml [project] name.
+DISTRIBUTION_NAME = "moonanchor-sample-plugin"
 
 
 class SamplePluginCompatibilityTests(unittest.TestCase):
@@ -87,17 +89,28 @@ class SamplePluginCompatibilityTests(unittest.TestCase):
             AdapterRegistry().register_codec(codec)
 
     def test_installed_entry_point_registers_the_same_adapters(self):
+        try:
+            distribution = importlib.metadata.distribution(DISTRIBUTION_NAME)
+        except importlib.metadata.PackageNotFoundError:
+            self.skipTest(f"{DISTRIBUTION_NAME} is not installed")
         entries = tuple(
             entry
-            for entry in importlib.metadata.entry_points(
-                group=PLUGIN_ENTRY_POINT_GROUP
-            )
+            for entry in distribution.entry_points
+            if entry.group == PLUGIN_ENTRY_POINT_GROUP
+        )
+        expected = tuple(
+            entry
+            for entry in entries
             if entry.value.partition(":")[0].strip() == plugin.__name__
         )
-        if not entries:
-            self.skipTest("plugin distribution is not installed")
-        self.assertEqual(len(entries), 1)
-        loaded = entries[0].load()
+        self.assertTrue(
+            expected,
+            f"{DISTRIBUTION_NAME} declares no {PLUGIN_ENTRY_POINT_GROUP} "
+            f"entry point for {plugin.__name__!r}: "
+            f"{[entry.value for entry in entries]!r}",
+        )
+        self.assertEqual(len(expected), 1)
+        loaded = expected[0].load()
         self.assertTrue(callable(loaded))
         installed = AdapterRegistry()
         loaded(installed)
