@@ -142,6 +142,12 @@ def build_parser():
     _add_location_arguments(gui)
     gui.add_argument("--repak", type=Path, default=None)
 
+    creator = commands.add_parser(
+        "creator",
+        help="open the desktop Mod Creator window",
+    )
+    creator.add_argument("--repak", type=Path, default=None)
+
     package = commands.add_parser(
         "package", help="package a staged build into a verified Record patch pak"
     )
@@ -1058,6 +1064,23 @@ def _run_gui(args) -> int:
         return 1
 
 
+def _run_creator(args) -> int:
+    from .gui import GuiUnavailableError, run_creator
+
+    try:
+        return run_creator(
+            repak_path=args.repak,
+            hide_console_if_owned=_is_frozen(),
+        )
+    except GuiUnavailableError as exc:
+        print(f"moonanchor {__version__}: {exc}.", file=sys.stderr)
+        print(
+            "Run 'moonanchor menu' or use the manifest CLI instead.",
+            file=sys.stderr,
+        )
+        return 1
+
+
 def main(argv=None):
     if argv is None:
         argv = list(sys.argv[1:])
@@ -1088,6 +1111,8 @@ def main(argv=None):
             return _run_menu(args)
         if args.command == "gui":
             return _run_gui(args)
+        if args.command == "creator":
+            return _run_creator(args)
         if args.command == "build":
             return _run_build(args)
         if args.command == "preflight":

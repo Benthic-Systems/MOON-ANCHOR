@@ -12,6 +12,8 @@ sys.path.insert(0, str(ROOT))
 from moonanchor import InstallPayload, InstallPayloadFile
 from moonanchor import gui as gui_module
 from moonanchor.install import Installer
+from tests.test_record_data_asset import build_asset_fixture
+from tests.test_record_datatable import build_fixture
 
 
 def sha256(data: bytes) -> str:
@@ -528,6 +530,8 @@ class GuiSessionTests(unittest.TestCase):
                 gui_module.run_gui(
                     game_root=self.root, state_dir=self.state, env={}
                 )
+            with self.assertRaises(gui_module.GuiUnavailableError):
+                gui_module.run_creator(env={})
 
 
 def _tk_root_or_none():
@@ -872,6 +876,159 @@ class TkWindowSmokeTests(unittest.TestCase):
         self.assertTrue(observed.get("heights_ok"))
         self.assertIn("demo-mod", observed.get("body", ""))
         self.assertIn("demo-mod_P.pak", observed.get("body", ""))
+
+    def test_mod_creator_entry_point_editing_and_preflight_smoke(self):
+        self.assertTrue(
+            self.window._creator_button.instate(["!disabled"])
+        )
+        self.assertEqual(
+            str(self.window._creator_button.cget("text")),
+            "Mod Creator...",
+        )
+        self.window.open_mod_creator()
+        self.root.update_idletasks()
+        creator = self.window._creator_window
+        self.assertIsNotNone(creator)
+        self.assertTrue(creator.exists())
+        self.assertIn("Mod Creator", creator._window.title())
+
+        dt_bundle = build_fixture()["bundle"]
+        da_bundle = build_asset_fixture()["bundle"]
+        dt_dir = self.base / "local" / "Record" / "Content" / "Test"
+        dt_dir.mkdir(parents=True)
+        dt_path = dt_dir / "DT_Test.uasset"
+        dt_path.write_bytes(dt_bundle.files["DT_Test.uasset"])
+        (dt_dir / "DT_Test.uexp").write_bytes(
+            dt_bundle.files["DT_Test.uexp"]
+        )
+        da_dir = (
+            self.base
+            / "local"
+            / "Record"
+            / "Content"
+            / "Record"
+            / "Data"
+            / "Item"
+        )
+        da_dir.mkdir(parents=True)
+        da_path = da_dir / "DA_ITEM_CON_0001.uasset"
+        da_path.write_bytes(da_bundle.files["DA_ITEM_CON_0001.uasset"])
+        (da_dir / "DA_ITEM_CON_0001.uexp").write_bytes(
+            da_bundle.files["DA_ITEM_CON_0001.uexp"]
+        )
+
+        with mock.patch.object(
+            gui_module.filedialog,
+            "askopenfilename",
+            return_value=str(dt_path),
+        ):
+            creator.browse_asset_file()
+        self.assertEqual(
+            creator._asset_target_var.get(),
+            "Record/Content/Test/DT_Test.uasset",
+        )
+        self.assertIsNotNone(creator.add_asset())
+        self.assertIn("Loaded DataTable", creator._status_var.get())
+
+        creator._asset_file_var.set(str(da_path))
+        creator._asset_target_var.set(
+            "Record/Content/Record/Data/Item/DA_ITEM_CON_0001.uasset"
+        )
+        self.assertIsNotNone(creator.add_asset())
+        self.assertIn("Loaded DataAsset", creator._status_var.get())
+
+        fields = creator._session.fields()
+        level = next(
+            field
+            for field in fields
+            if field.display_path == "Alpha.Level"
+        )
+        creator._tree.selection_set(creator._field_items[level.field_id])
+        creator._on_tree_select()
+        self.assertEqual(creator._selected_path_var.get(), "Alpha.Level")
+        creator._editor_var.set("9")
+        self.assertTrue(creator.apply_field_change())
+        self.assertIn("Updated Alpha.Level", creator._status_var.get())
+        self.assertEqual(
+            creator._tree.item(
+                creator._field_items[level.field_id], "values"
+            )[2],
+            "9",
+        )
+
+        nested = next(
+            field
+            for field in fields
+            if field.display_path
+            == "InFieldUse.InFieldEffects[0].NumericValues[0]"
+        )
+        creator._tree.selection_set(creator._field_items[nested.field_id])
+        creator._on_tree_select()
+        self.assertEqual(
+            creator._selected_path_var.get(),
+            "InFieldUse.InFieldEffects[0].NumericValues[0]",
+        )
+        creator._editor_var.set("50")
+        self.assertTrue(creator.apply_field_change())
+        self.assertEqual(
+            creator._tree.item(
+                creator._field_items[nested.field_id], "values"
+            )[2],
+            "50.0",
+        )
+
+        creator._mod_id_var.set("creator-smoke")
+        creator._title_var.set("Creator Smoke")
+        creator._description_var.set("Synthetic GUI smoke test.")
+        preview = creator._manifest_text.get("1.0", "end")
+        self.assertIn('"datatable.set_cell"', preview)
+        self.assertIn('"dataasset.set_property"', preview)
+        self.assertIn(
+            "InFieldUse.InFieldEffects[0].NumericValues[0]", preview
+        )
+
+        # Invalid values show an inline error and do not alter the edit.
+        creator._editor_var.set("not-a-number")
+        self.assertFalse(creator.apply_field_change())
+        self.assertIn("enter a number", creator._field_error_var.get())
+        self.assertEqual(creator._session.modified_count, 2)
+
+        # Unsupported fields are visible and explain why they cannot be
+        # edited.
+        unsupported = next(
+            field
+            for field in fields
+            if field.display_path == "Alpha.Caption"
+        )
+        self.assertFalse(unsupported.editable)
+        creator._tree.selection_set(
+            creator._field_items[unsupported.field_id]
+        )
+        creator._on_tree_select()
+        self.assertIn("Unsupported field", creator._status_var.get())
+        self.assertIn("FText", creator._status_var.get())
+        self.assertTrue(
+            creator._apply_button.instate(["disabled"])
+        )
+
+        result = creator.run_preflight()
+        self.assertIsNotNone(result)
+        self.assertIn("Preflight passed", creator._status_var.get())
+        report = creator._report_text.get("1.0", "end")
+        self.assertIn("datatable.set_cell", report)
+        self.assertIn("dataasset.set_property", report)
+
+        creator._tree.selection_set(creator._field_items[level.field_id])
+        creator._on_tree_select()
+        creator._reset_selected_button.invoke()
+        self.assertIn(
+            "Reset Alpha.Level", creator._status_var.get()
+        )
+        creator._reset_all_button.invoke()
+        self.assertIn("Reset 1 edit(s).", creator._status_var.get())
+        self.assertEqual(creator._session.operations(), [])
+        creator.close()
+        self.assertIsNone(self.window._creator_window)
 
 
 def _walk(widget, found, class_name):
