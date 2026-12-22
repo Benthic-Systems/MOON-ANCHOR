@@ -74,6 +74,10 @@ framework core plus an offline browser AP planner.
   Python 3.12 and 3.14, a compatibility/support matrix, and an API stability
   policy.
 - Synthetic fixture tests runnable without the game.
+- A self-owned Unreal 4.27 sample project (`examples/unreal-sample`) with an
+  engine-independent manifest/content validation core, a declarative JSON
+  content loader and display scene, and synthetic core tests. Engine-side
+  build and scene acceptance remains manual.
 - Completed user-local live Record acceptance checks: a new-pak patch-pak
   check confirming loading, DataTable override, status verification, and
   clean uninstall/restore, and a loose `Script.uep` container probe where
@@ -112,7 +116,6 @@ Current priorities and candidates are tracked in [ROADMAP.md](ROADMAP.md).
 - Optional PyPI trusted publishing for the wheel and sdist (the gated
   workflow is ready; publishing stays disabled until `PYPI_AUTHORIZED` and
   the protected `pypi` environment are configured).
-- A self-owned Unreal sample project and its content loader.
 - Further operation handlers and conflict diagnostics; script/bytecode-level
   editing (MCPK Option C) remains rejected, and valid `Script.uep` payload
   compatibility remains unverified after the 2026-12-20 loose-file startup

@@ -40,8 +40,9 @@ title-flow DataTable patch-pak override and the loose `Script.uep` startup
 probe (see [docs/acceptance-record.md](docs/acceptance-record.md)). Valid
 `Script.uep` payload/script compatibility remains unverified. Distribution
 authorization status is recorded in [SCOPE.md](SCOPE.md). Current priorities
-and optional future work are tracked in [ROADMAP.md](ROADMAP.md); an Unreal
-sample project is still future work.
+and optional future work are tracked in [ROADMAP.md](ROADMAP.md); the
+self-owned Unreal sample lives in
+[examples/unreal-sample](examples/unreal-sample).
 
 ## Requirements
 
@@ -551,6 +552,7 @@ crimson, amber/gold, and ivory on near-black.
 - [moonanchor](moonanchor) - stdlib-only framework core and CLI
 - [validate.py](validate.py), [importer.py](importer.py), [preview.py](preview.py) - compatibility entry points
 - [examples/lantern](examples/lantern) - original sample mod
+- [examples/unreal-sample](examples/unreal-sample) - self-owned Unreal 4.27 sample project and portable content loader
 - [examples/datatable-patch](examples/datatable-patch) - synthetic `1.1.0` DataTable operation example
 - [examples/locres-patch](examples/locres-patch) - synthetic `1.1.0` localization operation example
 - [docs](docs) - mod-author, adapter-author, and security documentation
@@ -560,7 +562,7 @@ crimson, amber/gold, and ivory on near-black.
 - [data/ap-planner](data/ap-planner) - AP planner sources and extraction status
 - [FRAMEWORK.md](FRAMEWORK.md) - architecture and milestones
 - [ROADMAP.md](ROADMAP.md) - current status, next milestone, and optional future work
-- [ARCHITECTURE.md](ARCHITECTURE.md) - future Unreal sample notes
+- [ARCHITECTURE.md](ARCHITECTURE.md) - architecture notes and the Unreal sample boundary
 - [SCOPE.md](SCOPE.md) - scope and boundaries
 - [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) - contribution and security rules
 
@@ -577,7 +579,7 @@ crimson, amber/gold, and ivory on near-black.
 - [docs/compatibility.md](docs/compatibility.md) - support matrix and compatibility
 - [FRAMEWORK.md](FRAMEWORK.md) - layers, adapters, pipeline, milestones
 - [ROADMAP.md](ROADMAP.md) - status snapshot, next milestone, and optional future work
-- [ARCHITECTURE.md](ARCHITECTURE.md) - earlier Unreal sample idea
+- [ARCHITECTURE.md](ARCHITECTURE.md) - architecture notes and the Unreal sample boundary
 - [SCOPE.md](SCOPE.md) - milestone and boundaries
 - [CHANGELOG.md](CHANGELOG.md) - release notes
 - [CONTRIBUTING.md](CONTRIBUTING.md) - development setup and rules

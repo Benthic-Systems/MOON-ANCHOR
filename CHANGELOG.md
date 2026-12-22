@@ -5,6 +5,14 @@ All notable changes to MOON ANCHOR are documented here.
 ## [Unreleased]
 
 ### Added
+- Self-owned Unreal 4.27 sample project (`examples/unreal-sample`) with a
+  portable C++17 manifest/content validation core shared by the Unreal loader
+  and synthetic tests, a declarative JSON content import into fixed Unreal
+  structures, a Slate text display owned by the local player controller with
+  composite-font fallback, shaped bidirectional text, isolate-aware paragraph
+  direction, line-end whitespace handling, measured-width wrapping, viewport
+  clipping, scrolling, load error text, and build/import/validation
+  documentation.
 - Modding Workbench Milestone 2: versioned `.moonproject` projects
   (`moonanchor.workbench`) with local asset references, per-file SHA-256 pins,
   operation provenance, presets, and undo/redo; a searchable Asset Browser

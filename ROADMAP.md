@@ -73,8 +73,9 @@ validation above:
 - **Builds:** byte-for-byte reproducible standalone executable builds across
   toolchains; same-toolchain rebuilds are already CI-verified and pinned by
   release checksums.
-- **Self-owned sample:** the Unreal sample project and content loader noted in
-  `ARCHITECTURE.md`.
+- **Unreal sample engine acceptance:** the self-owned sample and content
+  loader are implemented in `examples/unreal-sample`; compiling and running it
+  against a local UE 4.27 installation remains a manual acceptance step.
 - **AP Planner:** optional improvements tracked in
   `tools/ap-planner/ROADMAP.md`.
 
