@@ -1039,11 +1039,20 @@ class TkWindowSmokeTests(unittest.TestCase):
             creator.close()
         askyesno.assert_called_once()
         self.assertTrue(creator.exists())
+        # Closing the manager goes through the Creator confirmation too.
+        with mock.patch.object(
+            gui_module.messagebox, "askyesno", return_value=False
+        ) as askyesno:
+            self.window.close()
+        askyesno.assert_called_once()
+        self.assertTrue(creator.exists())
         with mock.patch.object(
             gui_module.messagebox, "askyesno", return_value=True
         ):
-            creator.close()
+            self.window.close()
         self.assertIsNone(self.window._creator_window)
+        self.assertTrue(creator._closed)
+        self.assertTrue(self.window._closing)
 
 
 class ModCreatorTreeLabelTests(unittest.TestCase):

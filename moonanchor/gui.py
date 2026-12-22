@@ -1651,6 +1651,20 @@ class ModManagerWindow:
     def _creator_closed(self) -> None:
         self._creator_window = None
 
+    def close(self) -> None:
+        """Close the manager, confirming pending Mod Creator edits."""
+        creator = self._creator_window
+        if creator is not None:
+            creator.close()
+            if self._creator_window is not None and creator.exists():
+                return
+            self._creator_window = None
+        self._closing = True
+        try:
+            self._root.destroy()
+        except tk.TclError:
+            pass
+
     def _save_settings(
         self, settings: updater_module.AppSettings, *, parent: Any = None
     ) -> bool:
@@ -3727,6 +3741,7 @@ def run_gui(
         window = ModManagerWindow(
             root, session, settings_path=settings_path, env=values
         )
+        root.protocol("WM_DELETE_WINDOW", window.close)
         root.deiconify()
         root.update_idletasks()
         _apply_dark_titlebar(root)
