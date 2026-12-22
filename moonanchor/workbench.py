@@ -511,16 +511,19 @@ class WorkbenchProject:
             raise ProjectError(
                 "Cache root must be a valid directory path."
             ) from exc
+        if "\x00" in str(cache_path):
+            raise ProjectError(
+                "Cache root must not contain NUL characters."
+            )
         try:
-            exists = cache_path.exists()
             is_dir = cache_path.is_dir()
         except (OSError, ValueError) as exc:
             raise ProjectError(
                 f"Cannot inspect cache root {cache_path}: {exc}"
             ) from exc
-        if exists and not is_dir:
+        if not is_dir:
             raise ProjectError(
-                f"Cache root is not a directory: {cache_path}"
+                f"Cache root is not an existing directory: {cache_path}"
             )
         cache_source_path = str(Path(os.path.abspath(cache_path)))
         if not isinstance(target, str) or not target.strip():
@@ -531,6 +534,20 @@ class WorkbenchProject:
             validate_asset_path(cache_key)
         except ContractError as exc:
             raise ProjectError(f"Invalid cache asset path: {exc}") from exc
+        if not isinstance(bundle, AssetBundle):
+            raise ProjectError("Asset bundle must be an AssetBundle.")
+        try:
+            cached = AssetCache(cache_path).read_asset(cache_key)
+        except (ValueError, OSError) as exc:
+            raise ProjectError(
+                f"Cache does not contain a readable asset for "
+                f"{cache_key!r}: {exc}"
+            ) from exc
+        if dict(cached.files) != dict(bundle.files):
+            raise ProjectError(
+                f"Cache entry for {cache_key!r} does not match the "
+                "selected asset."
+            )
         canonical = self._canonical_target(target_text)
         if canonical in self._loaded_targets():
             info = self._session.replace_asset_bundle(canonical, bundle)

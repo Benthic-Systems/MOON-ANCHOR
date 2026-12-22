@@ -10,7 +10,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from moonanchor import AssetCache, MemoryAssetSource, build_mod
+from moonanchor import AssetBundle, AssetCache, MemoryAssetSource, build_mod
 from moonanchor import cli as cli_module
 from moonanchor.adapters.record import load_mod_bundle, record_registry
 from moonanchor.creator import CreatorError, ModCreatorSession
@@ -332,13 +332,44 @@ class WorkbenchProjectTests(unittest.TestCase):
             )
         bogus = self.base / "not-a-cache"
         bogus.write_bytes(b"regular file")
-        with self.assertRaisesRegex(ProjectError, "not a directory"):
+        with self.assertRaisesRegex(ProjectError, "existing directory"):
             project.add_asset_bundle(
                 DT_TARGET, self.datatable_bundle, cache_root=bogus
             )
         with self.assertRaisesRegex(ProjectError, "valid directory"):
             project.add_asset_bundle(
                 DT_TARGET, self.datatable_bundle, cache_root=object()
+            )
+        with self.assertRaisesRegex(ProjectError, "existing directory"):
+            project.add_asset_bundle(
+                DT_TARGET,
+                self.datatable_bundle,
+                cache_root=self.base / "missing-cache",
+            )
+        with self.assertRaisesRegex(ProjectError, "NUL"):
+            project.add_asset_bundle(
+                DT_TARGET,
+                self.datatable_bundle,
+                cache_root=f"{self.base / 'bad'}\x00path",
+            )
+        cache = AssetCache(self.base / "validation-cache")
+        cache.root.mkdir(parents=True)
+        with self.assertRaisesRegex(ProjectError, "does not contain"):
+            project.add_asset_bundle(
+                DT_TARGET, self.datatable_bundle, cache_root=cache.root
+            )
+        cache.write_asset(
+            DT_TARGET,
+            AssetBundle(
+                {
+                    "DT_Test.uasset": b"wrong",
+                    "DT_Test.uexp": b"wrong",
+                }
+            ),
+        )
+        with self.assertRaisesRegex(ProjectError, "does not match"):
+            project.add_asset_bundle(
+                DT_TARGET, self.datatable_bundle, cache_root=cache.root
             )
         self.assertEqual(project.session.modified_count, 1)
         self.assertEqual(project.edits()[0].status, EDIT_ACTIVE)
