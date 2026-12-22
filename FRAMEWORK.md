@@ -50,6 +50,19 @@ executing mod content. The unified CLI also provides
 `python -m moonanchor preflight <manifest>` to verify operations in memory and
 print resolved changes without staging artifacts.
 
+### Workbench authoring layer
+
+The desktop authoring stack stays separate from installation:
+`moonanchor.creator` decodes local assets and produces declarative edits;
+`moonanchor.discovery` classifies and searches assets from an existing
+`AssetCatalog`/`AssetSource` (or a local folder catalog); and
+`moonanchor.workbench` stores those assets and edits in a versioned,
+hash-pinned local project with undo/redo and presets. Opening a project
+re-binds edits to current fields and reports missing, changed, stale,
+orphaned, or invalid edits instead of dropping them. Export reuses the same
+manifest validation, preflight, build, stage, and bundle pipeline, so
+authoring never writes to a game installation.
+
 ### 2. Game profiles and asset adapters
 
 Game-specific behavior is isolated behind adapters:

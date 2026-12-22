@@ -16,6 +16,16 @@ commitments.
   Fate/EXTRA Record scope and follows the release gates in
   `docs/releasing.md` and `SCOPE.md`.
 
+## Modding Workbench
+
+- **Milestone 2 implemented on main (pending release):** versioned
+  `.moonproject` projects with local asset references and hash-pinned edits; a
+  searchable Asset Browser over Record catalogs, local folders, and the
+  configured game profile; multi-asset Mod Creator integration; `.locres`
+  localization editing; project undo/redo, presets, conflict surfacing, and
+  project-to-`.moonmod` export. Character Studio and TWICE integration remain
+  future milestones.
+
 ## Shipped
 
 - Public download and install roadmap complete through `v1.13.0`:

@@ -67,12 +67,29 @@ from .registry import (
     PluginEntryPoint,
     discover_plugin_entry_points,
 )
+from .discovery import (
+    AssetBrowser,
+    BrowserAsset,
+    BrowserError,
+    DirectoryAssetSource,
+    OpenedAsset,
+    catalog_from_directory,
+)
+from .workbench import (
+    PROJECT_FORMAT_VERSION,
+    ProjectAsset,
+    ProjectEdit,
+    ProjectError,
+    ProjectPreset,
+    WorkbenchProject,
+)
 
 __version__ = "1.13.0"
 
 __all__ = [
     "API_VERSION",
     "AdapterRegistry",
+    "AssetBrowser",
     "AssetBundle",
     "AssetCache",
     "AssetInfo",
@@ -86,6 +103,7 @@ __all__ = [
     "ConformanceError",
     "ContentRecord",
     "ContractError",
+    "DirectoryAssetSource",
     "GameProfile",
     "InstallError",
     "InstallPayload",
@@ -98,6 +116,7 @@ __all__ = [
     "LoadedMod",
     "MemoryAssetSource",
     "ModOperation",
+    "OpenedAsset",
     "OperationAssetPackHandler",
     "OperationConflictHandler",
     "OperationDiagnostic",
@@ -105,10 +124,15 @@ __all__ = [
     "OperationHandler",
     "OperationPayloadHandler",
     "PLUGIN_ENTRY_POINT_GROUP",
+    "PROJECT_FORMAT_VERSION",
     "PayloadRecord",
     "PluginEntryPoint",
     "PreflightResult",
     "PreflightTarget",
+    "ProjectAsset",
+    "ProjectEdit",
+    "ProjectError",
+    "ProjectPreset",
     "ProcessCheckError",
     "RunningProcess",
     "STATE_DIR_ENV",
@@ -118,8 +142,10 @@ __all__ = [
     "UninstallPlannedFile",
     "UpdatePlan",
     "UpdatePlannedFile",
+    "WorkbenchProject",
     "__version__",
     "build_mod",
+    "catalog_from_directory",
     "check_codec_roundtrip",
     "default_state_dir",
     "discover_plugin_entry_points",

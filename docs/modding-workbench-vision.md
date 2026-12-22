@@ -68,6 +68,13 @@ other supported editors, such as localization, as their workflows are verified.
 Preserve operation provenance and make conflicts or unsupported edits visible.
 Evaluate project import, undo and redo, and reusable presets as needs emerge.
 
+Implementation status (2026-12-21): Milestone 1 (the Mod Creator) and
+Milestone 2 (versioned projects, the Asset Browser, multi-asset editing,
+localization editing, undo/redo, presets, conflict surfacing, and project
+export) are implemented on `main`. Milestones 3 and 4 remain future work.
+See [Workbench projects and the Asset Browser](workbench-projects.md) for the
+implemented workflow and limits.
+
 ### 3. Character Studio with TWICE
 
 Use [TWICE](https://github.com/Benthic-Systems/TWICE) as the rendering

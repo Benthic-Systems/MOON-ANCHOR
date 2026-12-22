@@ -148,6 +148,29 @@ def build_parser():
     )
     creator.add_argument("--repak", type=Path, default=None)
 
+    project = commands.add_parser(
+        "project",
+        help="validate, inspect, or export a Workbench project",
+    )
+    project_commands = project.add_subparsers(
+        dest="project_command", required=True
+    )
+    project_validate = project_commands.add_parser(
+        "validate", help="validate a .moonproject file"
+    )
+    project_validate.add_argument("project", type=Path)
+    project_assets = project_commands.add_parser(
+        "assets", help="list assets referenced by a project"
+    )
+    project_assets.add_argument("project", type=Path)
+    project_export = project_commands.add_parser(
+        "export", help="build a project into a .moonmod bundle"
+    )
+    project_export.add_argument("project", type=Path)
+    project_export.add_argument("--output", type=Path, required=True)
+    project_export.add_argument("--repak", type=Path, default=None)
+    project_export.add_argument("--overwrite", action="store_true")
+
     package = commands.add_parser(
         "package", help="package a staged build into a verified Record patch pak"
     )
@@ -1064,6 +1087,49 @@ def _run_gui(args) -> int:
         return 1
 
 
+def _run_project(args) -> int:
+    from .workbench import WorkbenchProject
+
+    project = WorkbenchProject.load(
+        args.project, repak_path=getattr(args, "repak", None)
+    )
+    if args.project_command == "assets":
+        for asset in project.assets():
+            state, detail = project.asset_status(asset.target)
+            suffix = f" ({detail})" if detail else ""
+            print(f"{asset.target}\t{asset.kind}\t{state}{suffix}")
+        return 0
+    if args.project_command == "export":
+        result = project.export_bundle(
+            args.output, overwrite=args.overwrite
+        )
+        print(f"Exported {result.mod_id} to {result.path}")
+        print(f"Size: {result.size} bytes")
+        print(f"SHA-256: {result.sha256}")
+        return 0
+    issues = project.issues()
+    print(f"Project: {args.project}")
+    print(f"Profile: {project.profile}")
+    print(f"Mod: {project.metadata.mod_id}")
+    print(f"Assets: {len(project.assets())}")
+    print(f"Edits: {len(project.edits())}")
+    missing = False
+    for asset in project.assets():
+        state, detail = project.asset_status(asset.target)
+        print(f"  asset {asset.target}: {state}")
+        if detail:
+            print(f"    {detail}")
+        if state == "missing":
+            missing = True
+    for issue in issues:
+        print(f"  issue: {issue}")
+    if issues or missing:
+        print("Project has unresolved issues.")
+        return 1
+    print("Project is valid.")
+    return 0
+
+
 def _run_creator(args) -> int:
     from .gui import GuiUnavailableError, run_creator
 
@@ -1113,6 +1179,8 @@ def main(argv=None):
             return _run_gui(args)
         if args.command == "creator":
             return _run_creator(args)
+        if args.command == "project":
+            return _run_project(args)
         if args.command == "build":
             return _run_build(args)
         if args.command == "preflight":

@@ -12,6 +12,7 @@ or temporary directory, and exporting never installs or modifies a mod.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -35,6 +36,8 @@ from .adapters.record import (
     DataTableSoftObject,
     DataTableStruct,
     DataTableText,
+    LocResCodec,
+    LocResFile,
     RepakCli,
     RepakError,
     build_mod_bundle,
@@ -82,6 +85,9 @@ _SCALAR_TYPES = (
     "ByteProperty",
 )
 _NATIVE_STRUCT_TYPES = frozenset(_NATIVE_STRUCT_SPECS)
+_MISSING = object()
+
+
 class CreatorError(ValueError):
     """A friendly, author-facing Mod Creator error."""
 
@@ -1036,9 +1042,81 @@ def _enumerate_dataasset_fields(
         )
 
 
+def _enumerate_locres_fields(
+    asset_target: str, locres: LocResFile, builder: _FieldBuilder
+) -> None:
+    counts: dict[tuple[str, str], int] = {}
+    for namespace in locres.namespaces:
+        for entry in namespace.entries:
+            key = (namespace.name, entry.key)
+            counts[key] = counts.get(key, 0) + 1
+    for namespace in locres.namespaces:
+        for entry in namespace.entries:
+            display = (
+                f"{namespace.name}/{entry.key}"
+                if namespace.name
+                else entry.key
+            )
+            if counts[(namespace.name, entry.key)] > 1:
+                builder.add_unsupported(
+                    group=namespace.name,
+                    path=entry.key,
+                    array_index=0,
+                    display_path=display,
+                    type_label="FString",
+                    original="",
+                    reason=(
+                        "Duplicate namespace/key entries are ambiguous; "
+                        "Mod Creator will not edit this entry."
+                    ),
+                )
+                continue
+            if not 0 <= entry.string_index < len(locres.strings):
+                builder.add_unsupported(
+                    group=namespace.name,
+                    path=entry.key,
+                    array_index=0,
+                    display_path=display,
+                    type_label="FString",
+                    original="",
+                    reason=(
+                        "Entry references an out-of-range string index; "
+                        "the localization file is malformed."
+                    ),
+                )
+                continue
+            builder.add_editable(
+                group=namespace.name,
+                path=entry.key,
+                array_index=0,
+                display_path=display,
+                control="text",
+                type_label="FString",
+                original=locres.strings[entry.string_index].text,
+                op="locres.replace_string",
+                hint="Enter the replacement localized text.",
+            )
+
+
 def _decode_local_bundle(
     bundle: AssetBundle, source_path: Path
 ) -> tuple[object, str, str, str]:
+    names = tuple(name.casefold() for name in bundle.files)
+    if len(names) == 1 and names[0].endswith(".locres"):
+        codec = LocResCodec()
+        try:
+            decoded = check_codec_roundtrip(codec, bundle)
+        except Exception as exc:
+            raise CreatorError(
+                f"Unsupported localization asset {source_path.name!r}: {exc}"
+            ) from exc
+        assert isinstance(decoded, LocResFile)
+        display = (
+            f"LocRes (v{decoded.version}, "
+            f"{len(decoded.namespaces)} namespace(s), "
+            f"{len(decoded.strings)} string(s))"
+        )
+        return decoded, "locres", codec.codec_id, display
     errors: list[str] = []
     for kind, codec in (
         ("datatable", DataTableCodec()),
@@ -1080,6 +1158,16 @@ def _values_equal(left: object, right: object) -> bool:
 def _extract_value(
     kind: str, decoded: object, field: CreatorField
 ) -> object:
+    if kind == "locres":
+        if not isinstance(decoded, LocResFile):
+            raise CreatorError("Decoded localization file is invalid.")
+        text = decoded.translation(field.group, field.path)
+        if text is None:
+            raise CreatorError(
+                f"Localized entry {field.display_path!r} disappeared after "
+                "edit."
+            )
+        return text
     if kind == "datatable":
         if not isinstance(decoded, DataTable):
             raise CreatorError("Decoded DataTable is invalid.")
@@ -1163,6 +1251,14 @@ class ModCreatorSession:
         return self._metadata
 
     @property
+    def repak_path(self) -> str | os.PathLike[str] | None:
+        return self._repak_path
+
+    @property
+    def env(self) -> Mapping[str, str]:
+        return self._env
+
+    @property
     def modified_count(self) -> int:
         return len(self._edits)
 
@@ -1235,6 +1331,35 @@ class ModCreatorSession:
             raise CreatorError(f"Unknown field: {field_id!r}") from exc
         return self._public_field(base)
 
+    def asset_bundle(self, target: str) -> AssetBundle:
+        state = self._assets.get(target)
+        if state is None:
+            raise CreatorError(f"Unknown asset target: {target!r}")
+        return state.bundle
+
+    def asset_file_hashes(self, target: str) -> dict[str, str]:
+        return {
+            name: hashlib.sha256(data).hexdigest()
+            for name, data in self.asset_bundle(target).files.items()
+        }
+
+    def remove_asset(self, target: str) -> None:
+        state = self._assets.pop(target, None)
+        if state is None:
+            raise CreatorError(f"Unknown asset target: {target!r}")
+        self._asset_order.remove(target)
+        for field in state.fields:
+            self._field_defs.pop(field.field_id, None)
+            self._edits.pop(field.field_id, None)
+
+    def operation_for(
+        self, field_id: str, value: object = _MISSING
+    ) -> dict[str, Any]:
+        field = self.field(field_id)
+        if value is _MISSING:
+            value = self._edits.get(field_id, field.original)
+        return self._make_operation(field, value).to_dict()
+
     def load_asset_file(
         self,
         path: str | os.PathLike[str],
@@ -1248,82 +1373,293 @@ class ModCreatorSession:
         if not isinstance(raw_path, str) or not raw_path.strip():
             raise CreatorError("Choose a local .uasset file.")
         file_path = Path(raw_path.strip())
-        if file_path.suffix.casefold() != ".uasset":
-            raise CreatorError(
-                "Choose a .uasset file (its .uexp companion must sit beside "
-                "it)."
-            )
         target_text = (
             derive_target_path(file_path)
             if target is None or not str(target).strip()
             else str(target).strip()
         )
+        validated_target = self._validate_asset_target(target_text)
+        bundle = self._local_asset_bundle(file_path, validated_target)
+        return self.load_asset_bundle(
+            validated_target, bundle, source_path=file_path
+        )
+
+    def _local_asset_bundle(
+        self, file_path: Path, validated_target: str
+    ) -> AssetBundle:
+        suffix = file_path.suffix.casefold()
+        if suffix == ".uasset":
+            if not validated_target.endswith(".uasset"):
+                raise CreatorError(
+                    "Target asset path must end with lowercase '.uasset' "
+                    "for a .uasset file."
+                )
+            uasset_data = _read_local_file(file_path, ".uasset file")
+            uexp_path = _companion_uexp_path(file_path)
+            uexp_data = _read_local_file(
+                uexp_path, ".uexp companion file"
+            )
+            uasset_name = validated_target.rsplit("/", 1)[-1]
+            uexp_name = uasset_name[: -len(".uasset")] + ".uexp"
+            return AssetBundle(
+                {
+                    uasset_name: uasset_data,
+                    uexp_name: uexp_data,
+                }
+            )
+        if suffix == ".locres":
+            if not validated_target.endswith(".locres"):
+                raise CreatorError(
+                    "Target asset path must end with lowercase '.locres' "
+                    "for a .locres file."
+                )
+            target_name = validated_target.rsplit("/", 1)[-1]
+            return AssetBundle(
+                {target_name: _read_local_file(file_path, ".locres file")}
+            )
+        raise CreatorError(
+            "Choose a local .uasset file (its .uexp companion must sit "
+            "beside it) or a .locres file."
+        )
+
+    def replace_asset_file(
+        self,
+        target: str,
+        path: str | os.PathLike[str],
+    ) -> CreatorAssetInfo:
+        """Reload one existing target from a local file transactionally."""
         try:
-            validated_target = validate_asset_path(target_text)
+            raw_path = os.fspath(path)
+        except (TypeError, ValueError) as exc:
+            raise CreatorError("Choose a local .uasset file.") from exc
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            raise CreatorError("Choose a local .uasset file.")
+        file_path = Path(raw_path.strip())
+        validated_target = self._validate_asset_target(target)
+        existing = next(
+            (
+                key
+                for key in self._assets
+                if key.casefold() == validated_target.casefold()
+            ),
+            None,
+        )
+        if existing is None:
+            return self.load_asset_file(
+                file_path, target=validated_target
+            )
+        bundle = self._local_asset_bundle(file_path, existing)
+        return self.replace_asset_bundle(
+            existing, bundle, source_path=file_path
+        )
+
+    def _validate_asset_target(self, target: object) -> str:
+        if not isinstance(target, str):
+            raise CreatorError("Target asset path must be text.")
+        text = target.strip()
+        if not text:
+            raise CreatorError("Target asset path must not be empty.")
+        try:
+            validated = validate_asset_path(text)
         except ContractError as exc:
-            raise CreatorError(
-                f"Invalid target asset path: {exc}"
-            ) from exc
-        if not validated_target.startswith("Record/"):
+            raise CreatorError(f"Invalid target asset path: {exc}") from exc
+        if not validated.startswith("Record/"):
             raise CreatorError(
                 "Target asset path must start with 'Record/' so it can be "
                 "exported in a .moonmod bundle."
             )
-        if not validated_target.endswith(".uasset"):
-            raise CreatorError(
-                "Target asset path must end with lowercase '.uasset'."
-            )
+        return validated
+
+    def load_asset_bundle(
+        self,
+        target: str,
+        bundle: AssetBundle,
+        *,
+        source_path: str | os.PathLike[str] | None = None,
+    ) -> CreatorAssetInfo:
+        """Load an in-memory asset bundle under a Record target path."""
+        validated_target = self._validate_asset_target(target)
         key = validated_target.casefold()
-        if any(
-            existing.casefold() == key for existing in self._assets
-        ):
+        if any(existing.casefold() == key for existing in self._assets):
             raise CreatorError(
                 f"An asset is already loaded for target "
                 f"{validated_target!r}."
             )
-        uasset_data = _read_local_file(file_path, ".uasset file")
-        uexp_path = _companion_uexp_path(file_path)
-        uexp_data = _read_local_file(uexp_path, ".uexp companion file")
-        uasset_name = validated_target.rsplit("/", 1)[-1]
-        uexp_name = uasset_name[: -len(".uasset")] + ".uexp"
-        bundle = AssetBundle(
-            {
-                uasset_name: uasset_data,
-                uexp_name: uexp_data,
-            }
+        state = self._prepare_asset_bundle(
+            validated_target, bundle, source_path=source_path
+        )
+        return self._install_asset(state)
+
+    def _prepare_asset_bundle(
+        self,
+        target: str,
+        bundle: AssetBundle,
+        *,
+        source_path: str | os.PathLike[str] | None = None,
+    ) -> _AssetState:
+        validated_target = self._validate_asset_target(target)
+        if not isinstance(bundle, AssetBundle):
+            raise CreatorError("Asset bundle must be an AssetBundle.")
+        if not bundle.files:
+            raise CreatorError("Asset bundle is empty.")
+        total = 0
+        for name, data in bundle.files.items():
+            if not isinstance(name, str) or not name:
+                raise CreatorError("Asset bundle file names must be text.")
+            if not isinstance(data, bytes):
+                raise CreatorError("Asset bundle contents must be bytes.")
+            if len(data) > MAX_LOCAL_ASSET_FILE_BYTES:
+                raise CreatorError(f"Asset bundle file is too large: {name}")
+            total += len(data)
+        if total > MAX_LOCAL_ASSET_FILE_BYTES:
+            raise CreatorError("Asset bundle is too large.")
+        names = tuple(name.casefold() for name in bundle.files)
+        has_locres = any(name.endswith(".locres") for name in names)
+        has_uasset = any(name.endswith(".uasset") for name in names)
+        if has_locres:
+            if len(bundle.files) != 1 or not validated_target.endswith(
+                ".locres"
+            ):
+                raise CreatorError(
+                    "A .locres bundle must contain one file and target a "
+                    "'.locres' asset path."
+                )
+            bundle_name = next(iter(bundle.files))
+            target_name = validated_target.rsplit("/", 1)[-1]
+            if bundle_name != target_name:
+                bundle = AssetBundle(
+                    {target_name: bundle.files[bundle_name]}
+                )
+        elif has_uasset:
+            if not validated_target.endswith(".uasset"):
+                raise CreatorError(
+                    "Target asset path must end with lowercase '.uasset'."
+                )
+            uasset_names = [
+                name
+                for name in bundle.files
+                if name.casefold().endswith(".uasset")
+            ]
+            uexp_names = [
+                name
+                for name in bundle.files
+                if name.casefold().endswith(".uexp")
+            ]
+            extras = [
+                name
+                for name in bundle.files
+                if name not in uasset_names and name not in uexp_names
+            ]
+            if (
+                len(uasset_names) != 1
+                or len(uexp_names) > 1
+                or extras
+            ):
+                raise CreatorError(
+                    "A .uasset bundle must contain exactly one .uasset "
+                    "file, at most one .uexp companion, and no other files."
+                )
+            if uexp_names:
+                uasset_stem = uasset_names[0].rsplit(".", 1)[0]
+                uexp_stem = uexp_names[0].rsplit(".", 1)[0]
+                if uasset_stem.casefold() != uexp_stem.casefold():
+                    raise CreatorError(
+                        ".uasset and .uexp companion must share the same "
+                        f"base name: {uasset_names[0]!r} and "
+                        f"{uexp_names[0]!r}."
+                    )
+            target_name = validated_target.rsplit("/", 1)[-1]
+            uexp_name = target_name[: -len(".uasset")] + ".uexp"
+            normalized = {target_name: bundle.files[uasset_names[0]]}
+            if uexp_names:
+                normalized[uexp_name] = bundle.files[uexp_names[0]]
+            bundle = AssetBundle(normalized)
+        else:
+            raise CreatorError(
+                "Asset bundle must contain a .uasset or .locres file."
+            )
+        label = (
+            Path(os.fspath(source_path))
+            if source_path is not None
+            else Path(validated_target)
         )
         decoded, kind, codec_id, display_name = _decode_local_bundle(
-            bundle, file_path
+            bundle, label
         )
         builder = _FieldBuilder(validated_target, kind)
         if kind == "datatable":
             assert isinstance(decoded, DataTable)
             _enumerate_datatable_fields(validated_target, decoded, builder)
-        else:
+        elif kind == "dataasset":
             assert isinstance(decoded, DataAsset)
             _enumerate_dataasset_fields(decoded, builder)
+        else:
+            assert isinstance(decoded, LocResFile)
+            _enumerate_locres_fields(validated_target, decoded, builder)
         fields = tuple(builder.fields)
         state = _AssetState(
             target=validated_target,
             kind=kind,
             codec_id=codec_id,
             display_name=display_name,
-            source_path=file_path,
+            source_path=label,
             bundle=bundle,
             decoded=decoded,
             fields=fields,
         )
-        self._assets[validated_target] = state
-        self._asset_order.append(validated_target)
-        for field in fields:
+        return state
+
+    def _install_asset(self, state: _AssetState) -> CreatorAssetInfo:
+        self._assets[state.target] = state
+        self._asset_order.append(state.target)
+        for field in state.fields:
+            self._field_defs[field.field_id] = field
+        return self._asset_info(state)
+
+    def replace_asset_bundle(
+        self,
+        target: str,
+        bundle: AssetBundle,
+        *,
+        source_path: str | os.PathLike[str] | None = None,
+    ) -> CreatorAssetInfo:
+        """Replace one loaded target, leaving it untouched on failure."""
+        validated_target = self._validate_asset_target(target)
+        existing = next(
+            (
+                key
+                for key in self._assets
+                if key.casefold() == validated_target.casefold()
+            ),
+            None,
+        )
+        if existing is None:
+            return self.load_asset_bundle(
+                validated_target, bundle, source_path=source_path
+            )
+        state = self._prepare_asset_bundle(
+            existing, bundle, source_path=source_path
+        )
+        old = self._assets[existing]
+        for field in old.fields:
+            self._field_defs.pop(field.field_id, None)
+            self._edits.pop(field.field_id, None)
+        self._assets[existing] = state
+        for field in state.fields:
             self._field_defs[field.field_id] = field
         return self._asset_info(state)
 
     def _make_operation(
         self, field: CreatorField, value: object
     ) -> ModOperation:
-        if field.asset_kind == "datatable":
-            params: dict[str, object] = {
+        params: dict[str, object]
+        if field.asset_kind == "locres":
+            params = {"key": field.path, "value": value}
+            if field.group:
+                params["namespace"] = field.group
+            op_name = "locres.replace_string"
+        elif field.asset_kind == "datatable":
+            params = {
                 "row": field.group,
                 "property": field.path,
                 "value": value,
@@ -1696,8 +2032,15 @@ class ModCreatorSession:
             raise CreatorError(
                 "Output file must use the .moonmod extension."
             )
+        overwrite_output = False
         if output.exists() or output.is_symlink():
-            raise CreatorError(f"Output file already exists: {output}")
+            if not overwrite:
+                raise CreatorError(f"Output file already exists: {output}")
+            if output.is_symlink() or not output.is_file():
+                raise CreatorError(
+                    f"Output path is not a regular file: {output}"
+                )
+            overwrite_output = True
         source = self._source()
         repak = self._resolve_repak()
         temp_context: tempfile.TemporaryDirectory[str] | None = None
@@ -1747,9 +2090,30 @@ class ModCreatorSession:
                         build_result, Path(stage_temp) / "stage"
                     )
                     staged = load_staged_build(stage_path)
-                    bundle = build_mod_bundle(
-                        staged, manifest_path, output, repak
-                    )
+                    publish_path = output
+                    if overwrite_output:
+                        output.parent.mkdir(parents=True, exist_ok=True)
+                        descriptor, temporary = tempfile.mkstemp(
+                            prefix=".tmp-",
+                            suffix=BUNDLE_SUFFIX,
+                            dir=output.parent,
+                        )
+                        os.close(descriptor)
+                        os.unlink(temporary)
+                        publish_path = Path(temporary)
+                    try:
+                        bundle = build_mod_bundle(
+                            staged, manifest_path, publish_path, repak
+                        )
+                        if overwrite_output:
+                            os.replace(publish_path, output)
+                            bundle = replace(bundle, path=output)
+                    finally:
+                        if overwrite_output:
+                            try:
+                                publish_path.unlink(missing_ok=True)
+                            except OSError:
+                                pass
             except CreatorError:
                 raise
             except (

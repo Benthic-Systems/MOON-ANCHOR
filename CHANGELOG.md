@@ -2,6 +2,18 @@
 
 All notable changes to MOON ANCHOR are documented here.
 
+## [Unreleased]
+
+### Added
+- Modding Workbench Milestone 2: versioned `.moonproject` projects
+  (`moonanchor.workbench`) with local asset references, per-file SHA-256 pins,
+  operation provenance, presets, and undo/redo; a searchable Asset Browser
+  (`moonanchor.discovery`) over existing `AssetCatalog`/`AssetSource`
+  infrastructure, local asset folders, and the configured Record profile;
+  multi-asset Mod Creator integration with missing/changed/stale edit
+  reporting; `.locres` localization editing; conflict surfacing before
+  export; and `project validate|assets|export` CLI commands.
+
 ## [1.13.0] - 2026-12-21
 
 ### Added

@@ -11,7 +11,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from moonanchor import MemoryAssetSource, build_mod, validate
+from moonanchor import AssetBundle, MemoryAssetSource, build_mod, validate
 from moonanchor import cli as cli_module
 from moonanchor import creator as creator_module
 from moonanchor.adapters.record import (
@@ -31,6 +31,7 @@ from moonanchor.creator import (
     derive_target_path,
     format_field_value,
 )
+from tests.test_record_codecs import build_locres
 from tests.test_record_data_asset import build_asset_fixture
 from tests.test_record_datatable import build_fixture
 
@@ -149,6 +150,104 @@ class ModCreatorSessionTests(unittest.TestCase):
             [asset.target for asset in self.session.assets()],
             [DT_TARGET, DA_TARGET],
         )
+
+    def test_locres_asset_edit_and_preflight(self):
+        target = "Record/Content/Localization/Game/en/Game.locres"
+        path = self.base / "Localization" / "Local.locres"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(build_locres())
+        info = self.session.load_asset_file(path, target=target)
+        self.assertEqual(info.kind, "locres")
+        self.assertEqual(
+            tuple(self.session.asset_bundle(info.target).files),
+            ("Game.locres",),
+        )
+        self.assertEqual(info.codec_id, "record.locres")
+        self.assertIn("LocRes", info.display_name)
+        field = next(
+            field for field in self.session.fields() if field.editable
+        )
+        self.assertEqual(field.control, "text")
+        updated = self.session.set_field_text(
+            field.field_id, "Changed localization"
+        )
+        self.assertTrue(updated.edited)
+        self.assertEqual(
+            self.session.operations(),
+            [
+                {
+                    "op": "locres.replace_string",
+                    "target": info.target,
+                    "params": {
+                        "key": field.path,
+                        "value": "Changed localization",
+                    },
+                }
+            ],
+        )
+        self.set_good_metadata()
+        preflight = self.session.preflight()
+        self.assertEqual(len(preflight.operations), 1)
+        self.assertIn("locres.replace_string", preflight.report())
+        manifest_path = self.session.write_project(
+            self.base / "locres-project"
+        )
+        source = MemoryAssetSource(
+            {info.target: self.session.asset_bundle(info.target)}
+        )
+        built = build_mod(manifest_path, source, record_registry())
+        self.assertEqual([item.path for item in built.files], [target])
+
+    def test_uasset_bundle_file_names_follow_target(self):
+        target = "Record/Content/Test/DT_TEST.uasset"
+        bundle = AssetBundle(
+            {
+                "DT_Test.uasset": self.datatable_bundle.files[
+                    "DT_Test.uasset"
+                ],
+                "DT_Test.uexp": self.datatable_bundle.files["DT_Test.uexp"],
+            }
+        )
+        info = self.session.load_asset_bundle(target, bundle)
+        self.assertEqual(
+            tuple(self.session.asset_bundle(info.target).files),
+            ("DT_TEST.uasset", "DT_TEST.uexp"),
+        )
+        field = next(
+            field
+            for field in self.session.fields()
+            if field.display_path == "Alpha.Level"
+        )
+        self.session.set_field_text(field.field_id, "9")
+        self.set_good_metadata()
+        manifest_path = self.session.write_project(
+            self.base / "case-project"
+        )
+        source = MemoryAssetSource(
+            {target: self.session.asset_bundle(target)}
+        )
+        built = build_mod(manifest_path, source, record_registry())
+        self.assertEqual(
+            sorted(item.path for item in built.files),
+            [
+                "Record/Content/Test/DT_TEST.uasset",
+                "Record/Content/Test/DT_TEST.uexp",
+            ],
+        )
+
+    def test_uasset_bundle_rejects_mismatched_companion(self):
+        target = "Record/Content/Test/DT_Test.uasset"
+        bundle = AssetBundle(
+            {
+                "DT_Test.uasset": self.datatable_bundle.files[
+                    "DT_Test.uasset"
+                ],
+                "Other.uexp": self.datatable_bundle.files["DT_Test.uexp"],
+            }
+        )
+        with self.assertRaisesRegex(CreatorError, "same base name"):
+            self.session.load_asset_bundle(target, bundle)
+        self.assertEqual(self.session.assets(), ())
 
     def test_datatable_scalar_edit_reset_and_unsupported_fields(self):
         self.session.load_asset_file(self.dt_path, target=DT_TARGET)

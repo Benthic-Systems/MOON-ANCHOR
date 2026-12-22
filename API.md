@@ -256,15 +256,38 @@ existing outputs, missing parent directories, and link components.
 the desktop Mod Creator: `ModCreatorSession`, `ModMetadata`,
 `CreatorAssetInfo`, `CreatorField`, `CreatorExportResult`,
 `CreatorError`, `derive_target_path`, `format_field_value`, and
-`field_input_text`. A session loads local `.uasset` + `.uexp` files with
-the existing DataTable and DataAsset codecs, exposes editable scalar fields
-and unsupported-field reasons, generates format 1.1.0 manifests and
+`field_input_text`. A session loads local `.uasset` + `.uexp` or
+`.locres` files with the existing DataTable, DataAsset, and LocRes codecs,
+exposes editable scalar fields and unsupported-field reasons, generates
+format 1.1.0 manifests and
 `content/notes.json`, runs `validate` + `preflight_mod`, and exports
 `.moonmod` bundles through `build_mod`, `stage_build`, and
 `build_mod_bundle` without installing anything or writing game files.
-The desktop entry points in `moonanchor.gui` are `ModCreatorWindow` and
-`run_creator` (also available as `moonanchor creator` or the manager
-window's **Mod Creator...** button).
+The desktop entry points in `moonanchor.gui` are `ModCreatorWindow`,
+`AssetBrowserWindow`, and `run_creator` (also available as
+`moonanchor creator` or the manager window's **Mod Creator...** button).
+
+## Workbench projects and asset discovery
+
+`moonanchor.workbench` provides the versioned local project layer:
+`WorkbenchProject`, `ProjectAsset`, `ProjectEdit`, `ProjectPreset`,
+`ProjectError`, `PROJECT_FORMAT_VERSION`, `PROJECT_SUFFIX`, and the
+`edit_key`/`field_edit_key` identity helpers. A project wraps a
+`ModCreatorSession` and serializes metadata, the selected profile, local
+asset references with per-file SHA-256 pins, edits with operation
+provenance, presets, and a bounded undo/redo history. Opening a project
+reloads and hash-checks its assets, re-binds saved edits to current fields,
+and marks missing, changed, stale, orphaned, or invalid edits instead of
+discarding them. `save()` writes strict UTF-8 JSON atomically; `preflight()`
+and `export_bundle()` reuse the creator's validation and packaging path.
+
+`moonanchor.discovery` provides the searchable Asset Browser backend:
+`AssetBrowser`, `BrowserAsset`, `OpenedAsset`, `DirectoryAssetSource`,
+`catalog_from_directory`, and `BrowserError`. It classifies catalog paths by
+supported editing capability, filters by name/path, asset type, capability,
+and support, and opens supported bundles through the same codecs as the
+creator. Extracted game content stays in the caller's local folder or
+`AssetCache`; project files store only references and hashes.
 
 ## CLI
 
@@ -293,6 +316,9 @@ Run via the installed `moonanchor` console script or `python -m moonanchor
 - `catalog install <catalog.json-or-https-url> <mod-id> [--download] [--repak <exe>] [--game-root <dir>] [--state-dir <dir>] [--apply]`
 - `plugins list [--group <group>] [--json]`
 - `creator [--repak <exe>]`
+- `project validate <project>`
+- `project assets <project>`
+- `project export <project> --output <bundle> [--repak <exe>] [--overwrite]`
 
 `--game-root`, `--state-dir`, and `--repak` fall back to automatic
 detection, per-user defaults, and `PATH` discovery respectively. Applying

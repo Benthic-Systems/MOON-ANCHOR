@@ -817,6 +817,21 @@ floats, unknown package names, or unsupported fields) and failed validation,
 preflight, build, or export steps are shown inline or in the report tab with
 the underlying framework error.
 
+### Projects, the Asset Browser, and localization
+
+The creator can save its work as a versioned `.moonproject` file. A project
+keeps the mod metadata, selected game profile, local asset references, edits,
+and reusable presets, and can be reopened later. **Asset browser...** searches
+a folder of extracted assets, an asset catalog, or the configured game
+profile; supported `.uasset` and `.locres` entries open directly in the
+creator. Localization tables are edited per namespace/key with
+`locres.replace_string`.
+
+Missing or changed source assets are reported when a project opens. Their
+edits are kept as `stale`, `orphaned`, or `missing-asset` and block export
+until reviewed. See [Workbench projects and the Asset Browser](workbench-projects.md)
+for the full walkthrough, project format reference, and current limits.
+
 ### Current Mod Creator limits
 
 - DataTable editing covers top-level scalar cells
@@ -829,6 +844,9 @@ the underlying framework error.
   native structs (Vector/Rotator/Quat/LinearColor/Color), maps, nested arrays,
   object/soft-object references, empty arrays, and adding/removing elements are
   not exposed in the window yet and are listed with reasons.
+- Localization editing covers existing `.locres` namespace/key entries
+  through `locres.replace_string`. Duplicate or out-of-range entries are
+  listed as unsupported, and adding/removing entries remains CLI-only.
 - Mod Creator uses the built-in Record codecs and handlers; plugin entry points
   are not loaded by the desktop window. The manifest CLI still supports the
   full documented operation set, including row/array lifecycle and raw/MCPK
