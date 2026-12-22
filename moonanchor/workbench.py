@@ -20,7 +20,10 @@ import math
 import os
 import re
 import tempfile
+import time
+import uuid
 from collections.abc import Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -57,6 +60,7 @@ MAX_PROJECT_HISTORY = 100
 RECOVERY_SUFFIX = ".recovery"
 RECOVERY_FORMAT_VERSION = "1.0.0"
 MAX_RECOVERY_BYTES = MAX_PROJECT_BYTES + 64 * 1024
+RECOVERY_LOCK_STALE_SECONDS = 60
 
 RECOVERY_AVAILABLE = "available"
 RECOVERY_OBSOLETE = "obsolete"
@@ -469,6 +473,58 @@ def _file_digest(path: Path) -> str | None:
         return _sha256(path.read_bytes())
     except OSError:
         return None
+
+@contextmanager
+def _recovery_lock(path: Path):
+    """Serialize recovery mutations across sessions and processes."""
+    lock_path = path.with_name(path.name + ".lock")
+    token = uuid.uuid4().hex
+    descriptor: int | None = None
+    for attempt in range(2):
+        try:
+            descriptor = os.open(
+                lock_path,
+                os.O_CREAT | os.O_EXCL | os.O_WRONLY,
+                0o600,
+            )
+            break
+        except FileExistsError:
+            try:
+                age = time.time() - lock_path.stat().st_mtime
+            except OSError:
+                continue
+            if age > RECOVERY_LOCK_STALE_SECONDS and attempt == 0:
+                try:
+                    lock_path.unlink()
+                except OSError:
+                    pass
+                continue
+            raise ProjectError(
+                "Another session is updating the recovery snapshot; "
+                "try again."
+            )
+        except OSError as exc:
+            raise ProjectError(
+                f"Cannot lock the recovery snapshot: {exc}"
+            ) from exc
+    if descriptor is None:
+        raise ProjectError(
+            "Another session is updating the recovery snapshot; try again."
+        )
+    try:
+        os.write(descriptor, token.encode("ascii"))
+        os.close(descriptor)
+        descriptor = None
+        yield
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+        try:
+            if lock_path.read_text(encoding="ascii") == token:
+                lock_path.unlink()
+        except OSError:
+            pass
+
 
 
 def _utc_now() -> str:
@@ -1855,6 +1911,10 @@ class WorkbenchProject:
         path = self.recovery_path()
         if path is None or not self.dirty:
             return None
+        with _recovery_lock(path):
+            return self._write_recovery_locked(path)
+
+    def _write_recovery_locked(self, path: Path) -> Path:
         if path.exists():
             current = _file_digest(path)
             if (
@@ -1914,16 +1974,22 @@ class WorkbenchProject:
             if self._recovery is not None
             else self.recovery_path()
         )
-        if fingerprint is None or path is None or not path.exists():
-            return False
-        if _file_digest(path) != fingerprint:
+        if fingerprint is None or path is None:
             return False
         try:
-            path.unlink()
-        except OSError as exc:
-            raise ProjectError(
-                f"Cannot remove recovery snapshot {path}: {exc}"
-            ) from exc
+            with _recovery_lock(path):
+                if not path.exists():
+                    return False
+                if _file_digest(path) != fingerprint:
+                    return False
+                try:
+                    path.unlink()
+                except OSError as exc:
+                    raise ProjectError(
+                        f"Cannot remove recovery snapshot {path}: {exc}"
+                    ) from exc
+        except ProjectError:
+            return False
         self._recovery = None
         self._recovery_fingerprint = None
         return True
@@ -1936,25 +2002,26 @@ class WorkbenchProject:
             self._recovery = None
             self._recovery_fingerprint = None
             return False
-        if not path.exists():
-            self._recovery = None
-            self._recovery_fingerprint = None
-            return False
-        if (
-            info is not None
-            and info.fingerprint
-            and _file_digest(path) != info.fingerprint
-        ):
-            raise ProjectError(
-                "The recovery snapshot changed since it was read; reopen "
-                "the project before dismissing it."
-            )
-        try:
-            path.unlink()
-        except OSError as exc:
-            raise ProjectError(
-                f"Cannot remove recovery snapshot {path}: {exc}"
-            ) from exc
+        with _recovery_lock(path):
+            if not path.exists():
+                self._recovery = None
+                self._recovery_fingerprint = None
+                return False
+            if (
+                info is not None
+                and info.fingerprint
+                and _file_digest(path) != info.fingerprint
+            ):
+                raise ProjectError(
+                    "The recovery snapshot changed since it was read; "
+                    "reopen the project before dismissing it."
+                )
+            try:
+                path.unlink()
+            except OSError as exc:
+                raise ProjectError(
+                    f"Cannot remove recovery snapshot {path}: {exc}"
+                ) from exc
         self._recovery = None
         self._recovery_fingerprint = None
         return True

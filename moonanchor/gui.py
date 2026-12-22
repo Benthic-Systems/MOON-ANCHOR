@@ -3016,8 +3016,7 @@ class ModCreatorWindow:
             same_recovery = (
                 old_recovery is not None
                 and new_recovery is not None
-                and os.path.normcase(os.path.abspath(old_recovery))
-                == os.path.normcase(os.path.abspath(new_recovery))
+                and _same_path(old_recovery, new_recovery)
             )
             if not same_recovery:
                 self._discard_owned_recovery_for(previous)
@@ -4530,6 +4529,15 @@ class ModCreatorWindow:
             f"Exported {result.mod_id} to {result.path}.", "ok"
         )
         return result
+
+
+def _same_path(left: Path, right: Path) -> bool:
+    try:
+        return os.path.normcase(
+            os.path.realpath(left)
+        ) == os.path.normcase(os.path.realpath(right))
+    except (OSError, ValueError):
+        return False
 
 
 def _review_value_text(value: Any, limit: int = 80) -> str:

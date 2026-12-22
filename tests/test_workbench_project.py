@@ -1,7 +1,9 @@
 import hashlib
 import io
 import json
+import os
 import sys
+import time
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -1373,6 +1375,38 @@ class WorkbenchProjectTests(unittest.TestCase):
         self.assertTrue(self.project_path.is_file())
         self.assertTrue(recovery.is_file())
         self.assertTrue(project.discard_owned_recovery())
+    def test_recovery_lock_serializes_cross_session_mutations(self):
+        from moonanchor.workbench import _recovery_lock
+
+        project = self.new_project()
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        level = self.field(project, "Alpha.Level")
+        project.set_field_text(level.field_id, "9")
+        project.save(self.project_path)
+        project.set_field_text(level.field_id, "11")
+        recovery = project.write_recovery()
+        with _recovery_lock(recovery):
+            self.assertFalse(project.discard_owned_recovery())
+            with self.assertRaisesRegex(ProjectError, "Another session"):
+                project.write_recovery()
+        self.assertTrue(project.discard_owned_recovery())
+        self.assertFalse(recovery.exists())
+
+    def test_stale_recovery_lock_is_reclaimed(self):
+        project = self.new_project()
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        level = self.field(project, "Alpha.Level")
+        project.set_field_text(level.field_id, "9")
+        project.save(self.project_path)
+        project.set_field_text(level.field_id, "11")
+        recovery = project.write_recovery()
+        lock = recovery.with_name(recovery.name + ".lock")
+        lock.write_text("stale-token", encoding="ascii")
+        old = time.time() - 120
+        os.utime(lock, (old, old))
+        self.assertTrue(project.discard_owned_recovery())
+        self.assertFalse(recovery.exists())
+        self.assertFalse(lock.exists())
     def test_project_cli_health(self):
         project = self.new_project()
         project.add_asset_file(self.dt_path, target=DT_TARGET)

@@ -1449,6 +1449,17 @@ class TkWindowSmokeTests(unittest.TestCase):
         self.assertTrue(recovery.is_file())
         self.assertTrue(creator._project.dirty)
         creator._project.dismiss_recovery()
+    def test_recovery_path_comparison_resolves_aliases(self):
+        left = self.base / "project.moonproject.recovery"
+        right = self.base / "alias.moonproject.recovery"
+        resolved = self.base / "resolved.moonproject.recovery"
+        with mock.patch.object(
+            gui_module.os.path,
+            "realpath",
+            side_effect=lambda _value: str(resolved),
+        ):
+            self.assertTrue(gui_module._same_path(left, right))
+        self.assertFalse(gui_module._same_path(left, right))
     def test_in_app_update_consults_creator_edits(self):
         check = SimpleNamespace(
             update_available=True,
