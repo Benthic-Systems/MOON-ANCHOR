@@ -1054,14 +1054,26 @@ std::vector<std::string> WrapParagraphToWidth(
             }
             else
             {
-                // Emergency break inside a long token: prefer a boundary that
-                // does not separate a non-breaking space from its neighbors.
+                // Emergency break inside a long token: prefer a boundary
+                // that does not separate a word joiner or non-breaking space
+                // from its neighbors, including whitespace the next line
+                // would skip.
                 for (std::size_t Index = Best; Index > 0; --Index)
                 {
-                    if (!IsBoundaryAdjacentToBreakProhibited(
-                            Paragraph, Offsets[Index], Start))
+                    const std::size_t Boundary = Offsets[Index];
+                    std::size_t BoundarySpaceLength = 0;
+                    std::size_t AfterBoundarySpace = Boundary;
+                    while (AfterBoundarySpace < Paragraph.size() &&
+                           IsLineBreakSpaceAt(
+                               Paragraph, AfterBoundarySpace, BoundarySpaceLength))
                     {
-                        End = Offsets[Index];
+                        AfterBoundarySpace += BoundarySpaceLength;
+                    }
+                    if (!IsBoundaryAdjacentToBreakProhibited(Paragraph, Boundary, Start) &&
+                        !IsBoundaryAdjacentToBreakProhibited(
+                            Paragraph, AfterBoundarySpace, Start))
+                    {
+                        End = Boundary;
                         break;
                     }
                 }

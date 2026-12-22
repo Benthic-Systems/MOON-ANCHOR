@@ -186,7 +186,7 @@ Verified in this repository without an engine:
 - The sample manifest and every content file pass the Python validator and
   importer.
 - `MoonAnchorManifestCore` compiles with a plain C++17 compiler and its
-  synthetic suite (353 checks) passes, including `<br>`/CRLF/paragraph-
+  synthetic suite (356 checks) passes, including `<br>`/CRLF/paragraph-
   separator normalization, line-separator wrapping that keeps bidi context,
   measured-width wrapping, UTF-8-aware text wrapping, isolate stripping for
   paragraph direction, bidi line-end trimming and splitting (including

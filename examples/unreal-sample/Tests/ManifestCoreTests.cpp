@@ -606,6 +606,9 @@ void TestWordJoinerWrapping()
     ExpectLines(
         WrapTextToWidth("abc 10 " + WordJoiner + "kg", 6.0f, MeasureJoinerZero),
         {"abc", "10 " + WordJoiner + "kg"});
+    ExpectLines(
+        WrapTextToWidth("123 " + WordJoiner + "kg", 4.0f, MeasureJoinerZero),
+        {"12", "3 " + WordJoiner + "kg"});
 }
 
 void TestScrollBounds()
