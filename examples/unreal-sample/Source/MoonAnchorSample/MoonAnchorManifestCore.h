@@ -113,11 +113,12 @@ struct FBidiLineSplit
 /**
  * Split the UAX#9 L1 trailing sequence from a line.
  *
- * Trailing is the suffix made of bidirectional whitespace (WS, S, B) and
- * isolate formatting characters (LRI, RLI, FSI, PDI). Display code draws that
- * suffix in the paragraph direction instead of leaving each character in its
- * resolved run. Non-breaking spaces that are not bidi whitespace (U+00A0,
- * U+202F) are not part of the sequence.
+ * Trailing is the suffix made of bidirectional whitespace (WS, S, B),
+ * isolate formatting characters (LRI, RLI, FSI, PDI), and the explicit
+ * formatting controls (LRE, RLE, PDF, LRO, RLO) that UAX#9 X9 removes from
+ * reordering. Display code draws that suffix in the paragraph direction
+ * instead of leaving each character in its resolved run. Non-breaking spaces
+ * that are not bidi whitespace (U+00A0, U+202F) are not part of the sequence.
  */
 FBidiLineSplit SplitTrailingBidiSequence(const std::string& Text);
 

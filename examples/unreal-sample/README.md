@@ -65,8 +65,10 @@ player controller spawns a camera, loads the manifest, and adds a Slate text
 view to its world's viewport. A game mode only exists on the server, so client
 worlds and split-screen players each drive their own overlay and scrolling;
 widgets are attached per local player so split-screen views keep their own
-sub-rect. A rejected manifest shows the error in red through the same
-scrollable layout and in the log.
+sub-rect. Automatic camera management is off so login or pawn handling cannot
+replace the fixed view, and the controller destroys its camera when it ends
+play. A rejected manifest shows the error in red through the same scrollable
+layout and in the log.
 
 ## Import
 
@@ -181,10 +183,11 @@ Verified in this repository without an engine:
 - The sample manifest and every content file pass the Python validator and
   importer.
 - `MoonAnchorManifestCore` compiles with a plain C++17 compiler and its
-  synthetic suite (324 checks) passes, including `<br>`/CRLF normalization,
+  synthetic suite (328 checks) passes, including `<br>`/CRLF normalization,
   measured-width wrapping, UTF-8-aware text wrapping, isolate stripping for
-  paragraph direction, bidi line-end trimming and splitting, figure-space
-  preservation under emergency wrapping, and scroll-range math.
+  paragraph direction, bidi line-end trimming and splitting (including
+  explicit formatting controls), figure-space preservation under emergency
+  wrapping, and scroll-range math.
 - The `.uproject`, module wiring, config references, and declarative content
   extensions are checked by `tests/test_unreal_sample.py`.
 
@@ -203,6 +206,8 @@ C++ toolchain:
   to its own player sub-rect.
 - Confirm a player assigned after `BeginPlay` (for example a late PIE client)
   still receives its overlay through `ReceivedPlayer`.
+- Confirm a failed pawn spawn during login leaves the fixed camera as the
+  view target.
 - Point the loader at an invalid manifest and confirm the red error text is
   readable and scrollable when long.
 - Package the project and confirm `Content/MoonAnchor` is staged and readable

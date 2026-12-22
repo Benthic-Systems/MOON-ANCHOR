@@ -17,6 +17,10 @@ AMoonAnchorSamplePlayerController::AMoonAnchorSamplePlayerController()
     ContentPlayer = nullptr;
     bLoadError = false;
     bViewInitialized = false;
+
+    // The sample uses a fixed camera. Without this, pawn/login handling can
+    // replace the view target with the controller after a failed spawn.
+    bAutoManageActiveCameraTarget = false;
 }
 
 void AMoonAnchorSamplePlayerController::BeginPlay()
@@ -55,6 +59,11 @@ void AMoonAnchorSamplePlayerController::EndPlay(const EEndPlayReason::Type EndPl
     ContentWidget.Reset();
     ContentViewport = nullptr;
     ContentPlayer = nullptr;
+    if (ViewCamera != nullptr)
+    {
+        ViewCamera->Destroy();
+        ViewCamera = nullptr;
+    }
     Super::EndPlay(EndPlayReason);
 }
 

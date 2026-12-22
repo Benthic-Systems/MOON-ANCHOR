@@ -518,6 +518,16 @@ void TestTrailingBidiSplit()
     Split = SplitTrailingBidiSequence("abc" + Nbsp);
     EXPECT(Split.Content == "abc" + Nbsp);
     EXPECT(Split.Trailing.empty());
+
+    const std::string RLO = "\xE2\x80\xAE";
+    const std::string PDF = "\xE2\x80\xAC";
+    Split = SplitTrailingBidiSequence("A " + RLO + "\xD9\x85" + FigureSpace + PDF);
+    EXPECT(Split.Content == "A " + RLO + "\xD9\x85");
+    EXPECT(Split.Trailing == FigureSpace + PDF);
+
+    Split = SplitTrailingBidiSequence(RLO + "abc");
+    EXPECT(Split.Content == RLO + "abc");
+    EXPECT(Split.Trailing.empty());
 }
 
 void TestFigureSpaceWrapping()

@@ -75,6 +75,8 @@ class UnrealSampleManifestTests(unittest.TestCase):
         self.assertIn("ReceivedPlayer", controller)
         self.assertIn("AddViewportWidgetForPlayer", controller)
         self.assertIn("RemoveViewportWidgetForPlayer", controller)
+        self.assertIn("bAutoManageActiveCameraTarget = false", controller)
+        self.assertIn("ViewCamera->Destroy()", controller)
 
         game_mode = (source / "MoonAnchorSampleGameMode.cpp").read_text(encoding="utf-8")
         self.assertNotIn("AddViewportWidgetContent", game_mode)

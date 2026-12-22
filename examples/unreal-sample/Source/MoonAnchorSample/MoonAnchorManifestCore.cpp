@@ -150,6 +150,14 @@ bool IsIsolateControl(std::uint32_t CodePoint)
     return CodePoint >= 0x2066 && CodePoint <= 0x2069;
 }
 
+bool IsBidiFormattingControl(std::uint32_t CodePoint)
+{
+    // X9 removes explicit embeddings and overrides from reordering; isolates
+    // are handled by L1 alongside whitespace.
+    return IsIsolateControl(CodePoint) ||
+           (CodePoint >= 0x202A && CodePoint <= 0x202E);
+}
+
 bool IsUnicodeWhitespace(std::uint32_t CodePoint)
 {
     // Matches Python str.isspace(), which the Python validator uses.
@@ -1334,7 +1342,7 @@ FBidiLineSplit SplitTrailingBidiSequence(const std::string& Text)
         }
         std::size_t Length = 0;
         const std::uint32_t CodePoint = DecodeCodePoint(Text, CodeStart, Length);
-        if (!IsBidiWhitespace(CodePoint) && !IsIsolateControl(CodePoint))
+        if (!IsBidiWhitespace(CodePoint) && !IsBidiFormattingControl(CodePoint))
         {
             break;
         }
