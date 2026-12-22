@@ -21,6 +21,14 @@ All notable changes to MOON ANCHOR are documented here.
   multi-asset Mod Creator integration with missing/changed/stale edit
   reporting; `.locres` localization editing; conflict surfacing before
   export; and `project validate|assets|export` CLI commands.
+- Workbench Project Management V2: asset add/remove/replace history with
+  bounded undo/redo that preserves edits, references, hashes, and provenance;
+  hash-verified asset relinking that never overwrites local files or accepts
+  changed content without explicit confirmation; a stale/orphaned/invalid edit
+  review window with reapply and remove actions; atomic local crash-recovery
+  snapshots (references and edit metadata only) with recovery or dismissal on
+  reopen; and a linked project health summary. Adds `project health` to the
+  CLI and extends Workbench documentation and tests.
 
 ## [1.13.0] - 2026-12-21
 

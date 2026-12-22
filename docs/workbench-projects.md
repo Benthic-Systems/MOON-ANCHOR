@@ -3,9 +3,11 @@
 Status: **Milestone 2 of the Modding Workbench vision is implemented** by the
 versioned project format, the searchable Asset Browser, multi-asset Mod Creator
 integration, localization editing, project undo/redo, presets, conflict
-surfacing, and project-to-`.moonmod` export described here. Character Studio
-and TWICE integration remain outside this milestone. The project format is
-local authoring data, not a distributed mod format; installation stays a
+surfacing, and project-to-`.moonmod` export described here. Project
+management V2 adds asset-level undo/redo, hash-verified asset relinking, stale
+edit review, local crash recovery, and a project health summary. Character
+Studio and TWICE integration remain outside this milestone. The project format
+is local authoring data, not a distributed mod format; installation stays a
 separate action.
 
 ## Walkthrough
@@ -30,9 +32,18 @@ separate action.
    value for the same operation type.
 6. Choose **Run preflight** to validate the project against its local assets.
    Conflicts and unsupported edits are reported before export.
-7. Choose **Export .moonmod...** to run the existing deterministic build,
+7. Watch the project health line or choose **Health...** to see missing or
+   changed assets, unresolved edits, conflicts, and export blockers. Use
+   **Relink asset...** for a missing source and **Review edit...** for a stale,
+   orphaned, or invalid edit.
+8. Choose **Export .moonmod...** to run the existing deterministic build,
    stage, package, and bundle pipeline. Exporting never installs the mod or
    writes to the game installation.
+
+Unsaved project changes are also written to a local recovery snapshot after a
+short idle delay. If the application closes unexpectedly, reopening the
+project offers to recover or discard that snapshot; the saved project file is
+not changed until you choose **Save**.
 
 ## Project format reference
 
@@ -120,12 +131,14 @@ store references and SHA-256 pins, never base game asset bytes. Keep asset
 files and caches out of anything you distribute.
 
 Asset targets are compared case-insensitively. Re-adding an asset for an
-existing target (including a `changed` asset that is already loaded) replaces
-its source reference in place and preserves its edits. If the new bytes differ
-from the version an edit was saved against, the edit becomes `stale` and must
-be reviewed before export; restoring the original bytes re-activates it. A
-replacement that fails to load leaves the previous asset and its edits
-untouched.
+existing target (including a `changed` asset that is already loaded) goes
+through the same hash-verified relink path: matching content replaces the
+source reference in place and preserves its edits, while differing content
+must be accepted explicitly. A replacement that decodes to another asset kind
+or codec is rejected. If the new bytes differ from the version an edit was
+saved against, the edit becomes `stale` and must be reviewed before export;
+restoring the original bytes re-activates it. A replacement that fails to load
+leaves the previous asset and its edits untouched.
 
 ### Validation and limits
 
@@ -218,23 +231,89 @@ the CLI. Installation is a separate command.
 
 ## Undo, redo, and presets
 
-Project history stores up to 100 snapshots of metadata, edits, and presets.
-Undo and redo restore those snapshots and re-bind edits to the loaded assets.
-Adding or removing an asset resets history because the asset set is not part
-of a snapshot. Presets store a value for one operation type and can only be
-applied to a field with the same operation.
+Project history stores up to 100 snapshots of metadata, assets, edits, and
+presets. Snapshots keep asset references, per-file hashes, edits, and
+provenance; they never copy game asset bytes. Undo and redo restore the
+snapshot, reload referenced assets from their local sources, and re-bind
+edits. If a source moved in the meantime, the restored asset is reported as
+missing and can be relinked. Any new change after an undo clears the redo
+history. Presets store a value for one operation type and can only be applied
+to a field with the same operation.
+
+## Relinking assets
+
+A missing or changed asset is repaired from **Health...**. Matching content
+can also be re-added from the asset card; differing content must be accepted
+through relinking. Relinking never writes to the chosen file:
+
+- The candidate file is read in a throwaway session, so a rejected candidate
+  cannot replace the loaded asset.
+- Its SHA-256 hashes are compared with the saved pins. A `.uasset` must have
+  its matching `.uexp` companion beside it; a `.locres` needs its single file.
+- Content that differs is shown file by file and must be accepted explicitly.
+  Accepting it updates the saved pins, keeps every existing edit, and leaves
+  edits that were saved against other bytes `stale` for review.
+- The asset kind and codec must match the project entry; relinking cannot
+  silently switch an asset to another format.
+
+## Stale edit review
+
+**Review edits...** lists every saved edit with its saved original value, the
+current source value, the proposed edit, and the reason it is not active.
+Rows stay visible for `stale`, `orphaned`, `missing-asset`, and `invalid`
+edits. **Reapply edit** re-applies the proposed value against the current
+source and records the current asset digest in its provenance; **Remove edit**
+discards it. Neither action hides an edit that still cannot be applied, and
+export remains blocked while any non-active edit exists.
+
+## Crash recovery
+
+For a project that has a saved file, unsaved changes are written atomically to
+`<project>.moonproject.recovery`. The snapshot contains the same references,
+hashes, edit metadata, and presets as the project document - never embedded
+asset bytes. On reopen:
+
+- an `available` snapshot is offered for recovery or dismissal;
+- `obsolete` snapshots (the saved project changed, or the snapshot matches it)
+  are reported and can be discarded;
+- `corrupt` or `unsupported` snapshots are reported, never applied, and can be
+  discarded.
+
+Recovering only loads unsaved changes into the editor. The saved project file
+is preserved until an explicit **Save**, which also removes the recovery
+snapshot written by that session. A snapshot that was kept instead of
+recovered is never deleted by autosave or save; it stays until it is
+explicitly dismissed. Autosave never overwrites an existing snapshot that has
+not been recovered or dismissed, and confirming discard when closing or
+switching projects removes the snapshot written by that session.
+
+## Project health
+
+**Health...** summarizes, and links to actions for:
+
+| Area | Examples | Action |
+| --- | --- | --- |
+| Assets | missing source, changed hashes | Relink asset... |
+| Edits | stale, orphaned, missing-asset, invalid | Review edit... |
+| Conflicts | duplicate operations or shared handler locations | Resolve the conflicting edits. |
+| Export | no edits, active edit on a non-loaded asset | Fix the listed issue. |
+
+Health reuses the same asset states, edit issues, conflict checks, and export
+guard as preflight, so the summary cannot disagree with an export attempt.
 
 ## CLI
 
 ```powershell
 python -B -m moonanchor project validate path\to\project.moonproject
 python -B -m moonanchor project assets path\to\project.moonproject
+python -B -m moonanchor project health path\to\project.moonproject
 python -B -m moonanchor project export path\to\project.moonproject --output dist\my-mod.moonmod --repak path\to\repak.exe
 ```
 
 `validate` reports asset states and unresolved edit issues; `assets` lists
-referenced inputs; `export` requires a `repak` backend like any other bundle
-build.
+referenced inputs; `health` prints the grouped health summary and exits
+non-zero when issues remain; `export` requires a `repak` backend like any
+other bundle build.
 
 ## Current limits
 
@@ -249,10 +328,11 @@ build.
 - Project import from other tools and project schema migration are not
   implemented; an unsupported `format_version` is rejected with a clear
   message.
-- Asset sources are not relocated automatically. If a path moves, re-add the
-  asset from the browser or edit the project's source path.
-- Adding or removing assets is not undoable; edit, metadata, and preset
-  changes are.
+- Asset sources are not relocated automatically. If a path moves, re-add or
+  relink the asset; undo/redo restores the saved reference but cannot restore
+  bytes that no longer exist at that path.
+- Crash recovery requires a saved project file; an untitled project has no
+  recovery location yet.
 - A cache-sourced project depends on the local asset cache still containing
   the referenced bundle; missing entries are reported, not re-downloaded
   silently.

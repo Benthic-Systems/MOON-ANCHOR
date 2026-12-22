@@ -163,6 +163,10 @@ def build_parser():
         "assets", help="list assets referenced by a project"
     )
     project_assets.add_argument("project", type=Path)
+    project_health = project_commands.add_parser(
+        "health", help="summarize project issues and export blockers"
+    )
+    project_health.add_argument("project", type=Path)
     project_export = project_commands.add_parser(
         "export", help="build a project into a .moonmod bundle"
     )
@@ -1106,6 +1110,26 @@ def _run_project(args) -> int:
         print(f"Exported {result.mod_id} to {result.path}")
         print(f"Size: {result.size} bytes")
         print(f"SHA-256: {result.sha256}")
+        return 0
+    if args.project_command == "health":
+        health = project.health()
+        print(f"Project: {args.project}")
+        print(f"Health: {health.summary()}")
+        for label, entries in (
+            ("asset", health.assets),
+            ("edit", health.edits),
+            ("conflict", health.conflicts),
+            ("export", health.export),
+        ):
+            for issue in entries:
+                print(
+                    f"  {label} [{issue.severity}] {issue.message} "
+                    f"(action: {issue.action})"
+                )
+        if not health.ok:
+            print("Project has unresolved issues.")
+            return 1
+        print("Project is healthy.")
         return 0
     issues = project.issues()
     print(f"Project: {args.project}")
