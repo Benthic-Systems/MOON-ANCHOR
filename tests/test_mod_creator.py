@@ -31,6 +31,7 @@ from moonanchor.creator import (
     derive_target_path,
     format_field_value,
 )
+from tests.test_record_codecs import build_locres
 from tests.test_record_data_asset import build_asset_fixture
 from tests.test_record_datatable import build_fixture
 
@@ -149,6 +150,48 @@ class ModCreatorSessionTests(unittest.TestCase):
             [asset.target for asset in self.session.assets()],
             [DT_TARGET, DA_TARGET],
         )
+
+    def test_locres_asset_edit_and_preflight(self):
+        path = (
+            self.base
+            / "Record"
+            / "Content"
+            / "Localization"
+            / "Game"
+            / "en"
+            / "Game.locres"
+        )
+        path.parent.mkdir(parents=True)
+        path.write_bytes(build_locres())
+        info = self.session.load_asset_file(path)
+        self.assertEqual(info.kind, "locres")
+        self.assertEqual(info.codec_id, "record.locres")
+        self.assertIn("LocRes", info.display_name)
+        field = next(
+            field for field in self.session.fields() if field.editable
+        )
+        self.assertEqual(field.control, "text")
+        updated = self.session.set_field_text(
+            field.field_id, "Changed localization"
+        )
+        self.assertTrue(updated.edited)
+        self.assertEqual(
+            self.session.operations(),
+            [
+                {
+                    "op": "locres.replace_string",
+                    "target": info.target,
+                    "params": {
+                        "key": field.path,
+                        "value": "Changed localization",
+                    },
+                }
+            ],
+        )
+        self.set_good_metadata()
+        preflight = self.session.preflight()
+        self.assertEqual(len(preflight.operations), 1)
+        self.assertIn("locres.replace_string", preflight.report())
 
     def test_datatable_scalar_edit_reset_and_unsupported_fields(self):
         self.session.load_asset_file(self.dt_path, target=DT_TARGET)

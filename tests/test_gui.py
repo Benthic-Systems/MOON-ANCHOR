@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT))
 from moonanchor import InstallPayload, InstallPayloadFile
 from moonanchor import gui as gui_module
 from moonanchor.install import Installer
+from tests.test_mod_creator import write_assets
 from tests.test_record_data_asset import build_asset_fixture
 from tests.test_record_datatable import build_fixture
 
@@ -1053,6 +1054,65 @@ class TkWindowSmokeTests(unittest.TestCase):
         self.assertIsNone(self.window._creator_window)
         self.assertTrue(creator._closed)
         self.assertTrue(self.window._closing)
+
+    def test_project_controls_and_asset_browser_smoke(self):
+        project = gui_module.WorkbenchProject.create(
+            mod_id="gui-project",
+            title="GUI Project",
+            description="Synthetic GUI project.",
+            env={},
+        )
+        creator = gui_module.ModCreatorWindow(
+            self.root, project.session, project=project
+        )
+        self.addCleanup(creator.close, confirm=False)
+        self.assertTrue(hasattr(creator, "_undo_button"))
+        self.assertTrue(hasattr(creator, "_preset_combo"))
+        self.assertEqual(creator._project_path_var.get(), "Untitled project")
+
+        dt_path, _, _, _ = write_assets(self.base)
+        creator._asset_file_var.set(str(dt_path))
+        creator._asset_target_var.set("Record/Content/Test/DT_Test.uasset")
+        self.assertIsNotNone(creator.add_asset())
+        self.assertEqual(len(project.assets()), 1)
+
+        level = next(
+            field
+            for field in project.session.fields()
+            if field.display_path == "Alpha.Level"
+        )
+        creator._tree.selection_set(creator._field_items[level.field_id])
+        creator._on_tree_select()
+        creator._editor_var.set("9")
+        self.assertTrue(creator.apply_field_change())
+        self.assertEqual(project.edits()[0].value, 9)
+
+        path = self.base / "gui.moonproject"
+        project.save(path)
+        loaded = gui_module.WorkbenchProject.load(path, env={})
+        creator._adopt_project(loaded)
+        self.assertIn("gui.moonproject", creator._project_path_var.get())
+        self.assertTrue(creator._tree.get_children())
+
+        opened = []
+        browser = gui_module.AssetBrowserWindow(
+            self.root, opened.append, env={}
+        )
+        self.addCleanup(browser.close)
+        browser._folder_var.set(
+            str((self.base / "local-assets").resolve())
+        )
+        browser._load_folder()
+        self.assertTrue(browser._items)
+        supported = next(
+            iid
+            for iid, asset in browser._items.items()
+            if asset.supported and asset.path.endswith("DT_Test.uasset")
+        )
+        browser._tree.selection_set(supported)
+        browser._open_selected()
+        self.assertEqual(len(opened), 1)
+        self.assertEqual(opened[0].kind, "datatable")
 
     def test_in_app_update_consults_creator_edits(self):
         check = SimpleNamespace(

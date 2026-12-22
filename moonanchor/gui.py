@@ -18,7 +18,13 @@ import webbrowser
 
 try:  # pragma: no cover - depends on the Python build and platform
     import tkinter as tk
-    from tkinter import filedialog, font as tkfont, messagebox, ttk
+    from tkinter import (
+        filedialog,
+        font as tkfont,
+        messagebox,
+        simpledialog,
+        ttk,
+    )
     _TK_IMPORT_ERROR: BaseException | None = None
 except Exception as exc:  # pragma: no cover - e.g. Python built without Tk
     tk = None  # type: ignore[assignment]
@@ -51,13 +57,22 @@ from .launcher import (
 )
 from .creator import (
     CreatorError,
-    CreatorField,
     CreatorExportResult,
+    CreatorField,
     ModCreatorSession,
     derive_target_path,
     field_input_text,
     format_field_value,
 )
+from .discovery import (
+    AssetBrowser,
+    BrowserAsset,
+    BrowserError,
+    DirectoryAssetSource,
+    OpenedAsset,
+    catalog_from_directory,
+)
+from .workbench import ProjectError, WorkbenchProject
 from .paths import default_state_dir
 from .processes import ensure_game_not_running
 from .terminal import terminal_text
@@ -1629,16 +1644,17 @@ class ModManagerWindow:
                 pass
             self._creator_window = None
         try:
-            session = ModCreatorSession(
+            project = WorkbenchProject(
                 repak_path=self._session.repak_path,
                 env=self._session.env,
             )
-        except CreatorError as exc:
+        except (CreatorError, ProjectError, ValueError) as exc:
             self._report_error("Mod Creator", str(exc))
             return
         self._creator_window = ModCreatorWindow(
             self._root,
-            session,
+            project.session,
+            project=project,
             on_close=self._creator_closed,
         )
         self._creator_window.show()
@@ -2381,7 +2397,7 @@ class ModManagerWindow:
 
 
 def _field_tree_label(kind: str, field: CreatorField) -> str:
-    text = field.path if kind == "datatable" else field.display_path
+    text = field.display_path if kind == "dataasset" else field.path
     if field.array_index != 0:
         suffix = f"(array_index {field.array_index})"
         if suffix not in text:
@@ -2395,11 +2411,22 @@ class ModCreatorWindow:
     def __init__(
         self,
         root: Any,
-        session: ModCreatorSession,
+        session: ModCreatorSession | None = None,
         *,
+        project: WorkbenchProject | None = None,
         standalone: bool = False,
         on_close: Callable[[], None] | None = None,
     ) -> None:
+        if project is not None:
+            if not isinstance(project, WorkbenchProject):
+                raise CreatorError("project must be a WorkbenchProject")
+            if session is not None and session is not project.session:
+                raise CreatorError(
+                    "session must be the project's creator session"
+                )
+            session = project.session
+        if not isinstance(session, ModCreatorSession):
+            raise CreatorError("a creator session or project is required")
         if tk is None or ttk is None or filedialog is None:
             detail = (
                 str(_TK_IMPORT_ERROR)
@@ -2409,6 +2436,9 @@ class ModCreatorWindow:
             raise GuiUnavailableError(f"desktop UI is not available ({detail})")
         self._root = root
         self._session = session
+        self._project = project
+        self._browser_window: AssetBrowserWindow | None = None
+        self._metadata_history_job: str | None = None
         self._standalone = standalone
         self._on_close = on_close
         self._window = root if standalone else tk.Toplevel(root)
@@ -2479,11 +2509,21 @@ class ModCreatorWindow:
             )
         )
 
+    def _cancel_metadata_history(self) -> None:
+        if self._metadata_history_job is None:
+            return
+        try:
+            self._window.after_cancel(self._metadata_history_job)
+        except tk.TclError:
+            pass
+        self._metadata_history_job = None
+
     def close(self, *, confirm: bool = True) -> None:
         if self._closed:
             return
         if confirm and not self.confirm_discard():
             return
+        self._cancel_metadata_history()
         self._closed = True
         try:
             if self.exists():
@@ -2723,12 +2763,232 @@ class ModCreatorWindow:
             justify="left",
             wraplength=1080,
         ).pack(anchor="w", pady=(2, 0))
+        if self._project is not None:
+            self._build_project_bar(header)
         body = tk.Frame(self._window, bg=BG)
         body.pack(fill="both", expand=True, padx=22, pady=(6, 12))
         self._build_asset_card(body)
         self._build_metadata_card(body)
         self._build_bottom_panel(body)
         self._build_parameters_card(body)
+
+    def _build_project_bar(self, header: Any) -> None:
+        bar = tk.Frame(header, bg=BG)
+        bar.pack(fill="x", pady=(8, 0))
+        self._project_path_var = tk.StringVar(
+            master=self._window, value=self._project_path_text()
+        )
+        tk.Label(
+            bar,
+            textvariable=self._project_path_var,
+            bg=BG,
+            fg=MUTED,
+            font=(self._mono, 8),
+            anchor="w",
+        ).pack(side="left", fill="x", expand=True)
+        self._redo_button = ttk.Button(
+            bar,
+            text="Redo",
+            style="CreatorSecondary.TButton",
+            command=self.redo_project,
+            state="disabled",
+        )
+        self._redo_button.pack(side="right")
+        self._undo_button = ttk.Button(
+            bar,
+            text="Undo",
+            style="CreatorSecondary.TButton",
+            command=self.undo_project,
+            state="disabled",
+        )
+        self._undo_button.pack(side="right", padx=(0, 6))
+        save_as = ttk.Button(
+            bar,
+            text="Save As...",
+            style="CreatorSecondary.TButton",
+            command=self.save_project_as,
+        )
+        save_as.pack(side="right", padx=(0, 6))
+        save = ttk.Button(
+            bar,
+            text="Save",
+            style="CreatorSecondary.TButton",
+            command=self.save_project,
+        )
+        save.pack(side="right", padx=(0, 6))
+        open_button = ttk.Button(
+            bar,
+            text="Open...",
+            style="CreatorSecondary.TButton",
+            command=self.open_project,
+        )
+        open_button.pack(side="right", padx=(0, 6))
+        new = ttk.Button(
+            bar,
+            text="New project",
+            style="CreatorSecondary.TButton",
+            command=self.new_project,
+        )
+        new.pack(side="right", padx=(0, 6))
+
+    def _project_path_text(self) -> str:
+        if self._project is None:
+            return ""
+        path = self._project.path
+        if path is None:
+            return "Untitled project"
+        marker = " *" if self._project.dirty else ""
+        return f"Project: {path}{marker}"
+
+    def _refresh_project_state(self) -> None:
+        project = self._project
+        if project is None:
+            return
+        self._project_path_var.set(self._project_path_text())
+        self._undo_button.configure(
+            state="normal" if project.can_undo else "disabled"
+        )
+        self._redo_button.configure(
+            state="normal" if project.can_redo else "disabled"
+        )
+        if hasattr(self, "_preset_combo"):
+            names = tuple(preset.name for preset in project.presets())
+            self._preset_combo.configure(values=names)
+            if self._preset_var.get() not in names:
+                self._preset_var.set(names[0] if names else "")
+            self._apply_preset_button.configure(
+                state="normal" if names else "disabled"
+            )
+
+    def _adopt_project(self, project: WorkbenchProject) -> None:
+        self._cancel_metadata_history()
+        self._project = project
+        self._session = project.session
+        metadata = project.metadata
+        self._mod_id_var.set(metadata.mod_id)
+        self._title_var.set(metadata.title)
+        self._description_var.set(metadata.description)
+        self._asset_file_var.set("")
+        self._asset_target_var.set("")
+        self._asset_error_var.set("")
+        self._rebuild_tree()
+        self._refresh_manifest_preview()
+        self._refresh_project_state()
+        if project.path is None:
+            self._set_status("Created a new Workbench project.", "ok")
+        else:
+            self._set_status(f"Opened project {project.path}.", "ok")
+
+    def _confirm_project_discard(self, action: str) -> bool:
+        if self._project is None or not self._project.dirty:
+            return True
+        return bool(
+            messagebox.askyesno(
+                "Discard project changes?",
+                f"{action} and discard unsaved changes to the current "
+                "project?",
+                parent=self._window,
+            )
+        )
+
+    def new_project(self) -> None:
+        if self._project is None:
+            return
+        if not self._confirm_project_discard("Create a new project"):
+            return
+        project = WorkbenchProject.create(
+            repak_path=self._session.repak_path,
+            env=self._session.env,
+        )
+        self._adopt_project(project)
+
+    def open_project(self) -> None:
+        if self._project is None:
+            return
+        if not self._confirm_project_discard("Open another project"):
+            return
+        path = filedialog.askopenfilename(
+            parent=self._window,
+            title="Open Workbench project",
+            filetypes=(
+                ("MOON ANCHOR project", "*.moonproject"),
+                ("JSON files", "*.json"),
+                ("All files", "*.*"),
+            ),
+        )
+        if not path:
+            return
+        try:
+            project = WorkbenchProject.load(
+                path,
+                repak_path=self._session.repak_path,
+                env=self._session.env,
+            )
+        except (ProjectError, ValueError, OSError) as exc:
+            messagebox.showerror(
+                "Open project", str(exc), parent=self._window
+            )
+            return
+        self._adopt_project(project)
+
+    def save_project(self) -> None:
+        if self._project is None:
+            return
+        if self._project.path is None:
+            self.save_project_as()
+            return
+        try:
+            path = self._project.save()
+        except (ProjectError, ValueError, OSError) as exc:
+            messagebox.showerror(
+                "Save project", str(exc), parent=self._window
+            )
+            return
+        self._refresh_project_state()
+        self._set_status(f"Saved project {path}.", "ok")
+
+    def save_project_as(self) -> None:
+        if self._project is None:
+            return
+        path = filedialog.asksaveasfilename(
+            parent=self._window,
+            title="Save Workbench project",
+            defaultextension=".moonproject",
+            filetypes=(
+                ("MOON ANCHOR project", "*.moonproject"),
+                ("All files", "*.*"),
+            ),
+        )
+        if not path:
+            return
+        try:
+            saved = self._project.save(path, overwrite=True)
+        except (ProjectError, ValueError, OSError) as exc:
+            messagebox.showerror(
+                "Save project", str(exc), parent=self._window
+            )
+            return
+        self._refresh_project_state()
+        self._set_status(f"Saved project {saved}.", "ok")
+
+    def _after_project_restore(self, action: str) -> None:
+        assert self._project is not None
+        metadata = self._project.metadata
+        self._mod_id_var.set(metadata.mod_id)
+        self._title_var.set(metadata.title)
+        self._description_var.set(metadata.description)
+        self._rebuild_tree()
+        self._refresh_manifest_preview()
+        self._refresh_project_state()
+        self._set_status(action, "info")
+
+    def undo_project(self) -> None:
+        if self._project is not None and self._project.undo():
+            self._after_project_restore("Undid the last project change.")
+
+    def redo_project(self) -> None:
+        if self._project is not None and self._project.redo():
+            self._after_project_restore("Redid the last project change.")
 
     def _build_asset_card(self, body: Any) -> None:
         card = tk.Frame(
@@ -2740,7 +3000,10 @@ class ModCreatorWindow:
         card.pack(fill="x")
         tk.Label(
             card,
-            text="LOCAL ASSET — .uasset with its matching .uexp beside it",
+            text=(
+                "LOCAL ASSET - .uasset with its matching .uexp beside it, "
+                "or .locres"
+            ),
             bg=SURFACE,
             fg=MUTED,
             font=(self._mono, 8),
@@ -2793,6 +3056,13 @@ class ModCreatorWindow:
             command=self.add_asset,
         )
         self._add_asset_button.pack(side="right")
+        self._browse_assets_button = ttk.Button(
+            row2,
+            text="Asset browser...",
+            style="CreatorSecondary.TButton",
+            command=self.open_asset_browser,
+        )
+        self._browse_assets_button.pack(side="right", padx=(0, 8))
         self._asset_target_entry = ttk.Entry(
             row2,
             textvariable=self._asset_target_var,
@@ -3102,6 +3372,33 @@ class ModCreatorWindow:
             state="disabled",
         )
         self._reset_all_button.pack(side="left", padx=(8, 0))
+        if self._project is not None:
+            preset_row = tk.Frame(inner, bg=SURFACE_ALT)
+            preset_row.pack(fill="x", pady=(5, 0))
+            self._preset_var = tk.StringVar(master=self._window, value="")
+            self._preset_combo = ttk.Combobox(
+                preset_row,
+                textvariable=self._preset_var,
+                state="readonly",
+                values=(),
+                width=30,
+            )
+            self._preset_combo.pack(side="left")
+            self._apply_preset_button = ttk.Button(
+                preset_row,
+                text="Apply preset",
+                style="CreatorSecondary.TButton",
+                command=self.apply_preset,
+                state="disabled",
+            )
+            self._apply_preset_button.pack(side="left", padx=(8, 0))
+            self._save_preset_button = ttk.Button(
+                preset_row,
+                text="Save preset...",
+                style="CreatorSecondary.TButton",
+                command=self.save_preset,
+            )
+            self._save_preset_button.pack(side="left", padx=(8, 0))
 
     def _build_bottom_panel(self, body: Any) -> None:
         card = tk.Frame(
@@ -3212,6 +3509,7 @@ class ModCreatorWindow:
         self._description_var.trace_add("write", self._on_metadata_changed)
         self._rebuild_tree()
         self._refresh_manifest_preview()
+        self._refresh_project_state()
 
     def _on_metadata_changed(self, *_args: Any) -> None:
         try:
@@ -3222,12 +3520,28 @@ class ModCreatorWindow:
             )
         except CreatorError as exc:
             self._set_status(str(exc), "error")
+        if self._project is not None:
+            self._cancel_metadata_history()
+            self._metadata_history_job = self._window.after(
+                600, self._commit_metadata_history
+            )
         self._refresh_manifest_preview()
+
+    def _commit_metadata_history(self) -> None:
+        self._metadata_history_job = None
+        if self._closed or self._project is None:
+            return
+        self._project.commit_history()
+        self._refresh_project_state()
 
     def _refresh_manifest_preview(self) -> None:
         try:
-            text = self._session.manifest_json()
-        except CreatorError as exc:
+            text = (
+                self._project.manifest_json()
+                if self._project is not None
+                else self._session.manifest_json()
+            )
+        except ValueError as exc:
             text = (
                 "Manifest preview\n\n"
                 f"{exc}\n\n"
@@ -3287,11 +3601,14 @@ class ModCreatorWindow:
                 if field.group not in groups:
                     group_iid = f"group::{self._counter}"
                     self._counter += 1
-                    label = (
-                        "Properties"
-                        if asset.kind == "dataasset"
-                        else f"Row: {field.group}"
-                    )
+                    if asset.kind == "dataasset":
+                        label = "Properties"
+                    elif asset.kind == "locres":
+                        label = (
+                            f"Namespace: {field.group or '(default)'}"
+                        )
+                    else:
+                        label = f"Row: {field.group}"
                     self._tree.insert(
                         root_iid,
                         "end",
@@ -3472,9 +3789,10 @@ class ModCreatorWindow:
     def browse_asset_file(self) -> None:
         path = filedialog.askopenfilename(
             parent=self._window,
-            title="Choose a local .uasset file",
+            title="Choose a local .uasset or .locres file",
             filetypes=(
                 ("Unreal asset files", "*.uasset"),
+                ("Localization files", "*.locres"),
                 ("All files", "*.*"),
             ),
         )
@@ -3493,10 +3811,20 @@ class ModCreatorWindow:
         target_text = self._asset_target_var.get().strip()
         self._asset_error_var.set("")
         try:
-            info = self._session.load_asset_file(
-                file_text, target=target_text or None
-            )
-        except (CreatorError, ValueError, OSError) as exc:
+            if self._project is not None:
+                asset = self._project.add_asset_file(
+                    file_text, target=target_text or None
+                )
+                info = next(
+                    item
+                    for item in self._session.assets()
+                    if item.target == asset.target
+                )
+            else:
+                info = self._session.load_asset_file(
+                    file_text, target=target_text or None
+                )
+        except (CreatorError, ProjectError, ValueError, OSError) as exc:
             self._asset_error_var.set(str(exc))
             self._set_status(str(exc), "error")
             return None
@@ -3505,6 +3833,7 @@ class ModCreatorWindow:
         self._asset_error_var.set("")
         self._rebuild_tree()
         self._refresh_manifest_preview()
+        self._refresh_project_state()
         self._set_status(
             f"Loaded {info.display_name}: {info.editable_count} editable "
             f"of {info.field_count} field(s).",
@@ -3527,7 +3856,15 @@ class ModCreatorWindow:
             self._set_status(f"Unsupported field: {field.reason}", "error")
             return False
         try:
-            if field.control == "bool":
+            if self._project is not None:
+                if field.control == "bool":
+                    text: object = (
+                        "true" if bool(self._editor_var.get()) else "false"
+                    )
+                else:
+                    text = self._editor_var.get()
+                updated = self._project.set_field_text(field_id, text)
+            elif field.control == "bool":
                 updated = self._session.set_field_value(
                     field_id, bool(self._editor_var.get())
                 )
@@ -3535,7 +3872,7 @@ class ModCreatorWindow:
                 updated = self._session.set_field_text(
                     field_id, self._editor_var.get()
                 )
-        except CreatorError as exc:
+        except (CreatorError, ProjectError) as exc:
             self._field_error_var.set(str(exc))
             self._set_status(f"Invalid value: {exc}", "error")
             return False
@@ -3543,6 +3880,7 @@ class ModCreatorWindow:
         self._refresh_field_item(updated)
         self._display_field(updated)
         self._refresh_manifest_preview()
+        self._refresh_project_state()
         if updated.edited:
             self._set_status(
                 f"Updated {updated.display_path}; manifest preview refreshed.",
@@ -3564,21 +3902,28 @@ class ModCreatorWindow:
             field = self._session.field(field_id)
             if not field.editable:
                 return False
-            updated = self._session.reset_field(field_id)
-        except CreatorError as exc:
+            if self._project is not None:
+                updated = self._project.reset_field(field_id)
+            else:
+                updated = self._session.reset_field(field_id)
+        except (CreatorError, ProjectError) as exc:
             self._field_error_var.set(str(exc))
             self._set_status(str(exc), "error")
             return False
         self._refresh_field_item(updated)
         self._display_field(updated)
         self._refresh_manifest_preview()
+        self._refresh_project_state()
         self._set_status(
             f"Reset {updated.display_path} to its original value.", "info"
         )
         return True
 
     def reset_all(self) -> int:
-        count = self._session.reset_all()
+        if self._project is not None:
+            count = self._project.reset_all()
+        else:
+            count = self._session.reset_all()
         if count == 0:
             self._set_status("No edits to reset.", "normal")
             return 0
@@ -3595,8 +3940,123 @@ class ModCreatorWindow:
         else:
             self._show_no_selection()
         self._refresh_manifest_preview()
+        self._refresh_project_state()
         self._set_status(f"Reset {count} edit(s).", "info")
         return count
+
+    def save_preset(self) -> None:
+        if self._project is None or self._selected_field_id is None:
+            return
+        name = simpledialog.askstring(
+            "Save preset",
+            "Preset name:",
+            parent=self._window,
+        )
+        if not name:
+            return
+        try:
+            self._project.add_preset(name, self._selected_field_id)
+        except (CreatorError, ProjectError, ValueError) as exc:
+            messagebox.showerror(
+                "Save preset", str(exc), parent=self._window
+            )
+            return
+        self._refresh_project_state()
+        self._preset_var.set(name)
+        self._set_status(f"Saved preset {name!r}.", "ok")
+
+    def apply_preset(self) -> None:
+        if self._project is None or self._selected_field_id is None:
+            return
+        name = self._preset_var.get()
+        if not name:
+            return
+        try:
+            updated = self._project.apply_preset(
+                name, self._selected_field_id
+            )
+        except (CreatorError, ProjectError, ValueError) as exc:
+            messagebox.showerror(
+                "Apply preset", str(exc), parent=self._window
+            )
+            return
+        self._refresh_field_item(updated)
+        self._display_field(updated)
+        self._refresh_manifest_preview()
+        self._refresh_project_state()
+        self._set_status(f"Applied preset {name!r}.", "ok")
+
+    def open_asset_browser(self) -> None:
+        if self._browser_window is not None:
+            try:
+                if self._browser_window.exists():
+                    self._browser_window.show()
+                    return
+            except tk.TclError:
+                pass
+            self._browser_window = None
+        self._browser_window = AssetBrowserWindow(
+            self._window,
+            self._add_opened_asset,
+            env=self._session.env,
+            repak_path=self._session.repak_path,
+        )
+        self._browser_window.show()
+
+    def _add_opened_asset(self, opened: OpenedAsset) -> None:
+        try:
+            if opened.source_file is not None:
+                if self._project is not None:
+                    asset = self._project.add_asset_file(
+                        opened.source_file, target=opened.target
+                    )
+                    info = next(
+                        item
+                        for item in self._session.assets()
+                        if item.target == asset.target
+                    )
+                else:
+                    info = self._session.load_asset_file(
+                        opened.source_file, target=opened.target
+                    )
+            else:
+                target = opened.target
+                if target is None:
+                    raise CreatorError(
+                        "The asset path is not a Record target path."
+                    )
+                if self._project is not None:
+                    if opened.cache_root is None:
+                        raise CreatorError(
+                            "This asset source has no local cache; choose a "
+                            "local folder or configure the game profile."
+                        )
+                    asset = self._project.add_asset_bundle(
+                        target,
+                        opened.bundle,
+                        cache_root=opened.cache_root,
+                        cache_asset_path=opened.path,
+                    )
+                    info = next(
+                        item
+                        for item in self._session.assets()
+                        if item.target == asset.target
+                    )
+                else:
+                    info = self._session.load_asset_bundle(
+                        target, opened.bundle
+                    )
+        except (CreatorError, ProjectError, ValueError, OSError) as exc:
+            messagebox.showerror(
+                "Open asset", str(exc), parent=self._window
+            )
+            return
+        self._rebuild_tree()
+        self._refresh_manifest_preview()
+        self._refresh_project_state()
+        self._set_status(
+            f"Loaded {info.display_name} from the asset browser.", "ok"
+        )
 
     def _show_report(self, title: str, message: str) -> None:
         text = f"{title}\n\n{message}\n"
@@ -3609,7 +4069,11 @@ class ModCreatorWindow:
     def run_preflight(self) -> Any:
         self._set_busy(True)
         try:
-            result = self._session.preflight()
+            result = (
+                self._project.preflight()
+                if self._project is not None
+                else self._session.preflight()
+            )
         except (ValueError, OSError, RuntimeError, RecursionError) as exc:
             self._set_busy(False)
             self._show_report("Preflight failed", str(exc))
@@ -3665,7 +4129,11 @@ class ModCreatorWindow:
     ) -> CreatorExportResult | None:
         self._set_busy(True)
         try:
-            result = self._session.export_bundle(path)
+            result = (
+                self._project.export_bundle(path)
+                if self._project is not None
+                else self._session.export_bundle(path)
+            )
         except (ValueError, OSError, RuntimeError, RecursionError) as exc:
             self._set_busy(False)
             self._show_report("Export failed", str(exc))
@@ -3694,6 +4162,452 @@ class ModCreatorWindow:
             f"Exported {result.mod_id} to {result.path}.", "ok"
         )
         return result
+
+
+class AssetBrowserWindow:
+    """Search local assets and open one in the Mod Creator."""
+
+    def __init__(
+        self,
+        root: Any,
+        on_open: Callable[[OpenedAsset], None],
+        *,
+        env: Mapping[str, str] | None = None,
+        repak_path: str | os.PathLike[str] | None = None,
+    ) -> None:
+        if tk is None or ttk is None or filedialog is None:
+            detail = (
+                str(_TK_IMPORT_ERROR)
+                if _TK_IMPORT_ERROR
+                else "Tk is unavailable"
+            )
+            raise GuiUnavailableError(
+                f"desktop UI is not available ({detail})"
+            )
+        if not callable(on_open):
+            raise CreatorError("on_open must be callable")
+        self._root = root
+        self._on_open = on_open
+        self._env = dict(os.environ if env is None else env)
+        if repak_path is not None and not self._env.get(
+            "MOONANCHOR_REPAK"
+        ):
+            self._env["MOONANCHOR_REPAK"] = os.fspath(repak_path)
+        self._window = tk.Toplevel(root)
+        self._window.title("Asset Browser - MOON ANCHOR")
+        self._window.configure(bg=BG)
+        self._window.geometry("1020x640")
+        self._window.minsize(760, 480)
+        self._browser: AssetBrowser | None = None
+        self._items: dict[str, BrowserAsset] = {}
+        self._heading_family = _pick_family(
+            root,
+            ("Bahnschrift", "Segoe UI Semibold", "Segoe UI"),
+            "Segoe UI",
+        )
+        self._body_family = _pick_family(
+            root,
+            ("Segoe UI", "Noto Sans", "DejaVu Sans"),
+            "Segoe UI",
+        )
+        self._build()
+        self._window.protocol("WM_DELETE_WINDOW", self.close)
+
+    def _build(self) -> None:
+        header = tk.Frame(self._window, bg=BG)
+        header.pack(fill="x", padx=20, pady=(14, 6))
+        tk.Label(
+            header,
+            text="Asset Browser",
+            bg=BG,
+            fg=TEXT,
+            font=(self._heading_family, 17, "bold"),
+            anchor="w",
+        ).pack(anchor="w")
+        tk.Label(
+            header,
+            text=(
+                "Search supported local assets and open them in the Mod "
+                "Creator. Extracted game content stays in your local folder "
+                "or cache."
+            ),
+            bg=BG,
+            fg=MUTED,
+            font=(self._body_family, 9),
+            anchor="w",
+            justify="left",
+            wraplength=960,
+        ).pack(anchor="w", pady=(2, 0))
+
+        source = tk.Frame(
+            self._window,
+            bg=SURFACE,
+            highlightbackground=BORDER,
+            highlightthickness=1,
+        )
+        source.pack(fill="x", padx=20, pady=(4, 8))
+        self._folder_var = tk.StringVar(master=self._window, value="")
+        row = tk.Frame(source, bg=SURFACE)
+        row.pack(fill="x", padx=12, pady=(10, 4))
+        tk.Label(
+            row,
+            text="Assets folder",
+            bg=SURFACE,
+            fg=TEXT,
+            font=(self._body_family, 9),
+            width=12,
+            anchor="w",
+        ).pack(side="left")
+        entry = ttk.Entry(row, textvariable=self._folder_var)
+        entry.pack(side="left", fill="x", expand=True, padx=(6, 8))
+        load = ttk.Button(row, text="Load", command=self._load_folder)
+        load.pack(side="left")
+        browse = ttk.Button(
+            row, text="Browse...", command=self._browse_folder
+        )
+        browse.pack(side="left", padx=(6, 0))
+        row2 = tk.Frame(source, bg=SURFACE)
+        row2.pack(fill="x", padx=12, pady=(0, 10))
+        profile = ttk.Button(
+            row2,
+            text="Use game profile",
+            command=self._load_profile,
+        )
+        profile.pack(side="left")
+        catalog = ttk.Button(
+            row2,
+            text="Open catalog file...",
+            command=self._load_catalog,
+        )
+        catalog.pack(side="left", padx=(6, 0))
+        self._source_status = tk.StringVar(
+            master=self._window,
+            value=(
+                "Choose a local assets folder, a catalog file, or the "
+                "configured game profile."
+            ),
+        )
+        tk.Label(
+            row2,
+            textvariable=self._source_status,
+            bg=SURFACE,
+            fg=MUTED,
+            font=(self._body_family, 8),
+            anchor="w",
+        ).pack(side="left", fill="x", expand=True, padx=(10, 0))
+
+        filters = tk.Frame(self._window, bg=BG)
+        filters.pack(fill="x", padx=20, pady=(0, 6))
+        tk.Label(
+            filters,
+            text="Search",
+            bg=BG,
+            fg=TEXT,
+            font=(self._body_family, 9),
+        ).pack(side="left")
+        self._search_var = tk.StringVar(master=self._window, value="")
+        search = ttk.Entry(filters, textvariable=self._search_var)
+        search.pack(side="left", fill="x", expand=True, padx=(6, 8))
+        search.bind("<KeyRelease>", lambda event: self._refresh())
+        self._type_var = tk.StringVar(
+            master=self._window, value="All types"
+        )
+        type_box = ttk.Combobox(
+            filters,
+            textvariable=self._type_var,
+            state="readonly",
+            values=(
+                "All types",
+                "unreal",
+                "localization",
+                "companion",
+                "script",
+                "pak",
+                "other",
+            ),
+            width=14,
+        )
+        type_box.pack(side="left")
+        type_box.bind("<<ComboboxSelected>>", lambda event: self._refresh())
+        self._capability_var = tk.StringVar(
+            master=self._window, value="All capabilities"
+        )
+        capability_box = ttk.Combobox(
+            filters,
+            textvariable=self._capability_var,
+            state="readonly",
+            values=(
+                "All capabilities",
+                "parameters",
+                "localization",
+            ),
+            width=16,
+        )
+        capability_box.pack(side="left", padx=(6, 0))
+        capability_box.bind(
+            "<<ComboboxSelected>>", lambda event: self._refresh()
+        )
+        self._supported_var = tk.BooleanVar(master=self._window, value=False)
+        ttk.Checkbutton(
+            filters,
+            text="Supported only",
+            variable=self._supported_var,
+            command=self._refresh,
+        ).pack(side="left", padx=(8, 0))
+
+        tree_frame = tk.Frame(
+            self._window,
+            bg=SURFACE,
+            highlightbackground=BORDER,
+            highlightthickness=1,
+        )
+        tree_frame.pack(
+            fill="both", expand=True, padx=20, pady=(0, 6)
+        )
+        self._tree = ttk.Treeview(
+            tree_frame,
+            columns=("type", "capabilities", "status"),
+            show="tree headings",
+            selectmode="browse",
+            height=12,
+        )
+        self._tree.heading("#0", text="ASSET PATH", anchor="w")
+        self._tree.heading("type", text="TYPE", anchor="w")
+        self._tree.heading(
+            "capabilities", text="CAPABILITIES", anchor="w"
+        )
+        self._tree.heading("status", text="STATUS", anchor="w")
+        self._tree.column(
+            "#0", width=560, minwidth=280, stretch=True, anchor="w"
+        )
+        self._tree.column(
+            "type", width=130, minwidth=90, stretch=False, anchor="w"
+        )
+        self._tree.column(
+            "capabilities",
+            width=170,
+            minwidth=100,
+            stretch=False,
+            anchor="w",
+        )
+        self._tree.column(
+            "status", width=110, minwidth=90, stretch=False, anchor="w"
+        )
+        scroll = ttk.Scrollbar(
+            tree_frame, orient="vertical", command=self._tree.yview
+        )
+        self._tree.configure(yscrollcommand=scroll.set)
+        self._tree.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+        self._tree.bind("<<TreeviewSelect>>", self._on_select)
+
+        self._detail_var = tk.StringVar(
+            master=self._window, value="Select an asset to inspect it."
+        )
+        tk.Label(
+            self._window,
+            textvariable=self._detail_var,
+            bg=BG,
+            fg=MUTED,
+            font=(self._body_family, 9),
+            anchor="w",
+            justify="left",
+            wraplength=960,
+        ).pack(fill="x", padx=20)
+
+        bottom = tk.Frame(self._window, bg=BG)
+        bottom.pack(fill="x", padx=20, pady=(4, 12))
+        self._status_var = tk.StringVar(
+            master=self._window, value="No assets loaded."
+        )
+        tk.Label(
+            bottom,
+            textvariable=self._status_var,
+            bg=BG,
+            fg=MUTED,
+            font=(self._body_family, 9),
+            anchor="w",
+        ).pack(side="left", fill="x", expand=True)
+        close = ttk.Button(bottom, text="Close", command=self.close)
+        close.pack(side="right")
+        open_button = ttk.Button(
+            bottom,
+            text="Open in Mod Creator",
+            command=self._open_selected,
+        )
+        open_button.pack(side="right", padx=(0, 8))
+
+    def exists(self) -> bool:
+        try:
+            return bool(self._window.winfo_exists())
+        except tk.TclError:
+            return False
+
+    def show(self) -> None:
+        if not self.exists():
+            return
+        try:
+            self._window.deiconify()
+            self._window.update_idletasks()
+            _apply_dark_titlebar(self._window)
+            self._window.lift()
+            self._window.focus_set()
+        except tk.TclError:
+            pass
+
+    def close(self) -> None:
+        try:
+            if self.exists():
+                self._window.destroy()
+        except tk.TclError:
+            pass
+
+    def _browse_folder(self) -> None:
+        path = filedialog.askdirectory(
+            parent=self._window,
+            title="Choose a folder of extracted assets",
+        )
+        if path:
+            self._folder_var.set(path)
+            self._load_folder()
+
+    def _load_folder(self) -> None:
+        path = self._folder_var.get().strip()
+        if not path:
+            self._browse_folder()
+            return
+        try:
+            catalog = catalog_from_directory(path)
+            source = DirectoryAssetSource(path, catalog)
+            self._browser = AssetBrowser(catalog, source)
+        except (BrowserError, ValueError, OSError) as exc:
+            messagebox.showerror(
+                "Asset browser", str(exc), parent=self._window
+            )
+            return
+        self._source_status.set(f"Local folder: {path}")
+        self._refresh()
+
+    def _load_catalog(self) -> None:
+        path = filedialog.askopenfilename(
+            parent=self._window,
+            title="Choose an asset catalog",
+            filetypes=(
+                ("Catalog files", "*.json *.txt"),
+                ("All files", "*.*"),
+            ),
+        )
+        if not path:
+            return
+        try:
+            from .adapters.record import AssetCatalog
+
+            catalog = AssetCatalog.load(path)
+            self._browser = AssetBrowser(catalog, None)
+        except (ValueError, OSError) as exc:
+            messagebox.showerror(
+                "Asset browser", str(exc), parent=self._window
+            )
+            return
+        self._source_status.set(
+            f"Catalog: {path} (configure a game profile to open assets)"
+        )
+        self._refresh()
+
+    def _load_profile(self) -> None:
+        try:
+            from .adapters.record import RecordProfile
+
+            profile = RecordProfile.from_environment(self._env)
+            source = profile.asset_source()
+            catalog = profile.load_catalog()
+            self._browser = AssetBrowser(catalog, source)
+        except (ValueError, OSError, RuntimeError) as exc:
+            messagebox.showerror(
+                "Asset browser",
+                "The game profile is not configured: " + str(exc),
+                parent=self._window,
+            )
+            return
+        self._source_status.set(f"Game profile: {profile.root}")
+        self._refresh()
+
+    def _refresh(self) -> None:
+        try:
+            self._tree.delete(*self._tree.get_children())
+        except tk.TclError:
+            return
+        self._items.clear()
+        if self._browser is None:
+            self._status_var.set("No assets loaded.")
+            return
+        asset_type = self._type_var.get()
+        capability = self._capability_var.get()
+        try:
+            results = self._browser.search(
+                self._search_var.get(),
+                asset_type=(
+                    None if asset_type == "All types" else asset_type
+                ),
+                capability=(
+                    None
+                    if capability == "All capabilities"
+                    else capability
+                ),
+                supported_only=bool(self._supported_var.get()),
+                limit=2000,
+            )
+        except BrowserError as exc:
+            self._status_var.set(str(exc))
+            return
+        for asset in results:
+            iid = f"asset::{len(self._items)}"
+            self._items[iid] = asset
+            self._tree.insert(
+                "",
+                "end",
+                iid=iid,
+                text=asset.path,
+                values=(
+                    asset.asset_type,
+                    ", ".join(asset.capabilities) or "-",
+                    "supported" if asset.supported else "unsupported",
+                ),
+            )
+        self._status_var.set(
+            f"{len(results)} asset(s) shown; "
+            f"{len(self._browser.assets())} in catalog."
+        )
+
+    def _on_select(self, _event: Any = None) -> None:
+        selection = self._tree.selection()
+        if not selection:
+            return
+        asset = self._items.get(selection[0])
+        if asset is None:
+            return
+        self._detail_var.set(f"{asset.path} - {asset.reason}")
+
+    def _open_selected(self) -> None:
+        selection = self._tree.selection()
+        if not selection or self._browser is None:
+            return
+        asset = self._items.get(selection[0])
+        if asset is None:
+            return
+        if not asset.supported:
+            messagebox.showinfo(
+                "Asset browser", asset.reason, parent=self._window
+            )
+            return
+        try:
+            opened = self._browser.open(asset.path)
+        except BrowserError as exc:
+            messagebox.showerror(
+                "Asset browser", str(exc), parent=self._window
+            )
+            return
+        self._on_open(opened)
 
 
 def run_gui(
@@ -3792,14 +4706,23 @@ def run_creator(
         if hide_console_if_owned:
             _hide_own_console_if_owned()
         try:
-            session = ModCreatorSession(
+            project = WorkbenchProject(
                 repak_path=repak_path,
                 env=values,
             )
             window = ModCreatorWindow(
-                root, session, standalone=True
+                root,
+                project.session,
+                project=project,
+                standalone=True,
             )
-        except (CreatorError, ValueError, OSError, RecursionError) as exc:
+        except (
+            CreatorError,
+            ProjectError,
+            ValueError,
+            OSError,
+            RecursionError,
+        ) as exc:
             messagebox.showerror(
                 "MOON ANCHOR Mod Creator",
                 f"MOON ANCHOR {__version__}\nCannot start: "
@@ -3818,6 +4741,7 @@ def run_creator(
 
 
 __all__ = [
+    "AssetBrowserWindow",
     "CreatorError",
     "CreatorExportResult",
     "CreatorField",

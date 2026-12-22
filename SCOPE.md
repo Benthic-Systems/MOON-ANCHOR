@@ -33,6 +33,14 @@ framework core plus an offline browser AP planner.
   Record game roots, per-user state defaults, `repak` discovery (including
   the bundled standalone executable), installed-mod
   `list`/`status`, and a running-game guard before apply.
+- A local-first Modding Workbench authoring layer: versioned
+  `.moonproject` project files that reference local assets by path and
+  SHA-256 without embedding game content; a searchable Asset Browser over
+  Record catalogs, local asset folders, and the configured game profile;
+  multi-asset Mod Creator editing for DataTable scalar cells, DataAsset
+  property paths, and `.locres` localization strings; project undo/redo,
+  reusable presets, conflict surfacing, and project-to-`.moonmod` export
+  through the existing build pipeline.
 - A desktop mod manager window (`gui`; also opened by the frozen Windows
   standalone executable with no arguments) and a terminal guided menu
   (`menu`) for installing `.moonmod` files, updating installed mods with

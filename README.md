@@ -79,9 +79,13 @@ operations.
 
 Choose **Mod Creator...** in the manager window (or run
 `moonanchor.exe creator` / `python -B -m moonanchor creator`) to edit
-supported parameters in local DataTable and DataAsset files and export a
-`.moonmod` bundle without hand-writing JSON. Editing and exporting stay
-separate from installation and never change game files. See the
+supported parameters in local DataTable, DataAsset, and `.locres` files and
+export a `.moonmod` bundle without hand-writing JSON. The creator saves
+versioned `.moonproject` files, searches local assets with the Asset Browser,
+keeps multi-asset edits together, and supports undo/redo and reusable presets.
+Editing and exporting stay separate from installation and never change game
+files. See
+[Workbench projects and the Asset Browser](docs/workbench-projects.md) and the
 [Mod Creator walkthrough](docs/mod-authors.md#mod-creator-desktop-walkthrough).
 
 Updates can be managed from the **Updates...** button in the window: check for
