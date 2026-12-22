@@ -999,8 +999,30 @@ std::vector<std::string> WrapParagraphToWidth(
 
         std::size_t End = Offsets[Best];
         std::size_t EndSpaceLength = 0;
-        if (End < Paragraph.size() &&
-            !IsLineBreakSpaceAt(Paragraph, End, EndSpaceLength))
+        bool bNeedsBreak = false;
+        if (End < Paragraph.size())
+        {
+            if (IsLineBreakSpaceAt(Paragraph, End, EndSpaceLength))
+            {
+                // Breaking here means the next line skips this whitespace,
+                // so validate the boundary on both sides of the whole run.
+                std::size_t AfterSpace = End;
+                while (AfterSpace < Paragraph.size() &&
+                       IsLineBreakSpaceAt(Paragraph, AfterSpace, EndSpaceLength))
+                {
+                    AfterSpace += EndSpaceLength;
+                }
+                bNeedsBreak =
+                    IsBoundaryAdjacentToBreakProhibited(Paragraph, End, Start) ||
+                    IsBoundaryAdjacentToBreakProhibited(Paragraph, AfterSpace, Start);
+            }
+            else
+            {
+                bNeedsBreak = true;
+            }
+        }
+
+        if (bNeedsBreak)
         {
             std::size_t Break = std::string::npos;
             for (std::size_t Scan = Start; Scan < End; Scan = AdvanceCodePoint(Paragraph, Scan))
