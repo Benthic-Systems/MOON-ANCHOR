@@ -495,6 +495,45 @@ void TestTrailingBidiWhitespace()
     EXPECT(TrimTrailingBidiWhitespace("").empty());
 }
 
+void TestTrailingBidiSplit()
+{
+    const std::string EnSpace = "\xE2\x80\x82";
+    const std::string FigureSpace = "\xE2\x80\x87";
+    const std::string Nbsp = "\xC2\xA0";
+    const std::string RLI = "\xE2\x81\xA7";
+    const std::string PDI = "\xE2\x81\xA9";
+
+    FBidiLineSplit Split = SplitTrailingBidiSequence("abc");
+    EXPECT(Split.Content == "abc");
+    EXPECT(Split.Trailing.empty());
+
+    Split = SplitTrailingBidiSequence("abc " + EnSpace);
+    EXPECT(Split.Content == "abc");
+    EXPECT(Split.Trailing == " " + EnSpace);
+
+    Split = SplitTrailingBidiSequence("A " + RLI + "\xD9\x85" + FigureSpace + PDI);
+    EXPECT(Split.Content == "A " + RLI + "\xD9\x85");
+    EXPECT(Split.Trailing == FigureSpace + PDI);
+
+    Split = SplitTrailingBidiSequence("abc" + Nbsp);
+    EXPECT(Split.Content == "abc" + Nbsp);
+    EXPECT(Split.Trailing.empty());
+}
+
+void TestFigureSpaceWrapping()
+{
+    const std::string FigureSpace = "\xE2\x80\x87";
+    const std::vector<std::string> Lines = WrapText("12" + FigureSpace + "345", 3);
+    std::string Joined;
+    for (const std::string& Line : Lines)
+    {
+        Joined += Line;
+        EXPECT(!(Line.size() >= FigureSpace.size() &&
+                 Line.compare(Line.size() - FigureSpace.size(), FigureSpace.size(), FigureSpace) == 0));
+    }
+    EXPECT(Joined == "12" + FigureSpace + "345");
+}
+
 void TestScrollBounds()
 {
     FScrollBounds Bounds = ComputeScrollBounds(100.0f, 500.0f);
@@ -548,6 +587,8 @@ int main()
     TestWrapTextToWidth();
     TestIsolateStripping();
     TestTrailingBidiWhitespace();
+    TestTrailingBidiSplit();
+    TestFigureSpaceWrapping();
     TestScrollBounds();
     TestSourceRules();
 

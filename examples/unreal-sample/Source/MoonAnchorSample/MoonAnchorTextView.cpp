@@ -284,6 +284,16 @@ void SMoonAnchorTextView::RebuildLayout(
                     LineStart + LineText.Len(), Paragraph.Len());
                 SearchFrom = LineEnd;
 
+                // UAX#9 L1 resets trailing whitespace and isolate controls to
+                // the paragraph level. Wrapping already removed the breakable
+                // part; draw what remains (for example U+2007) as one run at
+                // the paragraph-direction end of the line.
+                const MoonAnchorSample::FBidiLineSplit LineSplit =
+                    MoonAnchorSample::SplitTrailingBidiSequence(TCHAR_TO_UTF8(*LineText));
+                const FString ContentText = UTF8_TO_TCHAR(LineSplit.Content.c_str());
+                const int32 ContentEnd = FMath::Min(
+                    LineEnd, LineStart + ContentText.Len());
+
                 FMoonAnchorDisplayLine& Line = Lines.AddDefaulted_GetRef();
                 Line.Color = Color;
                 Line.Y = ContentHeight;
@@ -295,7 +305,7 @@ void SMoonAnchorTextView::RebuildLayout(
                 {
                     const int32 ClipStart = FMath::Max(LineStart, RunInfo.StartIndex);
                     const int32 ClipEnd = FMath::Min(
-                        LineEnd, RunInfo.StartIndex + RunInfo.Length);
+                        ContentEnd, RunInfo.StartIndex + RunInfo.Length);
                     if (ClipEnd <= ClipStart)
                     {
                         continue;
@@ -309,6 +319,30 @@ void SMoonAnchorTextView::RebuildLayout(
                         FontScale,
                         FontCache);
                     Line.Runs.Add(FMoonAnchorDisplayRun{Shaped});
+                    Line.Width +=
+                        static_cast<float>(Shaped->GetMeasuredWidth()) / FontScale;
+                    RunHeight = FMath::Max(
+                        RunHeight,
+                        static_cast<float>(Shaped->GetMaxTextHeight()) / FontScale + 2.0f);
+                }
+                if (ContentEnd < LineEnd)
+                {
+                    const FShapedGlyphSequenceRef Shaped = ShapeRun(
+                        Paragraph,
+                        ContentEnd,
+                        LineEnd - ContentEnd,
+                        FontSize,
+                        bRightToLeft,
+                        FontScale,
+                        FontCache);
+                    if (bRightToLeft)
+                    {
+                        Line.Runs.Insert(FMoonAnchorDisplayRun{Shaped}, 0);
+                    }
+                    else
+                    {
+                        Line.Runs.Add(FMoonAnchorDisplayRun{Shaped});
+                    }
                     Line.Width +=
                         static_cast<float>(Shaped->GetMeasuredWidth()) / FontScale;
                     RunHeight = FMath::Max(

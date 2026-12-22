@@ -28,6 +28,7 @@ public:
 
     virtual void BeginPlay() override;
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+    virtual void ReceivedPlayer() override;
     virtual void SetupInputComponent() override;
 
     void ScrollByLines(int32 Count);
@@ -36,6 +37,7 @@ public:
     void ScrollToBottom();
 
 private:
+    void InitializeLocalView();
     void LoadContent();
     void SetupSceneCamera();
     void CreateContentWidget();
@@ -66,4 +68,5 @@ private:
     TSharedPtr<SMoonAnchorTextView> ContentWidget;
     FString LoadError;
     bool bLoadError;
+    bool bViewInitialized;
 };

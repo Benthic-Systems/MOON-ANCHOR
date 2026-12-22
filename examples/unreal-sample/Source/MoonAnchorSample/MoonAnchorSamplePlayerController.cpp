@@ -16,12 +16,26 @@ AMoonAnchorSamplePlayerController::AMoonAnchorSamplePlayerController()
     ContentViewport = nullptr;
     ContentPlayer = nullptr;
     bLoadError = false;
+    bViewInitialized = false;
 }
 
 void AMoonAnchorSamplePlayerController::BeginPlay()
 {
     Super::BeginPlay();
-    if (!IsLocalController())
+    InitializeLocalView();
+}
+
+void AMoonAnchorSamplePlayerController::ReceivedPlayer()
+{
+    Super::ReceivedPlayer();
+    InitializeLocalView();
+}
+
+void AMoonAnchorSamplePlayerController::InitializeLocalView()
+{
+    // BeginPlay can run before SetPlayer assigns the local player, so this is
+    // also called from ReceivedPlayer and is idempotent once it succeeds.
+    if (bViewInitialized || !IsLocalController() || GetLocalPlayer() == nullptr)
     {
         return;
     }
@@ -29,6 +43,7 @@ void AMoonAnchorSamplePlayerController::BeginPlay()
     LoadContent();
     SetupSceneCamera();
     CreateContentWidget();
+    bViewInitialized = ContentWidget.IsValid();
 }
 
 void AMoonAnchorSamplePlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -63,6 +78,11 @@ void AMoonAnchorSamplePlayerController::SetupInputComponent()
 
 void AMoonAnchorSamplePlayerController::LoadContent()
 {
+    if (LoadedContent != nullptr || bLoadError)
+    {
+        return;
+    }
+
     FString Error;
     LoadedContent = UMoonAnchorContentLoader::LoadManifest(
         UMoonAnchorContentLoader::DefaultManifestPath(), Error);
@@ -86,6 +106,11 @@ void AMoonAnchorSamplePlayerController::LoadContent()
 
 void AMoonAnchorSamplePlayerController::SetupSceneCamera()
 {
+    if (ViewCamera != nullptr)
+    {
+        return;
+    }
+
     UWorld* World = GetWorld();
     if (World == nullptr)
     {

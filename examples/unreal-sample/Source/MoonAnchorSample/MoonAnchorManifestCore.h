@@ -103,6 +103,24 @@ std::string RemoveIsolatedText(const std::string& Text);
  */
 std::string TrimTrailingBidiWhitespace(const std::string& Text);
 
+/** A line split into content and its UAX#9 L1 trailing sequence. */
+struct FBidiLineSplit
+{
+    std::string Content;
+    std::string Trailing;
+};
+
+/**
+ * Split the UAX#9 L1 trailing sequence from a line.
+ *
+ * Trailing is the suffix made of bidirectional whitespace (WS, S, B) and
+ * isolate formatting characters (LRI, RLI, FSI, PDI). Display code draws that
+ * suffix in the paragraph direction instead of leaving each character in its
+ * resolved run. Non-breaking spaces that are not bidi whitespace (U+00A0,
+ * U+202F) are not part of the sequence.
+ */
+FBidiLineSplit SplitTrailingBidiSequence(const std::string& Text);
+
 /**
  * Wrap display text into lines of at most MaxColumns Unicode code points.
  *

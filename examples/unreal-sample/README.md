@@ -113,7 +113,8 @@ The Slate text view draws the content:
   isolate controls, is removed from every wrapped line before shaping, which
   is the visible result of UAX#9 L1 resetting the line-end sequence, so it can
   never be drawn on the wrong side of a mixed-direction line. Non-breaking
-  spaces such as U+2007 are never wrap points and stay attached to their text.
+  spaces such as U+2007 are never wrap points, stay attached to their text,
+  and are drawn in the paragraph direction when they remain at a line end.
 - Glyphs are shaped at the Slate layout scale, so text stays crisp and
   correctly sized on high-DPI displays; layout measurements are converted back
   to local units.
@@ -180,10 +181,10 @@ Verified in this repository without an engine:
 - The sample manifest and every content file pass the Python validator and
   importer.
 - `MoonAnchorManifestCore` compiles with a plain C++17 compiler and its
-  synthetic suite (312 checks) passes, including `<br>`/CRLF normalization,
+  synthetic suite (324 checks) passes, including `<br>`/CRLF normalization,
   measured-width wrapping, UTF-8-aware text wrapping, isolate stripping for
-  paragraph direction, bidi line-end trimming, figure-space preservation, and
-  scroll-range math.
+  paragraph direction, bidi line-end trimming and splitting, figure-space
+  preservation under emergency wrapping, and scroll-range math.
 - The `.uproject`, module wiring, config references, and declarative content
   extensions are checked by `tests/test_unreal_sample.py`.
 
@@ -200,6 +201,8 @@ C++ toolchain:
   world ends.
 - Run two local players in split-screen and confirm each overlay is confined
   to its own player sub-rect.
+- Confirm a player assigned after `BeginPlay` (for example a late PIE client)
+  still receives its overlay through `ReceivedPlayer`.
 - Point the loader at an invalid manifest and confirm the red error text is
   readable and scrollable when long.
 - Package the project and confirm `Content/MoonAnchor` is staged and readable

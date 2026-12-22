@@ -71,6 +71,8 @@ class UnrealSampleManifestTests(unittest.TestCase):
         source = SAMPLE / "Source" / "MoonAnchorSample"
         controller = (source / "MoonAnchorSamplePlayerController.cpp").read_text(encoding="utf-8")
         self.assertIn("IsLocalController()", controller)
+        self.assertIn("GetLocalPlayer()", controller)
+        self.assertIn("ReceivedPlayer", controller)
         self.assertIn("AddViewportWidgetForPlayer", controller)
         self.assertIn("RemoveViewportWidgetForPlayer", controller)
 
@@ -80,6 +82,7 @@ class UnrealSampleManifestTests(unittest.TestCase):
 
         view = (source / "MoonAnchorTextView.cpp").read_text(encoding="utf-8")
         self.assertIn("RemoveIsolatedText", view)
+        self.assertIn("SplitTrailingBidiSequence", view)
 
     def test_portable_core_tests_compile_and_pass(self):
         compiler = next(

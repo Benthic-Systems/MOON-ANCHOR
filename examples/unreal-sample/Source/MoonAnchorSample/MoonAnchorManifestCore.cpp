@@ -867,6 +867,37 @@ std::size_t AdvanceCodePoint(const std::string& Text, std::size_t Offset)
     return Offset + Length <= Text.size() ? Offset + Length : Text.size();
 }
 
+bool IsNonBreakingSpaceAt(const std::string& Text, std::size_t Offset)
+{
+    if (Offset >= Text.size())
+    {
+        return false;
+    }
+    std::size_t Length = 0;
+    return IsNonBreakingSpace(DecodeCodePoint(Text, Offset, Length));
+}
+
+bool IsBoundaryAdjacentToNonBreakingSpace(
+    const std::string& Text,
+    std::size_t Boundary,
+    std::size_t Start)
+{
+    if (Boundary > Start)
+    {
+        std::size_t Previous = Boundary - 1;
+        while (Previous > Start &&
+               (static_cast<unsigned char>(Text[Previous]) & 0xC0) == 0x80)
+        {
+            --Previous;
+        }
+        if (IsNonBreakingSpaceAt(Text, Previous))
+        {
+            return true;
+        }
+    }
+    return IsNonBreakingSpaceAt(Text, Boundary);
+}
+
 bool IsLineBreakSpaceAt(const std::string& Text, std::size_t Offset, std::size_t& OutLength)
 {
     OutLength = 1;
@@ -952,6 +983,20 @@ std::vector<std::string> WrapParagraphToWidth(
             if (Break != std::string::npos && Break > Start)
             {
                 End = Break;
+            }
+            else
+            {
+                // Emergency break inside a long token: prefer a boundary that
+                // does not separate a non-breaking space from its neighbors.
+                for (std::size_t Index = Best; Index > 0; --Index)
+                {
+                    if (!IsBoundaryAdjacentToNonBreakingSpace(
+                            Paragraph, Offsets[Index], Start))
+                    {
+                        End = Offsets[Index];
+                        break;
+                    }
+                }
             }
         }
 
@@ -1274,6 +1319,32 @@ std::string TrimTrailingBidiWhitespace(const std::string& Text)
         Scan = Start;
     }
     return Text.substr(0, End);
+}
+
+FBidiLineSplit SplitTrailingBidiSequence(const std::string& Text)
+{
+    std::size_t Start = Text.size();
+    while (Start > 0)
+    {
+        std::size_t CodeStart = Start - 1;
+        while (CodeStart > 0 &&
+               (static_cast<unsigned char>(Text[CodeStart]) & 0xC0) == 0x80)
+        {
+            --CodeStart;
+        }
+        std::size_t Length = 0;
+        const std::uint32_t CodePoint = DecodeCodePoint(Text, CodeStart, Length);
+        if (!IsBidiWhitespace(CodePoint) && !IsIsolateControl(CodePoint))
+        {
+            break;
+        }
+        Start = CodeStart;
+    }
+
+    FBidiLineSplit Result;
+    Result.Content = Text.substr(0, Start);
+    Result.Trailing = Text.substr(Start);
+    return Result;
 }
 
 std::vector<std::string> WrapText(const std::string& Text, std::size_t MaxColumns)
