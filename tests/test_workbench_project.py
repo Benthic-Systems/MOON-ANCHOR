@@ -235,6 +235,95 @@ class WorkbenchProjectTests(unittest.TestCase):
         self.assertEqual(reopened.edits()[0].status, EDIT_ACTIVE)
         self.assertEqual(reopened.asset_status(DT_TARGET)[0], "loaded")
 
+    def _variant_datatable_files(self) -> dict[str, bytes]:
+        variant = ModCreatorSession()
+        variant.load_asset_file(self.dt_path, target=DT_TARGET)
+        field = next(
+            item
+            for item in variant.fields()
+            if item.editable
+            and item.control == "int"
+            and item.display_path != "Alpha.Level"
+        )
+        variant.set_field_text(
+            field.field_id, str(int(field.original) + 1)
+        )
+        variant.set_metadata(
+            mod_id="variant",
+            title="Variant",
+            description="Synthetic variant asset.",
+        )
+        manifest = variant.write_project(self.base / "variant-project")
+        built = build_mod(
+            manifest,
+            MemoryAssetSource({DT_TARGET: self.datatable_bundle}),
+            record_registry(),
+        )
+        return {Path(item.path).name: item.data for item in built.files}
+
+    def test_replacing_a_loaded_asset_with_new_bytes_keeps_edits_stale(self):
+        project = self.new_project()
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        level = self.field(project, "Alpha.Level")
+        project.set_field_text(level.field_id, "9")
+        project.save(self.project_path)
+
+        variant = self._variant_datatable_files()
+        self.dt_path.write_bytes(variant["DT_Test.uasset"])
+        self.dt_path.with_suffix(".uexp").write_bytes(
+            variant["DT_Test.uexp"]
+        )
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        self.assertEqual(
+            [asset.target for asset in project.assets()], [DT_TARGET]
+        )
+        self.assertEqual(project.edits()[0].status, EDIT_STALE)
+        with self.assertRaisesRegex(ProjectError, "Resolve project issues"):
+            project.preflight()
+
+        original_dir = self.base / "original"
+        original_dir.mkdir()
+        original_dt = original_dir / "DT_Test.uasset"
+        original_dt.write_bytes(
+            self.datatable_bundle.files["DT_Test.uasset"]
+        )
+        (original_dir / "DT_Test.uexp").write_bytes(
+            self.datatable_bundle.files["DT_Test.uexp"]
+        )
+        project.add_asset_file(original_dt, target=DT_TARGET)
+        self.assertEqual(project.edits()[0].status, EDIT_ACTIVE)
+        self.assertEqual(project.edits()[0].value, 9)
+
+    def test_readding_with_different_target_capitalization_stays_unique(self):
+        project = self.new_project()
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        level = self.field(project, "Alpha.Level")
+        project.set_field_text(level.field_id, "9")
+        project.save(self.project_path)
+        self.dt_path.unlink()
+        loaded = WorkbenchProject.load(self.project_path)
+        self.assertEqual(loaded.asset_status(DT_TARGET)[0], "missing")
+
+        new_dir = self.base / "case" / "Record" / "Content" / "Test"
+        new_dir.mkdir(parents=True)
+        new_dt = new_dir / "DT_Test.uasset"
+        new_dt.write_bytes(self.datatable_bundle.files["DT_Test.uasset"])
+        (new_dir / "DT_Test.uexp").write_bytes(
+            self.datatable_bundle.files["DT_Test.uexp"]
+        )
+        loaded.add_asset_file(
+            new_dt, target="Record/Content/Test/DT_TEST.uasset"
+        )
+        self.assertEqual(
+            [asset.target for asset in loaded.assets()], [DT_TARGET]
+        )
+        path = self.base / "case.moonproject"
+        loaded.save(path)
+        reopened = WorkbenchProject.load(path)
+        self.assertEqual(
+            [asset.target for asset in reopened.assets()], [DT_TARGET]
+        )
+
     def test_multi_asset_edits_and_conflict_surfacing(self):
         project = self.new_project()
         self.load_both(project)

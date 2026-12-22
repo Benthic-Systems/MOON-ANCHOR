@@ -41,6 +41,7 @@ from .creator import (
     ModCreatorSession,
     ModMetadata,
     _values_equal,
+    derive_target_path,
 )
 
 PROJECT_FORMAT_VERSION = "1.0.0"
@@ -322,6 +323,7 @@ class WorkbenchProject:
         self._assets: dict[str, ProjectAsset] = {}
         self._asset_order: list[str] = []
         self._asset_status: dict[str, tuple[str, str]] = {}
+        self._replaced_assets: set[str] = set()
         self._edits: dict[str, ProjectEdit] = {}
         self._edit_order: list[str] = []
         self._presets: dict[str, ProjectPreset] = {}
@@ -422,6 +424,16 @@ class WorkbenchProject:
             path = self._path.parent / path
         return Path(os.path.abspath(path))
 
+    def _canonical_target(self, target: str) -> str:
+        folded = target.casefold()
+        for existing in self._asset_order:
+            if existing.casefold() == folded:
+                return existing
+        return target
+
+    def _loaded_targets(self) -> set[str]:
+        return {item.target for item in self._session.assets()}
+
     def _record_asset(
         self,
         info: Any,
@@ -442,6 +454,7 @@ class WorkbenchProject:
             files=files,
         )
         if asset.target in self._assets:
+            self._replaced_assets.add(asset.target)
             self._assets[asset.target] = asset
         else:
             self._assets[asset.target] = asset
@@ -457,15 +470,25 @@ class WorkbenchProject:
         *,
         target: str | None = None,
     ) -> ProjectAsset:
-        if any(asset.source_type == "file" and Path(
-            asset.source_path
-        ) == Path(os.path.abspath(path)) for asset in self._assets.values()):
-            raise ProjectError("That asset file is already part of the project.")
-        info = self._session.load_asset_file(path, target=target)
+        try:
+            file_path = Path(os.fspath(path))
+        except (TypeError, ValueError) as exc:
+            raise ProjectError("Choose a local asset file.") from exc
+        target_text = (
+            derive_target_path(file_path)
+            if target is None or not str(target).strip()
+            else str(target).strip()
+        )
+        canonical = self._canonical_target(target_text)
+        if canonical in self._loaded_targets():
+            self._session.remove_asset(canonical)
+        info = self._session.load_asset_file(
+            file_path, target=canonical
+        )
         return self._record_asset(
             info,
             source_type="file",
-            source_path=str(Path(os.path.abspath(path))),
+            source_path=str(Path(os.path.abspath(file_path))),
         )
 
     def add_asset_bundle(
@@ -476,7 +499,10 @@ class WorkbenchProject:
         cache_root: str | os.PathLike[str] | None = None,
         cache_asset_path: str | None = None,
     ) -> ProjectAsset:
-        info = self._session.load_asset_bundle(target, bundle)
+        canonical = self._canonical_target(target)
+        if canonical in self._loaded_targets():
+            self._session.remove_asset(canonical)
+        info = self._session.load_asset_bundle(canonical, bundle)
         if cache_root is None:
             raise ProjectError(
                 "A cache root is required to reference an extracted asset "
@@ -612,6 +638,26 @@ class WorkbenchProject:
                 detail=(
                     "Source asset files changed since the project was saved; "
                     "review the edit before applying it."
+                ),
+            )
+            return
+        expected_digest = edit.provenance.get("asset_digest")
+        current_digest = _asset_digest(
+            self._session.asset_file_hashes(edit.asset)
+        )
+        if (
+            isinstance(expected_digest, str)
+            and expected_digest != current_digest
+        ) or (
+            expected_digest is None
+            and edit.asset in self._replaced_assets
+        ):
+            self._edits[key] = replace(
+                edit,
+                status=EDIT_STALE,
+                detail=(
+                    "Asset bytes differ from the version this edit was "
+                    "saved against; review the edit before applying it."
                 ),
             )
             return
@@ -1224,6 +1270,14 @@ class WorkbenchProject:
             item.get("provenance"), "Edit provenance"
         )
         _plain_value(provenance, "Edit provenance")
+        digest = provenance.get("asset_digest")
+        if digest is not None and (
+            not isinstance(digest, str)
+            or not _SHA256_RE.fullmatch(digest)
+        ):
+            raise ProjectError(
+                "Edit provenance asset_digest must be a lowercase SHA-256."
+            )
         return ProjectEdit(
             asset=asset,
             op=op,

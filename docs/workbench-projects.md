@@ -119,6 +119,12 @@ Relative paths resolve against the project file's directory. Project files
 store references and SHA-256 pins, never base game asset bytes. Keep asset
 files and caches out of anything you distribute.
 
+Asset targets are compared case-insensitively. Re-adding an asset for an
+existing target (including a `changed` asset that is already loaded) replaces
+its source reference in place and preserves its edits. If the new bytes differ
+from the version an edit was saved against, the edit becomes `stale` and must
+be reviewed before export; restoring the original bytes re-activates it.
+
 ### Validation and limits
 
 - Maximum project file size: 8 MiB.
