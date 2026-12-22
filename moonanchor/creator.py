@@ -1410,8 +1410,9 @@ class ModCreatorSession:
                     "Target asset path must end with lowercase '.locres' "
                     "for a .locres file."
                 )
+            target_name = validated_target.rsplit("/", 1)[-1]
             bundle = AssetBundle(
-                {file_path.name: _read_local_file(file_path, ".locres file")}
+                {target_name: _read_local_file(file_path, ".locres file")}
             )
         return self.load_asset_bundle(
             validated_target, bundle, source_path=file_path
@@ -1468,6 +1469,12 @@ class ModCreatorSession:
                 raise CreatorError(
                     "A .locres bundle must contain one file and target a "
                     "'.locres' asset path."
+                )
+            bundle_name = next(iter(bundle.files))
+            target_name = validated_target.rsplit("/", 1)[-1]
+            if bundle_name != target_name:
+                bundle = AssetBundle(
+                    {target_name: bundle.files[bundle_name]}
                 )
         elif has_uasset:
             if not validated_target.endswith(".uasset"):
@@ -1904,8 +1911,15 @@ class ModCreatorSession:
             raise CreatorError(
                 "Output file must use the .moonmod extension."
             )
+        overwrite_output = False
         if output.exists() or output.is_symlink():
-            raise CreatorError(f"Output file already exists: {output}")
+            if not overwrite:
+                raise CreatorError(f"Output file already exists: {output}")
+            if output.is_symlink() or not output.is_file():
+                raise CreatorError(
+                    f"Output path is not a regular file: {output}"
+                )
+            overwrite_output = True
         source = self._source()
         repak = self._resolve_repak()
         temp_context: tempfile.TemporaryDirectory[str] | None = None
@@ -1955,9 +1969,30 @@ class ModCreatorSession:
                         build_result, Path(stage_temp) / "stage"
                     )
                     staged = load_staged_build(stage_path)
-                    bundle = build_mod_bundle(
-                        staged, manifest_path, output, repak
-                    )
+                    publish_path = output
+                    if overwrite_output:
+                        output.parent.mkdir(parents=True, exist_ok=True)
+                        descriptor, temporary = tempfile.mkstemp(
+                            prefix=".tmp-",
+                            suffix=BUNDLE_SUFFIX,
+                            dir=output.parent,
+                        )
+                        os.close(descriptor)
+                        os.unlink(temporary)
+                        publish_path = Path(temporary)
+                    try:
+                        bundle = build_mod_bundle(
+                            staged, manifest_path, publish_path, repak
+                        )
+                        if overwrite_output:
+                            os.replace(publish_path, output)
+                            bundle = replace(bundle, path=output)
+                    finally:
+                        if overwrite_output:
+                            try:
+                                publish_path.unlink(missing_ok=True)
+                            except OSError:
+                                pass
             except CreatorError:
                 raise
             except (

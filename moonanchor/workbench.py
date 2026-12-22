@@ -441,8 +441,11 @@ class WorkbenchProject:
             cache_asset_path=cache_asset_path,
             files=files,
         )
-        self._assets[asset.target] = asset
-        self._asset_order.append(asset.target)
+        if asset.target in self._assets:
+            self._assets[asset.target] = asset
+        else:
+            self._assets[asset.target] = asset
+            self._asset_order.append(asset.target)
         self._asset_status[asset.target] = ("loaded", "")
         self._rebind_all()
         self._reset_history()
@@ -550,7 +553,26 @@ class WorkbenchProject:
                     continue
                 key = field_edit_key(field)
                 active.add(key)
-                self._put_edit(self._edit_from_field(field))
+                edit = self._edit_from_field(field)
+                state, detail = self._asset_status.get(
+                    edit.asset, ("missing", "Asset is not loaded.")
+                )
+                if state == "changed":
+                    edit = replace(
+                        edit,
+                        status=EDIT_STALE,
+                        detail=(
+                            "Source asset files changed since the project "
+                            "was saved; review the edit before applying it."
+                        ),
+                    )
+                elif state == "missing":
+                    edit = replace(
+                        edit,
+                        status=EDIT_MISSING_ASSET,
+                        detail=detail or "Asset source is missing.",
+                    )
+                self._put_edit(edit)
         for key in list(self._edit_order):
             edit = self._edits[key]
             if edit.status == EDIT_ACTIVE and key not in active:
@@ -830,6 +852,17 @@ class WorkbenchProject:
                 "Resolve conflicting operations before exporting: "
                 + "; ".join(conflicts)
             )
+        for edit in self._edits.values():
+            if edit.status != EDIT_ACTIVE:
+                continue
+            state, _detail = self._asset_status.get(
+                edit.asset, ("missing", "Asset is not loaded.")
+            )
+            if state != "loaded":
+                raise ProjectError(
+                    f"Asset {edit.asset} is {state}; reload it before "
+                    "exporting."
+                )
         if not self._session.modified_count:
             raise ProjectError("Add at least one edit before exporting.")
 

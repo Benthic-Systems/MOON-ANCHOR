@@ -152,19 +152,16 @@ class ModCreatorSessionTests(unittest.TestCase):
         )
 
     def test_locres_asset_edit_and_preflight(self):
-        path = (
-            self.base
-            / "Record"
-            / "Content"
-            / "Localization"
-            / "Game"
-            / "en"
-            / "Game.locres"
-        )
+        target = "Record/Content/Localization/Game/en/Game.locres"
+        path = self.base / "Localization" / "Local.locres"
         path.parent.mkdir(parents=True)
         path.write_bytes(build_locres())
-        info = self.session.load_asset_file(path)
+        info = self.session.load_asset_file(path, target=target)
         self.assertEqual(info.kind, "locres")
+        self.assertEqual(
+            tuple(self.session.asset_bundle(info.target).files),
+            ("Game.locres",),
+        )
         self.assertEqual(info.codec_id, "record.locres")
         self.assertIn("LocRes", info.display_name)
         field = next(
@@ -192,6 +189,14 @@ class ModCreatorSessionTests(unittest.TestCase):
         preflight = self.session.preflight()
         self.assertEqual(len(preflight.operations), 1)
         self.assertIn("locres.replace_string", preflight.report())
+        manifest_path = self.session.write_project(
+            self.base / "locres-project"
+        )
+        source = MemoryAssetSource(
+            {info.target: self.session.asset_bundle(info.target)}
+        )
+        built = build_mod(manifest_path, source, record_registry())
+        self.assertEqual([item.path for item in built.files], [target])
 
     def test_datatable_scalar_edit_reset_and_unsupported_fields(self):
         self.session.load_asset_file(self.dt_path, target=DT_TARGET)

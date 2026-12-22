@@ -193,8 +193,47 @@ class WorkbenchProjectTests(unittest.TestCase):
         self.assertEqual(state, "changed")
         self.assertIn("differ", detail)
         self.assertEqual(changed.edits()[0].status, EDIT_STALE)
+        level = next(
+            field
+            for field in changed.session.fields()
+            if field.display_path == "Alpha.Level" and field.editable
+        )
+        changed.set_field_text(level.field_id, "11")
+        self.assertEqual(changed.edits()[0].status, EDIT_STALE)
         with self.assertRaisesRegex(ProjectError, "Resolve project issues"):
             changed.preflight()
+        with self.assertRaisesRegex(ProjectError, "Resolve project issues"):
+            changed.export_bundle(self.base / "changed.moonmod")
+
+    def test_readding_a_missing_asset_replaces_its_target(self):
+        project = self.new_project()
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        level = self.field(project, "Alpha.Level")
+        project.set_field_text(level.field_id, "9")
+        project.save(self.project_path)
+        self.dt_path.unlink()
+        loaded = WorkbenchProject.load(self.project_path)
+        self.assertEqual(loaded.asset_status(DT_TARGET)[0], "missing")
+
+        new_dir = (
+            self.base / "new-location" / "Record" / "Content" / "Test"
+        )
+        new_dir.mkdir(parents=True)
+        new_dt = new_dir / "DT_Test.uasset"
+        new_dt.write_bytes(self.datatable_bundle.files["DT_Test.uasset"])
+        (new_dir / "DT_Test.uexp").write_bytes(
+            self.datatable_bundle.files["DT_Test.uexp"]
+        )
+        loaded.add_asset_file(new_dt, target=DT_TARGET)
+        self.assertEqual(
+            [asset.target for asset in loaded.assets()], [DT_TARGET]
+        )
+        self.assertEqual(loaded.edits()[0].status, EDIT_ACTIVE)
+        reopened_path = self.base / "reopened.moonproject"
+        loaded.save(reopened_path)
+        reopened = WorkbenchProject.load(reopened_path)
+        self.assertEqual(reopened.edits()[0].status, EDIT_ACTIVE)
+        self.assertEqual(reopened.asset_status(DT_TARGET)[0], "loaded")
 
     def test_multi_asset_edits_and_conflict_surfacing(self):
         project = self.new_project()
@@ -315,6 +354,11 @@ class WorkbenchProjectTests(unittest.TestCase):
                 self.base / "dist" / "second.moonmod",
                 project_dir=self.base / "exported",
             )
+        with self.assertRaisesRegex(CreatorError, "already exists"):
+            project.export_bundle(output)
+        again = project.export_bundle(output, overwrite=True)
+        self.assertEqual(again.path, output)
+        self.assertEqual(load_mod_bundle(output).mod_id, "creator-demo")
 
     def test_existing_mod_creator_compatibility(self):
         project = self.new_project()
@@ -369,6 +413,33 @@ class WorkbenchProjectTests(unittest.TestCase):
         with self.assertRaisesRegex(ProjectError, "already exists"):
             project.save(other)
         self.assertTrue(project.save(other, overwrite=True).is_file())
+
+    def test_project_cli_export_passes_overwrite(self):
+        project = mock.Mock()
+        result = mock.Mock()
+        result.mod_id = "creator-demo"
+        result.path = self.base / "out.moonmod"
+        result.size = 1
+        result.sha256 = "a" * 64
+        project.export_bundle.return_value = result
+        with mock.patch.object(
+            WorkbenchProject, "load", return_value=project
+        ) as load, redirect_stdout(io.StringIO()):
+            code = cli_module.main(
+                [
+                    "project",
+                    "export",
+                    "demo.moonproject",
+                    "--output",
+                    str(self.base / "out.moonmod"),
+                    "--overwrite",
+                ]
+            )
+        self.assertEqual(code, 0)
+        load.assert_called_once()
+        project.export_bundle.assert_called_once_with(
+            self.base / "out.moonmod", overwrite=True
+        )
 
     def test_project_cli_validate_and_assets(self):
         project = self.new_project()
