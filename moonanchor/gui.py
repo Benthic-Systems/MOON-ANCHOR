@@ -1757,6 +1757,12 @@ class ModManagerWindow:
                 parent=self._root,
             )
             return False
+        creator = self._creator_window
+        if creator is not None and not creator.confirm_discard(
+            "Install the update and restart MOON ANCHOR"
+        ):
+            self._set_status("Update cancelled.", "normal")
+            return False
         self._set_busy(True)
         self._set_status(
             f"Downloading MOON ANCHOR {check.latest_version}...", "info"
@@ -2459,20 +2465,24 @@ class ModCreatorWindow:
         except tk.TclError:
             pass
 
+    def confirm_discard(self, action: str = "Close Mod Creator") -> bool:
+        """Return true when pending edits may be discarded."""
+        count = self._session.modified_count
+        if not count or messagebox is None:
+            return True
+        return bool(
+            messagebox.askyesno(
+                "Discard edits?",
+                f"{count} edit(s) are still loaded and will be discarded. "
+                f"{action} anyway?",
+                parent=self._window,
+            )
+        )
+
     def close(self, *, confirm: bool = True) -> None:
         if self._closed:
             return
-        if (
-            confirm
-            and self._session.modified_count
-            and messagebox is not None
-            and not messagebox.askyesno(
-                "Discard edits?",
-                f"{self._session.modified_count} edit(s) are still loaded. "
-                "Close Mod Creator and discard them?",
-                parent=self._window,
-            )
-        ):
+        if confirm and not self.confirm_discard():
             return
         self._closed = True
         try:

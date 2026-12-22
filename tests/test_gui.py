@@ -1054,6 +1054,51 @@ class TkWindowSmokeTests(unittest.TestCase):
         self.assertTrue(creator._closed)
         self.assertTrue(self.window._closing)
 
+    def test_in_app_update_consults_creator_edits(self):
+        check = SimpleNamespace(
+            update_available=True,
+            latest_version="9.9.9",
+            release_url="https://example.invalid",
+        )
+        creator = SimpleNamespace(
+            confirm_discard=mock.Mock(return_value=False)
+        )
+        self.window._creator_window = creator
+        self.addCleanup(setattr, self.window, "_creator_window", None)
+        with mock.patch.object(
+            gui_module.updater_module,
+            "self_update_install_dir",
+            return_value=self.base / "app",
+        ), mock.patch.object(
+            gui_module.updater_module, "stage_update"
+        ) as stage_update, mock.patch.object(
+            gui_module.updater_module, "launch_update_helper"
+        ) as launch_helper:
+            self.assertFalse(self.window._install_app_update(check))
+        creator.confirm_discard.assert_called_once()
+        stage_update.assert_not_called()
+        launch_helper.assert_not_called()
+        self.assertIn("Update cancelled", self.window._status_var.get())
+
+        creator.confirm_discard.reset_mock()
+        creator.confirm_discard.return_value = True
+        with mock.patch.object(
+            gui_module.updater_module,
+            "self_update_install_dir",
+            return_value=self.base / "app",
+        ), mock.patch.object(
+            gui_module.updater_module,
+            "stage_update",
+            return_value=self.base / "staged",
+        ), mock.patch.object(
+            gui_module.updater_module, "launch_update_helper"
+        ) as launch_helper, mock.patch.object(
+            self.window._root, "destroy"
+        ):
+            self.assertTrue(self.window._install_app_update(check))
+        creator.confirm_discard.assert_called_once()
+        launch_helper.assert_called_once()
+
 
 class ModCreatorTreeLabelTests(unittest.TestCase):
     def test_root_array_index_is_visible_for_dataasset_fields(self):
