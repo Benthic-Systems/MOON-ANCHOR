@@ -1475,8 +1475,19 @@ std::vector<std::string> WrapTextToWidth(
                 LineSeparator == std::string::npos
                     ? std::string::npos
                     : LineSeparator - SegmentStart);
-            const std::vector<std::string> Wrapped =
-                WrapParagraphToWidth(Segment, MaxWidth, Measure);
+            // Report offsets relative to the whole paragraph so a measure
+            // that uses paragraph context stays aligned across separators.
+            const std::vector<std::string> Wrapped = WrapParagraphToWidth(
+                Segment,
+                MaxWidth,
+                [&Measure, &Paragraph, SegmentStart](
+                    const std::string&, std::size_t SegmentOffsetStart, std::size_t SegmentOffsetEnd)
+                {
+                    return Measure(
+                        Paragraph,
+                        SegmentStart + SegmentOffsetStart,
+                        SegmentStart + SegmentOffsetEnd);
+                });
             Lines.insert(Lines.end(), Wrapped.begin(), Wrapped.end());
             if (LineSeparator == std::string::npos)
             {

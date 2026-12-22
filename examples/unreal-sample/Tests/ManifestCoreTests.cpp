@@ -468,6 +468,24 @@ void TestWrapTextToWidth()
         {"X", "12" + FigureSpace + "345"});
 }
 
+void TestLineSeparatorOffsets()
+{
+    std::size_t MaxStart = 0;
+    const auto RecordingMeasure =
+        [&MaxStart](const std::string&, std::size_t Start, std::size_t) {
+            if (Start > MaxStart)
+            {
+                MaxStart = Start;
+            }
+            return 1.0f;
+        };
+
+    ExpectLines(
+        WrapTextToWidth("iiii\xE2\x80\xA8" "WWWW", 100.0f, RecordingMeasure),
+        {"iiii", "WWWW"});
+    EXPECT(MaxStart == 7);
+}
+
 void TestIsolateStripping()
 {
     const std::string LRI = "\xE2\x81\xA6";
@@ -662,6 +680,7 @@ int main()
     TestWrapText();
     TestNormalizeLineBreaks();
     TestWrapTextToWidth();
+    TestLineSeparatorOffsets();
     TestIsolateStripping();
     TestTrailingBidiWhitespace();
     TestTrailingBidiSplit();
