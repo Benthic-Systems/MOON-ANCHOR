@@ -255,16 +255,41 @@ void SMoonAnchorTextView::RebuildLayout(
                     Paragraph, BaseDirection, RunInfos);
             }
 
+            const std::string ParagraphUtf8 = TCHAR_TO_UTF8(*Paragraph);
             const std::vector<std::string> Wrapped = MoonAnchorSample::WrapTextToWidth(
-                TCHAR_TO_UTF8(*Paragraph),
+                ParagraphUtf8,
                 MaxWidth,
-                [this, FontSize, FontScale, &FontCache, bRightToLeft](const std::string& Candidate) {
-                    return MeasureWidth(
-                        FontCache,
-                        UTF8_TO_TCHAR(Candidate.c_str()),
-                        FontSize,
-                        bRightToLeft,
-                        FontScale);
+                [this, FontSize, FontScale, &FontCache, &Paragraph, &RunInfos](
+                    const std::string& Text, std::size_t Start, std::size_t End)
+                {
+                    // Measure exactly what will be drawn: shape each
+                    // paragraph bidi run clipped to the candidate range, so
+                    // Arabic joining across a break uses the same context.
+                    const int32 TCharStart =
+                        FString(UTF8_TO_TCHAR(Text.substr(0, Start).c_str())).Len();
+                    const int32 TCharLength = FString(
+                        UTF8_TO_TCHAR(Text.substr(Start, End - Start).c_str())).Len();
+                    float Width = 0.0f;
+                    for (const TextBiDi::FTextDirectionInfo& RunInfo : RunInfos)
+                    {
+                        const int32 ClipStart = FMath::Max(TCharStart, RunInfo.StartIndex);
+                        const int32 ClipEnd = FMath::Min(
+                            TCharStart + TCharLength,
+                            RunInfo.StartIndex + RunInfo.Length);
+                        if (ClipEnd <= ClipStart)
+                        {
+                            continue;
+                        }
+                        Width += static_cast<float>(ShapeRun(
+                            Paragraph,
+                            ClipStart,
+                            ClipEnd - ClipStart,
+                            FontSize,
+                            RunInfo.TextDirection == TextBiDi::ETextDirection::RightToLeft,
+                            FontScale,
+                            FontCache)->GetMeasuredWidth()) / FontScale;
+                    }
+                    return Width;
                 });
 
             int32 SearchFrom = 0;
@@ -503,22 +528,6 @@ FSlateFontInfo SMoonAnchorTextView::MakeFont(int32 Size) const
     // The default composite font includes Roboto, the CJK fallback, and the
     // Arabic fallback (NotoNaskhArabicUI), so shaped text has glyph coverage.
     return FCoreStyle::GetDefaultFontStyle(FName(TEXT("Regular")), Size);
-}
-
-float SMoonAnchorTextView::MeasureWidth(
-    FSlateFontCache& FontCache,
-    const FString& Text,
-    int32 Size,
-    bool bRightToLeft,
-    float FontScale) const
-{
-    if (Text.IsEmpty())
-    {
-        return 0.0f;
-    }
-    return static_cast<float>(
-        ShapeText(Text, Size, bRightToLeft, FontScale, FontCache)->GetMeasuredWidth())
-        / FontScale;
 }
 
 float SMoonAnchorTextView::MeasureHeight(

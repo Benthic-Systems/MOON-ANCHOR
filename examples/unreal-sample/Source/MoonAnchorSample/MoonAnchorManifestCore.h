@@ -136,8 +136,11 @@ FBidiLineSplit SplitTrailingBidiSequence(const std::string& Text);
  */
 std::vector<std::string> WrapText(const std::string& Text, std::size_t MaxColumns);
 
-/** Measures the display width of a UTF-8 candidate line. */
-using FTextMeasure = std::function<float(const std::string&)>;
+/** Measures the display width of the UTF-8 range [Start, End) in Paragraph. */
+using FTextMeasure = std::function<float(
+    const std::string& Paragraph,
+    std::size_t Start,
+    std::size_t End)>;
 
 /**
  * Wrap display text into lines no wider than MaxWidth.

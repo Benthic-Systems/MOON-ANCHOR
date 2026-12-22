@@ -412,9 +412,9 @@ void TestNormalizeLineBreaks()
 
 void TestWrapTextToWidth()
 {
-    const auto Measure = [](const std::string& Text) {
+    const auto Measure = [](const std::string& Text, std::size_t Start, std::size_t End) {
         float Width = 0.0f;
-        for (std::size_t Index = 0; Index < Text.size();)
+        for (std::size_t Index = Start; Index < End;)
         {
             const unsigned char Lead = static_cast<unsigned char>(Text[Index]);
             if (Text.compare(Index, 3, "\xE2\x84\x96") == 0)
@@ -569,9 +569,9 @@ void TestFigureSpaceWrapping()
 void TestWordJoinerWrapping()
 {
     const std::string WordJoiner = "\xE2\x81\xA0";
-    const auto MeasureJoinerZero = [](const std::string& Text) {
+    const auto MeasureJoinerZero = [](const std::string& Text, std::size_t Start, std::size_t End) {
         float Width = 0.0f;
-        for (std::size_t Index = 0; Index < Text.size();)
+        for (std::size_t Index = Start; Index < End;)
         {
             if (Text.compare(Index, 3, "\xE2\x81\xA0") == 0)
             {

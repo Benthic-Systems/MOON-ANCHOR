@@ -94,12 +94,6 @@ private:
         float FontScale,
         FSlateFontCache& FontCache) const;
     FSlateFontInfo MakeFont(int32 Size) const;
-    float MeasureWidth(
-        FSlateFontCache& FontCache,
-        const FString& Text,
-        int32 Size,
-        bool bRightToLeft,
-        float FontScale) const;
     float MeasureHeight(FSlateFontCache& FontCache, int32 Size, float FontScale) const;
 
     TArray<FMoonAnchorContentEntry> Entries;

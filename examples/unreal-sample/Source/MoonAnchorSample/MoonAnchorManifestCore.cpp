@@ -985,8 +985,7 @@ std::vector<std::string> WrapParagraphToWidth(
         while (Low <= High)
         {
             const std::size_t Mid = Low + (High - Low) / 2;
-            const std::string Candidate = Paragraph.substr(Start, Offsets[Mid] - Start);
-            if (Measure(Candidate) <= MaxWidth)
+            if (Measure(Paragraph, Start, Offsets[Mid]) <= MaxWidth)
             {
                 Best = Mid;
                 Low = Mid + 1;
@@ -1444,8 +1443,9 @@ std::vector<std::string> WrapText(const std::string& Text, std::size_t MaxColumn
     return WrapTextToWidth(
         Text,
         static_cast<float>(MaxColumns),
-        [](const std::string& Line) {
-            return static_cast<float>(CountCodePoints(Line));
+        [](const std::string& Paragraph, std::size_t Start, std::size_t End) {
+            return static_cast<float>(
+                CountCodePoints(Paragraph.substr(Start, End - Start)));
         });
 }
 

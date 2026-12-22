@@ -104,8 +104,10 @@ The Slate text view draws the content:
   matching UE's line-break semantics. U+2028 LINE SEPARATOR forces a line
   break but stays inside the bidi paragraph, so an override continues across
   it.
-- Lines wrap against the measured width of each candidate line, so wide
-  glyphs such as `№` cannot overflow, and UTF-8 sequences are never split.
+- Lines wrap against the measured width of each candidate line, shaped with
+  the same paragraph context as drawing, so wide glyphs such as `№` cannot
+  overflow, UTF-8 sequences are never split, and Arabic joining at an
+  emergency break cannot change the width after wrapping.
 - Paragraph direction follows Unicode UAX#9 P2/P3 with the contents of
   isolates skipped, so `RLI ... PDI` cannot flip the direction of the text
   around it. Right-to-left paragraphs are aligned to the right edge.
@@ -203,6 +205,7 @@ C++ toolchain:
   through a 100-entry manifest, maximum-length values, Japanese text, Arabic
   text, and clipping at the viewport edges.
 - Play at a non-100% DPI scale and confirm text keeps its size and alignment.
+- Confirm Arabic text wrapped at a forced break does not overflow its line.
 - Run two PIE clients and confirm each client's local player controller
   creates its own overlay, scrolls independently, and removes it when that
   world ends.
