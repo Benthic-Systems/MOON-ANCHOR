@@ -96,10 +96,11 @@ std::string RemoveIsolatedText(const std::string& Text);
  *
  * This covers the bidirectional classes WS, S, and B (for example U+2002)
  * together with surrounding isolate formatting characters (LRI, RLI, FSI,
- * PDI). Non-breaking spaces such as U+2007 are kept: UAX#14 forbids a break
- * there, so they stay attached to their text. Wrapping applies it to every
- * line, so trailing whitespace cannot be drawn at the wrong visual end of a
- * wrapped line.
+ * PDI) and explicit formatting controls (LRE, RLE, PDF, LRO, RLO) that UAX#9
+ * X9 removes from reordering. Non-breaking spaces such as U+2007 are kept:
+ * UAX#14 forbids a break there, so they stay attached to their text.
+ * Wrapping applies it to every line, so trailing whitespace cannot be drawn
+ * at the wrong visual end of a wrapped line.
  */
 std::string TrimTrailingBidiWhitespace(const std::string& Text);
 
@@ -114,11 +115,13 @@ struct FBidiLineSplit
  * Split the UAX#9 L1 trailing sequence from a line.
  *
  * Trailing is the suffix made of bidirectional whitespace (WS, S, B),
- * isolate formatting characters (LRI, RLI, FSI, PDI), and the explicit
- * formatting controls (LRE, RLE, PDF, LRO, RLO) that UAX#9 X9 removes from
- * reordering. Display code draws that suffix in the paragraph direction
- * instead of leaving each character in its resolved run. Non-breaking spaces
- * that are not bidi whitespace (U+00A0, U+202F) are not part of the sequence.
+ * isolate formatting characters (LRI, RLI, FSI, PDI), the explicit
+ * formatting controls (LRE, RLE, PDF, LRO, RLO), and boundary neutrals
+ * (including ZWNJ and ZWJ) that UAX#9 X9 removes from reordering. Display
+ * code draws that suffix in the paragraph direction instead of leaving each
+ * character in its resolved run; joiners stay in the suffix so shaping still
+ * sees them. Non-breaking spaces that are not bidi whitespace (U+00A0,
+ * U+202F) are not part of the sequence.
  */
 FBidiLineSplit SplitTrailingBidiSequence(const std::string& Text);
 

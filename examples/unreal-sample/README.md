@@ -183,11 +183,11 @@ Verified in this repository without an engine:
 - The sample manifest and every content file pass the Python validator and
   importer.
 - `MoonAnchorManifestCore` compiles with a plain C++17 compiler and its
-  synthetic suite (328 checks) passes, including `<br>`/CRLF normalization,
+  synthetic suite (335 checks) passes, including `<br>`/CRLF normalization,
   measured-width wrapping, UTF-8-aware text wrapping, isolate stripping for
   paragraph direction, bidi line-end trimming and splitting (including
-  explicit formatting controls), figure-space preservation under emergency
-  wrapping, and scroll-range math.
+  explicit formatting controls and boundary neutrals), figure-space
+  preservation under emergency wrapping, and scroll-range math.
 - The `.uproject`, module wiring, config references, and declarative content
   extensions are checked by `tests/test_unreal_sample.py`.
 

@@ -382,6 +382,9 @@ void TestWrapText()
     ExpectLines(WrapText("word", 4), {"word"});
     ExpectLines(WrapText("word", 5), {"word"});
     ExpectLines(WrapText("a b c", 1), {"a", "b", "c"});
+    ExpectLines(
+        WrapText("A \xE2\x80\xAE\xD9\x85   \xE2\x80\xAC 1", 9),
+        {"A \xE2\x80\xAE\xD9\x85", "1"});
 }
 
 void TestNormalizeLineBreaks()
@@ -493,6 +496,12 @@ void TestTrailingBidiWhitespace()
     EXPECT(TrimTrailingBidiWhitespace("A" + RLI + "\xD9\x85" + PDI) == "A" + RLI + "\xD9\x85" + PDI);
     EXPECT(TrimTrailingBidiWhitespace(EnSpace + EnSpace).empty());
     EXPECT(TrimTrailingBidiWhitespace("").empty());
+
+    const std::string RLO = "\xE2\x80\xAE";
+    const std::string PDF = "\xE2\x80\xAC";
+    const std::string Zwnj = "\xE2\x80\x8C";
+    EXPECT(TrimTrailingBidiWhitespace("A " + RLO + "\xD9\x85   " + PDF) == "A " + RLO + "\xD9\x85");
+    EXPECT(TrimTrailingBidiWhitespace("A  " + Zwnj) == "A  " + Zwnj);
 }
 
 void TestTrailingBidiSplit()
@@ -521,9 +530,14 @@ void TestTrailingBidiSplit()
 
     const std::string RLO = "\xE2\x80\xAE";
     const std::string PDF = "\xE2\x80\xAC";
+    const std::string Zwnj = "\xE2\x80\x8C";
     Split = SplitTrailingBidiSequence("A " + RLO + "\xD9\x85" + FigureSpace + PDF);
     EXPECT(Split.Content == "A " + RLO + "\xD9\x85");
     EXPECT(Split.Trailing == FigureSpace + PDF);
+
+    Split = SplitTrailingBidiSequence("A " + RLO + "\xD9\x85" + FigureSpace + Zwnj + PDF);
+    EXPECT(Split.Content == "A " + RLO + "\xD9\x85");
+    EXPECT(Split.Trailing == FigureSpace + Zwnj + PDF);
 
     Split = SplitTrailingBidiSequence(RLO + "abc");
     EXPECT(Split.Content == RLO + "abc");

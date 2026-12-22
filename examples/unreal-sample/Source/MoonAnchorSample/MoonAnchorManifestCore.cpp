@@ -158,6 +158,17 @@ bool IsBidiFormattingControl(std::uint32_t CodePoint)
            (CodePoint >= 0x202A && CodePoint <= 0x202E);
 }
 
+bool IsBoundaryNeutral(std::uint32_t CodePoint)
+{
+    // X9 also removes boundary neutrals from reordering. Joiners are kept in
+    // the display suffix so shaping still sees them.
+    return CodePoint == 0x00AD || CodePoint == 0x180E ||
+           (CodePoint >= 0x200B && CodePoint <= 0x200D) ||
+           (CodePoint >= 0x2060 && CodePoint <= 0x2064) ||
+           (CodePoint >= 0x206A && CodePoint <= 0x206F) ||
+           CodePoint == 0xFEFF;
+}
+
 bool IsUnicodeWhitespace(std::uint32_t CodePoint)
 {
     // Matches Python str.isspace(), which the Python validator uses.
@@ -1320,7 +1331,7 @@ std::string TrimTrailingBidiWhitespace(const std::string& Text)
         {
             End = Start;
         }
-        else if (!IsIsolateControl(CodePoint))
+        else if (!IsBidiFormattingControl(CodePoint))
         {
             break;
         }
@@ -1342,7 +1353,9 @@ FBidiLineSplit SplitTrailingBidiSequence(const std::string& Text)
         }
         std::size_t Length = 0;
         const std::uint32_t CodePoint = DecodeCodePoint(Text, CodeStart, Length);
-        if (!IsBidiWhitespace(CodePoint) && !IsBidiFormattingControl(CodePoint))
+        if (!IsBidiWhitespace(CodePoint) &&
+            !IsBidiFormattingControl(CodePoint) &&
+            !IsBoundaryNeutral(CodePoint))
         {
             break;
         }
