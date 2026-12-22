@@ -1392,7 +1392,7 @@ class WorkbenchProjectTests(unittest.TestCase):
         self.assertTrue(project.discard_owned_recovery())
         self.assertFalse(recovery.exists())
 
-    def test_stale_recovery_lock_is_reclaimed(self):
+    def test_stale_recovery_lock_file_does_not_block(self):
         project = self.new_project()
         project.add_asset_file(self.dt_path, target=DT_TARGET)
         level = self.field(project, "Alpha.Level")
@@ -1406,7 +1406,6 @@ class WorkbenchProjectTests(unittest.TestCase):
         os.utime(lock, (old, old))
         self.assertTrue(project.discard_owned_recovery())
         self.assertFalse(recovery.exists())
-        self.assertFalse(lock.exists())
     def test_project_cli_health(self):
         project = self.new_project()
         project.add_asset_file(self.dt_path, target=DT_TARGET)

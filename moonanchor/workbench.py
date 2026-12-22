@@ -20,8 +20,6 @@ import math
 import os
 import re
 import tempfile
-import time
-import uuid
 from collections.abc import Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -60,7 +58,6 @@ MAX_PROJECT_HISTORY = 100
 RECOVERY_SUFFIX = ".recovery"
 RECOVERY_FORMAT_VERSION = "1.0.0"
 MAX_RECOVERY_BYTES = MAX_PROJECT_BYTES + 64 * 1024
-RECOVERY_LOCK_STALE_SECONDS = 60
 
 RECOVERY_AVAILABLE = "available"
 RECOVERY_OBSOLETE = "obsolete"
@@ -476,54 +473,54 @@ def _file_digest(path: Path) -> str | None:
 
 @contextmanager
 def _recovery_lock(path: Path):
-    """Serialize recovery mutations across sessions and processes."""
+    """Serialize recovery mutations with an OS-backed advisory lock."""
+    if os.name == "nt":
+        import msvcrt
+    else:
+        import fcntl
     lock_path = path.with_name(path.name + ".lock")
-    token = uuid.uuid4().hex
-    descriptor: int | None = None
-    for attempt in range(2):
-        try:
-            descriptor = os.open(
-                lock_path,
-                os.O_CREAT | os.O_EXCL | os.O_WRONLY,
-                0o600,
-            )
-            break
-        except FileExistsError:
-            try:
-                age = time.time() - lock_path.stat().st_mtime
-            except OSError:
-                continue
-            if age > RECOVERY_LOCK_STALE_SECONDS and attempt == 0:
-                try:
-                    lock_path.unlink()
-                except OSError:
-                    pass
-                continue
-            raise ProjectError(
-                "Another session is updating the recovery snapshot; "
-                "try again."
-            )
-        except OSError as exc:
-            raise ProjectError(
-                f"Cannot lock the recovery snapshot: {exc}"
-            ) from exc
-    if descriptor is None:
-        raise ProjectError(
-            "Another session is updating the recovery snapshot; try again."
-        )
     try:
-        os.write(descriptor, token.encode("ascii"))
-        os.close(descriptor)
-        descriptor = None
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    except OSError as exc:
+        raise ProjectError(
+            f"Cannot open the recovery lock: {exc}"
+        ) from exc
+    locked = False
+    try:
+        if os.name == "nt":
+            if os.fstat(descriptor).st_size == 0:
+                os.write(descriptor, b"\0")
+            os.lseek(descriptor, 0, os.SEEK_SET)
+            try:
+                msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+                locked = True
+            except OSError as exc:
+                raise ProjectError(
+                    "Another session is updating the recovery snapshot; "
+                    "try again."
+                ) from exc
+        else:
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = True
+            except OSError as exc:
+                raise ProjectError(
+                    "Another session is updating the recovery snapshot; "
+                    "try again."
+                ) from exc
         yield
     finally:
-        if descriptor is not None:
-            os.close(descriptor)
-        try:
-            if lock_path.read_text(encoding="ascii") == token:
-                lock_path.unlink()
-        except OSError:
-            pass
+        if locked:
+            try:
+                if os.name == "nt":
+                    os.lseek(descriptor, 0, os.SEEK_SET)
+                    msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
+                else:
+                    fcntl.flock(descriptor, fcntl.LOCK_UN)
+            except OSError:
+                pass
+        os.close(descriptor)
 
 
 
@@ -1794,29 +1791,32 @@ class WorkbenchProject:
         return self._recovery
 
     def _inspect_recovery(self) -> RecoveryInfo | None:
-        info = self._read_recovery_info()
-        if info is None:
-            return None
-        return replace(info, fingerprint=_file_digest(info.path) or "")
+        return self._read_recovery_info()
 
     def _read_recovery_info(self) -> RecoveryInfo | None:
         path = self.recovery_path()
         if path is None or not path.exists():
             return None
+        fingerprint = _file_digest(path) or ""
+
+        def _info(*args: Any, **kwargs: Any) -> RecoveryInfo:
+            return RecoveryInfo(*args, **kwargs, fingerprint=fingerprint)
+
         try:
             raw = _read_recovery_bytes(path)
+            fingerprint = _sha256(raw)
             document = json.loads(
                 raw.decode("utf-8"),
                 object_pairs_hook=_reject_duplicate_keys,
             )
         except ProjectError as exc:
-            return RecoveryInfo(path, RECOVERY_CORRUPT, str(exc))
+            return _info(path, RECOVERY_CORRUPT, str(exc))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            return RecoveryInfo(
+            return _info(
                 path, RECOVERY_CORRUPT, f"Invalid recovery JSON: {exc}"
             )
         if not isinstance(document, dict):
-            return RecoveryInfo(
+            return _info(
                 path, RECOVERY_CORRUPT, "Recovery JSON root must be an object."
             )
         try:
@@ -1841,9 +1841,9 @@ class WorkbenchProject:
             base_digest = document.get("base_digest")
             snapshot = document.get("project")
         except ProjectError as exc:
-            return RecoveryInfo(path, RECOVERY_CORRUPT, str(exc))
+            return _info(path, RECOVERY_CORRUPT, str(exc))
         if recovery_format != RECOVERY_FORMAT_VERSION:
-            return RecoveryInfo(
+            return _info(
                 path,
                 RECOVERY_UNSUPPORTED,
                 f"Unsupported recovery format {recovery_format!r}; this "
@@ -1851,7 +1851,7 @@ class WorkbenchProject:
                 saved_at,
             )
         if project_format != PROJECT_FORMAT_VERSION:
-            return RecoveryInfo(
+            return _info(
                 path,
                 RECOVERY_OBSOLETE,
                 f"Recovery snapshot uses project format "
@@ -1862,21 +1862,21 @@ class WorkbenchProject:
         if not isinstance(base_digest, str) or not _SHA256_RE.fullmatch(
             base_digest
         ):
-            return RecoveryInfo(
+            return _info(
                 path,
                 RECOVERY_CORRUPT,
                 "Recovery snapshot has an invalid base digest.",
                 saved_at,
             )
         if not isinstance(snapshot, dict):
-            return RecoveryInfo(
+            return _info(
                 path,
                 RECOVERY_CORRUPT,
                 "Recovery snapshot has no project document.",
                 saved_at,
             )
         if snapshot.get("format_version") != PROJECT_FORMAT_VERSION:
-            return RecoveryInfo(
+            return _info(
                 path,
                 RECOVERY_OBSOLETE,
                 "Recovery snapshot uses an obsolete project format.",
@@ -1884,21 +1884,21 @@ class WorkbenchProject:
             )
         saved_digest = _document_digest(self._saved_document)
         if _document_digest(snapshot) == saved_digest:
-            return RecoveryInfo(
+            return _info(
                 path,
                 RECOVERY_OBSOLETE,
                 "Recovery snapshot matches the saved project.",
                 saved_at,
             )
         if base_digest != saved_digest:
-            return RecoveryInfo(
+            return _info(
                 path,
                 RECOVERY_OBSOLETE,
                 "The saved project changed after this recovery snapshot "
                 "was written.",
                 saved_at,
             )
-        return RecoveryInfo(
+        return _info(
             path,
             RECOVERY_AVAILABLE,
             "Unsaved changes are available for recovery.",
