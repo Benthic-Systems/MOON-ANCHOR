@@ -696,6 +696,144 @@ Use one operation per edited cell, field, property path, map key, or
 localization entry so the build and preflight reports and patch contents
 describe every change unambiguously.
 
+## Mod Creator desktop walkthrough
+
+The desktop **Mod Creator** is a beginner-friendly editor for supported
+DataTable and DataAsset parameters. It creates the declarative JSON manifest
+for you, runs the existing validation and preflight pipeline, and exports a
+`.moonmod` bundle. It is intentionally separate from installation: editing,
+preflight, and export never modify game files, install a mod, or write into a
+game installation.
+
+### Launch
+
+You can open the Mod Creator from either desktop entry point:
+
+- In the mod manager (`python -B -m moonanchor gui` or `moonanchor.exe`),
+  choose **Mod Creator...** in the top-right corner.
+- Launch it directly with `python -B -m moonanchor creator` (or
+  `moonanchor.exe creator`).
+
+The Mod Creator uses Tk, which is included with the official Windows Python
+installer. Exporting a `.moonmod` also needs `repak`; the Windows standalone
+archive bundles it, or pass `--repak <path>`, set `MOONANCHOR_REPAK`, or put
+`repak` on `PATH`.
+
+Keep extracted game assets local and outside the repository. You need a
+supported cooked UE4.27 `.uasset` plus its matching `.uexp` file in the same
+local folder (for example, an extracted DataTable or a property-based data
+asset that the existing codecs can decode and round-trip). Never commit
+extracted game content, encryption keys, or build caches.
+
+### Edit a DataTable scalar parameter
+
+1. Choose **Browse...** and select a local `.uasset` file. Its matching
+   `.uexp` must sit beside it.
+2. Check the **Target path**. When the selected path contains a
+   `Record/Content/...` folder chain, that path is filled in automatically;
+   otherwise it defaults to `Record/Content/<filename>`. You can edit it to
+   the real game path before continuing. Paths must start with `Record/` and
+   pass the normal portable asset-path validation.
+3. Choose **Add asset**. The tree shows the asset, its rows, and every
+   property. Editable scalar cells use type-appropriate controls (integer,
+   finite float, boolean checkbox, or text). Unsupported cells stay visible in
+   the tree with the reason shown when selected.
+4. Select the field in the tree, enter a **New value**, and choose
+   **Apply change**. The **Original**, **Current**, and **Status** columns show
+   what changed. **Reset selected** restores one field; **Reset all** discards
+   every pending edit.
+
+For example, add a synthetic or local DataTable at
+`Record/Content/Test/DT_Test.uasset`, select **Row: Alpha** ->
+`Level`, change `5` to `9`, and apply it. The manifest preview contains:
+
+```json
+{
+  "op": "datatable.set_cell",
+  "target": "Record/Content/Test/DT_Test.uasset",
+  "params": {"row": "Alpha", "property": "Level", "value": 9}
+}
+```
+
+### Edit a nested DataAsset property (#94 example)
+
+1. Add a local `.uasset` + `.uexp` pair for a property-based data asset,
+   such as `Record/Content/Record/Data/Item/DA_ITEM_CON_0001.uasset`. The
+   tree shows **Properties** with editable scalar leaves, including nested
+   tagged-struct fields and existing array elements.
+2. Select `InFieldUse.InFieldEffects[0].NumericValues[0]`. The original
+   value is `25.0`.
+3. Enter `50` as the new value and choose **Apply change**. The generated
+   operation is:
+
+```json
+{
+  "op": "dataasset.set_property",
+  "target": "Record/Content/Record/Data/Item/DA_ITEM_CON_0001.uasset",
+  "params": {
+    "path": "InFieldUse.InFieldEffects[0].NumericValues[0]",
+    "value": 50.0
+  }
+}
+```
+
+Nested scalar, enum, name, boolean, byte, and string leaves inside tagged
+structs and existing array elements use the same `dataasset.set_property`
+path form. Fields the codec or Mod Creator does not support (for example
+`MapProperty`, nested arrays, FText objects, native structs, or soft/object
+references) appear as **unsupported** with a clear reason instead of failing
+mysteriously; they can still be edited by hand in a manifest with the matching
+operation when supported by the codec.
+
+### Add metadata and export
+
+1. Fill in **Mod ID** (lowercase letters, digits, and hyphens, for example
+   `my-first-mod`), **Title**, and **Description**. The **Manifest preview**
+   tab shows the generated format `1.1.0` manifest and
+   `content/notes.json` metadata as you edit.
+2. Choose **Validate & preflight**. This runs the existing manifest validation
+   and `preflight` pipeline against the edits in memory. The
+   **Validation / build report** tab lists each operation as `[changed]` or
+   `[unchanged]` with resolved old and new values. Preflight writes no build
+   artifacts and changes no game files.
+3. Choose **Export .moonmod...** and pick a new output file. Export runs
+   validation, preflight, `build`, staging, and the existing `.moonmod`
+   bundle writer with `repak`. The report shows the bundle path, SHA-256, and
+   size. Existing output files are never overwritten.
+4. Verify the result with the existing CLI workflow before sharing or
+   installing. A dry run checks the bundle, pak metadata, and hashes without
+   writing anything:
+
+```powershell
+python -B -m moonanchor install dist\my-first-mod.moonmod --game-root <game-root>
+```
+
+Only after reviewing the plan, close the game and use `--apply` (or the mod
+manager) when you are ready to install. The Mod Creator itself never installs
+the mod.
+
+Invalid values (wrong number format, out-of-range integers/bytes, non-finite
+floats, unknown package names, or unsupported fields) and failed validation,
+preflight, build, or export steps are shown inline or in the report tab with
+the underlying framework error.
+
+### Current Mod Creator limits
+
+- DataTable editing covers top-level scalar cells
+  (`IntProperty`, `FloatProperty`, `BoolProperty`, `StrProperty`,
+  `NameProperty`, `EnumProperty`, and byte or enum `ByteProperty`).
+  FText, struct, array, map, and reference cells are listed as unsupported in
+  this first release.
+- DataAsset editing covers scalar leaves through tagged structs and existing
+  array elements, including the #94 nested path example. Whole FText objects,
+  native structs (Vector/Rotator/Quat/LinearColor/Color), maps, nested arrays,
+  object/soft-object references, empty arrays, and adding/removing elements are
+  not exposed in the window yet and are listed with reasons.
+- Mod Creator uses the built-in Record codecs and handlers; plugin entry points
+  are not loaded by the desktop window. The manifest CLI still supports the
+  full documented operation set, including row/array lifecycle and raw/MCPK
+  operations.
+
 ## Build, package, and install
 
 ```powershell

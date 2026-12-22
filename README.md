@@ -77,6 +77,13 @@ game files are changed automatically. `moonanchor.exe menu` (or
 `python -B -m moonanchor menu`) opens the terminal menu with the same
 operations.
 
+Choose **Mod Creator...** in the manager window (or run
+`moonanchor.exe creator` / `python -B -m moonanchor creator`) to edit
+supported parameters in local DataTable and DataAsset files and export a
+`.moonmod` bundle without hand-writing JSON. Editing and exporting stay
+separate from installation and never change game files. See the
+[Mod Creator walkthrough](docs/mod-authors.md#mod-creator-desktop-walkthrough).
+
 Updates can be managed from the **Updates...** button in the window: check for
 an application update, toggle the startup check (on by default for the desktop
 window; no game files are changed without confirmation), and optionally save a
@@ -295,6 +302,7 @@ standalone executable, or the `repak` on `PATH`:
 
 ```powershell
 python -B -m moonanchor gui
+python -B -m moonanchor creator
 python -B -m moonanchor menu
 python -B -m moonanchor install stage\my-mod
 python -B -m moonanchor install stage\my-mod --apply

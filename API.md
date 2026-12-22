@@ -250,6 +250,22 @@ catalog metadata, no external resources, and no local filesystem paths;
 `write_catalog_page` writes it to a new path without overwriting and rejects
 existing outputs, missing parent directories, and link components.
 
+## Mod Creator authoring session
+
+`moonanchor.creator` is the stdlib-only, display-independent backend for
+the desktop Mod Creator: `ModCreatorSession`, `ModMetadata`,
+`CreatorAssetInfo`, `CreatorField`, `CreatorExportResult`,
+`CreatorError`, `derive_target_path`, `format_field_value`, and
+`field_input_text`. A session loads local `.uasset` + `.uexp` files with
+the existing DataTable and DataAsset codecs, exposes editable scalar fields
+and unsupported-field reasons, generates format 1.1.0 manifests and
+`content/notes.json`, runs `validate` + `preflight_mod`, and exports
+`.moonmod` bundles through `build_mod`, `stage_build`, and
+`build_mod_bundle` without installing anything or writing game files.
+The desktop entry points in `moonanchor.gui` are `ModCreatorWindow` and
+`run_creator` (also available as `moonanchor creator` or the manager
+window's **Mod Creator...** button).
+
 ## CLI
 
 Run via the installed `moonanchor` console script or `python -m moonanchor
@@ -276,6 +292,7 @@ Run via the installed `moonanchor` console script or `python -m moonanchor
 - `catalog download <catalog.json-or-https-url> <mod-id> --output <file.moonmod>`
 - `catalog install <catalog.json-or-https-url> <mod-id> [--download] [--repak <exe>] [--game-root <dir>] [--state-dir <dir>] [--apply]`
 - `plugins list [--group <group>] [--json]`
+- `creator [--repak <exe>]`
 
 `--game-root`, `--state-dir`, and `--repak` fall back to automatic
 detection, per-user defaults, and `PATH` discovery respectively. Applying
