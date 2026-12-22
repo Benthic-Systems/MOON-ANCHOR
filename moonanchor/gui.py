@@ -2545,6 +2545,11 @@ class ModCreatorWindow:
             return
         self._cancel_metadata_history()
         self._cancel_recovery()
+        if confirm and self._project is not None:
+            try:
+                self._project.discard_owned_recovery()
+            except ProjectError:
+                pass
         self._close_aux_windows()
         self._closed = True
         try:
@@ -3201,6 +3206,85 @@ class ModCreatorWindow:
             self._set_status(f"Relinked {target} from {path}.", "ok")
         return True
 
+    def _existing_asset_target(self, target: str) -> str | None:
+        if self._project is None:
+            return None
+        folded = target.casefold()
+        return next(
+            (
+                asset.target
+                for asset in self._project.assets()
+                if asset.target.casefold() == folded
+            ),
+            None,
+        )
+
+    def _project_asset_info(self, target: str) -> Any:
+        return next(
+            item for item in self._session.assets() if item.target == target
+        )
+
+    def _load_project_asset_file(
+        self, file_text: str, target_text: str
+    ) -> Any | None:
+        assert self._project is not None
+        effective = target_text or derive_target_path(file_text)
+        existing = self._existing_asset_target(effective)
+        if existing is not None:
+            if not self._relink_asset_path(existing, file_text):
+                return None
+            return self._project_asset_info(existing)
+        asset = self._project.add_asset_file(
+            file_text, target=target_text or None
+        )
+        return self._project_asset_info(asset.target)
+
+    def _load_project_asset_bundle(
+        self,
+        target: str,
+        bundle: Any,
+        cache_root: str | os.PathLike[str],
+        cache_asset_path: str | None,
+    ) -> Any | None:
+        assert self._project is not None
+        existing = self._existing_asset_target(target)
+        if existing is not None:
+            preview = self._project.preview_relink_bundle(
+                existing,
+                bundle,
+                cache_root=cache_root,
+                cache_asset_path=cache_asset_path,
+            )
+            if not preview.loadable:
+                raise ProjectError(
+                    preview.error or "The selected bundle cannot be loaded."
+                )
+            accept_changed = False
+            if not preview.exact_match:
+                if not messagebox.askyesno(
+                    "Changed asset content",
+                    preview.summary()
+                    + "\\n\\nAccept the changed content? Existing edits are "
+                    "kept and will be flagged for review.",
+                    parent=self._window,
+                ):
+                    return None
+                accept_changed = True
+            self._project.relink_asset_bundle(
+                existing,
+                bundle,
+                cache_root=cache_root,
+                cache_asset_path=cache_asset_path,
+                accept_changed=accept_changed,
+            )
+            return self._project_asset_info(existing)
+        asset = self._project.add_asset_bundle(
+            target,
+            bundle,
+            cache_root=cache_root,
+            cache_asset_path=cache_asset_path,
+        )
+        return self._project_asset_info(asset.target)
     def save_project(self) -> None:
         if self._project is None:
             return
@@ -4082,14 +4166,11 @@ class ModCreatorWindow:
         self._asset_error_var.set("")
         try:
             if self._project is not None:
-                asset = self._project.add_asset_file(
-                    file_text, target=target_text or None
+                info = self._load_project_asset_file(
+                    file_text, target_text
                 )
-                info = next(
-                    item
-                    for item in self._session.assets()
-                    if item.target == asset.target
-                )
+                if info is None:
+                    return None
             else:
                 info = self._session.load_asset_file(
                     file_text, target=target_text or None
@@ -4277,14 +4358,11 @@ class ModCreatorWindow:
         try:
             if opened.source_file is not None:
                 if self._project is not None:
-                    asset = self._project.add_asset_file(
-                        opened.source_file, target=opened.target
+                    info = self._load_project_asset_file(
+                        str(opened.source_file), opened.target or ""
                     )
-                    info = next(
-                        item
-                        for item in self._session.assets()
-                        if item.target == asset.target
-                    )
+                    if info is None:
+                        return
                 else:
                     info = self._session.load_asset_file(
                         opened.source_file, target=opened.target
@@ -4301,17 +4379,14 @@ class ModCreatorWindow:
                             "This asset source has no local cache; choose a "
                             "local folder or configure the game profile."
                         )
-                    asset = self._project.add_asset_bundle(
+                    info = self._load_project_asset_bundle(
                         target,
                         opened.bundle,
-                        cache_root=opened.cache_root,
-                        cache_asset_path=opened.path,
+                        opened.cache_root,
+                        opened.path,
                     )
-                    info = next(
-                        item
-                        for item in self._session.assets()
-                        if item.target == asset.target
-                    )
+                    if info is None:
+                        return
                 else:
                     info = self._session.load_asset_bundle(
                         target, opened.bundle

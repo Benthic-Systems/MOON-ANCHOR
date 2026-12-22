@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT))
 from moonanchor import InstallPayload, InstallPayloadFile
 from moonanchor import gui as gui_module
 from moonanchor.install import Installer
-from tests.test_mod_creator import write_assets
+from tests.test_mod_creator import DT_TARGET, write_assets
 from tests.test_record_data_asset import build_asset_fixture
 from tests.test_record_datatable import build_fixture
 
@@ -1232,6 +1232,111 @@ class TkWindowSmokeTests(unittest.TestCase):
         ):
             creator.close()
         self.assertFalse(creator.exists())
+    def test_preloaded_project_keeps_an_available_recovery_snapshot(self):
+        project = gui_module.WorkbenchProject.create(
+            mod_id="gui-project",
+            title="GUI Project",
+            description="Synthetic GUI project.",
+            env={},
+        )
+        dt_path, _da_path, _dt_bundle, _da_bundle = write_assets(self.base)
+        project.add_asset_file(dt_path, target=DT_TARGET)
+        level = next(
+            field
+            for field in project.session.fields()
+            if field.display_path == "Alpha.Level"
+        )
+        project.set_field_text(level.field_id, "9")
+        path = self.base / "preloaded.moonproject"
+        project.save(path)
+        project.set_field_text(level.field_id, "11")
+        recovery = project.write_recovery()
+        self.assertTrue(recovery.is_file())
+
+        loaded = gui_module.WorkbenchProject.load(path, env={})
+        self.assertTrue(loaded.recovery.available)
+        creator = gui_module.ModCreatorWindow(
+            self.root, loaded.session, project=loaded
+        )
+        self.addCleanup(creator.close, confirm=False)
+        creator._refresh_project_state()
+        self.assertTrue(recovery.is_file())
+        loaded.dismiss_recovery()
+
+    def test_confirming_close_discards_the_owned_recovery_snapshot(self):
+        project = gui_module.WorkbenchProject.create(
+            mod_id="gui-project",
+            title="GUI Project",
+            description="Synthetic GUI project.",
+            env={},
+        )
+        dt_path, _da_path, _dt_bundle, _da_bundle = write_assets(self.base)
+        project.add_asset_file(dt_path, target=DT_TARGET)
+        level = next(
+            field
+            for field in project.session.fields()
+            if field.display_path == "Alpha.Level"
+        )
+        project.set_field_text(level.field_id, "9")
+        project.save(self.base / "closing.moonproject")
+        project.set_field_text(level.field_id, "11")
+        recovery = project.write_recovery()
+        self.assertTrue(recovery.is_file())
+        creator = gui_module.ModCreatorWindow(
+            self.root, project.session, project=project
+        )
+        self.addCleanup(creator.close, confirm=False)
+        with mock.patch.object(
+            gui_module.messagebox, "askyesno", return_value=True
+        ) as askyesno:
+            creator.close()
+        askyesno.assert_called_once()
+        self.assertFalse(recovery.exists())
+
+    def test_replacing_a_loaded_asset_asks_before_accepting_changes(self):
+        from dataclasses import replace
+
+        project = gui_module.WorkbenchProject.create(
+            mod_id="gui-project",
+            title="GUI Project",
+            description="Synthetic GUI project.",
+            env={},
+        )
+        creator = gui_module.ModCreatorWindow(
+            self.root, project.session, project=project
+        )
+        self.addCleanup(creator.close, confirm=False)
+        dt_path, _da_path, _dt_bundle, _da_bundle = write_assets(self.base)
+        creator._asset_file_var.set(str(dt_path))
+        creator._asset_target_var.set(DT_TARGET)
+        self.assertIsNotNone(creator.add_asset())
+        asset = project.assets()[0]
+        tampered = replace(
+            asset, files={name: "0" * 64 for name in asset.files}
+        )
+        project._assets[asset.target] = tampered
+        project._asset_status[asset.target] = ("changed", "synthetic")
+        project._rebind_all()
+
+        creator._asset_file_var.set(str(dt_path))
+        creator._asset_target_var.set(asset.target)
+        with mock.patch.object(
+            gui_module.messagebox, "askyesno", return_value=False
+        ) as askyesno:
+            self.assertIsNone(creator.add_asset())
+        askyesno.assert_called_once()
+        self.assertEqual(
+            dict(project.assets()[0].files), dict(tampered.files)
+        )
+        creator._asset_file_var.set(str(dt_path))
+        creator._asset_target_var.set(asset.target)
+        with mock.patch.object(
+            gui_module.messagebox, "askyesno", return_value=True
+        ):
+            self.assertIsNotNone(creator.add_asset())
+        self.assertNotEqual(
+            dict(project.assets()[0].files), dict(tampered.files)
+        )
     def test_in_app_update_consults_creator_edits(self):
         check = SimpleNamespace(
             update_available=True,

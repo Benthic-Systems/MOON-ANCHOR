@@ -502,6 +502,7 @@ class WorkbenchProject:
         self._history: list[dict[str, Any]] = []
         self._history_index = -1
         self._recovery: RecoveryInfo | None = None
+        self._recovery_owned = False
         self._registry = record_registry()
         self._reset_history()
         self._saved_document = copy.deepcopy(self.to_dict())
@@ -1840,6 +1841,13 @@ class WorkbenchProject:
         path = self.recovery_path()
         if path is None or not self.dirty:
             return None
+        if path.exists() and not self._recovery_owned:
+            if self._recovery is None:
+                self._recovery = self._inspect_recovery()
+            raise ProjectError(
+                "A recovery snapshot already exists for this project. "
+                "Recover or dismiss it before autosave can replace it."
+            )
         saved_at = _utc_now()
         document = {
             "recovery_format": RECOVERY_FORMAT_VERSION,
@@ -1863,14 +1871,25 @@ class WorkbenchProject:
             "Unsaved changes are available for recovery.",
             saved_at,
         )
+        self._recovery_owned = True
         return path
 
     def discard_recovery_if_clean(self) -> bool:
-        """Remove a recovery snapshot after undo/redo returns to saved state."""
+        """Remove an owned snapshot after undo/redo returns to saved state."""
         if self.dirty:
             return False
         info = self._recovery
-        if info is None or info.status != RECOVERY_AVAILABLE:
+        if (
+            not self._recovery_owned
+            or info is None
+            or info.status != RECOVERY_AVAILABLE
+        ):
+            return False
+        return self.dismiss_recovery()
+
+    def discard_owned_recovery(self) -> bool:
+        """Remove a snapshot this session wrote or explicitly recovered."""
+        if not self._recovery_owned:
             return False
         return self.dismiss_recovery()
 
@@ -1881,6 +1900,7 @@ class WorkbenchProject:
         else:
             path = self.recovery_path()
         self._recovery = None
+        self._recovery_owned = False
         if path is None or not path.exists():
             return False
         try:
@@ -1917,6 +1937,7 @@ class WorkbenchProject:
             raise
         project._saved_document = copy.deepcopy(self._saved_document)
         project._recovery = info
+        project._recovery_owned = True
         return project
 
     def _discard_recovery_after_save(self, previous: Path | None) -> None:
@@ -1932,6 +1953,7 @@ class WorkbenchProject:
             except OSError:
                 pass
         self._recovery = None
+        self._recovery_owned = False
 
     @classmethod
     def load(

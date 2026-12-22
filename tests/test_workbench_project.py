@@ -1267,6 +1267,30 @@ class WorkbenchProjectTests(unittest.TestCase):
         self.assertFalse(loaded.discard_recovery_if_clean())
         self.assertTrue(recovery_path.is_file())
         loaded.dismiss_recovery()
+    def test_autosave_does_not_overwrite_an_unowned_recovery(self):
+        project = self.new_project()
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        level = self.field(project, "Alpha.Level")
+        project.set_field_text(level.field_id, "9")
+        project.save(self.project_path)
+        project.set_field_text(level.field_id, "11")
+        recovery_path = project.write_recovery()
+        self.assertTrue(recovery_path.is_file())
+        saved = json.loads(self.project_path.read_text(encoding="utf-8"))
+        saved["mod"]["title"] = "Changed after recovery"
+        self.project_path.write_text(json.dumps(saved), encoding="utf-8")
+
+        loaded = WorkbenchProject.load(self.project_path)
+        self.assertEqual(loaded.recovery.status, "obsolete")
+        self.assertFalse(loaded.discard_recovery_if_clean())
+        original = recovery_path.read_bytes()
+        current = self.field(loaded, "Alpha.Level")
+        loaded.set_field_text(current.field_id, "12")
+        with self.assertRaisesRegex(ProjectError, "already exists"):
+            loaded.write_recovery()
+        self.assertEqual(recovery_path.read_bytes(), original)
+        loaded.dismiss_recovery()
+        self.assertIsNotNone(loaded.write_recovery())
     def test_project_cli_health(self):
         project = self.new_project()
         project.add_asset_file(self.dt_path, target=DT_TARGET)
