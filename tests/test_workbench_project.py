@@ -1392,6 +1392,22 @@ class WorkbenchProjectTests(unittest.TestCase):
         self.assertTrue(project.discard_owned_recovery())
         self.assertFalse(recovery.exists())
 
+    def test_save_succeeds_while_recovery_is_locked(self):
+        from moonanchor.workbench import _recovery_lock
+
+        project = self.new_project()
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        level = self.field(project, "Alpha.Level")
+        project.set_field_text(level.field_id, "9")
+        project.save(self.project_path)
+        project.set_field_text(level.field_id, "11")
+        recovery = project.write_recovery()
+        with _recovery_lock(recovery):
+            saved = project.save()
+        self.assertEqual(saved, self.project_path)
+        self.assertTrue(self.project_path.is_file())
+        self.assertTrue(recovery.is_file())
+
     def test_stale_recovery_lock_file_does_not_block(self):
         project = self.new_project()
         project.add_asset_file(self.dt_path, target=DT_TARGET)
