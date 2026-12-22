@@ -2507,15 +2507,24 @@ class ModCreatorWindow:
             pass
 
     def confirm_discard(self, action: str = "Close Mod Creator") -> bool:
-        """Return true when pending edits may be discarded."""
+        """Return true when pending edits or project changes may be discarded."""
         count = self._session.modified_count
-        if not count or messagebox is None:
+        dirty = self._project is not None and self._project.dirty
+        if (not count and not dirty) or messagebox is None:
             return True
+        if count and dirty:
+            detail = (
+                f"{count} edit(s) are still loaded and the project has "
+                "unsaved changes"
+            )
+        elif count:
+            detail = f"{count} edit(s) are still loaded"
+        else:
+            detail = "The project has unsaved changes"
         return bool(
             messagebox.askyesno(
-                "Discard edits?",
-                f"{count} edit(s) are still loaded and will be discarded. "
-                f"{action} anyway?",
+                "Discard changes?",
+                f"{detail} that will be discarded. {action} anyway?",
                 parent=self._window,
             )
         )
@@ -2904,6 +2913,11 @@ class ModCreatorWindow:
             self._health_label.configure(
                 fg=SUCCESS if health.ok else ERROR
             )
+        if not project.dirty:
+            try:
+                project.discard_recovery_if_clean()
+            except ProjectError:
+                pass
         self._schedule_recovery()
         for window in (self._health_window, self._review_window):
             if window is not None and window.exists():

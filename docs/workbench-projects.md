@@ -131,12 +131,14 @@ store references and SHA-256 pins, never base game asset bytes. Keep asset
 files and caches out of anything you distribute.
 
 Asset targets are compared case-insensitively. Re-adding an asset for an
-existing target (including a `changed` asset that is already loaded) replaces
-its source reference in place and preserves its edits. If the new bytes differ
-from the version an edit was saved against, the edit becomes `stale` and must
-be reviewed before export; restoring the original bytes re-activates it. A
-replacement that fails to load leaves the previous asset and its edits
-untouched.
+existing target (including a `changed` asset that is already loaded) goes
+through the same hash-verified relink path: matching content replaces the
+source reference in place and preserves its edits, while differing content
+must be accepted explicitly. A replacement that decodes to another asset kind
+or codec is rejected. If the new bytes differ from the version an edit was
+saved against, the edit becomes `stale` and must be reviewed before export;
+restoring the original bytes re-activates it. A replacement that fails to load
+leaves the previous asset and its edits untouched.
 
 ### Validation and limits
 
@@ -240,8 +242,9 @@ to a field with the same operation.
 
 ## Relinking assets
 
-A missing or changed asset is repaired from **Health...** or by re-adding the
-file in the asset card. Relinking never writes to the chosen file:
+A missing or changed asset is repaired from **Health...**. Matching content
+can also be re-added from the asset card; differing content must be accepted
+through relinking. Relinking never writes to the chosen file:
 
 - The candidate file is read in a throwaway session, so a rejected candidate
   cannot replace the loaded asset.

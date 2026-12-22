@@ -1187,6 +1187,13 @@ class TkWindowSmokeTests(unittest.TestCase):
         self.assertTrue(creator.apply_field_change())
         creator._write_recovery()
         self.assertTrue(project.recovery_path().is_file())
+        creator._undo_button.invoke()
+        self.assertFalse(project.dirty)
+        self.assertFalse(project.recovery_path().exists())
+        creator._redo_button.invoke()
+        self.assertTrue(project.dirty)
+        creator._write_recovery()
+        self.assertTrue(project.recovery_path().is_file())
         saved_bytes = path.read_bytes()
         loaded = gui_module.WorkbenchProject.load(path, env={})
         with mock.patch.object(
@@ -1196,6 +1203,35 @@ class TkWindowSmokeTests(unittest.TestCase):
         self.assertTrue(recovered.dirty)
         self.assertEqual(path.read_bytes(), saved_bytes)
         recovered.dismiss_recovery()
+
+    def test_close_confirmation_covers_project_changes_without_edits(self):
+        project = gui_module.WorkbenchProject.create(
+            mod_id="gui-project",
+            title="GUI Project",
+            description="Synthetic GUI project.",
+            env={},
+        )
+        creator = gui_module.ModCreatorWindow(
+            self.root, project.session, project=project
+        )
+        self.addCleanup(creator.close, confirm=False)
+        dt_path, _da_path, _dt_bundle, _da_bundle = write_assets(self.base)
+        creator._asset_file_var.set(str(dt_path))
+        creator._asset_target_var.set("Record/Content/Test/DT_Test.uasset")
+        self.assertIsNotNone(creator.add_asset())
+        self.assertEqual(project.session.modified_count, 0)
+        self.assertTrue(project.dirty)
+        with mock.patch.object(
+            gui_module.messagebox, "askyesno", return_value=False
+        ) as askyesno:
+            creator.close()
+        askyesno.assert_called_once()
+        self.assertTrue(creator.exists())
+        with mock.patch.object(
+            gui_module.messagebox, "askyesno", return_value=True
+        ):
+            creator.close()
+        self.assertFalse(creator.exists())
     def test_in_app_update_consults_creator_edits(self):
         check = SimpleNamespace(
             update_available=True,

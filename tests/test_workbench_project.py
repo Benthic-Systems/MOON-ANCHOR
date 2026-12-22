@@ -276,7 +276,9 @@ class WorkbenchProjectTests(unittest.TestCase):
         self.dt_path.with_suffix(".uexp").write_bytes(
             variant["DT_Test.uexp"]
         )
-        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        project.add_asset_file(
+            self.dt_path, target=DT_TARGET, accept_changed=True
+        )
         self.assertEqual(
             [asset.target for asset in project.assets()], [DT_TARGET]
         )
@@ -293,7 +295,9 @@ class WorkbenchProjectTests(unittest.TestCase):
         (original_dir / "DT_Test.uexp").write_bytes(
             self.datatable_bundle.files["DT_Test.uexp"]
         )
-        project.add_asset_file(original_dt, target=DT_TARGET)
+        project.add_asset_file(
+            original_dt, target=DT_TARGET, accept_changed=True
+        )
         self.assertEqual(project.edits()[0].status, EDIT_ACTIVE)
         self.assertEqual(project.edits()[0].value, 9)
 
@@ -308,7 +312,7 @@ class WorkbenchProjectTests(unittest.TestCase):
         bad = bad_dir / "DT_Test.uasset"
         bad.write_bytes(b"not a package")
         (bad_dir / "DT_Test.uexp").write_bytes(b"not a package")
-        with self.assertRaises(CreatorError):
+        with self.assertRaises((CreatorError, ProjectError)):
             project.add_asset_file(bad, target=DT_TARGET)
 
         self.assertEqual(
@@ -1183,6 +1187,86 @@ class WorkbenchProjectTests(unittest.TestCase):
         self.assertEqual(loaded.recovery.status, "corrupt")
         self.assertEqual(self.project_path.read_bytes(), saved_bytes)
         self.assertTrue(loaded.dismiss_recovery())
+    def test_readding_an_asset_requires_confirmation_and_kind_match(self):
+        variant_files = self._variant_datatable_files()
+        project = self.new_project()
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        level = self.field(project, "Alpha.Level")
+        project.set_field_text(level.field_id, "9")
+        project.save(self.project_path)
+        original_pins = dict(project.assets()[0].files)
+        original_source = project.assets()[0].source_path
+
+        variant = self._write_datatable(
+            self.base / "readd-variant", variant_files
+        )
+        with self.assertRaisesRegex(ProjectError, "differs"):
+            project.add_asset_file(variant, target=DT_TARGET)
+        self.assertEqual(dict(project.assets()[0].files), original_pins)
+        self.assertEqual(project.assets()[0].source_path, original_source)
+        self.assertEqual(project.edits()[0].status, EDIT_ACTIVE)
+
+        # The rejected replacement must leave a project that still reopens.
+        check_path = self.base / "after-reject.moonproject"
+        project.save(check_path)
+        self.assertEqual(
+            WorkbenchProject.load(check_path).edits()[0].status,
+            EDIT_ACTIVE,
+        )
+
+        with self.assertRaisesRegex(ProjectError, "kind"):
+            project.add_asset_file(
+                self.da_path, target=DT_TARGET, accept_changed=True
+            )
+        self.assertEqual(
+            [asset.target for asset in project.assets()], [DT_TARGET]
+        )
+        self.assertEqual(project.assets()[0].kind, "datatable")
+
+        project.add_asset_file(
+            variant, target=DT_TARGET, accept_changed=True
+        )
+        self.assertNotEqual(dict(project.assets()[0].files), original_pins)
+        self.assertEqual(project.edits()[0].status, EDIT_STALE)
+
+    def test_reviewing_a_missing_asset_edit_does_not_raise(self):
+        project = self.new_project()
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        level = self.field(project, "Alpha.Level")
+        project.set_field_text(level.field_id, "9")
+        project.save(self.project_path)
+        self.dt_path.unlink()
+        loaded = WorkbenchProject.load(self.project_path)
+        self.assertEqual(loaded.asset_status(DT_TARGET)[0], "missing")
+        review = loaded.review_edit(loaded.edits()[0].key)
+        self.assertEqual(review.status, EDIT_MISSING_ASSET)
+        self.assertIsNone(review.current_source)
+        self.assertFalse(review.can_reapply)
+        self.assertEqual(len(loaded.reviews()), 1)
+
+    def test_undo_to_saved_state_discards_an_available_recovery(self):
+        project = self.new_project()
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        level = self.field(project, "Alpha.Level")
+        project.set_field_text(level.field_id, "9")
+        project.save(self.project_path)
+        project.set_field_text(level.field_id, "11")
+        recovery_path = project.write_recovery()
+        self.assertTrue(recovery_path.is_file())
+        self.assertEqual(project.recovery.status, "available")
+        self.assertTrue(project.undo())
+        self.assertFalse(project.dirty)
+        self.assertTrue(project.discard_recovery_if_clean())
+        self.assertFalse(recovery_path.exists())
+        self.assertIsNone(WorkbenchProject.load(self.project_path).recovery)
+
+        # A corrupt snapshot is never deleted automatically.
+        recovery_path.write_text("{broken", encoding="utf-8")
+        loaded = WorkbenchProject.load(self.project_path)
+        self.assertEqual(loaded.recovery.status, "corrupt")
+        self.assertFalse(loaded.discard_recovery_if_clean())
+        self.assertTrue(recovery_path.is_file())
+        loaded.dismiss_recovery()
     def test_project_cli_health(self):
         project = self.new_project()
         project.add_asset_file(self.dt_path, target=DT_TARGET)

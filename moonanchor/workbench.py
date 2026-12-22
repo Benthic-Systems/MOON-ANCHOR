@@ -640,6 +640,7 @@ class WorkbenchProject:
         path: str | os.PathLike[str],
         *,
         target: str | None = None,
+        accept_changed: bool = False,
     ) -> ProjectAsset:
         try:
             file_path = Path(os.fspath(path))
@@ -651,14 +652,15 @@ class WorkbenchProject:
             else str(target).strip()
         )
         canonical = self._canonical_target(target_text)
-        if canonical in self._loaded_targets():
-            info = self._session.replace_asset_file(
-                canonical, file_path
+        if canonical in self._assets:
+            return self.relink_asset_file(
+                canonical,
+                file_path,
+                accept_changed=accept_changed,
             )
-        else:
-            info = self._session.load_asset_file(
-                file_path, target=canonical
-            )
+        info = self._session.load_asset_file(
+            file_path, target=canonical
+        )
         return self._record_asset(
             info,
             source_type="file",
@@ -672,6 +674,7 @@ class WorkbenchProject:
         *,
         cache_root: str | os.PathLike[str] | None = None,
         cache_asset_path: str | None = None,
+        accept_changed: bool = False,
     ) -> ProjectAsset:
         if cache_root is None:
             raise ProjectError(
@@ -722,10 +725,15 @@ class WorkbenchProject:
                 "selected asset."
             )
         canonical = self._canonical_target(target_text)
-        if canonical in self._loaded_targets():
-            info = self._session.replace_asset_bundle(canonical, bundle)
-        else:
-            info = self._session.load_asset_bundle(canonical, bundle)
+        if canonical in self._assets:
+            return self.relink_asset_bundle(
+                canonical,
+                bundle,
+                cache_root=cache_path,
+                cache_asset_path=cache_key,
+                accept_changed=accept_changed,
+            )
+        info = self._session.load_asset_bundle(canonical, bundle)
         return self._record_asset(
             info,
             source_type="cache",
@@ -1012,8 +1020,14 @@ class WorkbenchProject:
     # -- edits ------------------------------------------------------------
 
     def _find_field(self, edit: ProjectEdit) -> CreatorField | None:
+        if edit.asset not in self._loaded_targets():
+            return None
         wanted = edit.key
-        for field in self._session.fields(edit.asset):
+        try:
+            fields = self._session.fields(edit.asset)
+        except CreatorError:
+            return None
+        for field in fields:
             if not field.editable or field.op != edit.op:
                 continue
             if field_edit_key(field) == wanted:
@@ -1826,10 +1840,11 @@ class WorkbenchProject:
         path = self.recovery_path()
         if path is None or not self.dirty:
             return None
+        saved_at = _utc_now()
         document = {
             "recovery_format": RECOVERY_FORMAT_VERSION,
             "project_format": PROJECT_FORMAT_VERSION,
-            "saved_at": _utc_now(),
+            "saved_at": saved_at,
             "base_digest": _document_digest(self._saved_document),
             "project": self.to_dict(),
         }
@@ -1842,7 +1857,22 @@ class WorkbenchProject:
                 f"{MAX_RECOVERY_BYTES} bytes)."
             )
         _atomic_write(path, encoded, suffix=RECOVERY_SUFFIX)
+        self._recovery = RecoveryInfo(
+            path,
+            RECOVERY_AVAILABLE,
+            "Unsaved changes are available for recovery.",
+            saved_at,
+        )
         return path
+
+    def discard_recovery_if_clean(self) -> bool:
+        """Remove a recovery snapshot after undo/redo returns to saved state."""
+        if self.dirty:
+            return False
+        info = self._recovery
+        if info is None or info.status != RECOVERY_AVAILABLE:
+            return False
+        return self.dismiss_recovery()
 
     def dismiss_recovery(self) -> bool:
         """Delete the recovery snapshot without touching the saved project."""
