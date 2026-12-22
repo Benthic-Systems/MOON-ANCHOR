@@ -10,7 +10,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from moonanchor import MemoryAssetSource, build_mod
+from moonanchor import AssetCache, MemoryAssetSource, build_mod
 from moonanchor import cli as cli_module
 from moonanchor.adapters.record import load_mod_bundle, record_registry
 from moonanchor.creator import CreatorError, ModCreatorSession
@@ -320,6 +320,63 @@ class WorkbenchProjectTests(unittest.TestCase):
         self.assertIn(
             "datatable.set_cell", json.dumps(project.session.operations())
         )
+
+    def test_bundle_add_validates_cache_root_before_replacing(self):
+        project = self.new_project()
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        level = self.field(project, "Alpha.Level")
+        project.set_field_text(level.field_id, "9")
+        with self.assertRaisesRegex(ProjectError, "cache root"):
+            project.add_asset_bundle(
+                DT_TARGET, self.datatable_bundle, cache_root=None
+            )
+        self.assertEqual(project.session.modified_count, 1)
+        self.assertEqual(project.edits()[0].status, EDIT_ACTIVE)
+        self.assertIn(
+            "datatable.set_cell",
+            json.dumps(project.session.operations()),
+        )
+
+    def test_bundle_cache_key_keeps_incoming_target_case(self):
+        project = self.new_project()
+        project.add_asset_file(
+            self.dt_path, target="Record/Content/Test/DT_TEST.uasset"
+        )
+        level = self.field(project, "Alpha.Level")
+        project.set_field_text(level.field_id, "9")
+        project.save(self.project_path)
+        self.dt_path.unlink()
+        loaded = WorkbenchProject.load(self.project_path)
+        self.assertEqual(
+            loaded.asset_status(
+                "Record/Content/Test/DT_TEST.uasset"
+            )[0],
+            "missing",
+        )
+        cache = AssetCache(self.base / "cache")
+        cache.write_asset(
+            "Record/Content/Test/DT_Test.uasset", self.datatable_bundle
+        )
+        loaded.add_asset_bundle(
+            "Record/Content/Test/DT_Test.uasset",
+            self.datatable_bundle,
+            cache_root=cache.root,
+        )
+        self.assertEqual(
+            [asset.target for asset in loaded.assets()],
+            ["Record/Content/Test/DT_TEST.uasset"],
+        )
+        self.assertEqual(loaded.edits()[0].status, EDIT_ACTIVE)
+        path = self.base / "cache-project.moonproject"
+        loaded.save(path)
+        reopened = WorkbenchProject.load(path)
+        self.assertEqual(
+            reopened.asset_status(
+                "Record/Content/Test/DT_TEST.uasset"
+            )[0],
+            "loaded",
+        )
+        self.assertEqual(reopened.edits()[0].status, EDIT_ACTIVE)
 
     def test_missing_asset_digest_stays_stale_after_reopen(self):
         project = self.new_project()

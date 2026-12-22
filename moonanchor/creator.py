@@ -1535,6 +1535,36 @@ class ModCreatorSession:
                 raise CreatorError(
                     "Target asset path must end with lowercase '.uasset'."
                 )
+            uasset_names = [
+                name
+                for name in bundle.files
+                if name.casefold().endswith(".uasset")
+            ]
+            uexp_names = [
+                name
+                for name in bundle.files
+                if name.casefold().endswith(".uexp")
+            ]
+            extras = [
+                name
+                for name in bundle.files
+                if name not in uasset_names and name not in uexp_names
+            ]
+            if (
+                len(uasset_names) != 1
+                or len(uexp_names) > 1
+                or extras
+            ):
+                raise CreatorError(
+                    "A .uasset bundle must contain exactly one .uasset "
+                    "file, at most one .uexp companion, and no other files."
+                )
+            target_name = validated_target.rsplit("/", 1)[-1]
+            uexp_name = target_name[: -len(".uasset")] + ".uexp"
+            normalized = {target_name: bundle.files[uasset_names[0]]}
+            if uexp_names:
+                normalized[uexp_name] = bundle.files[uexp_names[0]]
+            bundle = AssetBundle(normalized)
         else:
             raise CreatorError(
                 "Asset bundle must contain a .uasset or .locres file."

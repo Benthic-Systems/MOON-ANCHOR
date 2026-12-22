@@ -500,21 +500,29 @@ class WorkbenchProject:
         cache_root: str | os.PathLike[str] | None = None,
         cache_asset_path: str | None = None,
     ) -> ProjectAsset:
-        canonical = self._canonical_target(target)
-        if canonical in self._loaded_targets():
-            info = self._session.replace_asset_bundle(canonical, bundle)
-        else:
-            info = self._session.load_asset_bundle(canonical, bundle)
         if cache_root is None:
             raise ProjectError(
                 "A cache root is required to reference an extracted asset "
                 "without copying it into the project."
             )
+        if not isinstance(target, str) or not target.strip():
+            raise ProjectError("Asset target must be a non-empty path.")
+        target_text = target.strip()
+        cache_key = cache_asset_path or target_text
+        try:
+            validate_asset_path(cache_key)
+        except ContractError as exc:
+            raise ProjectError(f"Invalid cache asset path: {exc}") from exc
+        canonical = self._canonical_target(target_text)
+        if canonical in self._loaded_targets():
+            info = self._session.replace_asset_bundle(canonical, bundle)
+        else:
+            info = self._session.load_asset_bundle(canonical, bundle)
         return self._record_asset(
             info,
             source_type="cache",
             source_path=str(Path(os.path.abspath(cache_root))),
-            cache_asset_path=cache_asset_path or info.target,
+            cache_asset_path=cache_key,
         )
 
     def remove_asset(self, target: str) -> None:
