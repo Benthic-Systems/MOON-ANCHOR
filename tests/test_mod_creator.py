@@ -365,6 +365,11 @@ class ModCreatorSessionTests(unittest.TestCase):
         self.assertEqual(
             validate(manifest_path), ("1.1.0", 1)
         )
+        with self.assertRaisesRegex(CreatorError, "already exist"):
+            self.session.write_project(project)
+        self.assertTrue(
+            self.session.write_project(project, overwrite=True).is_file()
+        )
         content = json.loads(
             (project / "content" / "notes.json").read_text(
                 encoding="utf-8"
@@ -589,8 +594,10 @@ class ModCreatorSessionTests(unittest.TestCase):
         self.assertEqual(len(expected_hashes), 4)
         repak.hashes = dict(expected_hashes)
         output = self.base / "dist" / "creator-demo.moonmod"
+        with self.assertRaisesRegex(CreatorError, "already exist"):
+            session.export_bundle(output, project_dir=project)
         result = session.export_bundle(
-            output, project_dir=project
+            output, project_dir=project, overwrite=True
         )
         self.assertEqual(result.mod_id, "creator-demo")
         self.assertEqual(result.path, output)

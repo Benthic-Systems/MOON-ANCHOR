@@ -2360,6 +2360,15 @@ class ModManagerWindow:
         self._root.wait_window(window)
 
 
+def _field_tree_label(kind: str, field: CreatorField) -> str:
+    text = field.path if kind == "datatable" else field.display_path
+    if field.array_index != 0:
+        suffix = f"(array_index {field.array_index})"
+        if suffix not in text:
+            text = f"{text} {suffix}"
+    return text
+
+
 class ModCreatorWindow:
     """Tk window for editing supported asset parameters and exporting .moonmod."""
 
@@ -2436,8 +2445,20 @@ class ModCreatorWindow:
         except tk.TclError:
             pass
 
-    def close(self) -> None:
+    def close(self, *, confirm: bool = True) -> None:
         if self._closed:
+            return
+        if (
+            confirm
+            and self._session.modified_count
+            and messagebox is not None
+            and not messagebox.askyesno(
+                "Discard edits?",
+                f"{self._session.modified_count} edit(s) are still loaded. "
+                "Close Mod Creator and discard them?",
+                parent=self._window,
+            )
+        ):
             return
         self._closed = True
         try:
@@ -3259,13 +3280,7 @@ class ModCreatorWindow:
                     groups[field.group] = group_iid
                 leaf_iid = f"param::{self._counter}"
                 self._counter += 1
-                leaf_text = (
-                    field.path
-                    if asset.kind == "datatable"
-                    else field.display_path
-                )
-                if asset.kind == "datatable" and field.array_index != 0:
-                    leaf_text += f" (array_index {field.array_index})"
+                leaf_text = _field_tree_label(asset.kind, field)
                 self._tree.insert(
                     groups[field.group],
                     "end",

@@ -1558,9 +1558,15 @@ class ModCreatorSession:
         }
 
     def write_project(
-        self, directory: str | os.PathLike[str]
+        self,
+        directory: str | os.PathLike[str],
+        *,
+        overwrite: bool = False,
     ) -> Path:
-        """Write manifest.json and content/notes.json into directory."""
+        """Write manifest.json and content/notes.json into directory.
+
+        Existing project files are rejected unless ``overwrite`` is true.
+        """
         manifest = self.generate_manifest()
         content = self._content_document()
         manifest_bytes = (
@@ -1589,11 +1595,22 @@ class ModCreatorSession:
             raise CreatorError(
                 f"Project directory is not a directory: {root}"
             )
+        content_path = root / "content" / "notes.json"
+        manifest_path = root / "manifest.json"
+        if not overwrite:
+            existing = [
+                path
+                for path in (manifest_path, content_path)
+                if path.exists()
+            ]
+            if existing:
+                names = ", ".join(str(path) for path in existing)
+                raise CreatorError(
+                    "Project files already exist; choose another directory "
+                    f"or pass overwrite=True: {names}"
+                )
         try:
-            content_dir = root / "content"
-            content_dir.mkdir(parents=True, exist_ok=True)
-            content_path = content_dir / "notes.json"
-            manifest_path = root / "manifest.json"
+            content_path.parent.mkdir(parents=True, exist_ok=True)
             content_path.write_bytes(content_bytes)
             manifest_path.write_bytes(manifest_bytes)
         except OSError as exc:
@@ -1662,6 +1679,7 @@ class ModCreatorSession:
         output_path: str | os.PathLike[str],
         *,
         project_dir: str | os.PathLike[str] | None = None,
+        overwrite: bool = False,
     ) -> CreatorExportResult:
         """Validate, preflight, build, stage, and export a .moonmod bundle."""
         manifest = self.generate_manifest()
@@ -1693,7 +1711,9 @@ class ModCreatorSession:
             project_root = Path(os.fspath(project_dir))
             persistent_dir = project_root
         try:
-            manifest_path = self.write_project(project_root)
+            manifest_path = self.write_project(
+                project_root, overwrite=overwrite
+            )
             try:
                 validate(manifest_path)
                 preflight_result = preflight_mod(

@@ -1027,8 +1027,61 @@ class TkWindowSmokeTests(unittest.TestCase):
         creator._reset_all_button.invoke()
         self.assertIn("Reset 1 edit(s).", creator._status_var.get())
         self.assertEqual(creator._session.operations(), [])
-        creator.close()
+
+        # Closing with edits asks first; refusing keeps the window open.
+        creator._tree.selection_set(creator._field_items[level.field_id])
+        creator._on_tree_select()
+        creator._editor_var.set("11")
+        self.assertTrue(creator.apply_field_change())
+        with mock.patch.object(
+            gui_module.messagebox, "askyesno", return_value=False
+        ) as askyesno:
+            creator.close()
+        askyesno.assert_called_once()
+        self.assertTrue(creator.exists())
+        with mock.patch.object(
+            gui_module.messagebox, "askyesno", return_value=True
+        ):
+            creator.close()
         self.assertIsNone(self.window._creator_window)
+
+
+class ModCreatorTreeLabelTests(unittest.TestCase):
+    def test_root_array_index_is_visible_for_dataasset_fields(self):
+        self.assertEqual(
+            gui_module._field_tree_label(
+                "dataasset",
+                SimpleNamespace(
+                    path="Root.Child",
+                    display_path="Root.Child",
+                    array_index=2,
+                ),
+            ),
+            "Root.Child (array_index 2)",
+        )
+        # An index already present in the display path is not duplicated.
+        self.assertEqual(
+            gui_module._field_tree_label(
+                "dataasset",
+                SimpleNamespace(
+                    path="Root.Child",
+                    display_path="Root.Child (array_index 2)",
+                    array_index=2,
+                ),
+            ),
+            "Root.Child (array_index 2)",
+        )
+        self.assertEqual(
+            gui_module._field_tree_label(
+                "datatable",
+                SimpleNamespace(
+                    path="Level",
+                    display_path="Alpha.Level",
+                    array_index=1,
+                ),
+            ),
+            "Level (array_index 1)",
+        )
 
 
 def _walk(widget, found, class_name):
