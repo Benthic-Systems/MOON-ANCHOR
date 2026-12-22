@@ -97,17 +97,19 @@ No feature parity with FFR is assumed.
 ## Boundaries
 
 - Keep game assets and extraction inputs local. Follow [SCOPE.md](../SCOPE.md)
-  and the TWICE integration plan's licensing and distribution requirements;
-  TWICE's
-  [distribution inventory](https://github.com/Benthic-Systems/TWICE/blob/v0.1.0/docs/distribution.md)
-  records what its package may contain.
+  and TWICE's
+  [distribution inventory](https://github.com/Benthic-Systems/TWICE/blob/v0.1.0/docs/distribution.md):
+  TWICE is MIT-licensed, and game assets and game metadata stay out of public
+  artifacts.
 - Preserve the separation between authoring, building, and installation.
 - Keep general renderer improvements in TWICE and game-specific adapters in
   MOON ANCHOR. Use a pinned release and a documented interface.
 - Test with synthetic fixtures where possible. Use local compatibility checks
   for game-specific evidence and disclose unsupported behavior.
 - Treat public Character Studio distribution and raw game-folder loading as
-  separate decisions under the integration plan.
+  separate decisions that each require explicit authorization; planning work
+  does not authorize replacing the existing viewer or deploying Studio
+  publicly.
 
 ## Open decisions
 
