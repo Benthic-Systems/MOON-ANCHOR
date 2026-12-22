@@ -1884,7 +1884,9 @@ class WorkbenchProject:
                 f"{MAX_RECOVERY_BYTES} bytes)."
             )
         _atomic_write(path, encoded, suffix=RECOVERY_SUFFIX)
-        fingerprint = _file_digest(path) or ""
+        # Fingerprint the bytes we wrote, never a re-read of the path: a
+        # concurrent writer may have replaced the file in between.
+        fingerprint = _sha256(encoded)
         self._recovery = RecoveryInfo(
             path,
             RECOVERY_AVAILABLE,
@@ -1987,7 +1989,12 @@ class WorkbenchProject:
         return project
 
     def _discard_recovery_after_save(self) -> None:
-        self.discard_owned_recovery()
+        # The project was written successfully; recovery cleanup is best
+        # effort and must not turn Save into a failure.
+        try:
+            self.discard_owned_recovery()
+        except ProjectError:
+            pass
 
     @classmethod
     def load(

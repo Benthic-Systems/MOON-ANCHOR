@@ -1419,6 +1419,36 @@ class TkWindowSmokeTests(unittest.TestCase):
         )
         self.assertIn("0" * 64, message)
         self.assertNotIn("\\n", message)
+    def test_reopening_and_recovering_the_same_project_keeps_recovery(self):
+        project = gui_module.WorkbenchProject.create(
+            mod_id="gui-project",
+            title="GUI Project",
+            description="Synthetic GUI project.",
+            env={},
+        )
+        dt_path, _da_path, _dt_bundle, _da_bundle = write_assets(self.base)
+        project.add_asset_file(dt_path, target=DT_TARGET)
+        level = next(
+            field
+            for field in project.session.fields()
+            if field.display_path == "Alpha.Level"
+        )
+        project.set_field_text(level.field_id, "9")
+        path = self.base / "same.moonproject"
+        project.save(path)
+        project.set_field_text(level.field_id, "11")
+        recovery = project.write_recovery()
+        creator = gui_module.ModCreatorWindow(
+            self.root, project.session, project=project
+        )
+        self.addCleanup(creator.close, confirm=False)
+        with mock.patch.object(
+            gui_module.messagebox, "askyesno", return_value=True
+        ):
+            self.assertTrue(creator._open_project_path(path))
+        self.assertTrue(recovery.is_file())
+        self.assertTrue(creator._project.dirty)
+        creator._project.dismiss_recovery()
     def test_in_app_update_consults_creator_edits(self):
         check = SimpleNamespace(
             update_available=True,

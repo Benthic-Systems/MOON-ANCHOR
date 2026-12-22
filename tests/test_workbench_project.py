@@ -1325,6 +1325,54 @@ class WorkbenchProjectTests(unittest.TestCase):
         with self.assertRaisesRegex(ProjectError, "changed since it was read"):
             project.dismiss_recovery()
         self.assertEqual(recovery.read_bytes(), newer)
+    def test_recovery_ownership_survives_a_concurrent_writer(self):
+        import moonanchor.workbench as workbench_module
+
+        project = self.new_project()
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        level = self.field(project, "Alpha.Level")
+        project.set_field_text(level.field_id, "9")
+        project.save(self.project_path)
+        project.set_field_text(level.field_id, "11")
+        real_write = workbench_module._atomic_write
+
+        def racing_write(path, data, **kwargs):
+            real_write(path, data, **kwargs)
+            if str(path).endswith(workbench_module.RECOVERY_SUFFIX):
+                document = json.loads(path.read_text(encoding="utf-8"))
+                document["saved_at"] = "2030-01-01T00:00:00Z"
+                path.write_text(json.dumps(document), encoding="utf-8")
+
+        with mock.patch.object(
+            workbench_module, "_atomic_write", side_effect=racing_write
+        ):
+            recovery = project.write_recovery()
+        self.assertIsNotNone(recovery)
+        foreign = recovery.read_bytes()
+        self.assertFalse(project.discard_owned_recovery())
+        self.assertEqual(recovery.read_bytes(), foreign)
+
+    def test_save_succeeds_when_recovery_cleanup_fails(self):
+        project = self.new_project()
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        level = self.field(project, "Alpha.Level")
+        project.set_field_text(level.field_id, "9")
+        project.save(self.project_path)
+        project.set_field_text(level.field_id, "11")
+        recovery = project.write_recovery()
+        real_unlink = Path.unlink
+
+        def failing_unlink(path, *args, **kwargs):
+            if str(path).endswith(".recovery"):
+                raise OSError("recovery file is locked")
+            return real_unlink(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "unlink", failing_unlink):
+            saved = project.save()
+        self.assertEqual(saved, self.project_path)
+        self.assertTrue(self.project_path.is_file())
+        self.assertTrue(recovery.is_file())
+        self.assertTrue(project.discard_owned_recovery())
     def test_project_cli_health(self):
         project = self.new_project()
         project.add_asset_file(self.dt_path, target=DT_TARGET)

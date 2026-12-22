@@ -3011,7 +3011,16 @@ class ModCreatorWindow:
         project = self._resolve_recovery(project)
         self._adopt_project(project)
         if previous is not None and previous is not project:
-            self._discard_owned_recovery_for(previous)
+            old_recovery = previous.recovery_path()
+            new_recovery = project.recovery_path()
+            same_recovery = (
+                old_recovery is not None
+                and new_recovery is not None
+                and os.path.normcase(os.path.abspath(old_recovery))
+                == os.path.normcase(os.path.abspath(new_recovery))
+            )
+            if not same_recovery:
+                self._discard_owned_recovery_for(previous)
         return True
 
     def _discard_owned_recovery_for(
