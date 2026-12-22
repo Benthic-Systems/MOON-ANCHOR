@@ -13,6 +13,26 @@ All notable changes to MOON ANCHOR are documented here.
   direction, line-end whitespace handling, measured-width wrapping, viewport
   clipping, scrolling, load error text, and build/import/validation
   documentation.
+- Modding Workbench Milestone 2: versioned `.moonproject` projects
+  (`moonanchor.workbench`) with local asset references, per-file SHA-256 pins,
+  operation provenance, presets, and undo/redo; a searchable Asset Browser
+  (`moonanchor.discovery`) over existing `AssetCatalog`/`AssetSource`
+  infrastructure, local asset folders, and the configured Record profile;
+  multi-asset Mod Creator integration with missing/changed/stale edit
+  reporting; `.locres` localization editing; conflict surfacing before
+  export; and `project validate|assets|export` CLI commands.
+
+## [1.13.0] - 2026-12-21
+
+### Added
+- Mod Creator desktop GUI (`moonanchor creator`; also **Mod Creator...** in
+  the manager window): edits supported DataTable and DataAsset parameters in
+  local files and exports a `.moonmod` bundle without hand-writing JSON, with
+  explicit confirmation before in-app updates or closing with pending edits.
+  Editing and exporting never install or change game files.
+- `dataasset.set_property` editable DataAsset properties: nested property and
+  array-element edits in property-based UE4.27 data assets by dot/bracket
+  path, with strict type, path, bounds, and conflict validation.
 - `raw.asset_pack` declarative operation and `OperationAssetPackHandler`
   optional adapter capability: installs an opaque, manifest 1.2.0 ZIP payload
   beneath one virtual target prefix, supporting new and replaced asset files
@@ -46,6 +66,12 @@ All notable changes to MOON ANCHOR are documented here.
   unchanged.
 
 ### Fixed
+- Data asset conflict checks are order-independent and linear, consult
+  conflict hooks between pathful handlers and in both directions for
+  same-handler operations, and resolve the DataAsset review findings.
+- Catalog display-name and URL validation follows Python Unicode semantics
+  (for example Turkish dotless-i display names), bounds relative bundle URLs,
+  and keeps the generator and verifier aligned.
 - `AdapterRegistry` now rejects non-integer adapter `api_version` values:
   booleans (`True`) and floats (`1.0`) were previously accepted as API
   version 1, while strings and `None` were already rejected.

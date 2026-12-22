@@ -48,6 +48,47 @@ class ConfigurableKeyHandler(UnkeyedHandler):
         return self.result
 
 
+class DirectionalConflictHandler(UnkeyedHandler):
+    op = "toy.directional"
+    conflict_order = ("Parent", "Child")
+
+    def conflicts_with(self, operation, other_operation):
+        return (
+            operation.params.get("path"),
+            other_operation.params.get("path"),
+        ) == self.conflict_order
+
+
+class PathfulNoopHandler:
+    codec_id = "record.datatable"
+    api_version = API_VERSION
+
+    def validate(self, operation):
+        if operation.op != self.op:
+            raise ValueError("wrong operation")
+
+    def apply(self, value, operation):
+        return value
+
+    def conflict_path(self, operation):
+        return (operation.params["path"],)
+
+
+class PathfulNoopA(PathfulNoopHandler):
+    op = "toy.pathful_a"
+
+
+class PathfulNoopB(PathfulNoopHandler):
+    op = "toy.pathful_b"
+
+
+class HookedPathfulNoopA(PathfulNoopA):
+    def conflicts_with(self, operation, other_operation):
+        if operation.op != self.op:
+            raise ValueError("foreign operation")
+        return other_operation.op == PathfulNoopB.op
+
+
 class BuildConflictDiagnosticsTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -166,6 +207,93 @@ class BuildConflictDiagnosticsTests(unittest.TestCase):
         with self.assertRaises(BuildError) as ctx:
             build_mod(manifest, self.source, registry)
         self.assertIn("conflict_key must be callable", str(ctx.exception))
+
+    def test_same_handler_hook_conflicts_are_checked_in_both_directions(self):
+        for order in (("Parent", "Child"), ("Child", "Parent")):
+            for conflict_order in (("Parent", "Child"), ("Child", "Parent")):
+                with self.subTest(
+                    manifest_order=order, hook_order=conflict_order
+                ):
+                    handler = DirectionalConflictHandler()
+                    handler.conflict_order = conflict_order
+                    registry = AdapterRegistry()
+                    registry.register_codec(DataTableCodec())
+                    registry.register_operation(handler)
+                    suffix = f"{order[0]}-{conflict_order[0]}"
+                    manifest = write_mod(
+                        self.base / f"directional-{suffix}",
+                        [
+                            {
+                                "op": "toy.directional",
+                                "target": TARGET,
+                                "params": {"path": path},
+                            }
+                            for path in order
+                        ],
+                        mod_id="directional-mod",
+                    )
+                    with self.assertRaises(BuildError) as ctx:
+                        build_mod(manifest, self.source, registry)
+                    self.assertIn(
+                        "conflicting operations 1 and 2", str(ctx.exception)
+                    )
+
+    def test_hook_conflicts_are_checked_between_pathful_handlers(self):
+        for label, first, second in (
+            ("hooked-first", HookedPathfulNoopA(), PathfulNoopB()),
+            ("unhooked-first", PathfulNoopB(), HookedPathfulNoopA()),
+        ):
+            with self.subTest(order=label):
+                registry = AdapterRegistry()
+                registry.register_codec(DataTableCodec())
+                registry.register_operation(first)
+                registry.register_operation(second)
+                operations = [
+                    {
+                        "op": type(first).op,
+                        "target": TARGET,
+                        "params": {"path": "left"},
+                    },
+                    {
+                        "op": type(second).op,
+                        "target": TARGET,
+                        "params": {"path": "right"},
+                    },
+                ]
+                manifest = write_mod(
+                    self.base / f"pathful-hook-{label}",
+                    operations,
+                    mod_id="pathful-hook-mod",
+                )
+                with self.assertRaises(BuildError) as ctx:
+                    build_mod(manifest, self.source, registry)
+                message = str(ctx.exception)
+                self.assertIn("conflicting operations 1 and 2", message)
+                self.assertIn("overlapping locations", message)
+
+    def test_distinct_pathful_handlers_without_conflict_hooks_build(self):
+        registry = AdapterRegistry()
+        registry.register_codec(DataTableCodec())
+        registry.register_operation(PathfulNoopA())
+        registry.register_operation(PathfulNoopB())
+        manifest = write_mod(
+            self.base / "pathful-no-hooks",
+            [
+                {
+                    "op": "toy.pathful_a",
+                    "target": TARGET,
+                    "params": {"path": "left"},
+                },
+                {
+                    "op": "toy.pathful_b",
+                    "target": TARGET,
+                    "params": {"path": "right"},
+                },
+            ],
+            mod_id="pathful-no-hooks-mod",
+        )
+        result = build_mod(manifest, self.source, registry)
+        self.assertFalse(result.outputs[0].changed)
 
     def test_builtin_handlers_implement_optional_conflict_protocol(self):
         from moonanchor.adapters.record import (

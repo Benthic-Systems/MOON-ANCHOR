@@ -5,6 +5,8 @@ Use these guides for authoring, extending and reviewing the framework.
 ## Start here
 
 - [Mod authors](mod-authors.md). Explains manifest operations and conflicts.
+- [Workbench projects and the Asset Browser](workbench-projects.md). Covers the project format, asset discovery, localization editing, and project export.
+- [Modding Workbench vision](modding-workbench-vision.md). Describes the proposed creator, studio, and TWICE workflows.
 - [Project site](../tools/website/SITE.md). Describes the static website build, Mod Browser, shared assets, and tests.
 - [Adapter authors](adapter-authors.md). Describes adapter contracts.
 - [Unreal sample](../examples/unreal-sample/README.md). Describes the

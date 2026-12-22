@@ -50,6 +50,19 @@ executing mod content. The unified CLI also provides
 `python -m moonanchor preflight <manifest>` to verify operations in memory and
 print resolved changes without staging artifacts.
 
+### Workbench authoring layer
+
+The desktop authoring stack stays separate from installation:
+`moonanchor.creator` decodes local assets and produces declarative edits;
+`moonanchor.discovery` classifies and searches assets from an existing
+`AssetCatalog`/`AssetSource` (or a local folder catalog); and
+`moonanchor.workbench` stores those assets and edits in a versioned,
+hash-pinned local project with undo/redo and presets. Opening a project
+re-binds edits to current fields and reports missing, changed, stale,
+orphaned, or invalid edits instead of dropping them. Export reuses the same
+manifest validation, preflight, build, stage, and bundle pipeline, so
+authoring never writes to a game installation.
+
 ### 2. Game profiles and asset adapters
 
 Game-specific behavior is isolated behind adapters:
@@ -86,6 +99,13 @@ The initial Record adapter package lives in `moonanchor/adapters/record/`:
   reserializing edited values with updated export sizes/offsets; map bodies
   stay opaque in the codec model, with scalar, FName-backed, soft-object, and
   object-reference maps editable through their dedicated handlers;
+- `DataAssetCodec` (`record.dataasset`) decodes and re-encodes UE4.27
+  single-export property-based data assets (`.uasset` + `.uexp` packages
+  without DataTable rows), preserving tagged property wire bytes; and
+  `DataAssetSetPropertyHandler` (`dataasset.set_property`) edits nested
+  tagged-struct fields and existing array elements by a dot/bracket path,
+  validating types, paths, index bounds, FName/object ranges, and per-path
+  conflicts without adding name-table entries;
 - `DataTableSetCellHandler` (`datatable.set_cell`) applies typed scalar cell
   edits (`Int`, `Float`, `Bool`, `Str`, `Name`, `Enum`, and `Byte` properties)
   immutably while preserving wire metadata for untouched fields;
@@ -187,7 +207,10 @@ The initial Record adapter package lives in `moonanchor/adapters/record/`:
 - `OperationConflictHandler` is an optional handler capability whose
   `conflict_key()` identifies the logical edit location (for example one cell,
   map key, or row) so the build pipeline rejects conflicting operations on one
-  target with both operation indexes before applying either;
+  target with both operation indexes before applying either; handlers with
+  hierarchical locations may also implement `conflict_path()` for indexed
+  parent/child overlap checks or `conflicts_with()` for order-independent
+  pairwise rules across handlers sharing a codec;
 - `OperationDiagnosticHandler` is an optional handler capability whose
   `describe_change(operation, before, after)` returns a short resolved edit
   description (for example old and new values) that build and preflight
@@ -348,14 +371,16 @@ approves it; tag pushes otherwise just build and upload artifacts. Workflow
 actions are pinned to commit SHAs on Node 24-supporting majors. The PR test
 workflow builds and verifies wheels and sdists on Linux, Windows, and macOS.
 `docs/releasing.md`
-documents the gates and procedure; PyPI publishing is not enabled. Public
+documents the gates and procedure; PyPI publishing is optional and
+disabled by default. Public
 tagging remains gated by `RELEASE_AUTHORIZED=true` and the protected
 `release` environment; distribution authorization and the live Record
 acceptance check are recorded for `v1.0.0` in `SCOPE.md` and
 `docs/acceptance-record.md`, with `v1.1.0`, `v1.2.0`, `v1.3.0`, `v1.4.0`,
-`v1.5.0`, `v1.6.0`, `v1.7.0`, `v1.8.0`, `v1.9.0`, `v1.10.0`, `v1.11.0`, and
-`v1.12.0` shipped as compatible minor releases under the same scope and
-record, and `v1.4.1`, `v1.7.1`, and `v1.12.1` as compatible patch releases.
+`v1.5.0`, `v1.6.0`, `v1.7.0`, `v1.8.0`, `v1.9.0`, `v1.10.0`, `v1.11.0`,
+`v1.12.0`, and `v1.13.0` shipped as compatible minor releases under the same
+scope and record, and `v1.4.1`, `v1.7.1`, and `v1.12.1` as compatible patch
+releases.
 
 ## Milestones
 
@@ -546,10 +571,16 @@ record, and `v1.4.1`, `v1.7.1`, and `v1.12.1` as compatible patch releases.
     update staging/verification and a detached Windows swap helper with
     rollback, and backup-preserving in-place mod updates from a selected
     `.moonmod` bundle or an optional static catalog URL.
+28. **Mod Creator and data asset properties** (done): added
+    `dataasset.set_property` nested property/array edits for property-based
+    UE4.27 data assets with order-independent conflict hooks, and the desktop
+    Mod Creator (`moonanchor creator`) for editing supported DataTable and
+    DataAsset parameters and exporting `.moonmod` bundles with explicit edit
+    confirmations and no game-file changes.
 
 ## Roadmap to public download and install
 
-### Decision gates (complete through `v1.12.1`)
+### Decision gates (complete through `v1.13.0`)
 
 1. **Distribution authorization:** resolved for `v1.0.0` on 2026-12-19 and
    recorded in `SCOPE.md`; the live Record acceptance checks passed
@@ -583,8 +614,8 @@ record, and `v1.4.1`, `v1.7.1`, and `v1.12.1` as compatible patch releases.
   `Script.uep` is read at startup while synthetic entry replacement prevents
   startup, then restored stock (`docs/acceptance-record.md`). Automated tests
   use synthetic fixtures and never modify an installed game.
-- **Public releases through `v1.12.1`:** `v1.0.0`, compatible minor releases
-  `v1.1.0`-`v1.12.0`, and patch releases followed the release-candidate gate
+- **Public releases through `v1.13.0`:** `v1.0.0`, compatible minor releases
+  `v1.1.0`-`v1.13.0`, and patch releases followed the release-candidate gate
   in `docs/releasing.md` with CI/compatibility docs current, checksummed
   GitHub Release artifacts, and gated publishing. Catalog UX, hosted catalog
   URLs, explicit opt-in verified downloads, generated static catalog browser

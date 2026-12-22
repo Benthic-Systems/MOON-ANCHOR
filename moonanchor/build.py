@@ -389,6 +389,185 @@ def _operation_conflict_key(handler, operation: ModOperation, index: int) -> str
     return location
 
 
+class _ConflictPathNode:
+    __slots__ = ("children", "operation", "first")
+
+    def __init__(self) -> None:
+        self.children: dict[object, "_ConflictPathNode"] = {}
+        self.operation: tuple[int, ModOperation, str | None] | None = None
+        self.first: tuple[int, ModOperation, str | None] | None = None
+
+
+def _find_conflict_path(
+    root: _ConflictPathNode, path: tuple[object, ...]
+) -> tuple[int, ModOperation, str | None] | None:
+    node = root
+    for token in path:
+        child = node.children.get(token)
+        if child is None:
+            return None
+        node = child
+        if node.operation is not None:
+            return node.operation
+    return node.first
+
+
+def _insert_conflict_path(
+    root: _ConflictPathNode,
+    path: tuple[object, ...],
+    record: tuple[int, ModOperation, str | None],
+) -> None:
+    node = root
+    if node.first is None:
+        node.first = record
+    for token in path:
+        child = node.children.get(token)
+        if child is None:
+            child = _ConflictPathNode()
+            node.children[token] = child
+        node = child
+        if node.first is None:
+            node.first = record
+    node.operation = record
+
+
+def _operation_conflict_path(
+    handler, operation: ModOperation, index: int
+) -> tuple[object, ...] | None:
+    try:
+        method = getattr(handler, "conflict_path", None)
+    except Exception as exc:
+        raise BuildError(
+            f"operation {index} handler {operation.op!r} cannot inspect its "
+            f"conflict_path hook: {exc}"
+        ) from exc
+    if method is None:
+        return None
+    if not callable(method):
+        raise BuildError(
+            f"operation {index} handler {operation.op!r} conflict_path must "
+            "be callable"
+        )
+    try:
+        path = method(operation)
+    except Exception as exc:
+        raise BuildError(
+            f"operation {index} handler {operation.op!r} cannot identify its "
+            f"conflict path: {exc}"
+        ) from exc
+    if path is None:
+        return None
+    if not isinstance(path, tuple) or not path:
+        raise BuildError(
+            f"operation {index} handler {operation.op!r} conflict_path must "
+            "return a non-empty tuple or None"
+        )
+    try:
+        hash(path)
+    except TypeError as exc:
+        raise BuildError(
+            f"operation {index} handler {operation.op!r} conflict_path tokens "
+            "must be hashable"
+        ) from exc
+    return path
+
+
+def _operation_conflict_overlap_method(
+    handler, operation: ModOperation, index: int
+):
+    try:
+        method = getattr(handler, "conflicts_with", None)
+    except Exception as exc:
+        raise BuildError(
+            f"operation {index} handler {operation.op!r} cannot inspect its "
+            f"conflicts_with hook: {exc}"
+        ) from exc
+    if method is None:
+        return None
+    if not callable(method):
+        raise BuildError(
+            f"operation {index} handler {operation.op!r} conflicts_with must "
+            "be callable"
+        )
+    return method
+
+
+def _overlapping_operations_error(
+    previous_index: int,
+    previous_operation: ModOperation,
+    previous_location: str | None,
+    index: int,
+    operation: ModOperation,
+    location: str | None,
+    target: str,
+) -> BuildError:
+    previous_desc = (
+        previous_location
+        if previous_location is not None
+        else previous_operation.op
+    )
+    current_desc = location if location is not None else operation.op
+    return BuildError(
+        f"conflicting operations {previous_index} and {index} edit "
+        f"overlapping locations ({previous_desc} and {current_desc}) on "
+        f"target {target!r}; combine them into one operation"
+    )
+
+
+def _operation_overlaps(
+    operation: ModOperation,
+    index: int,
+    overlap_method,
+    previous_operation: ModOperation,
+    previous_index: int,
+    previous_overlap_method,
+    *,
+    same_handler: bool,
+) -> bool:
+    if same_handler or operation.op == previous_operation.op:
+        hook = (
+            overlap_method
+            if overlap_method is not None
+            else previous_overlap_method
+        )
+        if hook is None:
+            return False
+        overlaps = False
+        for hook_operation, other_operation, hook_index, other_index in (
+            (operation, previous_operation, index, previous_index),
+            (previous_operation, operation, previous_index, index),
+        ):
+            try:
+                result = hook(hook_operation, other_operation)
+            except Exception as exc:
+                raise BuildError(
+                    f"operation {hook_index} handler "
+                    f"{hook_operation.op!r} cannot compare edit locations "
+                    f"with operation {other_index}: {exc}"
+                ) from exc
+            if not isinstance(result, bool):
+                raise BuildError(
+                    f"operation {hook_index} handler "
+                    f"{hook_operation.op!r} conflicts_with must return a "
+                    "boolean"
+                )
+            overlaps = overlaps or result
+        return overlaps
+    for hook, own_operation, other_operation in (
+        (overlap_method, operation, previous_operation),
+        (previous_overlap_method, previous_operation, operation),
+    ):
+        if hook is None:
+            continue
+        try:
+            overlaps = hook(own_operation, other_operation)
+        except Exception:
+            continue
+        if isinstance(overlaps, bool) and overlaps:
+            return True
+    return False
+
+
 def _operation_change_description(
     handler,
     operation: ModOperation,
@@ -507,6 +686,19 @@ def build_mod(
 
     seen_operations: dict[str, int] = {}
     seen_locations: dict[tuple[str, str], int] = {}
+    target_path_index: dict[str, _ConflictPathNode] = {}
+    target_path_history: dict[
+        str,
+        list[tuple[int, ModOperation, object, str | None, object]],
+    ] = {}
+    target_plain_history: dict[
+        str,
+        list[tuple[int, ModOperation, object, str | None, object]],
+    ] = {}
+    target_hooked_history: dict[
+        str,
+        list[tuple[int, ModOperation, object, str | None, object]],
+    ] = {}
     target_order: list[str] = []
     target_codecs: dict[str, str] = {}
     target_operations: dict[str, list[tuple[int, ModOperation]]] = {}
@@ -572,6 +764,90 @@ def build_mod(
                     "combine them into one operation"
                 )
             seen_locations[location_key] = index
+        overlap_method = _operation_conflict_overlap_method(
+            handler, operation, index
+        )
+        conflict_path = _operation_conflict_path(handler, operation, index)
+        if conflict_path is not None:
+            root = target_path_index.get(operation.target)
+            if root is not None:
+                previous = _find_conflict_path(root, conflict_path)
+                if previous is not None:
+                    (
+                        previous_index,
+                        previous_operation,
+                        previous_location,
+                    ) = previous
+                    raise _overlapping_operations_error(
+                        previous_index,
+                        previous_operation,
+                        previous_location,
+                        index,
+                        operation,
+                        location,
+                        operation.target,
+                    )
+        if overlap_method is not None:
+            histories = (
+                target_plain_history.get(operation.target, ()),
+                target_path_history.get(operation.target, ()),
+            )
+        else:
+            histories = (target_hooked_history.get(operation.target, ()),)
+        for history in histories:
+            for (
+                previous_index,
+                previous_operation,
+                previous_handler,
+                previous_location,
+                previous_overlap_method,
+            ) in history:
+                if _operation_overlaps(
+                    operation,
+                    index,
+                    overlap_method,
+                    previous_operation,
+                    previous_index,
+                    previous_overlap_method,
+                    same_handler=handler is previous_handler,
+                ):
+                    raise _overlapping_operations_error(
+                        previous_index,
+                        previous_operation,
+                        previous_location,
+                        index,
+                        operation,
+                        location,
+                        operation.target,
+                    )
+        history_record = (
+            index,
+            operation,
+            handler,
+            location,
+            overlap_method,
+        )
+        if conflict_path is not None:
+            root = target_path_index.get(operation.target)
+            if root is None:
+                root = _ConflictPathNode()
+                target_path_index[operation.target] = root
+            _insert_conflict_path(
+                root,
+                conflict_path,
+                (index, operation, location),
+            )
+            target_path_history.setdefault(operation.target, []).append(
+                history_record
+            )
+        else:
+            target_plain_history.setdefault(operation.target, []).append(
+                history_record
+            )
+        if overlap_method is not None:
+            target_hooked_history.setdefault(operation.target, []).append(
+                history_record
+            )
         if pack_method is not None:
             target_codecs.setdefault(operation.target, codec_id)
             asset_pack_targets.add(operation.target)

@@ -3,10 +3,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from functools import lru_cache
 import math
 import struct
 
 from ...contracts import API_VERSION, ModOperation
+from .data_asset import DataAsset
 from .datatable import (
     DataTable,
     DataTableColor,
@@ -524,7 +526,11 @@ def _coerce_array_scalar(
 
 
 def _coerce_tagged_struct(
-    struct: DataTableStruct, value: object, *, op_name: str
+    struct: DataTableStruct,
+    value: object,
+    *,
+    op_name: str,
+    data_asset: bool = False,
 ) -> DataTableStruct:
     if not isinstance(struct, DataTableStruct):
         raise DataTableOperationError(
@@ -563,15 +569,24 @@ def _coerce_tagged_struct(
         )
     updated = []
     for child in properties:
-        coerced = _coerce_property_value(
-            child, value[child.name], op_name=op_name
-        )
+        if data_asset:
+            coerced = _coerce_data_asset_property_value(
+                child, value[child.name], op_name=op_name
+            )
+        else:
+            coerced = _coerce_property_value(
+                child, value[child.name], op_name=op_name
+            )
         updated.append(replace(child, value=coerced))
     return DataTableStruct(struct.struct_type, tuple(updated))
 
 
 def _coerce_array_property(
-    prop: DataTableProperty, value: object, *, op_name: str
+    prop: DataTableProperty,
+    value: object,
+    *,
+    op_name: str,
+    data_asset: bool = False,
 ) -> tuple[object, ...]:
     if prop.type != "ArrayProperty":
         raise DataTableOperationError(
@@ -639,7 +654,9 @@ def _coerce_array_property(
                 else template
             )
             result.append(
-                _coerce_tagged_struct(base, item, op_name=op_name)
+                _coerce_tagged_struct(
+                    base, item, op_name=op_name, data_asset=data_asset
+                )
             )
         return tuple(result)
     result = []
@@ -701,6 +718,654 @@ def _coerce_property_value(
     if kind == "ArrayProperty":
         return _coerce_array_property(prop, value, op_name=op_name)
     return _coerce_scalar(prop, value, op_name=op_name)
+
+
+def _require_data_asset(value: object, *, op_name: str) -> DataAsset:
+    if not isinstance(value, DataAsset):
+        raise DataTableOperationError(
+            f"{op_name} requires a decoded DataAsset value"
+        )
+    if not isinstance(value.properties, tuple) or any(
+        not isinstance(item, DataTableProperty)
+        for item in value.properties
+    ):
+        raise DataTableOperationError(
+            f"{op_name} requires a valid decoded DataAsset"
+        )
+    return value
+
+
+_MAX_PROPERTY_PATH_STEPS = 64
+_MAX_PROPERTY_PATH_CHARS = 1024
+
+
+def _parse_property_path(
+    path: object, *, op_name: str
+) -> tuple[tuple[str, object], ...]:
+    if not isinstance(path, str) or not path:
+        raise DataTableOperationError(
+            f"{op_name} path must be a non-empty string"
+        )
+    if len(path) > _MAX_PROPERTY_PATH_CHARS:
+        raise DataTableOperationError(
+            f"{op_name} path must be at most {_MAX_PROPERTY_PATH_CHARS} characters"
+        )
+    if "\x00" in path:
+        raise DataTableOperationError(
+            f"{op_name} path must not contain NUL characters"
+        )
+    if _contains_surrogate(path):
+        raise DataTableOperationError(
+            f"{op_name} path must not contain surrogate characters"
+        )
+    steps: list[tuple[str, object]] = []
+    length = len(path)
+    position = 0
+    while position < length:
+        start = position
+        while position < length and path[position] not in ".[]":
+            position += 1
+        name = path[start:position]
+        if not name:
+            raise DataTableOperationError(
+                f"{op_name} path has an empty field name at position {start}"
+            )
+        steps.append(("field", name))
+        while position < length and path[position] == "[":
+            end = path.find("]", position + 1)
+            if end == -1:
+                raise DataTableOperationError(
+                    f"{op_name} path has an unclosed array index at position {position}"
+                )
+            raw_index = path[position + 1 : end]
+            if not raw_index or not all(
+                "0" <= char <= "9" for char in raw_index
+            ):
+                raise DataTableOperationError(
+                    f"{op_name} path array index at position {position} must be "
+                    "a nonnegative integer"
+                )
+            if len(raw_index) > 10:
+                raise DataTableOperationError(
+                    f"{op_name} path array index is out of range"
+                )
+            index = int(raw_index)
+            if index > 0x7FFFFFFF:
+                raise DataTableOperationError(
+                    f"{op_name} path array index must be a nonnegative signed "
+                    "32-bit integer"
+                )
+            steps.append(("index", index))
+            position = end + 1
+        if len(steps) > _MAX_PROPERTY_PATH_STEPS:
+            raise DataTableOperationError(
+                f"{op_name} path must have at most "
+                f"{_MAX_PROPERTY_PATH_STEPS} steps"
+            )
+        if position < length:
+            if path[position] != ".":
+                raise DataTableOperationError(
+                    f"{op_name} path has an unexpected character "
+                    f"{path[position]!r} at position {position}"
+                )
+            position += 1
+            if position == length:
+                raise DataTableOperationError(
+                    f"{op_name} path must not end with a dot"
+                )
+    if not steps:
+        raise DataTableOperationError(
+            f"{op_name} path must identify a property"
+        )
+    return tuple(steps)
+
+
+@lru_cache(maxsize=4096)
+def _parse_cached_data_asset_path(
+    path: str,
+) -> tuple[tuple[str, object], ...]:
+    return _parse_property_path(path, op_name="dataasset.set_property")
+
+
+def _format_property_path(steps: tuple[tuple[str, object], ...]) -> str:
+    parts: list[str] = []
+    for kind, argument in steps:
+        if kind == "field":
+            if parts:
+                parts.append(".")
+            parts.append(str(argument))
+        else:
+            parts.append(f"[{argument}]")
+    return "".join(parts)
+
+
+def _find_data_asset_property(
+    asset: DataAsset,
+    name: str,
+    array_index: int,
+    *,
+    op_name: str,
+) -> tuple[int, DataTableProperty]:
+    matches = [
+        (index, item)
+        for index, item in enumerate(asset.properties)
+        if item.name == name and item.array_index == array_index
+    ]
+    if not matches:
+        raise DataTableOperationError(
+            f"{op_name} DataAsset has no property {name!r} at array index "
+            f"{array_index}"
+        )
+    if len(matches) > 1:
+        raise DataTableOperationError(
+            f"{op_name} DataAsset has {len(matches)} properties named {name!r} "
+            f"at array index {array_index}; refusing an ambiguous edit"
+        )
+    return matches[0]
+
+
+def _find_struct_property(
+    struct: DataTableStruct, name: str, *, op_name: str
+) -> tuple[int, DataTableProperty]:
+    matches = [
+        (index, item)
+        for index, item in enumerate(struct.properties)
+        if item.name == name and item.array_index == 0
+    ]
+    if not matches:
+        raise DataTableOperationError(
+            f"{op_name} struct {struct.struct_type!r} has no property {name!r} "
+            "at array index 0"
+        )
+    if len(matches) > 1:
+        raise DataTableOperationError(
+            f"{op_name} struct {struct.struct_type!r} has {len(matches)} "
+            f"properties named {name!r} at array index 0; refusing an ambiguous "
+            "edit"
+        )
+    return matches[0]
+
+
+def _coerce_data_asset_property_value(
+    prop: DataTableProperty, value: object, *, op_name: str
+) -> object:
+    kind = prop.type
+    if kind == "TextProperty":
+        return _coerce_text_value(prop, value, op_name=op_name)
+    if kind == "StructProperty":
+        if prop.struct_type in _NATIVE_STRUCT_SPECS:
+            return _coerce_native_struct(
+                prop.struct_type, value, op_name=op_name
+            )
+        if not isinstance(prop.value, DataTableStruct):
+            raise DataTableOperationError(
+                f"{op_name} requires a decoded DataTableStruct value for "
+                f"struct {prop.struct_type!r}"
+            )
+        return _coerce_tagged_struct(
+            prop.value, value, op_name=op_name, data_asset=True
+        )
+    if kind == "ArrayProperty":
+        return _coerce_array_property(
+            prop, value, op_name=op_name, data_asset=True
+        )
+    if kind == "ObjectProperty":
+        if isinstance(prop.value, bool) or not isinstance(prop.value, int):
+            raise DataTableOperationError(
+                f"{op_name} requires a decoded ObjectProperty integer value"
+            )
+        return _coerce_object_reference(
+            value,
+            op_name=op_name,
+            label="ObjectProperty value",
+            pkg=_property_package(prop),
+        )
+    if kind == "SoftObjectProperty":
+        if not isinstance(prop.value, DataTableSoftObject):
+            raise DataTableOperationError(
+                f"{op_name} requires a decoded SoftObjectProperty value"
+            )
+        return _coerce_soft_object(
+            value,
+            op_name=op_name,
+            label="SoftObjectProperty value",
+            pkg=_property_package(prop),
+        )
+    if kind == "MapProperty":
+        raise DataTableOperationError(
+            f"{op_name} does not support editing MapProperty properties"
+        )
+    return _coerce_scalar(prop, value, op_name=op_name)
+
+
+def _coerce_data_asset_array_element(
+    prop: DataTableProperty,
+    index: int,
+    value: object,
+    *,
+    op_name: str,
+) -> object:
+    inner_type, old_values = _require_array_property(
+        prop, op_name=op_name
+    )
+    if index < 0 or index >= len(old_values):
+        raise DataTableOperationError(
+            f"{op_name} array index {index} is out of range for property "
+            f"{prop.name!r} with length {len(old_values)}"
+        )
+    old_item = old_values[index]
+    label = f"array element {index}"
+    if inner_type == "StructProperty":
+        struct_type = _array_struct_type(prop, old_values)
+        if struct_type in _NATIVE_STRUCT_SPECS:
+            return _coerce_native_struct(
+                struct_type, value, op_name=op_name
+            )
+        if not isinstance(old_item, DataTableStruct):
+            raise DataTableOperationError(
+                f"{op_name} cannot edit struct array element {index} of "
+                f"property {prop.name!r}"
+            )
+        return _coerce_tagged_struct(
+            old_item, value, op_name=op_name, data_asset=True
+        )
+    if inner_type == "TextProperty":
+        if not isinstance(old_item, DataTableText):
+            raise DataTableOperationError(
+                f"{op_name} requires a decoded FText array element"
+            )
+        spec = _parse_text_value(value, op_name=op_name)
+        return _text_from_spec(spec, old_item.flags, op_name=op_name)
+    if inner_type == "SoftObjectProperty":
+        return _coerce_soft_object(
+            value,
+            op_name=op_name,
+            label=label,
+            pkg=_property_package(prop),
+        )
+    if inner_type == "ObjectProperty":
+        return _coerce_object_reference(
+            value,
+            op_name=op_name,
+            label=label,
+            pkg=_property_package(prop),
+        )
+    return _coerce_array_scalar(
+        inner_type, value, label=label, op_name=op_name
+    )
+
+
+def _set_struct_step(
+    struct: DataTableStruct,
+    steps: tuple[tuple[str, object], ...],
+    new_value: object,
+    *,
+    op_name: str,
+) -> DataTableStruct:
+    kind, argument = steps[0]
+    if kind != "field":
+        raise DataTableOperationError(
+            f"{op_name} struct {struct.struct_type!r} cannot be indexed with "
+            f"[{argument}]; use a field name"
+        )
+    index, child = _find_struct_property(
+        struct, str(argument), op_name=op_name
+    )
+    updated_child = _set_property_step(
+        child, steps[1:], new_value, op_name=op_name
+    )
+    properties = (
+        struct.properties[:index]
+        + (updated_child,)
+        + struct.properties[index + 1 :]
+    )
+    return replace(struct, properties=properties)
+
+
+def _set_property_step(
+    prop: DataTableProperty,
+    steps: tuple[tuple[str, object], ...],
+    new_value: object,
+    *,
+    op_name: str,
+) -> DataTableProperty:
+    if not steps:
+        coerced = _coerce_data_asset_property_value(
+            prop, new_value, op_name=op_name
+        )
+        return replace(prop, value=coerced)
+    kind, argument = steps[0]
+    rest = steps[1:]
+    if kind == "field":
+        if prop.type != "StructProperty" or not isinstance(
+            prop.value, DataTableStruct
+        ):
+            if (
+                prop.type == "StructProperty"
+                and prop.struct_type in _NATIVE_STRUCT_SPECS
+            ):
+                raise DataTableOperationError(
+                    f"{op_name} cannot traverse native struct field "
+                    f"{argument!r}; edit the whole {prop.struct_type} property"
+                )
+            raise DataTableOperationError(
+                f"{op_name} path field {argument!r} requires a tagged "
+                f"StructProperty, got {prop.type}"
+            )
+        updated_struct = _set_struct_step(
+            prop.value, steps, new_value, op_name=op_name
+        )
+        return replace(prop, value=updated_struct)
+    if prop.type != "ArrayProperty" or not isinstance(prop.value, tuple):
+        raise DataTableOperationError(
+            f"{op_name} path index [{argument}] requires an ArrayProperty, "
+            f"got {prop.type}"
+        )
+    _require_array_property(prop, op_name=op_name)
+    values = prop.value
+    if argument < 0 or argument >= len(values):
+        raise DataTableOperationError(
+            f"{op_name} array index {argument} is out of range for property "
+            f"{prop.name!r} with length {len(values)}"
+        )
+    if rest:
+        element = values[argument]
+        if not isinstance(element, DataTableStruct):
+            raise DataTableOperationError(
+                f"{op_name} cannot traverse into array element {argument} of "
+                f"property {prop.name!r}; only tagged struct elements have "
+                "named fields"
+            )
+        updated_element = _set_struct_step(
+            element, rest, new_value, op_name=op_name
+        )
+    else:
+        updated_element = _coerce_data_asset_array_element(
+            prop, argument, new_value, op_name=op_name
+        )
+    new_values = (
+        values[:argument]
+        + (updated_element,)
+        + values[argument + 1 :]
+    )
+    return replace(prop, value=new_values)
+
+
+def _set_data_asset_value(
+    asset: DataAsset,
+    steps: tuple[tuple[str, object], ...],
+    root_array_index: int,
+    new_value: object,
+    *,
+    op_name: str,
+) -> DataAsset:
+    root_name = str(steps[0][1])
+    index, root_prop = _find_data_asset_property(
+        asset, root_name, root_array_index, op_name=op_name
+    )
+    updated_root = _set_property_step(
+        root_prop, steps[1:], new_value, op_name=op_name
+    )
+    properties = (
+        asset.properties[:index]
+        + (updated_root,)
+        + asset.properties[index + 1 :]
+    )
+    return replace(asset, properties=properties)
+
+
+def _get_struct_step(
+    struct: DataTableStruct,
+    steps: tuple[tuple[str, object], ...],
+    *,
+    op_name: str,
+) -> object:
+    kind, argument = steps[0]
+    if kind != "field":
+        raise DataTableOperationError(
+            f"{op_name} struct {struct.struct_type!r} cannot be indexed with "
+            f"[{argument}]; use a field name"
+        )
+    _, child = _find_struct_property(
+        struct, str(argument), op_name=op_name
+    )
+    return _get_property_step(child, steps[1:], op_name=op_name)
+
+
+def _get_property_step(
+    prop: DataTableProperty,
+    steps: tuple[tuple[str, object], ...],
+    *,
+    op_name: str,
+) -> object:
+    if not steps:
+        return prop.value
+    kind, argument = steps[0]
+    rest = steps[1:]
+    if kind == "field":
+        if prop.type != "StructProperty" or not isinstance(
+            prop.value, DataTableStruct
+        ):
+            raise DataTableOperationError(
+                f"{op_name} path field {argument!r} requires a tagged "
+                f"StructProperty, got {prop.type}"
+            )
+        return _get_struct_step(
+            prop.value, steps, op_name=op_name
+        )
+    if prop.type != "ArrayProperty" or not isinstance(prop.value, tuple):
+        raise DataTableOperationError(
+            f"{op_name} path index [{argument}] requires an ArrayProperty, "
+            f"got {prop.type}"
+        )
+    _require_array_property(prop, op_name=op_name)
+    values = prop.value
+    if argument < 0 or argument >= len(values):
+        raise DataTableOperationError(
+            f"{op_name} array index {argument} is out of range for property "
+            f"{prop.name!r} with length {len(values)}"
+        )
+    element = values[argument]
+    if not rest:
+        return element
+    if not isinstance(element, DataTableStruct):
+        raise DataTableOperationError(
+            f"{op_name} cannot traverse into array element {argument} of "
+            f"property {prop.name!r}; only tagged struct elements have named "
+            "fields"
+        )
+    return _get_struct_step(element, rest, op_name=op_name)
+
+
+def _get_data_asset_value(
+    asset: DataAsset,
+    steps: tuple[tuple[str, object], ...],
+    root_array_index: int,
+    *,
+    op_name: str,
+) -> object:
+    root_name = str(steps[0][1])
+    _, root_prop = _find_data_asset_property(
+        asset, root_name, root_array_index, op_name=op_name
+    )
+    return _get_property_step(
+        root_prop, steps[1:], op_name=op_name
+    )
+
+
+class DataAssetSetPropertyHandler:
+    """Edit one nested property in a decoded data asset by declarative path.
+
+    path is a non-empty string of dot-separated field names with optional
+    zero-based array indexes, for example
+    InFieldUse.InFieldEffects[0].NumericValues[0]. Optional array_index
+    (default 0) selects the root property instance. The final target may be
+    a scalar, FText object, native/tagged struct object, whole array, or one
+    existing array element.
+    """
+
+    op = "dataasset.set_property"
+    codec_id = "record.dataasset"
+    api_version = API_VERSION
+
+    _REQUIRED_PARAMS = frozenset({"path", "value"})
+    _ALLOWED_PARAMS = _REQUIRED_PARAMS | {"array_index"}
+
+    def __init__(self) -> None:
+        self._conflict_location_cache: dict[
+            int,
+            tuple[
+                ModOperation,
+                tuple[tuple[tuple[str, object], ...], int] | None,
+            ],
+        ] = {}
+
+    @staticmethod
+    def _params(
+        operation: object,
+    ) -> tuple[tuple[tuple[str, object], ...], int, object]:
+        if not isinstance(operation, ModOperation):
+            raise DataTableOperationError("operation must be a ModOperation")
+        if operation.op != DataAssetSetPropertyHandler.op:
+            raise DataTableOperationError(
+                "dataasset.set_property cannot apply operation "
+                f"{operation.op!r}"
+            )
+        keys = set(operation.params)
+        missing = DataAssetSetPropertyHandler._REQUIRED_PARAMS - keys
+        if missing:
+            raise DataTableOperationError(
+                "dataasset.set_property is missing parameter(s): "
+                + ", ".join(sorted(missing))
+            )
+        unknown = keys - DataAssetSetPropertyHandler._ALLOWED_PARAMS
+        if unknown:
+            raise DataTableOperationError(
+                "dataasset.set_property has unknown parameter(s): "
+                + ", ".join(sorted(unknown))
+            )
+        steps = _parse_property_path(
+            operation.params["path"],
+            op_name=DataAssetSetPropertyHandler.op,
+        )
+        array_index = _validate_array_index(
+            operation.params.get("array_index", 0)
+        )
+        value = operation.params["value"]
+        if value is None:
+            raise DataTableOperationError(
+                "dataasset.set_property value must not be null"
+            )
+        _validate_plain_value(
+            value,
+            op_name=DataAssetSetPropertyHandler.op,
+            label="value",
+        )
+        return steps, array_index, value
+
+    def validate(self, operation: ModOperation) -> None:
+        self._params(operation)
+
+    def conflict_key(self, operation: ModOperation) -> str:
+        steps, array_index, _ = self._params(operation)
+        return (
+            f"property path {_format_property_path(steps)!r} "
+            f"array_index {array_index}"
+        )
+
+    def conflict_path(self, operation: ModOperation) -> tuple[object, ...]:
+        steps, array_index, _ = self._params(operation)
+        return (("root_array_index", array_index), *steps)
+
+    def _remember_conflict_location(
+        self,
+        operation: ModOperation,
+        location: tuple[tuple[tuple[str, object], ...], int] | None,
+    ) -> tuple[tuple[tuple[str, object], ...], int] | None:
+        if len(self._conflict_location_cache) >= 4096:
+            self._conflict_location_cache.clear()
+        self._conflict_location_cache[id(operation)] = (operation, location)
+        return location
+
+    def _conflict_location(
+        self, operation: object
+    ) -> tuple[tuple[tuple[str, object], ...], int] | None:
+        if not isinstance(operation, ModOperation):
+            return None
+        cached = self._conflict_location_cache.get(id(operation))
+        if cached is not None and cached[0] is operation:
+            return cached[1]
+        params = operation.params
+        if operation.op == self.op:
+            steps, array_index, _ = self._params(operation)
+            location = (steps, array_index)
+        else:
+            location = None
+            if "path" in params and isinstance(params["path"], str):
+                try:
+                    steps = _parse_cached_data_asset_path(params["path"])
+                    array_index = _validate_array_index(
+                        params.get("array_index", 0)
+                    )
+                except DataTableOperationError:
+                    pass
+                else:
+                    location = (steps, array_index)
+        return self._remember_conflict_location(operation, location)
+
+    def conflicts_with(
+        self, operation: ModOperation, other_operation: ModOperation
+    ) -> bool:
+        first = self._conflict_location(operation)
+        second = self._conflict_location(other_operation)
+        if first is None or second is None:
+            return False
+        steps, array_index = first
+        other_steps, other_array_index = second
+        if array_index != other_array_index:
+            return False
+        shorter = min(len(steps), len(other_steps))
+        return steps[:shorter] == other_steps[:shorter]
+
+    def apply(self, value: object, operation: ModOperation) -> DataAsset:
+        steps, array_index, new_value = self._params(operation)
+        asset = _require_data_asset(
+            value, op_name=DataAssetSetPropertyHandler.op
+        )
+        return _set_data_asset_value(
+            asset,
+            steps,
+            array_index,
+            new_value,
+            op_name=DataAssetSetPropertyHandler.op,
+        )
+
+    def describe_change(
+        self, operation: ModOperation, before: object, after: object
+    ) -> str:
+        steps, array_index, _ = self._params(operation)
+        before_asset = _require_data_asset(
+            before, op_name=DataAssetSetPropertyHandler.op
+        )
+        after_asset = _require_data_asset(
+            after, op_name=DataAssetSetPropertyHandler.op
+        )
+        old_value = _get_data_asset_value(
+            before_asset,
+            steps,
+            array_index,
+            op_name=DataAssetSetPropertyHandler.op,
+        )
+        new_value = _get_data_asset_value(
+            after_asset,
+            steps,
+            array_index,
+            op_name=DataAssetSetPropertyHandler.op,
+        )
+        return (
+            f"property path {_format_property_path(steps)!r} "
+            f"array_index {array_index}: {old_value!r} -> {new_value!r}"
+        )
 
 
 @dataclass(frozen=True)

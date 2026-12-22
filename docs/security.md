@@ -115,6 +115,15 @@ modifying a game installation.
   package-local object references, missing destination names fail closed, and
   FText/struct/array/complex map types remain opaque and rejected; unedited
   opaque bytes are preserved verbatim.
+- Property-based data asset edits (`dataasset.set_property`) parse only
+  single-export UE4.27 tagged property lists and reject custom/trailing export
+  layouts. Paths are bounded to 64 dot/bracket steps with canonical field and
+  nonnegative index validation; missing or ambiguous properties, out-of-range
+  array indexes, wrong property types, map/nested-array bodies, out-of-range
+  package-local object references, unknown FName references, and non-finite
+  or non-float32 values fail closed. Untouched property wire bytes are
+  preserved, the codec never adds name-table entries, and the handler shares
+  no codec or conflict location with DataTable or raw operations.
 - Game assets and external tools are untrusted inputs. Adapters validate
   paths, check regular files, bound collection/string sizes, reject unsafe
   links or escapes, and verify hashes before trusting decoded data or packaged

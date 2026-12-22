@@ -1,6 +1,6 @@
 # MOON ANCHOR roadmap
 
-Status snapshot: 2026-12-20, latest stable release `v1.12.1`. The supported
+Status snapshot: 2026-12-21, latest stable release `v1.13.0`. The supported
 scope remains Fate/EXTRA Record on the documented demo layout
 (`docs/compatibility.md`). Items after the next milestone are candidates, not
 commitments.
@@ -16,9 +16,19 @@ commitments.
   Fate/EXTRA Record scope and follows the release gates in
   `docs/releasing.md` and `SCOPE.md`.
 
+## Modding Workbench
+
+- **Milestone 2 implemented on main (pending release):** versioned
+  `.moonproject` projects with local asset references and hash-pinned edits; a
+  searchable Asset Browser over Record catalogs, local folders, and the
+  configured game profile; multi-asset Mod Creator integration; `.locres`
+  localization editing; project undo/redo, presets, conflict surfacing, and
+  project-to-`.moonmod` export. Character Studio and TWICE integration remain
+  future milestones.
+
 ## Shipped
 
-- Public download and install roadmap complete through `v1.12.1`:
+- Public download and install roadmap complete through `v1.13.0`:
   stdlib-only wheel/sdist releases, checksummed GitHub Release assets,
   deterministic `.moonmod` bundles, static catalog and hosting support, and
   optional reproducible same-toolchain Windows standalone archives with a
@@ -34,7 +44,8 @@ commitments.
   no-argument standalone launch) with optional local-only startup splash
   install/remove, plus the `v1.12.0` verified application self-updates and
   backup-preserving mod updates from a selected `.moonmod` or optional
-  static catalog URL.
+  static catalog URL, and the `v1.13.0` Mod Creator GUI for supported
+  DataTable/DataAsset parameters.
 - Live user-local Record acceptance checks recorded in
   `docs/acceptance-record.md`: the title-flow patch override and the
   2026-12-20 loose `Script.uep` startup probe with stock restore. Valid
@@ -48,8 +59,10 @@ commitments.
 None of these are committed or scheduled, apart from the full-release
 validation above:
 
-- **PyPI trusted publishing:** publish the stdlib-only wheel and sdist to
-  PyPI so installation does not require downloading release assets.
+- **PyPI trusted publishing:** the gated workflow is implemented but stays
+  disabled until `PYPI_AUTHORIZED` and the protected `pypi` environment are
+  configured; enabling it would let users install the stdlib-only wheel and
+  sdist from PyPI instead of release assets.
 - **Further operations and diagnostics:** more typed Record operation handlers
   and clearer conflict diagnostics; valid `Script.uep` payload compatibility
   may be probed cautiously, while script/bytecode parsing/execution (MCPK

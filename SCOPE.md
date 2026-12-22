@@ -1,7 +1,7 @@
 # MOON ANCHOR scope and boundaries
 
 MOON ANCHOR is a local-first, declarative content modding framework for
-Fate/EXTRA Record and compatible Unreal Engine 4 titles. It is a `v1.12.1`
+Fate/EXTRA Record and compatible Unreal Engine 4 titles. It is a `v1.13.0`
 framework core plus an offline browser AP planner.
 
 ## In scope now
@@ -33,6 +33,14 @@ framework core plus an offline browser AP planner.
   Record game roots, per-user state defaults, `repak` discovery (including
   the bundled standalone executable), installed-mod
   `list`/`status`, and a running-game guard before apply.
+- A local-first Modding Workbench authoring layer: versioned
+  `.moonproject` project files that reference local assets by path and
+  SHA-256 without embedding game content; a searchable Asset Browser over
+  Record catalogs, local asset folders, and the configured game profile;
+  multi-asset Mod Creator editing for DataTable scalar cells, DataAsset
+  property paths, and `.locres` localization strings; project undo/redo,
+  reusable presets, conflict surfacing, and project-to-`.moonmod` export
+  through the existing build pipeline.
 - A desktop mod manager window (`gui`; also opened by the frozen Windows
   standalone executable with no arguments) and a terminal guided menu
   (`menu`) for installing `.moonmod` files, updating installed mods with
@@ -105,8 +113,9 @@ Current priorities and candidates are tracked in [ROADMAP.md](ROADMAP.md).
 - Compatibility validation against the Fate/EXTRA Record full release
   (currently scheduled for 2027-01-28) when it is available; support stays on
   the documented demo layout until re-verified.
-- Optional PyPI trusted publishing for the wheel and sdist.
-
+- Optional PyPI trusted publishing for the wheel and sdist (the gated
+  workflow is ready; publishing stays disabled until `PYPI_AUTHORIZED` and
+  the protected `pypi` environment are configured).
 - Further operation handlers and conflict diagnostics; script/bytecode-level
   editing (MCPK Option C) remains rejected, and valid `Script.uep` payload
   compatibility remains unverified after the 2026-12-20 loose-file startup
@@ -123,10 +132,9 @@ Current priorities and candidates are tracked in [ROADMAP.md](ROADMAP.md).
 Status: confirmed for `v1.0.0` on 2026-12-19 by the project owner, who
 confirmed the supported-route or written-permission requirement in this scope
 is satisfied. `v1.1.0`, `v1.2.0`, `v1.3.0`, `v1.4.0`, `v1.5.0`, `v1.6.0`,
-`v1.7.0`, `v1.8.0`, `v1.9.0`, `v1.10.0`, `v1.11.0`, and `v1.12.0` are compatible minor
-releases and
-`v1.4.1`, `v1.7.1`, and `v1.12.1` are compatible patch releases within the same scope and
-distribution route. The user-local live acceptance check passed and is
+`v1.7.0`, `v1.8.0`, `v1.9.0`, `v1.10.0`, `v1.11.0`, `v1.12.0`, and `v1.13.0`
+are compatible minor releases and `v1.4.1`, `v1.7.1`, and `v1.12.1` are
+compatible patch releases within the same scope and distribution route. The user-local live acceptance check passed and is
 recorded in `docs/acceptance-record.md`. Authorization specifics are kept
 separately and are not committed to the repository.
 

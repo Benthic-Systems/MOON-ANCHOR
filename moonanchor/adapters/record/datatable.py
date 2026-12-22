@@ -178,6 +178,9 @@ class _PropertyWire:
     snapshot: tuple[object, ...]
     source_digest: bytes = field(default=b"", repr=False, compare=False)
     array_struct: _ArrayStructWire | None = None
+    array_element_raw: tuple[bytes, ...] | None = field(
+        default=None, repr=False, compare=False
+    )
     package: _Package | None = field(default=None, repr=False, compare=False)
 
 
@@ -449,7 +452,9 @@ def _fname_display(name: str, number: int) -> str:
 
 
 class _Package:
-    def __init__(self, uasset: bytes) -> None:
+    def __init__(
+        self, uasset: bytes, *, require_data_table: bool = True
+    ) -> None:
         self.uasset = uasset
         self.digest = hashlib.sha256(uasset).digest()
         self.names: tuple[str, ...] = ()
@@ -461,6 +466,7 @@ class _Package:
         self.none_wire: _FNameWire | None = None
         self.import_count = 0
         self.export_count = 0
+        self._require_data_table = require_data_table
         self._parse_header_and_tables()
 
     def _parse_header_and_tables(self) -> None:
@@ -626,12 +632,21 @@ class _Package:
             class_name = str(self.imports[import_index]["object_name"])
         elif class_index == 0:
             class_name = "Class"
-        if not class_name.endswith("DataTable"):
+        if self._require_data_table:
+            if not class_name.endswith("DataTable"):
+                raise DataTableError(
+                    f"export is not a DataTable (class {class_name!r})"
+                )
+        elif not class_name:
+            raise DataTableError("export class could not be resolved")
+        elif class_name.endswith("DataTable"):
             raise DataTableError(
-                f"export is not a DataTable (class {class_name!r})"
+                "export is a DataTable, not a property-based data asset "
+                f"(class {class_name!r})"
             )
         self.export = {
             "name": object_name,
+            "class": class_name,
             "flags": object_flags,
             "size_field_pos": size_field_pos,
             "serial_size": serial_size,
@@ -1070,6 +1085,7 @@ def _decode_property(pkg: _Package, reader: _Reader) -> DataTableProperty | None
     body_bytes = reader.data[tag.body_pos : tag.end]
     body = _Reader(reader.data, tag.body_pos, tag.end)
     array_struct: _ArrayStructWire | None = None
+    array_element_raw: tuple[bytes, ...] | None = None
     if tag.type_name == "IntProperty":
         value: object = body.i32()
     elif tag.type_name == "FloatProperty":
@@ -1109,6 +1125,7 @@ def _decode_property(pkg: _Package, reader: _Reader) -> DataTableProperty | None
         if count < 0 or count > _MAX_COLLECTION_ENTRIES:
             raise DataTableError("invalid DataTable array length")
         items: list[object] = []
+        element_raws: list[bytes] = []
         if inner_type == "StructProperty":
             if count == 0 and body.pos == tag.end:
                 value = ()
@@ -1138,11 +1155,16 @@ def _decode_property(pkg: _Package, reader: _Reader) -> DataTableProperty | None
                     element_start = body.pos
                     if struct_type in _NATIVE_STRUCTS:
                         for _ in range(count):
+                            raw_start = body.pos
                             items.append(_decode_native_struct(body, struct_type))
+                            element_raws.append(
+                                body.data[raw_start : body.pos]
+                            )
                     elif length < 0:
                         raise DataTableError("struct array has a negative length")
                     else:
                         for _ in range(count):
+                            raw_start = body.pos
                             element_properties: list[DataTableProperty] = []
                             while True:
                                 item = _decode_property(pkg, body)
@@ -1152,13 +1174,19 @@ def _decode_property(pkg: _Package, reader: _Reader) -> DataTableProperty | None
                             items.append(
                                 DataTableStruct(struct_type, tuple(element_properties))
                             )
+                            element_raws.append(
+                                body.data[raw_start : body.pos]
+                            )
                     if body.pos - element_start != length:
                         raise DataTableError("struct array length does not match its elements")
                     value = tuple(items)
         else:
             for _ in range(count):
+                raw_start = body.pos
                 items.append(_array_element_reader(pkg, body, inner_type))
+                element_raws.append(body.data[raw_start : body.pos])
             value = tuple(items)
+        array_element_raw = tuple(element_raws)
     elif tag.type_name == "MapProperty":
         body.pos = tag.end
         value = DataTableOpaque(body_bytes)
@@ -1192,6 +1220,7 @@ def _decode_property(pkg: _Package, reader: _Reader) -> DataTableProperty | None
         snapshot=_property_state(prop),
         source_digest=pkg.digest,
         array_struct=array_struct,
+        array_element_raw=array_element_raw,
         package=pkg,
     )
     return DataTableProperty(
@@ -1273,6 +1302,28 @@ def _encode_array_property(
         raise DataTableError("ArrayProperty value must be a tuple")
     values = prop.value
     inner_type = prop.inner_type
+    same_package = wire is not None and wire.source_digest == pkg.digest
+    old_values = (
+        wire.snapshot[-1]
+        if wire is not None and isinstance(wire.snapshot[-1], tuple)
+        else ()
+    )
+    raw_elements = (
+        wire.array_element_raw
+        if same_package and wire is not None
+        else None
+    )
+
+    def unchanged_element(index: int, item: object) -> bytes | None:
+        if (
+            raw_elements is not None
+            and index < len(raw_elements)
+            and index < len(old_values)
+            and _wire_state_equal(item, old_values[index])
+        ):
+            return raw_elements[index]
+        return None
+
     if inner_type == "StructProperty":
         if prop.struct_type is not None and not isinstance(prop.struct_type, str):
             raise DataTableError("ArrayProperty struct_type must be a string or None")
@@ -1291,6 +1342,10 @@ def _encode_array_property(
         if struct_type in _NATIVE_STRUCTS:
             expected = _NATIVE_STRUCT_CLASSES[struct_type]
             for index, item in enumerate(values):
+                raw = unchanged_element(index, item)
+                if raw is not None:
+                    elements.extend(raw)
+                    continue
                 if not isinstance(item, expected):
                     raise DataTableError(
                         f"array element {index} does not match struct type {struct_type!r}"
@@ -1298,6 +1353,10 @@ def _encode_array_property(
                 elements.extend(_encode_native_struct(item, struct_type))
         else:
             for index, item in enumerate(values):
+                raw = unchanged_element(index, item)
+                if raw is not None:
+                    elements.extend(raw)
+                    continue
                 if not isinstance(item, DataTableStruct):
                     raise DataTableError(
                         f"array element {index} must be a DataTableStruct"
@@ -1312,7 +1371,6 @@ def _encode_array_property(
         count = len(values)
         chunks = [struct.pack("<i", count)]
         original_array = wire.array_struct if wire is not None else None
-        same_package = wire is not None and wire.source_digest == pkg.digest
         if count > 0 or original_array is not None:
             if (
                 same_package
@@ -1353,11 +1411,15 @@ def _encode_array_property(
         return b"".join(chunks)
     chunks = [struct.pack("<i", len(values))]
     for index, item in enumerate(values):
-        chunks.append(
-            _array_element_writer(
-                pkg, item, inner_type, f"array element {index}"
+        raw = unchanged_element(index, item)
+        if raw is not None:
+            chunks.append(raw)
+        else:
+            chunks.append(
+                _array_element_writer(
+                    pkg, item, inner_type, f"array element {index}"
+                )
             )
-        )
     return b"".join(chunks)
 
 

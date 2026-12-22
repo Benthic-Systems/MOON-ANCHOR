@@ -353,6 +353,76 @@ destination rows, missing source rows or prototypes, and malformed names
 }
 ```
 
+### `dataasset.set_property`
+
+Edits one nested property in a cooked UE4.27 property-based data asset
+(`.uasset` + `.uexp`, codec `record.dataasset`), such as a
+`RecConsumableItemDataAsset` that has no DataTable rows. The target must be a
+single-export package whose export serializes a plain tagged property list;
+DataTable packages keep using the `datatable.*` operations, and one target
+cannot mix codecs in a build.
+
+| Parameter | Required | Meaning |
+| --- | --- | --- |
+| `path` | yes | Non-empty dot-separated property/field path with optional zero-based array indexes, for example `InFieldUse.InFieldEffects[0].NumericValues[0]` |
+| `value` | yes | Replacement value matching the decoded target type |
+| `array_index` | no | Nonnegative root property instance index, default `0` |
+
+`path` is 1 to 64 steps. Each field name must be non-empty; each `[n]`
+index must be a nonnegative signed 32-bit integer selecting an existing
+element. Missing or ambiguous properties, malformed paths, out-of-range array
+indexes, and paths that traverse through a scalar, array, map, or native
+struct field are rejected. Untouched properties, fields, and array elements
+keep their original wire bytes, and an edit equal to the current value is a
+no-op that round-trips byte-for-byte.
+
+The final target may be:
+
+- a scalar `IntProperty`, `FloatProperty` (finite, canonicalized to float32),
+  `BoolProperty`, `StrProperty`, `NameProperty`, `EnumProperty`, or
+  `ByteProperty` (byte or FName-backed enum matching the existing property);
+- `TextProperty` using the `datatable.set_text` FText object schema
+  (existing flags preserved when omitted);
+- `ObjectProperty` as a signed 32-bit package-local object index validated
+  against the import/export tables, or `SoftObjectProperty` as an object with
+  required `asset_path` and optional `sub_path`;
+- a native `StructProperty` using the `datatable.set_struct` object schema,
+  or a tagged `StructProperty` object keyed by every existing field name;
+- an `ArrayProperty` using the `datatable.set_array` list schema, or one
+  existing array element addressed by a trailing `[index]`.
+
+Nested tagged struct fields and tagged struct array elements can be traversed
+by field name. FName and soft-object values must resolve in the package's
+existing FName map; the codec never adds names. `MapProperty` bodies, nested
+arrays, unknown property shapes, and editing through native struct field names
+remain unsupported and are rejected.
+
+`dataasset.set_property` uses the conflict location
+`property path <canonical path> array_index <array_index>`. Two edits to the
+same path on one target conflict before either is applied, even when paths use
+different spellings of the same index. Parent and child paths also conflict
+when one targets a property, struct, or array and another targets a field or
+element inside it; non-overlapping edits to sibling fields or sibling array
+elements can be combined and apply in manifest order.
+
+```json
+{
+  "format_version": "1.1.0",
+  "id": "data-asset-property-example",
+  "content": ["content/notes.json"],
+  "operations": [
+    {
+      "op": "dataasset.set_property",
+      "target": "Record/Content/Record/Data/Item/DA_ITEM_CON_0001.uasset",
+      "params": {
+        "path": "InFieldUse.InFieldEffects[0].NumericValues[0]",
+        "value": 50.0
+      }
+    }
+  ]
+}
+```
+
 ### `raw.replace_asset`
 
 Replaces one whole uninterpreted asset bundle with raw bytes from
@@ -602,10 +672,19 @@ resolved in manifest order: later cell operations may edit a row after
 `rename_row` changes an existing name. Duplicate destinations and missing rows
 or prototypes are rejected when operations are applied.
 
+`dataasset.set_property` uses the canonical property path and root
+`array_index` as its conflict location. Two edits to the same or overlapping
+parent/child paths on one target conflict before either is applied, while
+non-overlapping edits to different properties, sibling fields, or sibling
+array elements of the same data asset can be combined and applied in manifest
+order. DataTable packages and data asset packages use separate codecs
+(`record.datatable` and `record.dataasset`).
+
 `raw.replace_asset` uses the whole-target location `raw asset bundle`: two raw
 replacements of one target conflict before either is applied, and a raw
-replacement cannot share a target with typed DataTable/LocRes operations
-because each target accepts only one codec's operations in a build.
+replacement cannot share a target with typed DataTable/DataAsset/LocRes
+operations because each target accepts only one codec's operations in a
+build.
 
 `mcpk.replace_entry` uses the entry location
 `mcpk entry <dir_hash>:<name_hash>`. Operations on different entries of one
@@ -613,9 +692,165 @@ because each target accepts only one codec's operations in a build.
 the same entry conflict before either is applied, and `record.mcpk` cannot mix
 with other codecs on that target.
 
-Use one operation per edited cell, field, map key, or localization entry so
-the build and preflight reports and patch contents describe every change
-unambiguously.
+Use one operation per edited cell, field, property path, map key, or
+localization entry so the build and preflight reports and patch contents
+describe every change unambiguously.
+
+## Mod Creator desktop walkthrough
+
+The desktop **Mod Creator** is a beginner-friendly editor for supported
+DataTable and DataAsset parameters. It creates the declarative JSON manifest
+for you, runs the existing validation and preflight pipeline, and exports a
+`.moonmod` bundle. It is intentionally separate from installation: editing,
+preflight, and export never modify game files, install a mod, or write into a
+game installation.
+
+### Launch
+
+You can open the Mod Creator from either desktop entry point:
+
+- In the mod manager (`python -B -m moonanchor gui` or `moonanchor.exe`),
+  choose **Mod Creator...** in the top-right corner.
+- Launch it directly with `python -B -m moonanchor creator` (or
+  `moonanchor.exe creator`).
+
+The Mod Creator uses Tk, which is included with the official Windows Python
+installer. Exporting a `.moonmod` also needs `repak`; the Windows standalone
+archive bundles it, or pass `--repak <path>`, set `MOONANCHOR_REPAK`, or put
+`repak` on `PATH`.
+
+Keep extracted game assets local and outside the repository. You need a
+supported cooked UE4.27 `.uasset` plus its matching `.uexp` file in the same
+local folder (for example, an extracted DataTable or a property-based data
+asset that the existing codecs can decode and round-trip). Never commit
+extracted game content, encryption keys, or build caches.
+
+### Edit a DataTable scalar parameter
+
+1. Choose **Browse...** and select a local `.uasset` file. Its matching
+   `.uexp` must sit beside it.
+2. Check the **Target path**. When the selected path contains a
+   `Record/Content/...` folder chain, that path is filled in automatically;
+   otherwise it defaults to `Record/Content/<filename>`. You can edit it to
+   the real game path before continuing. Paths must start with `Record/` and
+   pass the normal portable asset-path validation.
+3. Choose **Add asset**. The tree shows the asset, its rows, and every
+   property. Editable scalar cells use type-appropriate controls (integer,
+   finite float, boolean checkbox, or text). Unsupported cells stay visible in
+   the tree with the reason shown when selected.
+4. Select the field in the tree, enter a **New value**, and choose
+   **Apply change**. The **Original**, **Current**, and **Status** columns show
+   what changed. **Reset selected** restores one field; **Reset all** discards
+   every pending edit.
+
+For example, add a synthetic or local DataTable at
+`Record/Content/Test/DT_Test.uasset`, select **Row: Alpha** ->
+`Level`, change `5` to `9`, and apply it. The manifest preview contains:
+
+```json
+{
+  "op": "datatable.set_cell",
+  "target": "Record/Content/Test/DT_Test.uasset",
+  "params": {"row": "Alpha", "property": "Level", "value": 9}
+}
+```
+
+### Edit a nested DataAsset property (#94 example)
+
+1. Add a local `.uasset` + `.uexp` pair for a property-based data asset,
+   such as `Record/Content/Record/Data/Item/DA_ITEM_CON_0001.uasset`. The
+   tree shows **Properties** with editable scalar leaves, including nested
+   tagged-struct fields and existing array elements.
+2. Select `InFieldUse.InFieldEffects[0].NumericValues[0]`. The original
+   value is `25.0`.
+3. Enter `50` as the new value and choose **Apply change**. The generated
+   operation is:
+
+```json
+{
+  "op": "dataasset.set_property",
+  "target": "Record/Content/Record/Data/Item/DA_ITEM_CON_0001.uasset",
+  "params": {
+    "path": "InFieldUse.InFieldEffects[0].NumericValues[0]",
+    "value": 50.0
+  }
+}
+```
+
+Nested scalar, enum, name, boolean, byte, and string leaves inside tagged
+structs and existing array elements use the same `dataasset.set_property`
+path form. Fields the codec or Mod Creator does not support (for example
+`MapProperty`, nested arrays, FText objects, native structs, or soft/object
+references) appear as **unsupported** with a clear reason instead of failing
+mysteriously; they can still be edited by hand in a manifest with the matching
+operation when supported by the codec.
+
+### Add metadata and export
+
+1. Fill in **Mod ID** (lowercase letters, digits, and hyphens, for example
+   `my-first-mod`), **Title**, and **Description**. The **Manifest preview**
+   tab shows the generated format `1.1.0` manifest and
+   `content/notes.json` metadata as you edit.
+2. Choose **Validate & preflight**. This runs the existing manifest validation
+   and `preflight` pipeline against the edits in memory. The
+   **Validation / build report** tab lists each operation as `[changed]` or
+   `[unchanged]` with resolved old and new values. Preflight writes no build
+   artifacts and changes no game files.
+3. Choose **Export .moonmod...** and pick a new output file. Export runs
+   validation, preflight, `build`, staging, and the existing `.moonmod`
+   bundle writer with `repak`. The report shows the bundle path, SHA-256, and
+   size. Existing output files are never overwritten.
+4. Verify the result with the existing CLI workflow before sharing or
+   installing. A dry run checks the bundle, pak metadata, and hashes without
+   writing anything:
+
+```powershell
+python -B -m moonanchor install dist\my-first-mod.moonmod --game-root <game-root>
+```
+
+Only after reviewing the plan, close the game and use `--apply` (or the mod
+manager) when you are ready to install. The Mod Creator itself never installs
+the mod.
+
+Invalid values (wrong number format, out-of-range integers/bytes, non-finite
+floats, unknown package names, or unsupported fields) and failed validation,
+preflight, build, or export steps are shown inline or in the report tab with
+the underlying framework error.
+
+### Projects, the Asset Browser, and localization
+
+The creator can save its work as a versioned `.moonproject` file. A project
+keeps the mod metadata, selected game profile, local asset references, edits,
+and reusable presets, and can be reopened later. **Asset browser...** searches
+a folder of extracted assets, an asset catalog, or the configured game
+profile; supported `.uasset` and `.locres` entries open directly in the
+creator. Localization tables are edited per namespace/key with
+`locres.replace_string`.
+
+Missing or changed source assets are reported when a project opens. Their
+edits are kept as `stale`, `orphaned`, or `missing-asset` and block export
+until reviewed. See [Workbench projects and the Asset Browser](workbench-projects.md)
+for the full walkthrough, project format reference, and current limits.
+
+### Current Mod Creator limits
+
+- DataTable editing covers top-level scalar cells
+  (`IntProperty`, `FloatProperty`, `BoolProperty`, `StrProperty`,
+  `NameProperty`, `EnumProperty`, and byte or enum `ByteProperty`).
+  FText, struct, array, map, and reference cells are listed as unsupported in
+  this first release.
+- DataAsset editing covers scalar leaves through tagged structs and existing
+  array elements, including the #94 nested path example. Whole FText objects,
+  native structs (Vector/Rotator/Quat/LinearColor/Color), maps, nested arrays,
+  object/soft-object references, empty arrays, and adding/removing elements are
+  not exposed in the window yet and are listed with reasons.
+- Localization editing covers existing `.locres` namespace/key entries
+  through `locres.replace_string`. Duplicate or out-of-range entries are
+  listed as unsupported, and adding/removing entries remains CLI-only.
+- Mod Creator uses the built-in Record codecs and handlers; plugin entry points
+  are not loaded by the desktop window. The manifest CLI still supports the
+  full documented operation set, including row/array lifecycle and raw/MCPK
+  operations.
 
 ## Build, package, and install
 

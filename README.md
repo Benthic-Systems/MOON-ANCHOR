@@ -35,7 +35,7 @@ validates, builds, and installs them safely, and never executes mod content.
 
 ## Status
 
-Stable (`v1.12.1`). The user-local live Record acceptance checks passed: the
+Stable (`v1.13.0`). The user-local live Record acceptance checks passed: the
 title-flow DataTable patch-pak override and the loose `Script.uep` startup
 probe (see [docs/acceptance-record.md](docs/acceptance-record.md)). Valid
 `Script.uep` payload/script compatibility remains unverified. Distribution
@@ -78,6 +78,17 @@ game files are changed automatically. `moonanchor.exe menu` (or
 `python -B -m moonanchor menu`) opens the terminal menu with the same
 operations.
 
+Choose **Mod Creator...** in the manager window (or run
+`moonanchor.exe creator` / `python -B -m moonanchor creator`) to edit
+supported parameters in local DataTable, DataAsset, and `.locres` files and
+export a `.moonmod` bundle without hand-writing JSON. The creator saves
+versioned `.moonproject` files, searches local assets with the Asset Browser,
+keeps multi-asset edits together, and supports undo/redo and reusable presets.
+Editing and exporting stay separate from installation and never change game
+files. See
+[Workbench projects and the Asset Browser](docs/workbench-projects.md) and the
+[Mod Creator walkthrough](docs/mod-authors.md#mod-creator-desktop-walkthrough).
+
 Updates can be managed from the **Updates...** button in the window: check for
 an application update, toggle the startup check (on by default for the desktop
 window; no game files are changed without confirmation), and optionally save a
@@ -118,7 +129,7 @@ and install it into a virtual environment:
 
 ```powershell
 python -m venv moonanchor-env
-.\moonanchor-env\Scripts\python -m pip install .\moonanchor-1.12.1-py3-none-any.whl
+.\moonanchor-env\Scripts\python -m pip install .\moonanchor-1.13.0-py3-none-any.whl
 .\moonanchor-env\Scripts\moonanchor --version
 ```
 
@@ -201,6 +212,9 @@ preflight verify each payload file before use. Built-in operations are provided:
   (Bool, Byte, Float, Int, Str, Name, Enum, SoftObject, Object)
 - `datatable.add_row` / `datatable.remove_row` / `datatable.rename_row` -
   DataTable row lifecycle operations with prototype cloning
+- `dataasset.set_property` - nested property and array-element edits in
+  property-based UE4.27 data assets (no DataTable rows) by dot/bracket path,
+  with strict type, path, bounds, and conflict validation
 - `locres.replace_string` / `locres.add_string` / `locres.remove_string` -
   localized string replacement, insertion, and removal by namespace and key
 - `raw.replace_asset` - whole uninterpreted asset bundle replacement from
@@ -216,11 +230,11 @@ preflight verify each payload file before use. Built-in operations are provided:
   bounds, and no script parsing or execution
 
 
-Operations targeting the same logical cell, struct field, map entry, row
-lifecycle location, localization key, or raw asset bundle are rejected before
-either is applied; different cells, struct fields, map entries, or keys on one
-target can be edited together, and raw or MCPK replacement cannot share a
-target with typed operations. See [docs/mod-authors.md](docs/mod-authors.md)
+Operations targeting the same logical cell, struct field, property path,
+map entry, row lifecycle location, localization key, or raw asset bundle are
+rejected before either is applied; different cells, struct fields, property
+paths, map entries, or keys on one target can be edited together, and raw or
+MCPK replacement cannot share a target with typed operations. See [docs/mod-authors.md](docs/mod-authors.md)
 for the operation reference and conflict rules.
 
 ```powershell
@@ -293,6 +307,7 @@ standalone executable, or the `repak` on `PATH`:
 
 ```powershell
 python -B -m moonanchor gui
+python -B -m moonanchor creator
 python -B -m moonanchor menu
 python -B -m moonanchor install stage\my-mod
 python -B -m moonanchor install stage\my-mod --apply

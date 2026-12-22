@@ -10,7 +10,7 @@ from moonanchor import LoadedMod, ContentRecord
 
 ## Version
 
-- `moonanchor.__version__` - package version string (currently `1.12.1`).
+- `moonanchor.__version__` - package version string (currently `1.13.0`).
 - `moonanchor.API_VERSION` - adapter contract version (currently `1`).
 
 ## Stability policy
@@ -19,7 +19,8 @@ from moonanchor import LoadedMod, ContentRecord
   declare `api_version = API_VERSION` as an integer (booleans and floats are
   rejected).
 - Additive optional capabilities (such as `conflict_key`,
-  `describe_change`, `OperationPayloadHandler.apply_with_payloads`, and
+  `conflict_path`, `conflicts_with`, `describe_change`,
+  `OperationPayloadHandler.apply_with_payloads`, and
   `OperationAssetPackHandler.apply_asset_pack`) stay within
   `API_VERSION = 1`; breaking protocol changes require a version bump and
   compatibility tests.
@@ -172,6 +173,17 @@ single-file build target. Staged script-archive output uses the normal
 loose-file installer backup/restore path; patch-pak packaging rejects that
 target.
 
+Record data asset exports (all in `moonanchor.adapters.record`) are
+`DataAsset`, `DataAssetCodec` (codec `record.dataasset`), `DataAssetError`,
+and `DataAssetSetPropertyHandler` (operation `dataasset.set_property`;
+dot/bracket `path`, `value`, optional root `array_index`). The codec decodes
+single-export UE4.27 property-based data asset bundles (not DataTable
+packages), preserves wire bytes on unchanged values, and rejects custom or
+trailing export layouts. The handler edits nested tagged-struct fields and
+existing array elements immutably, enforcing type, path, index, FName/object
+range, and conflict-location validation; schema and value errors use
+`DataTableOperationError` helpers.
+
 Record raw replacement exports (all in `moonanchor.adapters.record`) are
 `RawAssetCodec` (codec `record.raw`), `RawReplaceAssetHandler` (operation
 `raw.replace_asset`; manifest 1.2.0 `files` mapping), `RawAssetPackHandler`
@@ -238,6 +250,45 @@ catalog metadata, no external resources, and no local filesystem paths;
 `write_catalog_page` writes it to a new path without overwriting and rejects
 existing outputs, missing parent directories, and link components.
 
+## Mod Creator authoring session
+
+`moonanchor.creator` is the stdlib-only, display-independent backend for
+the desktop Mod Creator: `ModCreatorSession`, `ModMetadata`,
+`CreatorAssetInfo`, `CreatorField`, `CreatorExportResult`,
+`CreatorError`, `derive_target_path`, `format_field_value`, and
+`field_input_text`. A session loads local `.uasset` + `.uexp` or
+`.locres` files with the existing DataTable, DataAsset, and LocRes codecs,
+exposes editable scalar fields and unsupported-field reasons, generates
+format 1.1.0 manifests and
+`content/notes.json`, runs `validate` + `preflight_mod`, and exports
+`.moonmod` bundles through `build_mod`, `stage_build`, and
+`build_mod_bundle` without installing anything or writing game files.
+The desktop entry points in `moonanchor.gui` are `ModCreatorWindow`,
+`AssetBrowserWindow`, and `run_creator` (also available as
+`moonanchor creator` or the manager window's **Mod Creator...** button).
+
+## Workbench projects and asset discovery
+
+`moonanchor.workbench` provides the versioned local project layer:
+`WorkbenchProject`, `ProjectAsset`, `ProjectEdit`, `ProjectPreset`,
+`ProjectError`, `PROJECT_FORMAT_VERSION`, `PROJECT_SUFFIX`, and the
+`edit_key`/`field_edit_key` identity helpers. A project wraps a
+`ModCreatorSession` and serializes metadata, the selected profile, local
+asset references with per-file SHA-256 pins, edits with operation
+provenance, presets, and a bounded undo/redo history. Opening a project
+reloads and hash-checks its assets, re-binds saved edits to current fields,
+and marks missing, changed, stale, orphaned, or invalid edits instead of
+discarding them. `save()` writes strict UTF-8 JSON atomically; `preflight()`
+and `export_bundle()` reuse the creator's validation and packaging path.
+
+`moonanchor.discovery` provides the searchable Asset Browser backend:
+`AssetBrowser`, `BrowserAsset`, `OpenedAsset`, `DirectoryAssetSource`,
+`catalog_from_directory`, and `BrowserError`. It classifies catalog paths by
+supported editing capability, filters by name/path, asset type, capability,
+and support, and opens supported bundles through the same codecs as the
+creator. Extracted game content stays in the caller's local folder or
+`AssetCache`; project files store only references and hashes.
+
 ## CLI
 
 Run via the installed `moonanchor` console script or `python -m moonanchor
@@ -264,6 +315,10 @@ Run via the installed `moonanchor` console script or `python -m moonanchor
 - `catalog download <catalog.json-or-https-url> <mod-id> --output <file.moonmod>`
 - `catalog install <catalog.json-or-https-url> <mod-id> [--download] [--repak <exe>] [--game-root <dir>] [--state-dir <dir>] [--apply]`
 - `plugins list [--group <group>] [--json]`
+- `creator [--repak <exe>]`
+- `project validate <project>`
+- `project assets <project>`
+- `project export <project> --output <bundle> [--repak <exe>] [--overwrite]`
 
 `--game-root`, `--state-dir`, and `--repak` fall back to automatic
 detection, per-user defaults, and `PATH` discovery respectively. Applying

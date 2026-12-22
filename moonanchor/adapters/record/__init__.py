@@ -16,6 +16,7 @@ from .bundle import (
     verify_mod_bundle,
 )
 from .catalog import AssetCatalog, CatalogEntry, CatalogError
+from .data_asset import DataAsset, DataAssetCodec, DataAssetError
 from .datatable import (
     DataTable,
     DataTableCodec,
@@ -64,6 +65,7 @@ from .mod_catalog import (
     write_catalog_page,
 )
 from .operations import (
+    DataAssetSetPropertyHandler,
     DataTableAddRowHandler,
     DataTableInsertArrayElementHandler,
     DataTableMoveArrayElementHandler,
@@ -137,6 +139,10 @@ __all__ = [
     "CatalogAssetSource",
     "CatalogEntry",
     "CatalogError",
+    "DataAsset",
+    "DataAssetCodec",
+    "DataAssetError",
+    "DataAssetSetPropertyHandler",
     "DataTable",
     "DataTableAddRowHandler",
     "DataTableCodec",
@@ -249,6 +255,7 @@ def record_registry(profile=None):
 
     registry = AdapterRegistry()
     registry.register_codec(DataTableCodec())
+    registry.register_codec(DataAssetCodec())
     registry.register_codec(LocResCodec())
     registry.register_codec(McpkCodec())
     registry.register_codec(RawAssetCodec())
@@ -265,6 +272,7 @@ def record_registry(profile=None):
     registry.register_operation(DataTableAddRowHandler())
     registry.register_operation(DataTableRemoveRowHandler())
     registry.register_operation(DataTableRenameRowHandler())
+    registry.register_operation(DataAssetSetPropertyHandler())
     registry.register_operation(LocResReplaceStringHandler())
     registry.register_operation(LocResAddStringHandler())
     registry.register_operation(LocResRemoveStringHandler())
