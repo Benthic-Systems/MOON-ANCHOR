@@ -133,7 +133,7 @@ test('landing page presents the platform and stays self-contained', () => {
     assert.match(landing, /<h3>MOON ANCHOR Framework<\/h3>/);
     assert.match(landing, /<h3>Mod Browser<\/h3>/);
     assert.match(landing, /<h3>Guides &amp; reference<\/h3>/);
-    assert.match(landing, /v1\.12\.1 stable/);
+    assert.match(landing, /v1\.13\.0 stable/);
     assert.match(landing, /href="mods\/">Open Mod Browser/);
 
     // Get started steps.
@@ -163,7 +163,7 @@ test('landing page presents the platform and stays self-contained', () => {
     assert.doesNotMatch(landing, /raw\.asset_pack/, 'unimplemented operations must not be advertised');
     assert.match(landing, /Browser tools/);
     assert.match(landing, /Not yet validated/);
-    assert.match(landing, /v1\.12\.1/);
+    assert.match(landing, /v1\.13\.0/);
 
     assert.match(landing, /<a class="skip-link" href="#main">/);
     assert.match(landing, /<main id="main">/);
