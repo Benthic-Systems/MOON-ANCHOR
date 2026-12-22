@@ -75,9 +75,10 @@ FValidationResult ReadManifest(
 /**
  * Normalize display line breaks.
  *
- * CRLF and lone CR become LF, U+2028 LINE SEPARATOR and U+2029 PARAGRAPH
- * SEPARATOR become LF, and the HTML-style tags UE text renders as breaks
- * (<br>, <br/>, <br />, case-insensitive) become LF.
+ * CRLF, lone CR, and U+2029 PARAGRAPH SEPARATOR become LF, and the
+ * HTML-style tags UE text renders as breaks (<br>, <br/>, <br />,
+ * case-insensitive) become LF. U+2028 LINE SEPARATOR is kept: bidi
+ * formatting continues across it while wrapping breaks there.
  */
 std::string NormalizeLineBreaks(const std::string& Text);
 
@@ -141,8 +142,10 @@ using FTextMeasure = std::function<float(const std::string&)>;
 /**
  * Wrap display text into lines no wider than MaxWidth.
  *
- * Line breaks are normalized first. The callback measures each candidate line
- * with the real display font, so wide glyphs and kerning are accounted for.
+ * Line breaks are normalized first, and U+2028 LINE SEPARATOR forces a break
+ * without ending the bidi paragraph. The callback measures each candidate
+ * line with the real display font, so wide glyphs and kerning are accounted
+ * for.
  * A single code point wider than MaxWidth gets its own line so progress is
  * guaranteed.
  */

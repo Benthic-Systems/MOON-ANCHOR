@@ -400,6 +400,8 @@ void TestNormalizeLineBreaks()
     EXPECT(NormalizeLineBreaks("a<br/>b") == "a\nb");
     EXPECT(NormalizeLineBreaks("a<br />b") == "a\nb");
     EXPECT(NormalizeLineBreaks("a\r\nb\rc") == "a\nb\nc");
+    EXPECT(NormalizeLineBreaks("a\xE2\x80\xA8" "b") == "a\xE2\x80\xA8" "b");
+    EXPECT(NormalizeLineBreaks("a\xE2\x80\xA9" "b") == "a\nb");
     EXPECT(NormalizeLineBreaks("a<brb>c") == "a<brb>c");
     EXPECT(NormalizeLineBreaks("a<bravo>b") == "a<bravo>b");
     EXPECT(NormalizeLineBreaks("a<br") == "a<br");
@@ -597,6 +599,10 @@ void TestWordJoinerWrapping()
                  Line.compare(Line.size() - WordJoiner.size(), WordJoiner.size(), WordJoiner) == 0));
     }
     EXPECT(Joined == "12" + WordJoiner + "345");
+
+    ExpectLines(
+        WrapTextToWidth("abc 10 " + WordJoiner + "kg", 7.0f, MeasureJoinerZero),
+        {"abc", "10 " + WordJoiner + "kg"});
 }
 
 void TestScrollBounds()

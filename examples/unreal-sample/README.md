@@ -99,9 +99,11 @@ The Slate text view draws the content:
   scripts render instead of disappearing. TextRender components are not used:
   UE 4.27 rejects runtime composite fonts there, and their 16-bit index buffer
   cannot hold unbounded text.
-- `<br>`, `<br/>`, `<br />`, CRLF, lone CR, U+2028 LINE SEPARATOR, and
-  U+2029 PARAGRAPH SEPARATOR are normalized to newlines in the portable core
-  before wrapping, matching UE's line-break semantics.
+- `<br>`, `<br/>`, `<br />`, CRLF, lone CR, and U+2029 PARAGRAPH
+  SEPARATOR are normalized to newlines in the portable core before wrapping,
+  matching UE's line-break semantics. U+2028 LINE SEPARATOR forces a line
+  break but stays inside the bidi paragraph, so an override continues across
+  it.
 - Lines wrap against the measured width of each candidate line, so wide
   glyphs such as `№` cannot overflow, and UTF-8 sequences are never split.
 - Paragraph direction follows Unicode UAX#9 P2/P3 with the contents of
@@ -184,12 +186,12 @@ Verified in this repository without an engine:
 - The sample manifest and every content file pass the Python validator and
   importer.
 - `MoonAnchorManifestCore` compiles with a plain C++17 compiler and its
-  synthetic suite (345 checks) passes, including `<br>`/CRLF/line-separator
-  normalization, measured-width wrapping, UTF-8-aware text wrapping, isolate
-  stripping for paragraph direction, bidi line-end trimming and splitting
-  (including explicit formatting controls and boundary neutrals), figure-space
-  and word-joiner preservation under emergency wrapping, and scroll-range
-  math.
+  synthetic suite (350 checks) passes, including `<br>`/CRLF/paragraph-
+  separator normalization, line-separator wrapping that keeps bidi context,
+  measured-width wrapping, UTF-8-aware text wrapping, isolate stripping for
+  paragraph direction, bidi line-end trimming and splitting (including
+  explicit formatting controls and boundary neutrals), figure-space and
+  word-joiner preservation under wrapping, and scroll-range math.
 - The `.uproject`, module wiring, config references, and declarative content
   extensions are checked by `tests/test_unreal_sample.py`.
 

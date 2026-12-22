@@ -1006,7 +1006,22 @@ std::vector<std::string> WrapParagraphToWidth(
             for (std::size_t Scan = Start; Scan < End; Scan = AdvanceCodePoint(Paragraph, Scan))
             {
                 std::size_t ScanSpaceLength = 0;
-                if (IsLineBreakSpaceAt(Paragraph, Scan, ScanSpaceLength))
+                if (!IsLineBreakSpaceAt(Paragraph, Scan, ScanSpaceLength))
+                {
+                    continue;
+                }
+
+                // A break at this space sits between the preceding text and
+                // the first non-space after it. Skip it when either side is a
+                // character UAX#14 forbids breaking next to (WJ, GL, ...).
+                std::size_t AfterSpace = Scan;
+                while (AfterSpace < Paragraph.size() &&
+                       IsLineBreakSpaceAt(Paragraph, AfterSpace, ScanSpaceLength))
+                {
+                    AfterSpace += ScanSpaceLength;
+                }
+                if (!IsBoundaryAdjacentToBreakProhibited(Paragraph, Scan, Start) &&
+                    !IsBoundaryAdjacentToBreakProhibited(Paragraph, AfterSpace, Start))
                 {
                     Break = Scan;
                 }
@@ -1265,10 +1280,11 @@ std::string NormalizeLineBreaks(const std::string& Text)
         if (Index + 2 < Text.size() &&
             static_cast<unsigned char>(Text[Index]) == 0xE2 &&
             static_cast<unsigned char>(Text[Index + 1]) == 0x80 &&
-            (static_cast<unsigned char>(Text[Index + 2]) == 0xA8 ||
-             static_cast<unsigned char>(Text[Index + 2]) == 0xA9))
+            static_cast<unsigned char>(Text[Index + 2]) == 0xA9)
         {
-            // U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR.
+            // U+2029 PARAGRAPH SEPARATOR ends a bidi paragraph. U+2028 LINE
+            // SEPARATOR is kept: wrapping breaks there, but bidi formatting
+            // continues across it.
             Result.push_back('\n');
             Index += 3;
             continue;
@@ -1412,9 +1428,29 @@ std::vector<std::string> WrapTextToWidth(
         const std::size_t Newline = Normalized.find('\n', Start);
         const std::string Paragraph = Normalized.substr(
             Start, Newline == std::string::npos ? std::string::npos : Newline - Start);
-        const std::vector<std::string> Wrapped =
-            WrapParagraphToWidth(Paragraph, MaxWidth, Measure);
-        Lines.insert(Lines.end(), Wrapped.begin(), Wrapped.end());
+
+        // U+2028 LINE SEPARATOR forces a line break but stays inside the bidi
+        // paragraph, so the caller's paragraph context still spans it.
+        std::size_t SegmentStart = 0;
+        while (true)
+        {
+            const std::size_t LineSeparator = Paragraph.find(
+                "\xE2\x80\xA8", SegmentStart);
+            const std::string Segment = Paragraph.substr(
+                SegmentStart,
+                LineSeparator == std::string::npos
+                    ? std::string::npos
+                    : LineSeparator - SegmentStart);
+            const std::vector<std::string> Wrapped =
+                WrapParagraphToWidth(Segment, MaxWidth, Measure);
+            Lines.insert(Lines.end(), Wrapped.begin(), Wrapped.end());
+            if (LineSeparator == std::string::npos)
+            {
+                break;
+            }
+            SegmentStart = LineSeparator + 3;
+        }
+
         if (Newline == std::string::npos)
         {
             break;
