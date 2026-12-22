@@ -169,6 +169,11 @@ bool IsBoundaryNeutral(std::uint32_t CodePoint)
            CodePoint == 0xFEFF;
 }
 
+bool IsBidiTransparent(std::uint32_t CodePoint)
+{
+    return IsBidiFormattingControl(CodePoint) || IsBoundaryNeutral(CodePoint);
+}
+
 bool IsUnicodeWhitespace(std::uint32_t CodePoint)
 {
     // Matches Python str.isspace(), which the Python validator uses.
@@ -886,17 +891,24 @@ std::size_t AdvanceCodePoint(const std::string& Text, std::size_t Offset)
     return Offset + Length <= Text.size() ? Offset + Length : Text.size();
 }
 
-bool IsNonBreakingSpaceAt(const std::string& Text, std::size_t Offset)
+bool IsBreakProhibited(std::uint32_t CodePoint)
+{
+    // UAX#14 GL (non-breaking spaces) and WJ (word joiner, ZWNBSP).
+    return IsNonBreakingSpace(CodePoint) ||
+           CodePoint == 0x2060 || CodePoint == 0xFEFF;
+}
+
+bool IsBreakProhibitedAt(const std::string& Text, std::size_t Offset)
 {
     if (Offset >= Text.size())
     {
         return false;
     }
     std::size_t Length = 0;
-    return IsNonBreakingSpace(DecodeCodePoint(Text, Offset, Length));
+    return IsBreakProhibited(DecodeCodePoint(Text, Offset, Length));
 }
 
-bool IsBoundaryAdjacentToNonBreakingSpace(
+bool IsBoundaryAdjacentToBreakProhibited(
     const std::string& Text,
     std::size_t Boundary,
     std::size_t Start)
@@ -909,12 +921,12 @@ bool IsBoundaryAdjacentToNonBreakingSpace(
         {
             --Previous;
         }
-        if (IsNonBreakingSpaceAt(Text, Previous))
+        if (IsBreakProhibitedAt(Text, Previous))
         {
             return true;
         }
     }
-    return IsNonBreakingSpaceAt(Text, Boundary);
+    return IsBreakProhibitedAt(Text, Boundary);
 }
 
 bool IsLineBreakSpaceAt(const std::string& Text, std::size_t Offset, std::size_t& OutLength)
@@ -1009,7 +1021,7 @@ std::vector<std::string> WrapParagraphToWidth(
                 // does not separate a non-breaking space from its neighbors.
                 for (std::size_t Index = Best; Index > 0; --Index)
                 {
-                    if (!IsBoundaryAdjacentToNonBreakingSpace(
+                    if (!IsBoundaryAdjacentToBreakProhibited(
                             Paragraph, Offsets[Index], Start))
                     {
                         End = Offsets[Index];
@@ -1250,6 +1262,17 @@ std::string NormalizeLineBreaks(const std::string& Text)
             }
             continue;
         }
+        if (Index + 2 < Text.size() &&
+            static_cast<unsigned char>(Text[Index]) == 0xE2 &&
+            static_cast<unsigned char>(Text[Index + 1]) == 0x80 &&
+            (static_cast<unsigned char>(Text[Index + 2]) == 0xA8 ||
+             static_cast<unsigned char>(Text[Index + 2]) == 0xA9))
+        {
+            // U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR.
+            Result.push_back('\n');
+            Index += 3;
+            continue;
+        }
         if (Character == '<' && Index + 3 < Text.size() &&
             ToLower(Text[Index + 1]) == 'b' && ToLower(Text[Index + 2]) == 'r')
         {
@@ -1331,7 +1354,7 @@ std::string TrimTrailingBidiWhitespace(const std::string& Text)
         {
             End = Start;
         }
-        else if (!IsBidiFormattingControl(CodePoint))
+        else if (!IsBidiTransparent(CodePoint))
         {
             break;
         }
@@ -1353,9 +1376,7 @@ FBidiLineSplit SplitTrailingBidiSequence(const std::string& Text)
         }
         std::size_t Length = 0;
         const std::uint32_t CodePoint = DecodeCodePoint(Text, CodeStart, Length);
-        if (!IsBidiWhitespace(CodePoint) &&
-            !IsBidiFormattingControl(CodePoint) &&
-            !IsBoundaryNeutral(CodePoint))
+        if (!IsBidiWhitespace(CodePoint) && !IsBidiTransparent(CodePoint))
         {
             break;
         }

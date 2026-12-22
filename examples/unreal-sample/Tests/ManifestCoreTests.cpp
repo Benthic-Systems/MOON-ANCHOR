@@ -385,6 +385,12 @@ void TestWrapText()
     ExpectLines(
         WrapText("A \xE2\x80\xAE\xD9\x85   \xE2\x80\xAC 1", 9),
         {"A \xE2\x80\xAE\xD9\x85", "1"});
+    ExpectLines(
+        WrapText("A \xE2\x80\xAE\xD9\x85   \xE2\x80\x8C\xE2\x80\xAC 1", 9),
+        {"A \xE2\x80\xAE\xD9\x85", "1"});
+    ExpectLines(
+        WrapText("First\xE2\x80\xA8" "Second", 100),
+        {"First", "Second"});
 }
 
 void TestNormalizeLineBreaks()
@@ -501,7 +507,7 @@ void TestTrailingBidiWhitespace()
     const std::string PDF = "\xE2\x80\xAC";
     const std::string Zwnj = "\xE2\x80\x8C";
     EXPECT(TrimTrailingBidiWhitespace("A " + RLO + "\xD9\x85   " + PDF) == "A " + RLO + "\xD9\x85");
-    EXPECT(TrimTrailingBidiWhitespace("A  " + Zwnj) == "A  " + Zwnj);
+    EXPECT(TrimTrailingBidiWhitespace("A  " + Zwnj) == "A");
 }
 
 void TestTrailingBidiSplit()
@@ -556,6 +562,41 @@ void TestFigureSpaceWrapping()
                  Line.compare(Line.size() - FigureSpace.size(), FigureSpace.size(), FigureSpace) == 0));
     }
     EXPECT(Joined == "12" + FigureSpace + "345");
+}
+
+void TestWordJoinerWrapping()
+{
+    const std::string WordJoiner = "\xE2\x81\xA0";
+    const auto MeasureJoinerZero = [](const std::string& Text) {
+        float Width = 0.0f;
+        for (std::size_t Index = 0; Index < Text.size();)
+        {
+            if (Text.compare(Index, 3, "\xE2\x81\xA0") == 0)
+            {
+                Index += 3;
+                continue;
+            }
+            const unsigned char Lead = static_cast<unsigned char>(Text[Index]);
+            const std::size_t Length =
+                (Lead & 0xE0) == 0xC0 ? 2 :
+                (Lead & 0xF0) == 0xE0 ? 3 :
+                (Lead & 0xF8) == 0xF0 ? 4 : 1;
+            Width += 1.0f;
+            Index += Length;
+        }
+        return Width;
+    };
+
+    const std::vector<std::string> Lines =
+        WrapTextToWidth("12" + WordJoiner + "345", 2.0f, MeasureJoinerZero);
+    std::string Joined;
+    for (const std::string& Line : Lines)
+    {
+        Joined += Line;
+        EXPECT(!(Line.size() >= WordJoiner.size() &&
+                 Line.compare(Line.size() - WordJoiner.size(), WordJoiner.size(), WordJoiner) == 0));
+    }
+    EXPECT(Joined == "12" + WordJoiner + "345");
 }
 
 void TestScrollBounds()
@@ -613,6 +654,7 @@ int main()
     TestTrailingBidiWhitespace();
     TestTrailingBidiSplit();
     TestFigureSpaceWrapping();
+    TestWordJoinerWrapping();
     TestScrollBounds();
     TestSourceRules();
 

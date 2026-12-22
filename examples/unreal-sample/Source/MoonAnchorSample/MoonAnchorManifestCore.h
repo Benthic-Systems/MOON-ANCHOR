@@ -75,8 +75,9 @@ FValidationResult ReadManifest(
 /**
  * Normalize display line breaks.
  *
- * CRLF and lone CR become LF, and the HTML-style tags UE text renders as
- * breaks (<br>, <br/>, <br />, case-insensitive) become LF.
+ * CRLF and lone CR become LF, U+2028 LINE SEPARATOR and U+2029 PARAGRAPH
+ * SEPARATOR become LF, and the HTML-style tags UE text renders as breaks
+ * (<br>, <br/>, <br />, case-insensitive) become LF.
  */
 std::string NormalizeLineBreaks(const std::string& Text);
 
