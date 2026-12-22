@@ -123,7 +123,9 @@ Asset targets are compared case-insensitively. Re-adding an asset for an
 existing target (including a `changed` asset that is already loaded) replaces
 its source reference in place and preserves its edits. If the new bytes differ
 from the version an edit was saved against, the edit becomes `stale` and must
-be reviewed before export; restoring the original bytes re-activates it.
+be reviewed before export; restoring the original bytes re-activates it. A
+replacement that fails to load leaves the previous asset and its edits
+untouched.
 
 ### Validation and limits
 
@@ -160,7 +162,9 @@ group, path, and array index). Edit states are:
 
 Non-active edits are never silently discarded, and they block export until
 they are removed or resolved. Re-adding an asset after fixing its source
-re-binds matching edits.
+re-binds matching edits. An edit whose provenance has no saved
+`asset_digest` stays `stale` across save/reopen until it is reviewed, so a
+missing digest cannot silently reactivate after a source replacement.
 
 ## Asset Browser
 

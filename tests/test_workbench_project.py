@@ -294,6 +294,54 @@ class WorkbenchProjectTests(unittest.TestCase):
         self.assertEqual(project.edits()[0].status, EDIT_ACTIVE)
         self.assertEqual(project.edits()[0].value, 9)
 
+    def test_failed_asset_replacement_keeps_the_existing_session_asset(self):
+        project = self.new_project()
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        level = self.field(project, "Alpha.Level")
+        project.set_field_text(level.field_id, "9")
+
+        bad_dir = self.base / "bad" / "Record" / "Content" / "Test"
+        bad_dir.mkdir(parents=True)
+        bad = bad_dir / "DT_Test.uasset"
+        bad.write_bytes(b"not a package")
+        (bad_dir / "DT_Test.uexp").write_bytes(b"not a package")
+        with self.assertRaises(CreatorError):
+            project.add_asset_file(bad, target=DT_TARGET)
+
+        self.assertEqual(
+            [asset.target for asset in project.assets()], [DT_TARGET]
+        )
+        self.assertEqual(
+            [asset.target for asset in project.session.assets()],
+            [DT_TARGET],
+        )
+        self.assertEqual(project.session.modified_count, 1)
+        self.assertEqual(project.edits()[0].status, EDIT_ACTIVE)
+        self.assertIn(
+            "datatable.set_cell", json.dumps(project.session.operations())
+        )
+
+    def test_missing_asset_digest_stays_stale_after_reopen(self):
+        project = self.new_project()
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        level = self.field(project, "Alpha.Level")
+        project.set_field_text(level.field_id, "9")
+        project.save(self.project_path)
+        document = json.loads(
+            self.project_path.read_text(encoding="utf-8")
+        )
+        document["edits"][0]["provenance"].pop("asset_digest")
+        self._write_document(document)
+
+        loaded = WorkbenchProject.load(self.project_path)
+        self.assertEqual(loaded.edits()[0].status, EDIT_STALE)
+        second = self.base / "second.moonproject"
+        loaded.save(second)
+        reopened = WorkbenchProject.load(second)
+        self.assertEqual(reopened.edits()[0].status, EDIT_STALE)
+        with self.assertRaisesRegex(ProjectError, "Resolve project issues"):
+            reopened.preflight()
+
     def test_readding_with_different_target_capitalization_stays_unique(self):
         project = self.new_project()
         project.add_asset_file(self.dt_path, target=DT_TARGET)

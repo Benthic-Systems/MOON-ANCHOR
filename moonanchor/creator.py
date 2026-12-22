@@ -1373,18 +1373,21 @@ class ModCreatorSession:
         if not isinstance(raw_path, str) or not raw_path.strip():
             raise CreatorError("Choose a local .uasset file.")
         file_path = Path(raw_path.strip())
-        suffix = file_path.suffix.casefold()
-        if suffix not in (".uasset", ".locres"):
-            raise CreatorError(
-                "Choose a local .uasset file (its .uexp companion must sit "
-                "beside it) or a .locres file."
-            )
         target_text = (
             derive_target_path(file_path)
             if target is None or not str(target).strip()
             else str(target).strip()
         )
         validated_target = self._validate_asset_target(target_text)
+        bundle = self._local_asset_bundle(file_path, validated_target)
+        return self.load_asset_bundle(
+            validated_target, bundle, source_path=file_path
+        )
+
+    def _local_asset_bundle(
+        self, file_path: Path, validated_target: str
+    ) -> AssetBundle:
+        suffix = file_path.suffix.casefold()
         if suffix == ".uasset":
             if not validated_target.endswith(".uasset"):
                 raise CreatorError(
@@ -1398,24 +1401,56 @@ class ModCreatorSession:
             )
             uasset_name = validated_target.rsplit("/", 1)[-1]
             uexp_name = uasset_name[: -len(".uasset")] + ".uexp"
-            bundle = AssetBundle(
+            return AssetBundle(
                 {
                     uasset_name: uasset_data,
                     uexp_name: uexp_data,
                 }
             )
-        else:
+        if suffix == ".locres":
             if not validated_target.endswith(".locres"):
                 raise CreatorError(
                     "Target asset path must end with lowercase '.locres' "
                     "for a .locres file."
                 )
             target_name = validated_target.rsplit("/", 1)[-1]
-            bundle = AssetBundle(
+            return AssetBundle(
                 {target_name: _read_local_file(file_path, ".locres file")}
             )
-        return self.load_asset_bundle(
-            validated_target, bundle, source_path=file_path
+        raise CreatorError(
+            "Choose a local .uasset file (its .uexp companion must sit "
+            "beside it) or a .locres file."
+        )
+
+    def replace_asset_file(
+        self,
+        target: str,
+        path: str | os.PathLike[str],
+    ) -> CreatorAssetInfo:
+        """Reload one existing target from a local file transactionally."""
+        try:
+            raw_path = os.fspath(path)
+        except (TypeError, ValueError) as exc:
+            raise CreatorError("Choose a local .uasset file.") from exc
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            raise CreatorError("Choose a local .uasset file.")
+        file_path = Path(raw_path.strip())
+        validated_target = self._validate_asset_target(target)
+        existing = next(
+            (
+                key
+                for key in self._assets
+                if key.casefold() == validated_target.casefold()
+            ),
+            None,
+        )
+        if existing is None:
+            return self.load_asset_file(
+                file_path, target=validated_target
+            )
+        bundle = self._local_asset_bundle(file_path, existing)
+        return self.replace_asset_bundle(
+            existing, bundle, source_path=file_path
         )
 
     def _validate_asset_target(self, target: object) -> str:
@@ -1443,6 +1478,25 @@ class ModCreatorSession:
         source_path: str | os.PathLike[str] | None = None,
     ) -> CreatorAssetInfo:
         """Load an in-memory asset bundle under a Record target path."""
+        validated_target = self._validate_asset_target(target)
+        key = validated_target.casefold()
+        if any(existing.casefold() == key for existing in self._assets):
+            raise CreatorError(
+                f"An asset is already loaded for target "
+                f"{validated_target!r}."
+            )
+        state = self._prepare_asset_bundle(
+            validated_target, bundle, source_path=source_path
+        )
+        return self._install_asset(state)
+
+    def _prepare_asset_bundle(
+        self,
+        target: str,
+        bundle: AssetBundle,
+        *,
+        source_path: str | os.PathLike[str] | None = None,
+    ) -> _AssetState:
         validated_target = self._validate_asset_target(target)
         if not isinstance(bundle, AssetBundle):
             raise CreatorError("Asset bundle must be an AssetBundle.")
@@ -1485,14 +1539,6 @@ class ModCreatorSession:
             raise CreatorError(
                 "Asset bundle must contain a .uasset or .locres file."
             )
-        key = validated_target.casefold()
-        if any(
-            existing.casefold() == key for existing in self._assets
-        ):
-            raise CreatorError(
-                f"An asset is already loaded for target "
-                f"{validated_target!r}."
-            )
         label = (
             Path(os.fspath(source_path))
             if source_path is not None
@@ -1522,9 +1568,45 @@ class ModCreatorSession:
             decoded=decoded,
             fields=fields,
         )
-        self._assets[validated_target] = state
-        self._asset_order.append(validated_target)
-        for field in fields:
+        return state
+
+    def _install_asset(self, state: _AssetState) -> CreatorAssetInfo:
+        self._assets[state.target] = state
+        self._asset_order.append(state.target)
+        for field in state.fields:
+            self._field_defs[field.field_id] = field
+        return self._asset_info(state)
+
+    def replace_asset_bundle(
+        self,
+        target: str,
+        bundle: AssetBundle,
+        *,
+        source_path: str | os.PathLike[str] | None = None,
+    ) -> CreatorAssetInfo:
+        """Replace one loaded target, leaving it untouched on failure."""
+        validated_target = self._validate_asset_target(target)
+        existing = next(
+            (
+                key
+                for key in self._assets
+                if key.casefold() == validated_target.casefold()
+            ),
+            None,
+        )
+        if existing is None:
+            return self.load_asset_bundle(
+                validated_target, bundle, source_path=source_path
+            )
+        state = self._prepare_asset_bundle(
+            existing, bundle, source_path=source_path
+        )
+        old = self._assets[existing]
+        for field in old.fields:
+            self._field_defs.pop(field.field_id, None)
+            self._edits.pop(field.field_id, None)
+        self._assets[existing] = state
+        for field in state.fields:
             self._field_defs[field.field_id] = field
         return self._asset_info(state)
 

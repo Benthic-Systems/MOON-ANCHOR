@@ -323,7 +323,6 @@ class WorkbenchProject:
         self._assets: dict[str, ProjectAsset] = {}
         self._asset_order: list[str] = []
         self._asset_status: dict[str, tuple[str, str]] = {}
-        self._replaced_assets: set[str] = set()
         self._edits: dict[str, ProjectEdit] = {}
         self._edit_order: list[str] = []
         self._presets: dict[str, ProjectPreset] = {}
@@ -454,7 +453,6 @@ class WorkbenchProject:
             files=files,
         )
         if asset.target in self._assets:
-            self._replaced_assets.add(asset.target)
             self._assets[asset.target] = asset
         else:
             self._assets[asset.target] = asset
@@ -481,10 +479,13 @@ class WorkbenchProject:
         )
         canonical = self._canonical_target(target_text)
         if canonical in self._loaded_targets():
-            self._session.remove_asset(canonical)
-        info = self._session.load_asset_file(
-            file_path, target=canonical
-        )
+            info = self._session.replace_asset_file(
+                canonical, file_path
+            )
+        else:
+            info = self._session.load_asset_file(
+                file_path, target=canonical
+            )
         return self._record_asset(
             info,
             source_type="file",
@@ -501,8 +502,9 @@ class WorkbenchProject:
     ) -> ProjectAsset:
         canonical = self._canonical_target(target)
         if canonical in self._loaded_targets():
-            self._session.remove_asset(canonical)
-        info = self._session.load_asset_bundle(canonical, bundle)
+            info = self._session.replace_asset_bundle(canonical, bundle)
+        else:
+            info = self._session.load_asset_bundle(canonical, bundle)
         if cache_root is None:
             raise ProjectError(
                 "A cache root is required to reference an extracted asset "
@@ -645,13 +647,17 @@ class WorkbenchProject:
         current_digest = _asset_digest(
             self._session.asset_file_hashes(edit.asset)
         )
-        if (
-            isinstance(expected_digest, str)
-            and expected_digest != current_digest
-        ) or (
-            expected_digest is None
-            and edit.asset in self._replaced_assets
-        ):
+        if expected_digest is None:
+            self._edits[key] = replace(
+                edit,
+                status=EDIT_STALE,
+                detail=(
+                    "Edit has no saved asset digest; review it before "
+                    "applying it."
+                ),
+            )
+            return
+        if expected_digest != current_digest:
             self._edits[key] = replace(
                 edit,
                 status=EDIT_STALE,
