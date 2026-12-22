@@ -23,8 +23,10 @@ commitments.
   searchable Asset Browser over Record catalogs, local folders, and the
   configured game profile; multi-asset Mod Creator integration; `.locres`
   localization editing; project undo/redo, presets, conflict surfacing, and
-  project-to-`.moonmod` export. Character Studio and TWICE integration remain
-  future milestones.
+  project-to-`.moonmod` export. Project management V2 extends this with
+  asset-level undo/redo, hash-verified relinking, stale edit review, atomic
+  local crash recovery, and a linked project health summary. Character Studio
+  and TWICE integration remain future milestones.
 
 ## Shipped
 

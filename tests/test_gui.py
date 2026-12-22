@@ -1114,6 +1114,88 @@ class TkWindowSmokeTests(unittest.TestCase):
         self.assertEqual(len(opened), 1)
         self.assertEqual(opened[0].kind, "datatable")
 
+    def test_project_health_review_recovery_and_asset_undo_smoke(self):
+        from dataclasses import replace
+
+        project = gui_module.WorkbenchProject.create(
+            mod_id="gui-project",
+            title="GUI Project",
+            description="Synthetic GUI project.",
+            env={},
+        )
+        creator = gui_module.ModCreatorWindow(
+            self.root, project.session, project=project
+        )
+        self.addCleanup(creator.close, confirm=False)
+        dt_path, da_path, _dt_bundle, _da_bundle = write_assets(self.base)
+        creator._asset_file_var.set(str(dt_path))
+        creator._asset_target_var.set("Record/Content/Test/DT_Test.uasset")
+        self.assertIsNotNone(creator.add_asset())
+        level = next(
+            field
+            for field in project.session.fields()
+            if field.display_path == "Alpha.Level"
+        )
+        creator._tree.selection_set(creator._field_items[level.field_id])
+        creator._on_tree_select()
+        creator._editor_var.set("9")
+        self.assertTrue(creator.apply_field_change())
+
+        # Asset history is reachable from the project bar buttons.
+        creator._undo_button.invoke()
+        self.assertEqual(project.edits(), ())
+        creator._redo_button.invoke()
+        self.assertEqual(len(project.edits()), 1)
+        creator._asset_file_var.set(str(da_path))
+        creator._asset_target_var.set("Record/Content/Test/DA_Test.uasset")
+        self.assertIsNotNone(creator.add_asset())
+        self.assertEqual(len(project.assets()), 2)
+        creator._undo_button.invoke()
+        self.assertEqual(len(project.assets()), 1)
+        creator._redo_button.invoke()
+        self.assertEqual(len(project.assets()), 2)
+
+        # A stale edit stays visible in the health and review windows.
+        key = project.edits()[0].key
+        project._edits[key] = replace(
+            project.edits()[0],
+            status="stale",
+            detail="Synthetic stale edit for the GUI smoke test.",
+        )
+        creator._refresh_project_state()
+        creator.open_project_health()
+        self.addCleanup(creator._health_window.close)
+        self.assertTrue(creator._health_window.exists())
+        self.assertTrue(creator._health_window._tree.get_children())
+        creator.open_edit_review()
+        self.addCleanup(creator._review_window.close)
+        self.assertTrue(creator._review_window.exists())
+        rows = creator._review_window._tree.get_children()
+        self.assertTrue(rows)
+        creator._review_window._tree.selection_set(rows[0])
+        creator._review_window._on_select()
+        self.assertTrue(
+            creator._review_window._reapply_button.instate(["!disabled"])
+        )
+
+        # Unsaved changes are snapshotted locally and offered on reopen.
+        path = self.base / "gui.moonproject"
+        project.save(path)
+        creator._tree.selection_set(creator._field_items[level.field_id])
+        creator._on_tree_select()
+        creator._editor_var.set("11")
+        self.assertTrue(creator.apply_field_change())
+        creator._write_recovery()
+        self.assertTrue(project.recovery_path().is_file())
+        saved_bytes = path.read_bytes()
+        loaded = gui_module.WorkbenchProject.load(path, env={})
+        with mock.patch.object(
+            gui_module.messagebox, "askyesno", return_value=True
+        ):
+            recovered = creator._resolve_recovery(loaded)
+        self.assertTrue(recovered.dirty)
+        self.assertEqual(path.read_bytes(), saved_bytes)
+        recovered.dismiss_recovery()
     def test_in_app_update_consults_creator_edits(self):
         check = SimpleNamespace(
             update_available=True,

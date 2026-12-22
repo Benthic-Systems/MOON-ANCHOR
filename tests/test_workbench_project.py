@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import sys
@@ -16,7 +17,9 @@ from moonanchor.adapters.record import load_mod_bundle, record_registry
 from moonanchor.creator import CreatorError, ModCreatorSession
 from moonanchor.workbench import (
     EDIT_ACTIVE,
+    EDIT_INVALID,
     EDIT_MISSING_ASSET,
+    EDIT_ORPHANED,
     EDIT_STALE,
     PROJECT_FORMAT_VERSION,
     ProjectError,
@@ -704,6 +707,500 @@ class WorkbenchProjectTests(unittest.TestCase):
         with redirect_stdout(stdout):
             code = cli_module.main(
                 ["project", "validate", str(self.project_path)]
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("unresolved issues", stdout.getvalue())
+
+    def _write_datatable(
+        self, directory: Path, files: dict[str, bytes]
+    ) -> Path:
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / "DT_Test.uasset"
+        path.write_bytes(files["DT_Test.uasset"])
+        path.with_suffix(".uexp").write_bytes(files["DT_Test.uexp"])
+        return path
+
+    def test_asset_history_covers_add_remove_and_replace(self):
+        project = self.new_project()
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        level = self.field(project, "Alpha.Level")
+        project.set_field_text(level.field_id, "9")
+        saved_asset = project.assets()[0]
+        saved_edit = project.edits()[0]
+
+        project.add_asset_file(self.da_path, target=DA_TARGET)
+        self.assertEqual(len(project.assets()), 2)
+        self.assertTrue(project.undo())
+        self.assertEqual(
+            [asset.target for asset in project.assets()], [DT_TARGET]
+        )
+        self.assertEqual(project.assets()[0].files, saved_asset.files)
+        self.assertEqual(project.edits()[0].provenance, saved_edit.provenance)
+        self.assertEqual(project.edits()[0].value, 9)
+        self.assertTrue(project.redo())
+        self.assertEqual(len(project.assets()), 2)
+
+        project.remove_asset(DT_TARGET)
+        self.assertEqual(
+            [asset.target for asset in project.assets()], [DA_TARGET]
+        )
+        self.assertEqual(project.edits(), ())
+        self.assertTrue(project.undo())
+        self.assertEqual(len(project.assets()), 2)
+        self.assertEqual(project.edits()[0].value, 9)
+        self.assertEqual(project.edits()[0].status, EDIT_ACTIVE)
+        self.assertEqual(project.asset_status(DT_TARGET)[0], "loaded")
+
+        other = self._write_datatable(
+            self.base / "other-source", self.datatable_bundle.files
+        )
+        project.add_asset_file(other, target=DT_TARGET)
+        self.assertEqual(project.assets()[0].source_path, str(other))
+        self.assertTrue(project.undo())
+        self.assertEqual(project.assets()[0].source_path, str(self.dt_path))
+        self.assertEqual(project.assets()[0].files, saved_asset.files)
+
+    def test_asset_history_is_bounded_and_new_changes_clear_redo(self):
+        project = self.new_project()
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        level = self.field(project, "Alpha.Level")
+        with mock.patch(
+            "moonanchor.workbench.MAX_PROJECT_HISTORY", 3
+        ):
+            for value in ("1", "2", "3", "4"):
+                project.set_field_text(level.field_id, value)
+            self.assertEqual(len(project._history), 3)
+        self.assertTrue(project.undo())
+        self.assertTrue(project.can_redo)
+        project.set_field_text(level.field_id, "5")
+        self.assertFalse(project.can_redo)
+
+    def test_relinking_verifies_hashes_before_accepting(self):
+        variant_files = self._variant_datatable_files()
+        project = self.new_project()
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        level = self.field(project, "Alpha.Level")
+        project.set_field_text(level.field_id, "9")
+        project.save(self.project_path)
+        self.dt_path.unlink()
+
+        loaded = WorkbenchProject.load(self.project_path)
+        self.assertEqual(loaded.asset_status(DT_TARGET)[0], "missing")
+        self.assertEqual(loaded.edits()[0].status, EDIT_MISSING_ASSET)
+
+        restored = self._write_datatable(
+            self.base / "restored", self.datatable_bundle.files
+        )
+        preview = loaded.preview_relink_file(DT_TARGET, restored)
+        self.assertTrue(preview.loadable)
+        self.assertTrue(preview.exact_match)
+        loaded.relink_asset_file(DT_TARGET, restored)
+        self.assertEqual(loaded.asset_status(DT_TARGET)[0], "loaded")
+        self.assertEqual(loaded.edits()[0].status, EDIT_ACTIVE)
+
+        variant = self._write_datatable(self.base / "variant", variant_files)
+        before = variant.read_bytes()
+        preview = loaded.preview_relink_file(DT_TARGET, variant)
+        self.assertTrue(preview.loadable)
+        self.assertFalse(preview.exact_match)
+        self.assertTrue(preview.changed_files)
+        with self.assertRaisesRegex(ProjectError, "differs"):
+            loaded.relink_asset_file(DT_TARGET, variant)
+        self.assertEqual(variant.read_bytes(), before)
+        self.assertEqual(loaded.asset_status(DT_TARGET)[0], "loaded")
+        self.assertEqual(loaded.edits()[0].status, EDIT_ACTIVE)
+
+        old_pins = dict(loaded.assets()[0].files)
+        loaded.relink_asset_file(
+            DT_TARGET, variant, accept_changed=True
+        )
+        expected_pins = {
+            name: hashlib.sha256(data).hexdigest()
+            for name, data in variant_files.items()
+        }
+        self.assertEqual(dict(loaded.assets()[0].files), expected_pins)
+        self.assertNotEqual(dict(loaded.assets()[0].files), old_pins)
+        self.assertEqual(loaded.edits()[0].status, EDIT_STALE)
+
+    def test_relinking_missing_companion_file_is_rejected(self):
+        project = self.new_project()
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        project.save(self.project_path)
+        self.dt_path.unlink()
+        loaded = WorkbenchProject.load(self.project_path)
+        incomplete = self.base / "incomplete" / "DT_Test.uasset"
+        incomplete.parent.mkdir()
+        incomplete.write_bytes(self.datatable_bundle.files["DT_Test.uasset"])
+        preview = loaded.preview_relink_file(DT_TARGET, incomplete)
+        self.assertFalse(preview.loadable)
+        self.assertIn("uexp", preview.error)
+        with self.assertRaises(ProjectError):
+            loaded.relink_asset_file(DT_TARGET, incomplete)
+        self.assertEqual(loaded.asset_status(DT_TARGET)[0], "missing")
+
+    def test_stale_edit_review_reapply_and_remove(self):
+        project = self.new_project()
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        level = self.field(project, "Alpha.Level")
+        project.set_field_text(level.field_id, "9")
+        project.save(self.project_path)
+
+        variant = self._variant_datatable_files()
+        self.dt_path.write_bytes(variant["DT_Test.uasset"])
+        self.dt_path.with_suffix(".uexp").write_bytes(
+            variant["DT_Test.uexp"]
+        )
+        loaded = WorkbenchProject.load(self.project_path)
+        self.assertEqual(loaded.asset_status(DT_TARGET)[0], "changed")
+        self.assertEqual(loaded.edits()[0].status, EDIT_STALE)
+
+        review = loaded.review_edit(loaded.edits()[0].key)
+        self.assertEqual(review.status, EDIT_STALE)
+        self.assertEqual(review.saved_original, 5)
+        self.assertIsNotNone(review.current_source)
+        self.assertEqual(review.proposed_value, 9)
+        self.assertTrue(review.can_reapply)
+
+        loaded.relink_asset_file(
+            DT_TARGET, self.dt_path, accept_changed=True
+        )
+        old_digest = loaded.edits()[0].provenance["asset_digest"]
+        reapplied = loaded.reapply_edit(review.key)
+        self.assertIsNotNone(reapplied)
+        self.assertEqual(reapplied.status, EDIT_ACTIVE)
+        self.assertEqual(reapplied.value, 9)
+        self.assertEqual(reapplied.original, review.current_source)
+        self.assertNotEqual(
+            reapplied.provenance["asset_digest"], old_digest
+        )
+        self.assertTrue(loaded.preflight())
+
+        loaded.remove_edit(reapplied.key)
+        self.assertEqual(loaded.edits(), ())
+
+    def test_orphaned_and_invalid_edits_stay_visible(self):
+        project = self.new_project()
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        level = self.field(project, "Alpha.Level")
+        project.set_field_text(level.field_id, "9")
+        project.save(self.project_path)
+        document = json.loads(
+            self.project_path.read_text(encoding="utf-8")
+        )
+        orphan = json.loads(json.dumps(document))
+        orphan["edits"][0]["path"] = "NoSuchProperty"
+        orphan_path = self.base / "orphan.moonproject"
+        self._write_document(orphan, orphan_path)
+        loaded = WorkbenchProject.load(orphan_path)
+        self.assertEqual(loaded.edits()[0].status, EDIT_ORPHANED)
+        review = loaded.review_edit(loaded.edits()[0].key)
+        self.assertIsNone(review.current_source)
+        self.assertFalse(review.can_reapply)
+        self.assertTrue(
+            any("orphaned" in issue for issue in loaded.issues())
+        )
+        with self.assertRaisesRegex(ProjectError, "Resolve project issues"):
+            loaded.preflight()
+
+        invalid = json.loads(json.dumps(document))
+        invalid["edits"][0]["value"] = "not-an-integer"
+        invalid_path = self.base / "invalid.moonproject"
+        self._write_document(invalid, invalid_path)
+        loaded = WorkbenchProject.load(invalid_path)
+        self.assertEqual(loaded.edits()[0].status, EDIT_INVALID)
+        review = loaded.review_edit(loaded.edits()[0].key)
+        self.assertEqual(review.status, EDIT_INVALID)
+        with self.assertRaises(ProjectError):
+            loaded.reapply_edit(review.key)
+        self.assertTrue(
+            any("invalid" in issue for issue in loaded.issues())
+        )
+
+    def test_recovery_snapshot_round_trip_preserves_saved_project(self):
+        project = self.new_project()
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        level = self.field(project, "Alpha.Level")
+        project.set_field_text(level.field_id, "9")
+        project.save(self.project_path)
+        saved_bytes = self.project_path.read_bytes()
+
+        project.set_field_text(level.field_id, "11")
+        recovery_path = project.write_recovery()
+        self.assertIsNotNone(recovery_path)
+        self.assertEqual(self.project_path.read_bytes(), saved_bytes)
+        recovery_text = recovery_path.read_text(encoding="utf-8")
+        document = json.loads(recovery_text)
+        asset_entry = document["project"]["assets"][0]
+        self.assertEqual(asset_entry["source"]["type"], "file")
+        self.assertEqual(
+            set(asset_entry),
+            {
+                "target",
+                "kind",
+                "codec_id",
+                "display_name",
+                "source",
+                "files",
+            },
+        )
+        for digest in asset_entry["files"].values():
+            self.assertRegex(digest, r"^[0-9a-f]{64}$")
+        self.assertLess(len(recovery_text.encode("utf-8")), 64 * 1024)
+
+        reopened = WorkbenchProject.load(self.project_path)
+        self.assertIsNotNone(reopened.recovery)
+        self.assertTrue(reopened.recovery.available)
+        self.assertEqual(self.project_path.read_bytes(), saved_bytes)
+        recovered = reopened.recover()
+        self.assertTrue(recovered.dirty)
+        self.assertEqual(recovered.path, self.project_path)
+        self.assertEqual(recovered.edits()[0].value, 11)
+        self.assertEqual(self.project_path.read_bytes(), saved_bytes)
+        recovered.save()
+        self.assertFalse(recovery_path.exists())
+        self.assertEqual(recovered.edits()[0].value, 11)
+
+    def test_recovery_is_not_written_when_clean_and_can_be_dismissed(self):
+        project = self.new_project()
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        project.save(self.project_path)
+        self.assertIsNone(project.write_recovery())
+        level = self.field(project, "Alpha.Level")
+        project.set_field_text(level.field_id, "9")
+        path = project.write_recovery()
+        self.assertTrue(path.is_file())
+        reopened = WorkbenchProject.load(self.project_path)
+        self.assertTrue(reopened.dismiss_recovery())
+        self.assertFalse(path.exists())
+        self.assertFalse(reopened.dismiss_recovery())
+
+    def test_corrupt_obsolete_and_unsupported_recovery_snapshots(self):
+        project = self.new_project()
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        level = self.field(project, "Alpha.Level")
+        project.set_field_text(level.field_id, "9")
+        project.save(self.project_path)
+        recovery_path = project.recovery_path()
+
+        recovery_path.write_text("{not json", encoding="utf-8")
+        loaded = WorkbenchProject.load(self.project_path)
+        self.assertEqual(loaded.recovery.status, "corrupt")
+        with self.assertRaisesRegex(ProjectError, "No recovery"):
+            loaded.recover()
+        self.assertTrue(loaded.dismiss_recovery())
+
+        project.set_field_text(level.field_id, "11")
+        project.write_recovery()
+        saved = json.loads(
+            self.project_path.read_text(encoding="utf-8")
+        )
+        saved["mod"]["title"] = "Changed after recovery"
+        self.project_path.write_text(
+            json.dumps(saved), encoding="utf-8"
+        )
+        loaded = WorkbenchProject.load(self.project_path)
+        self.assertEqual(loaded.recovery.status, "obsolete")
+        with self.assertRaisesRegex(ProjectError, "No recovery"):
+            loaded.recover()
+        loaded.dismiss_recovery()
+
+        project.set_field_text(level.field_id, "12")
+        project.write_recovery()
+        document = json.loads(recovery_path.read_text(encoding="utf-8"))
+        document["recovery_format"] = "9.0.0"
+        recovery_path.write_text(
+            json.dumps(document), encoding="utf-8"
+        )
+        loaded = WorkbenchProject.load(self.project_path)
+        self.assertEqual(loaded.recovery.status, "unsupported")
+        loaded.dismiss_recovery()
+
+        saved_document = json.loads(
+            self.project_path.read_text(encoding="utf-8")
+        )
+        digest = hashlib.sha256(
+            json.dumps(
+                saved_document,
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=True,
+            ).encode("utf-8")
+        ).hexdigest()
+        recovery_path.write_text(
+            json.dumps(
+                {
+                    "recovery_format": "1.0.0",
+                    "project_format": "1.0.0",
+                    "saved_at": "2026-01-01T00:00:00Z",
+                    "base_digest": digest,
+                    "project": saved_document,
+                }
+            ),
+            encoding="utf-8",
+        )
+        loaded = WorkbenchProject.load(self.project_path)
+        self.assertEqual(loaded.recovery.status, "obsolete")
+        loaded.dismiss_recovery()
+
+    def test_health_reporting_covers_assets_edits_conflicts_and_export(self):
+        project = self.new_project()
+        initial = project.health()
+        self.assertFalse(initial.ok)
+        self.assertIn(
+            "Add at least one edit",
+            initial.export[0].message,
+        )
+
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        level = self.field(project, "Alpha.Level")
+        project.set_field_text(level.field_id, "9")
+        health = project.health()
+        self.assertTrue(health.ok)
+        self.assertTrue(health.can_export)
+        self.assertIn("0 missing asset(s)", health.summary())
+
+        self.dt_path.unlink()
+        project.save(self.project_path)
+        loaded = WorkbenchProject.load(self.project_path)
+        health = loaded.health()
+        self.assertFalse(health.ok)
+        self.assertFalse(health.can_export)
+        missing = next(
+            issue for issue in health.assets
+            if issue.code == "asset-missing"
+        )
+        self.assertEqual(missing.action, "relink")
+        self.assertEqual(missing.asset, DT_TARGET)
+        edit_issue = next(
+            issue for issue in health.edits
+            if issue.code == "edit-missing-asset"
+        )
+        self.assertTrue(edit_issue.edit_key)
+        self.assertTrue(
+            any(issue.code == "no-edits" for issue in health.export)
+        )
+
+    def test_health_reports_stale_edits_and_conflicts(self):
+        project = self.new_project()
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        level = self.field(project, "Alpha.Level")
+        project.set_field_text(level.field_id, "9")
+        project.save(self.project_path)
+        variant = self._variant_datatable_files()
+        self.dt_path.write_bytes(variant["DT_Test.uasset"])
+        self.dt_path.with_suffix(".uexp").write_bytes(
+            variant["DT_Test.uexp"]
+        )
+        loaded = WorkbenchProject.load(self.project_path)
+        health = loaded.health()
+        self.assertTrue(
+            any(issue.code == "edit-stale" for issue in health.edits)
+        )
+        self.assertFalse(health.can_export)
+
+        cell = {
+            "op": "datatable.set_cell",
+            "target": DT_TARGET,
+            "params": {
+                "row": "Alpha",
+                "property": "Level",
+                "value": 9,
+            },
+        }
+        with mock.patch.object(
+            loaded.session,
+            "operations",
+            return_value=[cell, cell],
+        ):
+            health = loaded.health()
+        self.assertTrue(health.conflicts)
+        self.assertEqual(
+            health.conflicts[0].action, "resolve"
+        )
+
+    def test_relinking_rejects_a_different_asset_kind(self):
+        project = self.new_project()
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        project.save(self.project_path)
+        preview = project.preview_relink_file(DT_TARGET, self.da_path)
+        self.assertFalse(preview.loadable)
+        self.assertIn("kind", preview.error)
+        with self.assertRaises(ProjectError):
+            project.relink_asset_file(DT_TARGET, self.da_path)
+        self.assertEqual(
+            project.assets()[0].source_path, str(self.dt_path)
+        )
+        self.assertEqual(project.asset_status(DT_TARGET)[0], "loaded")
+
+    def test_relinking_a_cache_bundle(self):
+        project = self.new_project()
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        level = self.field(project, "Alpha.Level")
+        project.set_field_text(level.field_id, "9")
+        project.save(self.project_path)
+        self.dt_path.unlink()
+        loaded = WorkbenchProject.load(self.project_path)
+        self.assertEqual(loaded.asset_status(DT_TARGET)[0], "missing")
+        cache = AssetCache(self.base / "relink-cache")
+        cache.write_asset(DT_TARGET, self.datatable_bundle)
+        preview = loaded.preview_relink_bundle(
+            DT_TARGET,
+            self.datatable_bundle,
+            cache_root=cache.root,
+        )
+        self.assertTrue(preview.exact_match)
+        loaded.relink_asset_bundle(
+            DT_TARGET,
+            self.datatable_bundle,
+            cache_root=cache.root,
+        )
+        self.assertEqual(loaded.assets()[0].source_type, "cache")
+        self.assertEqual(loaded.asset_status(DT_TARGET)[0], "loaded")
+        self.assertEqual(loaded.edits()[0].status, EDIT_ACTIVE)
+        reopened = self.base / "cache-relinked.moonproject"
+        loaded.save(reopened)
+        self.assertEqual(
+            WorkbenchProject.load(reopened).edits()[0].status,
+            EDIT_ACTIVE,
+        )
+
+    def test_recovery_with_an_invalid_project_document_is_not_applied(self):
+        project = self.new_project()
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        level = self.field(project, "Alpha.Level")
+        project.set_field_text(level.field_id, "9")
+        project.save(self.project_path)
+        saved_bytes = self.project_path.read_bytes()
+        project.set_field_text(level.field_id, "11")
+        recovery_path = project.write_recovery()
+        document = json.loads(recovery_path.read_text(encoding="utf-8"))
+        document["project"]["mystery"] = True
+        recovery_path.write_text(json.dumps(document), encoding="utf-8")
+        loaded = WorkbenchProject.load(self.project_path)
+        self.assertTrue(loaded.recovery.available)
+        with self.assertRaisesRegex(ProjectError, "unknown field"):
+            loaded.recover()
+        self.assertEqual(loaded.recovery.status, "corrupt")
+        self.assertEqual(self.project_path.read_bytes(), saved_bytes)
+        self.assertTrue(loaded.dismiss_recovery())
+    def test_project_cli_health(self):
+        project = self.new_project()
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        field = self.field(project, "Alpha.Level")
+        project.set_field_text(field.field_id, "9")
+        project.save(self.project_path)
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            code = cli_module.main(
+                ["project", "health", str(self.project_path)]
+            )
+        self.assertEqual(code, 0)
+        self.assertIn("Project is healthy.", stdout.getvalue())
+        self.dt_path.unlink()
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            code = cli_module.main(
+                ["project", "health", str(self.project_path)]
             )
         self.assertEqual(code, 1)
         self.assertIn("unresolved issues", stdout.getvalue())

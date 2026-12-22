@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+import json
 import os
 from pathlib import Path
 import queue
@@ -72,7 +73,13 @@ from .discovery import (
     OpenedAsset,
     catalog_from_directory,
 )
-from .workbench import ProjectError, WorkbenchProject
+from .workbench import (
+    RECOVERY_AVAILABLE,
+    EditReview,
+    HealthIssue,
+    ProjectError,
+    WorkbenchProject,
+)
 from .paths import default_state_dir
 from .processes import ensure_game_not_running
 from .terminal import terminal_text
@@ -2438,7 +2445,11 @@ class ModCreatorWindow:
         self._session = session
         self._project = project
         self._browser_window: AssetBrowserWindow | None = None
+        self._health_window: ProjectHealthWindow | None = None
+        self._review_window: EditReviewWindow | None = None
         self._metadata_history_job: str | None = None
+        self._recovery_job: str | None = None
+        self._recovery_enabled = False
         self._standalone = standalone
         self._on_close = on_close
         self._window = root if standalone else tk.Toplevel(root)
@@ -2524,6 +2535,8 @@ class ModCreatorWindow:
         if confirm and not self.confirm_discard():
             return
         self._cancel_metadata_history()
+        self._cancel_recovery()
+        self._close_aux_windows()
         self._closed = True
         try:
             if self.exists():
@@ -2830,6 +2843,32 @@ class ModCreatorWindow:
             command=self.new_project,
         )
         new.pack(side="right", padx=(0, 6))
+        health_row = tk.Frame(header, bg=BG)
+        health_row.pack(fill="x", pady=(4, 0))
+        self._health_var = tk.StringVar(master=self._window, value="")
+        self._health_label = tk.Label(
+            health_row,
+            textvariable=self._health_var,
+            bg=BG,
+            fg=MUTED,
+            font=(self._mono, 8),
+            anchor="w",
+        )
+        self._health_label.pack(side="left", fill="x", expand=True)
+        review = ttk.Button(
+            health_row,
+            text="Review edits...",
+            style="CreatorSecondary.TButton",
+            command=self.open_edit_review,
+        )
+        review.pack(side="right")
+        health = ttk.Button(
+            health_row,
+            text="Health...",
+            style="CreatorSecondary.TButton",
+            command=self.open_project_health,
+        )
+        health.pack(side="right", padx=(0, 6))
 
     def _project_path_text(self) -> str:
         if self._project is None:
@@ -2859,9 +2898,22 @@ class ModCreatorWindow:
             self._apply_preset_button.configure(
                 state="normal" if names else "disabled"
             )
+        if hasattr(self, "_health_var"):
+            health = project.health()
+            self._health_var.set("Project health: " + health.summary())
+            self._health_label.configure(
+                fg=SUCCESS if health.ok else ERROR
+            )
+        self._schedule_recovery()
+        for window in (self._health_window, self._review_window):
+            if window is not None and window.exists():
+                window.refresh()
 
     def _adopt_project(self, project: WorkbenchProject) -> None:
         self._cancel_metadata_history()
+        self._cancel_recovery()
+        self._recovery_enabled = False
+        self._close_aux_windows()
         self._project = project
         self._session = project.session
         metadata = project.metadata
@@ -2878,6 +2930,8 @@ class ModCreatorWindow:
             self._set_status("Created a new Workbench project.", "ok")
         else:
             self._set_status(f"Opened project {project.path}.", "ok")
+        self._recovery_enabled = True
+        self._schedule_recovery()
 
     def _confirm_project_discard(self, action: str) -> bool:
         if self._project is None or not self._project.dirty:
@@ -2918,6 +2972,9 @@ class ModCreatorWindow:
         )
         if not path:
             return
+        self._open_project_path(path)
+
+    def _open_project_path(self, path: str | os.PathLike[str]) -> bool:
         try:
             project = WorkbenchProject.load(
                 path,
@@ -2928,8 +2985,207 @@ class ModCreatorWindow:
             messagebox.showerror(
                 "Open project", str(exc), parent=self._window
             )
-            return
+            return False
+        project = self._resolve_recovery(project)
         self._adopt_project(project)
+        return True
+
+    def _resolve_recovery(
+        self, project: WorkbenchProject
+    ) -> WorkbenchProject:
+        info = project.recovery
+        if info is None:
+            return project
+        if info.status == RECOVERY_AVAILABLE:
+            when = f" from {info.saved_at}" if info.saved_at else ""
+            if messagebox.askyesno(
+                "Recover unsaved changes?",
+                f"A recovery snapshot{when} exists for "
+                f"{project.path}.\n\nRecover the unsaved changes? The saved "
+                "project file is not modified until you save.",
+                parent=self._window,
+            ):
+                try:
+                    return project.recover()
+                except ProjectError as exc:
+                    messagebox.showerror(
+                        "Recovery", str(exc), parent=self._window
+                    )
+                    return project
+            self._dismiss_recovery(project)
+            return project
+        if messagebox.askyesno(
+            "Recovery snapshot",
+            f"{info.detail}\n\nDiscard this recovery snapshot?",
+            parent=self._window,
+        ):
+            self._dismiss_recovery(project)
+        return project
+
+    def _dismiss_recovery(self, project: WorkbenchProject) -> None:
+        try:
+            project.dismiss_recovery()
+        except ProjectError as exc:
+            messagebox.showerror(
+                "Recovery", str(exc), parent=self._window
+            )
+
+    def _cancel_recovery(self) -> None:
+        if self._recovery_job is None:
+            return
+        try:
+            self._window.after_cancel(self._recovery_job)
+        except tk.TclError:
+            pass
+        self._recovery_job = None
+
+    def _schedule_recovery(self) -> None:
+        self._cancel_recovery()
+        if not self._recovery_enabled or self._closed:
+            return
+        project = self._project
+        if project is None or project.path is None or not project.dirty:
+            return
+        self._recovery_job = self._window.after(1200, self._write_recovery)
+
+    def _write_recovery(self) -> None:
+        self._recovery_job = None
+        if self._closed:
+            return
+        project = self._project
+        if project is None or project.path is None or not project.dirty:
+            return
+        try:
+            project.write_recovery()
+        except (ProjectError, OSError, ValueError) as exc:
+            self._set_status(
+                f"Could not write a recovery snapshot: {exc}", "error"
+            )
+
+    def _close_aux_windows(self) -> None:
+        for name in ("_health_window", "_review_window"):
+            window = getattr(self, name)
+            if window is not None and window.exists():
+                window.close()
+            setattr(self, name, None)
+
+    def open_project_health(self) -> None:
+        if self._project is None:
+            return
+        if self._health_window is not None and self._health_window.exists():
+            self._health_window.refresh()
+            self._health_window.show()
+            return
+        self._health_window = ProjectHealthWindow(
+            self._window,
+            self._project,
+            on_relink=self.relink_asset,
+            on_review=self.open_edit_review,
+        )
+        self._health_window.show()
+
+    def open_edit_review(self, key: str | None = None) -> None:
+        if self._project is None:
+            return
+        if self._review_window is not None and self._review_window.exists():
+            self._review_window.refresh(key)
+            self._review_window.show()
+            return
+        self._review_window = EditReviewWindow(
+            self._window,
+            self._project,
+            on_change=self._after_edit_review,
+        )
+        self._review_window.show(key)
+
+    def _after_edit_review(self) -> None:
+        self._rebuild_tree()
+        self._refresh_manifest_preview()
+        self._refresh_project_state()
+
+    def relink_asset(self, target: str) -> bool:
+        if self._project is None:
+            return False
+        suffix = Path(target).suffix.casefold()
+        if suffix == ".locres":
+            filetypes = (
+                ("Localization files", "*.locres"),
+                ("All files", "*.*"),
+            )
+        else:
+            filetypes = (
+                ("Unreal asset files", "*.uasset"),
+                ("All files", "*.*"),
+            )
+        path = filedialog.askopenfilename(
+            parent=self._window,
+            title=f"Relink {target}",
+            filetypes=filetypes,
+        )
+        if not path:
+            return False
+        return self._relink_asset_path(target, path)
+
+    def _relink_asset_path(self, target: str, path: str) -> bool:
+        assert self._project is not None
+        try:
+            preview = self._project.preview_relink_file(target, path)
+        except ProjectError as exc:
+            messagebox.showerror(
+                "Relink asset", str(exc), parent=self._window
+            )
+            return False
+        if not preview.loadable:
+            messagebox.showerror(
+                "Relink asset",
+                preview.error or "The selected file cannot be loaded.",
+                parent=self._window,
+            )
+            return False
+        accept_changed = False
+        if not preview.exact_match:
+            lines = [preview.summary(), ""]
+            for name in sorted(
+                set(preview.expected_files) | set(preview.actual_files)
+            ):
+                saved = preview.expected_files.get(name, "(missing)")
+                current = preview.actual_files.get(name, "(missing)")
+                lines.append(
+                    f"{name}\\n  saved:   {saved}\\n  current: {current}"
+                )
+            lines.append("")
+            lines.append(
+                "Accept the changed content? Existing edits are kept and "
+                "will be flagged for review."
+            )
+            if not messagebox.askyesno(
+                "Changed asset content",
+                "\\n".join(lines),
+                parent=self._window,
+            ):
+                return False
+            accept_changed = True
+        try:
+            self._project.relink_asset_file(
+                target, path, accept_changed=accept_changed
+            )
+        except (ProjectError, ValueError, OSError) as exc:
+            messagebox.showerror(
+                "Relink asset", str(exc), parent=self._window
+            )
+            return False
+        self._rebuild_tree()
+        self._refresh_manifest_preview()
+        self._refresh_project_state()
+        if accept_changed:
+            self._set_status(
+                f"Relinked {target}; changed content was accepted and "
+                "affected edits are flagged for review.",
+                "info",
+            )
+        else:
+            self._set_status(f"Relinked {target} from {path}.", "ok")
+        return True
 
     def save_project(self) -> None:
         if self._project is None:
@@ -4163,6 +4419,462 @@ class ModCreatorWindow:
         )
         return result
 
+
+def _review_value_text(value: Any, limit: int = 80) -> str:
+    if value is None:
+        return "-"
+    if isinstance(value, str):
+        text = value
+    else:
+        try:
+            text = json.dumps(value, ensure_ascii=False)
+        except (TypeError, ValueError):
+            text = repr(value)
+    text = " ".join(text.split())
+    if len(text) > limit:
+        text = text[: limit - 1] + "\u2026"
+    return text
+
+
+class ProjectHealthWindow:
+    """Read-only project health summary with review and relink actions."""
+
+    def __init__(
+        self,
+        parent: Any,
+        project: WorkbenchProject,
+        *,
+        on_relink: Callable[[str], object] | None = None,
+        on_review: Callable[[str | None], object] | None = None,
+    ) -> None:
+        self._project = project
+        self._on_relink = on_relink
+        self._on_review = on_review
+        self._issues: dict[str, HealthIssue] = {}
+        self._window = tk.Toplevel(parent)
+        self._window.title("Project health - MOON ANCHOR")
+        self._window.configure(bg=BG)
+        self._window.geometry("1040x620")
+        self._window.minsize(780, 460)
+        self._summary_var = tk.StringVar(master=self._window, value="")
+        self._detail_var = tk.StringVar(master=self._window, value="")
+        header = tk.Frame(self._window, bg=BG)
+        header.pack(fill="x", padx=20, pady=(16, 6))
+        tk.Label(
+            header,
+            text="Project health",
+            bg=BG,
+            fg=TEXT,
+            font=(self._heading_font(), 16, "bold"),
+            anchor="w",
+        ).pack(anchor="w")
+        tk.Label(
+            header,
+            textvariable=self._summary_var,
+            bg=BG,
+            fg=MUTED,
+            font=(self._body_font(), 9),
+            anchor="w",
+        ).pack(anchor="w", pady=(2, 0))
+        body = tk.Frame(self._window, bg=BG)
+        body.pack(fill="both", expand=True, padx=20, pady=(4, 8))
+        columns = ("category", "severity", "issue")
+        self._tree = ttk.Treeview(
+            body,
+            columns=columns,
+            show="headings",
+            selectmode="browse",
+        )
+        for name, label, width in (
+            ("category", "Category", 110),
+            ("severity", "Severity", 90),
+            ("issue", "Issue", 780),
+        ):
+            self._tree.heading(name, text=label)
+            self._tree.column(name, width=width, anchor="w")
+        scroll = ttk.Scrollbar(
+            body, orient="vertical", command=self._tree.yview
+        )
+        self._tree.configure(yscrollcommand=scroll.set)
+        self._tree.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+        self._tree.bind("<<TreeviewSelect>>", self._on_select)
+        detail = tk.Label(
+            self._window,
+            textvariable=self._detail_var,
+            bg=SURFACE,
+            fg=MUTED,
+            font=(self._mono_font(), 8),
+            anchor="w",
+            justify="left",
+            wraplength=980,
+            padx=10,
+            pady=6,
+        )
+        detail.pack(fill="x", padx=20)
+        buttons = tk.Frame(self._window, bg=BG)
+        buttons.pack(fill="x", padx=20, pady=(8, 14))
+        self._relink_button = ttk.Button(
+            buttons,
+            text="Relink asset...",
+            style="CreatorSecondary.TButton",
+            command=self._relink_selected,
+            state="disabled",
+        )
+        self._relink_button.pack(side="left")
+        self._review_button = ttk.Button(
+            buttons,
+            text="Review edit...",
+            style="CreatorSecondary.TButton",
+            command=self._review_selected,
+            state="disabled",
+        )
+        self._review_button.pack(side="left", padx=(6, 0))
+        ttk.Button(
+            buttons,
+            text="Close",
+            style="CreatorSecondary.TButton",
+            command=self.close,
+        ).pack(side="right")
+        ttk.Button(
+            buttons,
+            text="Refresh",
+            style="CreatorSecondary.TButton",
+            command=self.refresh,
+        ).pack(side="right", padx=(0, 6))
+        self._window.protocol("WM_DELETE_WINDOW", self.close)
+        self.refresh()
+
+    def _heading_font(self) -> str:
+        return "Segoe UI Semibold"
+
+    def _body_font(self) -> str:
+        return "Segoe UI"
+
+    def _mono_font(self) -> str:
+        return "Consolas"
+
+    def exists(self) -> bool:
+        try:
+            return bool(self._window.winfo_exists())
+        except tk.TclError:
+            return False
+
+    def show(self) -> None:
+        if not self.exists():
+            return
+        try:
+            self._window.deiconify()
+            self._window.lift()
+            self._window.focus_set()
+        except tk.TclError:
+            pass
+
+    def close(self) -> None:
+        try:
+            if self.exists():
+                self._window.destroy()
+        except tk.TclError:
+            pass
+
+    def refresh(self) -> None:
+        health = self._project.health()
+        self._summary_var.set(
+            health.summary()
+            + (" - ready to export" if health.can_export else "")
+        )
+        for iid in self._tree.get_children():
+            self._tree.delete(iid)
+        self._issues = {}
+        for index, issue in enumerate(health.issues, 1):
+            iid = f"issue-{index}"
+            self._issues[iid] = issue
+            self._tree.insert(
+                "",
+                "end",
+                iid=iid,
+                values=(issue.category, issue.severity, issue.message),
+            )
+        self._detail_var.set("")
+        self._update_buttons()
+
+    def _selected(self) -> HealthIssue | None:
+        selection = self._tree.selection()
+        if not selection:
+            return None
+        return self._issues.get(selection[0])
+
+    def _on_select(self, _event: object = None) -> None:
+        issue = self._selected()
+        if issue is None:
+            self._detail_var.set("")
+        else:
+            self._detail_var.set(
+                f"{issue.message}  |  suggested action: {issue.action}"
+            )
+        self._update_buttons()
+
+    def _update_buttons(self) -> None:
+        issue = self._selected()
+        relink = bool(issue and issue.asset and issue.action == "relink")
+        review = bool(
+            issue
+            and (
+                issue.edit_key
+                or issue.action == "review"
+                or issue.category == "edit"
+            )
+        )
+        self._relink_button.configure(
+            state="normal" if relink else "disabled"
+        )
+        self._review_button.configure(
+            state="normal" if review else "disabled"
+        )
+
+    def _relink_selected(self) -> None:
+        issue = self._selected()
+        if issue is None or not issue.asset or self._on_relink is None:
+            return
+        self._on_relink(issue.asset)
+        self.refresh()
+
+    def _review_selected(self) -> None:
+        issue = self._selected()
+        if issue is None or self._on_review is None:
+            return
+        self._on_review(issue.edit_key or None)
+        self.refresh()
+
+
+class EditReviewWindow:
+    """Review, reapply, or remove saved project edits."""
+
+    def __init__(
+        self,
+        parent: Any,
+        project: WorkbenchProject,
+        *,
+        on_change: Callable[[], object] | None = None,
+    ) -> None:
+        self._project = project
+        self._on_change = on_change
+        self._reviews: dict[str, EditReview] = {}
+        self._window = tk.Toplevel(parent)
+        self._window.title("Review project edits - MOON ANCHOR")
+        self._window.configure(bg=BG)
+        self._window.geometry("1180x640")
+        self._window.minsize(860, 480)
+        header = tk.Frame(self._window, bg=BG)
+        header.pack(fill="x", padx=20, pady=(16, 6))
+        tk.Label(
+            header,
+            text="Review project edits",
+            bg=BG,
+            fg=TEXT,
+            font=("Segoe UI Semibold", 16, "bold"),
+            anchor="w",
+        ).pack(anchor="w")
+        tk.Label(
+            header,
+            text=(
+                "Saved original, current source value, and proposed edit. "
+                "Orphaned and invalid edits stay listed until removed."
+            ),
+            bg=BG,
+            fg=MUTED,
+            font=("Segoe UI", 9),
+            anchor="w",
+        ).pack(anchor="w", pady=(2, 0))
+        body = tk.Frame(self._window, bg=BG)
+        body.pack(fill="both", expand=True, padx=20, pady=(4, 8))
+        columns = ("status", "field", "saved", "current", "proposed")
+        self._tree = ttk.Treeview(
+            body,
+            columns=columns,
+            show="headings",
+            selectmode="browse",
+        )
+        for name, label, width in (
+            ("status", "Status", 120),
+            ("field", "Field", 260),
+            ("saved", "Saved original", 220),
+            ("current", "Current source", 220),
+            ("proposed", "Proposed edit", 220),
+        ):
+            self._tree.heading(name, text=label)
+            self._tree.column(name, width=width, anchor="w")
+        scroll = ttk.Scrollbar(
+            body, orient="vertical", command=self._tree.yview
+        )
+        self._tree.configure(yscrollcommand=scroll.set)
+        self._tree.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+        self._tree.bind("<<TreeviewSelect>>", self._on_select)
+        self._detail = tk.Text(
+            self._window,
+            height=7,
+            bg=SURFACE,
+            fg=MUTED,
+            font=("Consolas", 9),
+            relief="flat",
+            wrap="word",
+            padx=10,
+            pady=8,
+        )
+        self._detail.pack(fill="x", padx=20)
+        self._detail.configure(state="disabled")
+        buttons = tk.Frame(self._window, bg=BG)
+        buttons.pack(fill="x", padx=20, pady=(8, 14))
+        self._reapply_button = ttk.Button(
+            buttons,
+            text="Reapply edit",
+            style="CreatorSecondary.TButton",
+            command=self._reapply,
+            state="disabled",
+        )
+        self._reapply_button.pack(side="left")
+        self._remove_button = ttk.Button(
+            buttons,
+            text="Remove edit",
+            style="CreatorDanger.TButton",
+            command=self._remove,
+            state="disabled",
+        )
+        self._remove_button.pack(side="left", padx=(6, 0))
+        ttk.Button(
+            buttons,
+            text="Close",
+            style="CreatorSecondary.TButton",
+            command=self.close,
+        ).pack(side="right")
+        ttk.Button(
+            buttons,
+            text="Refresh",
+            style="CreatorSecondary.TButton",
+            command=lambda: self.refresh(),
+        ).pack(side="right", padx=(0, 6))
+        self._window.protocol("WM_DELETE_WINDOW", self.close)
+        self.refresh()
+
+    def exists(self) -> bool:
+        try:
+            return bool(self._window.winfo_exists())
+        except tk.TclError:
+            return False
+
+    def show(self, key: str | None = None) -> None:
+        if not self.exists():
+            return
+        if key is not None:
+            self.refresh(key)
+        try:
+            self._window.deiconify()
+            self._window.lift()
+            self._window.focus_set()
+        except tk.TclError:
+            pass
+
+    def close(self) -> None:
+        try:
+            if self.exists():
+                self._window.destroy()
+        except tk.TclError:
+            pass
+
+    def refresh(self, select_key: str | None = None) -> None:
+        for iid in self._tree.get_children():
+            self._tree.delete(iid)
+        self._reviews = {}
+        chosen = None
+        for index, review in enumerate(self._project.reviews(), 1):
+            iid = f"review-{index}"
+            self._reviews[iid] = review
+            self._tree.insert(
+                "",
+                "end",
+                iid=iid,
+                values=(
+                    review.status,
+                    review.display_path,
+                    _review_value_text(review.saved_original),
+                    _review_value_text(review.current_source),
+                    _review_value_text(review.proposed_value),
+                ),
+            )
+            if select_key is not None and review.key == select_key:
+                chosen = iid
+        if chosen is not None:
+            self._tree.selection_set(chosen)
+            self._tree.see(chosen)
+        self._on_select()
+
+    def _selected(self) -> EditReview | None:
+        selection = self._tree.selection()
+        if not selection:
+            return None
+        return self._reviews.get(selection[0])
+
+    def _on_select(self, _event: object = None) -> None:
+        review = self._selected()
+        if review is None:
+            text = ""
+            self._reapply_button.configure(state="disabled")
+            self._remove_button.configure(state="disabled")
+        else:
+            text = (
+                f"Asset: {review.asset}\n"
+                f"Field: {review.display_path}\n"
+                f"Status: {review.status}\n"
+                f"Saved original: {_review_value_text(review.saved_original, 400)}\n"
+                f"Current source: {_review_value_text(review.current_source, 400)}\n"
+                f"Proposed edit: {_review_value_text(review.proposed_value, 400)}\n"
+                f"Detail: {review.detail or '-'}\n"
+            )
+            self._reapply_button.configure(
+                state="normal" if review.can_reapply else "disabled"
+            )
+            self._remove_button.configure(state="normal")
+        self._detail.configure(state="normal")
+        self._detail.delete("1.0", "end")
+        self._detail.insert("1.0", text)
+        self._detail.configure(state="disabled")
+
+    def _reapply(self) -> None:
+        review = self._selected()
+        if review is None:
+            return
+        try:
+            self._project.reapply_edit(review.key)
+        except (ProjectError, ValueError, OSError) as exc:
+            messagebox.showerror(
+                "Reapply edit", str(exc), parent=self._window
+            )
+            return
+        if self._on_change is not None:
+            self._on_change()
+        self.refresh(review.key)
+
+    def _remove(self) -> None:
+        review = self._selected()
+        if review is None:
+            return
+        if not messagebox.askyesno(
+            "Remove edit",
+            f"Remove the saved edit for {review.display_path}?",
+            parent=self._window,
+        ):
+            return
+        try:
+            self._project.remove_edit(review.key)
+        except (ProjectError, ValueError, OSError) as exc:
+            messagebox.showerror(
+                "Remove edit", str(exc), parent=self._window
+            )
+            return
+        if self._on_change is not None:
+            self._on_change()
+        self.refresh()
 
 class AssetBrowserWindow:
     """Search local assets and open one in the Mod Creator."""

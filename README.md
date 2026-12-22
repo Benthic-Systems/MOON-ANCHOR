@@ -83,9 +83,10 @@ Choose **Mod Creator...** in the manager window (or run
 supported parameters in local DataTable, DataAsset, and `.locres` files and
 export a `.moonmod` bundle without hand-writing JSON. The creator saves
 versioned `.moonproject` files, searches local assets with the Asset Browser,
-keeps multi-asset edits together, and supports undo/redo and reusable presets.
-Editing and exporting stay separate from installation and never change game
-files. See
+keeps multi-asset edits together, and supports asset-level undo/redo,
+hash-verified relinking, stale edit review, local crash recovery, a project
+health summary, and reusable presets. Editing and exporting stay separate from
+installation and never change game files. See
 [Workbench projects and the Asset Browser](docs/workbench-projects.md) and the
 [Mod Creator walkthrough](docs/mod-authors.md#mod-creator-desktop-walkthrough).
 

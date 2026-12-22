@@ -22,6 +22,7 @@ import re
 import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +52,20 @@ MAX_PROJECT_ASSETS = 256
 MAX_PROJECT_EDITS = 4096
 MAX_PROJECT_PRESETS = 128
 MAX_PROJECT_TEXT = 2000
+MAX_PROJECT_HISTORY = 100
+
+RECOVERY_SUFFIX = ".recovery"
+RECOVERY_FORMAT_VERSION = "1.0.0"
+MAX_RECOVERY_BYTES = MAX_PROJECT_BYTES + 64 * 1024
+
+RECOVERY_AVAILABLE = "available"
+RECOVERY_OBSOLETE = "obsolete"
+RECOVERY_CORRUPT = "corrupt"
+RECOVERY_UNSUPPORTED = "unsupported"
+
+ASSET_LOADED = "loaded"
+ASSET_CHANGED = "changed"
+ASSET_MISSING = "missing"
 
 PROJECT_PROFILE_RECORD = "record.pc"
 _KIND_CODECS = {
@@ -154,6 +169,148 @@ class ProjectPreset:
         if self.type_label:
             result["type_label"] = self.type_label
         return result
+
+
+@dataclass(frozen=True)
+class RelinkPreview:
+    """What replacing one asset source would change, before it is accepted."""
+
+    target: str
+    source_type: str
+    source_path: str
+    expected_files: Mapping[str, str]
+    actual_files: Mapping[str, str]
+    loadable: bool
+    error: str = ""
+
+    @property
+    def exact_match(self) -> bool:
+        return (
+            self.loadable
+            and dict(self.expected_files) == dict(self.actual_files)
+        )
+
+    @property
+    def changed_files(self) -> tuple[str, ...]:
+        return tuple(
+            sorted(
+                name
+                for name, digest in self.actual_files.items()
+                if self.expected_files.get(name) != digest
+            )
+        )
+
+    @property
+    def missing_files(self) -> tuple[str, ...]:
+        return tuple(
+            sorted(set(self.expected_files) - set(self.actual_files))
+        )
+
+    @property
+    def extra_files(self) -> tuple[str, ...]:
+        return tuple(
+            sorted(set(self.actual_files) - set(self.expected_files))
+        )
+
+    def summary(self) -> str:
+        if not self.loadable:
+            return f"Cannot relink {self.target}: {self.error}"
+        if self.exact_match:
+            return f"{self.target}: content matches the saved hashes."
+        changed = ", ".join(self.changed_files) or "none"
+        missing = ", ".join(self.missing_files) or "none"
+        extra = ", ".join(self.extra_files) or "none"
+        return (
+            f"{self.target}: content differs (changed: {changed}; "
+            f"missing: {missing}; extra: {extra})."
+        )
+
+
+@dataclass(frozen=True)
+class EditReview:
+    """The information needed to review one saved edit against its source."""
+
+    key: str
+    status: str
+    asset: str
+    display_path: str
+    saved_original: Any
+    current_source: Any
+    proposed_value: Any
+    can_reapply: bool
+    detail: str = ""
+
+
+@dataclass(frozen=True)
+class HealthIssue:
+    """One actionable entry in a project health summary."""
+
+    category: str
+    code: str
+    message: str
+    action: str
+    severity: str = "blocker"
+    asset: str = ""
+    edit_key: str = ""
+
+
+@dataclass(frozen=True)
+class ProjectHealth:
+    """Grouped project issues that block or warn about export."""
+
+    assets: tuple[HealthIssue, ...] = ()
+    edits: tuple[HealthIssue, ...] = ()
+    conflicts: tuple[HealthIssue, ...] = ()
+    export: tuple[HealthIssue, ...] = ()
+
+    @property
+    def issues(self) -> tuple[HealthIssue, ...]:
+        return self.assets + self.edits + self.conflicts + self.export
+
+    @property
+    def blockers(self) -> tuple[HealthIssue, ...]:
+        return tuple(
+            issue
+            for issue in self.issues
+            if issue.severity == "blocker"
+        )
+
+    @property
+    def ok(self) -> bool:
+        return not self.issues
+
+    @property
+    def can_export(self) -> bool:
+        return not (self.edits or self.conflicts or self.export)
+
+    def summary(self) -> str:
+        missing = sum(
+            1 for issue in self.assets if issue.code == "asset-missing"
+        )
+        changed = sum(
+            1 for issue in self.assets if issue.code == "asset-changed"
+        )
+        return (
+            f"{missing} missing asset(s), {changed} changed asset(s), "
+            f"{len(self.edits)} unresolved edit(s), "
+            f"{len(self.conflicts)} conflict(s), "
+            f"{len(self.export)} export blocker(s)"
+        )
+
+
+@dataclass(frozen=True)
+class RecoveryInfo:
+    """A recovery snapshot discovered beside a saved project."""
+
+    path: Path
+    status: str
+    detail: str
+    saved_at: str = ""
+    document: Mapping[str, Any] | None = None
+
+    @property
+    def available(self) -> bool:
+        return self.status == RECOVERY_AVAILABLE
 
 
 def edit_key(
@@ -277,10 +434,12 @@ def _version_tuple(value: str) -> tuple[int, int, int] | None:
     return tuple(int(item) for item in parts)  # type: ignore[return-value]
 
 
-def _atomic_write(path: Path, data: bytes) -> None:
+def _atomic_write(
+    path: Path, data: bytes, *, suffix: str = ".moonproject"
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary = tempfile.mkstemp(
-        prefix=".tmp-", suffix=".moonproject", dir=path.parent
+        prefix=".tmp-", suffix=suffix, dir=path.parent
     )
     temporary_path = Path(temporary)
     try:
@@ -295,6 +454,18 @@ def _atomic_write(path: Path, data: bytes) -> None:
         except OSError:
             pass
         raise
+
+
+def _document_digest(document: object) -> str:
+    payload = json.dumps(
+        document, sort_keys=True, separators=(",", ":"), ensure_ascii=True
+    ).encode("utf-8")
+    return _sha256(payload)
+
+
+def _utc_now() -> str:
+    stamp = datetime.now(UTC).replace(microsecond=0)
+    return stamp.isoformat().replace("+00:00", "Z")
 
 
 class WorkbenchProject:
@@ -318,6 +489,7 @@ class WorkbenchProject:
             env=env,
             repak=repak,
         )
+        self._repak = repak
         self._profile = profile
         self._path = Path(path) if path is not None else None
         self._assets: dict[str, ProjectAsset] = {}
@@ -329,6 +501,7 @@ class WorkbenchProject:
         self._preset_order: list[str] = []
         self._history: list[dict[str, Any]] = []
         self._history_index = -1
+        self._recovery: RecoveryInfo | None = None
         self._registry = record_registry()
         self._reset_history()
         self._saved_document = copy.deepcopy(self.to_dict())
@@ -457,9 +630,9 @@ class WorkbenchProject:
         else:
             self._assets[asset.target] = asset
             self._asset_order.append(asset.target)
-        self._asset_status[asset.target] = ("loaded", "")
+        self._asset_status[asset.target] = (ASSET_LOADED, "")
         self._rebind_all()
-        self._reset_history()
+        self._push_history()
         return asset
 
     def add_asset_file(
@@ -571,7 +744,270 @@ class WorkbenchProject:
             if self._edits[key].asset == target:
                 del self._edits[key]
                 self._edit_order.remove(key)
-        self._reset_history()
+        self._push_history()
+
+    # -- relinking --------------------------------------------------------
+
+    def _require_asset(self, target: str) -> ProjectAsset:
+        canonical = self._canonical_target(str(target))
+        try:
+            return self._assets[canonical]
+        except KeyError as exc:
+            raise ProjectError(
+                f"Unknown project asset: {target!r}"
+            ) from exc
+
+    def _probe_source(
+        self,
+        asset: ProjectAsset,
+        *,
+        file_path: Path | None = None,
+        bundle: AssetBundle | None = None,
+        cache_root: Path | None = None,
+        cache_asset_path: str | None = None,
+    ) -> tuple[dict[str, str], str]:
+        """Read a candidate source in a throwaway session.
+
+        Nothing in the project session is touched, so a rejected candidate
+        can never overwrite the loaded asset.
+        """
+        probe = ModCreatorSession(env=self._session.env)
+        if file_path is not None:
+            probe.load_asset_file(file_path, target=asset.target)
+        else:
+            assert bundle is not None and cache_root is not None
+            cached = AssetCache(cache_root).read_asset(
+                cache_asset_path or asset.target
+            )
+            if dict(cached.files) != dict(bundle.files):
+                raise ProjectError(
+                    "Cache entry does not match the selected asset."
+                )
+            probe.load_asset_bundle(asset.target, bundle)
+        info = probe.assets()[0]
+        if info.kind != asset.kind:
+            raise ProjectError(
+                f"Candidate asset kind {info.kind!r} does not match the "
+                f"project asset kind {asset.kind!r}."
+            )
+        if info.codec_id != asset.codec_id:
+            raise ProjectError(
+                f"Candidate codec {info.codec_id!r} does not match the "
+                f"project codec {asset.codec_id!r}."
+            )
+        return probe.asset_file_hashes(asset.target), info.display_name
+
+    def preview_relink_file(
+        self,
+        target: str,
+        path: str | os.PathLike[str],
+    ) -> RelinkPreview:
+        """Compare a local file with the saved asset without changing it."""
+        asset = self._require_asset(target)
+        try:
+            raw_path = os.fspath(path)
+        except (TypeError, ValueError):
+            raw_path = ""
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            return RelinkPreview(
+                target=asset.target,
+                source_type="file",
+                source_path="",
+                expected_files=dict(asset.files),
+                actual_files={},
+                loadable=False,
+                error="Choose a local asset file.",
+            )
+        file_path = Path(raw_path.strip())
+        source_path = str(Path(os.path.abspath(file_path)))
+        try:
+            actual, _display = self._probe_source(
+                asset, file_path=file_path
+            )
+        except (
+            CreatorError,
+            ProjectError,
+            ContractError,
+            OSError,
+            ValueError,
+        ) as exc:
+            return RelinkPreview(
+                target=asset.target,
+                source_type="file",
+                source_path=source_path,
+                expected_files=dict(asset.files),
+                actual_files={},
+                loadable=False,
+                error=str(exc),
+            )
+        return RelinkPreview(
+            target=asset.target,
+            source_type="file",
+            source_path=source_path,
+            expected_files=dict(asset.files),
+            actual_files=actual,
+            loadable=True,
+        )
+
+    def preview_relink_bundle(
+        self,
+        target: str,
+        bundle: AssetBundle,
+        *,
+        cache_root: str | os.PathLike[str],
+        cache_asset_path: str | None = None,
+    ) -> RelinkPreview:
+        """Compare a cache bundle with the saved asset without changing it."""
+        asset = self._require_asset(target)
+        try:
+            root = Path(os.fspath(cache_root))
+        except (TypeError, ValueError):
+            root = Path()
+        source_path = str(Path(os.path.abspath(root)))
+        cache_key = cache_asset_path or asset.target
+        try:
+            if not isinstance(bundle, AssetBundle):
+                raise ProjectError("Asset bundle must be an AssetBundle.")
+            actual, _display = self._probe_source(
+                asset,
+                bundle=bundle,
+                cache_root=root,
+                cache_asset_path=cache_key,
+            )
+        except (
+            CreatorError,
+            ProjectError,
+            ContractError,
+            OSError,
+            ValueError,
+        ) as exc:
+            return RelinkPreview(
+                target=asset.target,
+                source_type="cache",
+                source_path=source_path,
+                expected_files=dict(asset.files),
+                actual_files={},
+                loadable=False,
+                error=str(exc),
+            )
+        return RelinkPreview(
+            target=asset.target,
+            source_type="cache",
+            source_path=source_path,
+            expected_files=dict(asset.files),
+            actual_files=actual,
+            loadable=True,
+        )
+
+    def _finish_relink(
+        self,
+        asset: ProjectAsset,
+        info: Any,
+        *,
+        source_type: str,
+        source_path: str,
+        cache_asset_path: str | None,
+    ) -> ProjectAsset:
+        actual = self._session.asset_file_hashes(info.target)
+        updated = replace(
+            asset,
+            kind=info.kind,
+            codec_id=info.codec_id,
+            display_name=info.display_name,
+            source_type=source_type,
+            source_path=source_path,
+            cache_asset_path=cache_asset_path,
+            files=actual,
+        )
+        self._assets[asset.target] = updated
+        self._asset_status[asset.target] = (ASSET_LOADED, "")
+        self._rebind_all()
+        self._push_history()
+        return updated
+
+    def relink_asset_file(
+        self,
+        target: str,
+        path: str | os.PathLike[str],
+        *,
+        accept_changed: bool = False,
+    ) -> ProjectAsset:
+        """Relink one asset to a local file after verifying its hashes.
+
+        Content that differs from the saved SHA-256 pins is never accepted
+        unless ``accept_changed`` is true. Existing edits are preserved and
+        become ``stale`` when they were saved against different bytes.
+        """
+        asset = self._require_asset(target)
+        preview = self.preview_relink_file(target, path)
+        if not preview.loadable:
+            raise ProjectError(preview.error or "Cannot load the asset file.")
+        if not preview.exact_match and not accept_changed:
+            raise ProjectError(
+                "Replacement content differs from the saved asset hashes "
+                f"({preview.summary()}). Confirm the changed content "
+                "explicitly before relinking."
+            )
+        try:
+            info = self._session.replace_asset_file(
+                asset.target, preview.source_path
+            )
+        except (
+            CreatorError,
+            ContractError,
+            OSError,
+            ValueError,
+        ) as exc:
+            raise ProjectError(f"Cannot relink asset: {exc}") from exc
+        return self._finish_relink(
+            asset,
+            info,
+            source_type="file",
+            source_path=preview.source_path,
+            cache_asset_path=None,
+        )
+
+    def relink_asset_bundle(
+        self,
+        target: str,
+        bundle: AssetBundle,
+        *,
+        cache_root: str | os.PathLike[str],
+        cache_asset_path: str | None = None,
+        accept_changed: bool = False,
+    ) -> ProjectAsset:
+        """Relink one asset to a cache bundle after verifying its hashes."""
+        asset = self._require_asset(target)
+        preview = self.preview_relink_bundle(
+            target,
+            bundle,
+            cache_root=cache_root,
+            cache_asset_path=cache_asset_path,
+        )
+        if not preview.loadable:
+            raise ProjectError(preview.error or "Cannot load the asset bundle.")
+        if not preview.exact_match and not accept_changed:
+            raise ProjectError(
+                "Replacement content differs from the saved asset hashes "
+                f"({preview.summary()}). Confirm the changed content "
+                "explicitly before relinking."
+            )
+        try:
+            info = self._session.replace_asset_bundle(asset.target, bundle)
+        except (
+            CreatorError,
+            ContractError,
+            OSError,
+            ValueError,
+        ) as exc:
+            raise ProjectError(f"Cannot relink asset: {exc}") from exc
+        return self._finish_relink(
+            asset,
+            info,
+            source_type="cache",
+            source_path=preview.source_path,
+            cache_asset_path=cache_asset_path or asset.target,
+        )
 
     # -- edits ------------------------------------------------------------
 
@@ -772,6 +1208,96 @@ class WorkbenchProject:
         self._drop_edit(key)
         self._push_history()
 
+    # -- stale edit review ------------------------------------------------
+
+    def _require_edit(self, key: str) -> ProjectEdit:
+        try:
+            return self._edits[key]
+        except KeyError as exc:
+            raise ProjectError(f"Unknown project edit: {key!r}") from exc
+
+    def review_edit(self, key: str) -> EditReview:
+        """Return the saved, current, and proposed values for one edit."""
+        edit = self._require_edit(key)
+        field = self._find_field(edit)
+        state, _detail = self._asset_status.get(
+            edit.asset, (ASSET_MISSING, "Asset is not loaded.")
+        )
+        can_reapply = (
+            field is not None
+            and state != ASSET_MISSING
+            and edit.status != EDIT_ACTIVE
+        )
+        detail = edit.detail
+        if can_reapply and field is not None:
+            try:
+                self._session.operation_for(field.field_id, edit.value)
+            except (CreatorError, ContractError, ValueError) as exc:
+                can_reapply = False
+                detail = str(exc)
+        return EditReview(
+            key=edit.key,
+            status=edit.status,
+            asset=edit.asset,
+            display_path=edit.display_path,
+            saved_original=edit.original,
+            current_source=field.original if field is not None else None,
+            proposed_value=edit.value,
+            can_reapply=can_reapply,
+            detail=detail,
+        )
+
+    def reviews(self) -> tuple[EditReview, ...]:
+        return tuple(self.review_edit(key) for key in self._edit_order)
+
+    def reapply_edit(self, key: str) -> ProjectEdit | None:
+        """Explicitly reapply one stale edit against the current source."""
+        edit = self._require_edit(key)
+        field = self._find_field(edit)
+        if field is None:
+            raise ProjectError(
+                "This edit is orphaned: its saved field no longer exists."
+            )
+        state, detail = self._asset_status.get(
+            edit.asset, (ASSET_MISSING, "Asset is not loaded.")
+        )
+        if state == ASSET_MISSING:
+            raise ProjectError(
+                detail or "The asset for this edit is not loaded."
+            )
+        try:
+            expected = self._session.operation_for(
+                field.field_id, edit.value
+            )
+            updated = self._session.set_field_value(
+                field.field_id, edit.value
+            )
+        except (CreatorError, ContractError, ValueError) as exc:
+            raise ProjectError(f"Cannot reapply edit: {exc}") from exc
+        provenance = dict(edit.provenance)
+        provenance["asset_digest"] = _asset_digest(
+            self._session.asset_file_hashes(edit.asset)
+        )
+        if not updated.edited:
+            self._drop_edit(key)
+            self._push_history()
+            return None
+        reapplied = replace(
+            edit,
+            display_path=field.display_path,
+            type_label=field.type_label,
+            control=field.control,
+            original=field.original,
+            value=updated.value,
+            params=expected["params"],
+            provenance=provenance,
+            status=EDIT_ACTIVE,
+            detail="",
+        )
+        self._edits[key] = reapplied
+        self._push_history()
+        return reapplied
+
     def issues(self) -> tuple[str, ...]:
         result = []
         for edit in self.edits():
@@ -782,6 +1308,98 @@ class WorkbenchProject:
                 + (f" ({edit.detail})" if edit.detail else "")
             )
         return tuple(result)
+
+    def health(self) -> ProjectHealth:
+        """Summarize asset, edit, conflict, and export problems."""
+        assets: list[HealthIssue] = []
+        for asset in self.assets():
+            state, detail = self.asset_status(asset.target)
+            if state not in (ASSET_MISSING, ASSET_CHANGED):
+                continue
+            has_active = any(
+                edit.status == EDIT_ACTIVE and edit.asset == asset.target
+                for edit in self._edits.values()
+            )
+            message = f"{asset.target}: {state}"
+            if detail:
+                message += f" ({detail})"
+            assets.append(
+                HealthIssue(
+                    category="asset",
+                    code=f"asset-{state}",
+                    message=message,
+                    action="relink",
+                    severity="blocker" if has_active else "warning",
+                    asset=asset.target,
+                )
+            )
+        edits: list[HealthIssue] = []
+        for edit in self.edits():
+            if edit.status == EDIT_ACTIVE:
+                continue
+            message = f"{edit.status}: {edit.asset} {edit.display_path}"
+            if edit.detail:
+                message += f" ({edit.detail})"
+            edits.append(
+                HealthIssue(
+                    category="edit",
+                    code=f"edit-{edit.status}",
+                    message=message,
+                    action="review",
+                    asset=edit.asset,
+                    edit_key=edit.key,
+                )
+            )
+        try:
+            conflict_messages = self.conflicts()
+        except (CreatorError, ContractError, KeyError, ValueError) as exc:
+            conflict_messages = (f"Cannot check conflicts: {exc}",)
+        conflicts = tuple(
+            HealthIssue(
+                category="conflict",
+                code="operation-conflict",
+                message=message,
+                action="resolve",
+            )
+            for message in conflict_messages
+        )
+        export: list[HealthIssue] = []
+        if not self._session.modified_count:
+            export.append(
+                HealthIssue(
+                    category="export",
+                    code="no-edits",
+                    message="Add at least one edit before exporting.",
+                    action="edit",
+                )
+            )
+        for edit in self._edits.values():
+            if edit.status != EDIT_ACTIVE:
+                continue
+            state, _detail = self._asset_status.get(
+                edit.asset, (ASSET_MISSING, "Asset is not loaded.")
+            )
+            if state == ASSET_LOADED:
+                continue
+            export.append(
+                HealthIssue(
+                    category="export",
+                    code="active-edit-asset",
+                    message=(
+                        f"Asset {edit.asset} is {state}; reload it before "
+                        "exporting."
+                    ),
+                    action="relink",
+                    asset=edit.asset,
+                    edit_key=edit.key,
+                )
+            )
+        return ProjectHealth(
+            assets=tuple(assets),
+            edits=tuple(edits),
+            conflicts=conflicts,
+            export=tuple(export),
+        )
 
     # -- presets ----------------------------------------------------------
 
@@ -834,6 +1452,10 @@ class WorkbenchProject:
                 "title": metadata.title,
                 "description": metadata.description,
             },
+            "assets": [
+                copy.deepcopy(self._assets[target])
+                for target in self._asset_order
+            ],
             "edits": [
                 self._edits[key].to_dict() for key in self._edit_order
             ],
@@ -860,7 +1482,7 @@ class WorkbenchProject:
             return
         del self._history[self._history_index + 1 :]
         self._history.append(snapshot)
-        if len(self._history) > 100:
+        if len(self._history) > MAX_PROJECT_HISTORY:
             self._history.pop(0)
         self._history_index = len(self._history) - 1
 
@@ -871,6 +1493,9 @@ class WorkbenchProject:
             mod_id=mod["id"],
             title=mod["title"],
             description=mod["description"],
+        )
+        self._sync_assets(
+            tuple(snapshot.get("assets", ()))  # type: ignore[arg-type]
         )
         edits = [
             self._edit_from_dict(item)
@@ -1071,7 +1696,212 @@ class WorkbenchProject:
             self._path = previous
             raise
         self._saved_document = copy.deepcopy(document)
+        self._discard_recovery_after_save(previous)
         return destination
+
+    # -- crash recovery ---------------------------------------------------
+
+    @staticmethod
+    def _recovery_path_for(path: Path | None) -> Path | None:
+        if path is None:
+            return None
+        return path.with_name(path.name + RECOVERY_SUFFIX)
+
+    def recovery_path(self) -> Path | None:
+        return self._recovery_path_for(self._path)
+
+    @property
+    def recovery(self) -> RecoveryInfo | None:
+        return self._recovery
+
+    def _inspect_recovery(self) -> RecoveryInfo | None:
+        path = self.recovery_path()
+        if path is None or not path.exists():
+            return None
+        try:
+            raw = _read_recovery_bytes(path)
+            document = json.loads(
+                raw.decode("utf-8"),
+                object_pairs_hook=_reject_duplicate_keys,
+            )
+        except ProjectError as exc:
+            return RecoveryInfo(path, RECOVERY_CORRUPT, str(exc))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            return RecoveryInfo(
+                path, RECOVERY_CORRUPT, f"Invalid recovery JSON: {exc}"
+            )
+        if not isinstance(document, dict):
+            return RecoveryInfo(
+                path, RECOVERY_CORRUPT, "Recovery JSON root must be an object."
+            )
+        try:
+            _exact_keys(
+                document,
+                "Recovery snapshot",
+                {
+                    "recovery_format",
+                    "project_format",
+                    "saved_at",
+                    "base_digest",
+                    "project",
+                },
+            )
+            recovery_format = _text(
+                document.get("recovery_format"), "Recovery format"
+            )
+            project_format = _text(
+                document.get("project_format"), "Recovery project format"
+            )
+            saved_at = _text(document.get("saved_at"), "Recovery saved at")
+            base_digest = document.get("base_digest")
+            snapshot = document.get("project")
+        except ProjectError as exc:
+            return RecoveryInfo(path, RECOVERY_CORRUPT, str(exc))
+        if recovery_format != RECOVERY_FORMAT_VERSION:
+            return RecoveryInfo(
+                path,
+                RECOVERY_UNSUPPORTED,
+                f"Unsupported recovery format {recovery_format!r}; this "
+                f"build supports {RECOVERY_FORMAT_VERSION}.",
+                saved_at,
+            )
+        if project_format != PROJECT_FORMAT_VERSION:
+            return RecoveryInfo(
+                path,
+                RECOVERY_OBSOLETE,
+                f"Recovery snapshot uses project format "
+                f"{project_format!r}; this build supports "
+                f"{PROJECT_FORMAT_VERSION}.",
+                saved_at,
+            )
+        if not isinstance(base_digest, str) or not _SHA256_RE.fullmatch(
+            base_digest
+        ):
+            return RecoveryInfo(
+                path,
+                RECOVERY_CORRUPT,
+                "Recovery snapshot has an invalid base digest.",
+                saved_at,
+            )
+        if not isinstance(snapshot, dict):
+            return RecoveryInfo(
+                path,
+                RECOVERY_CORRUPT,
+                "Recovery snapshot has no project document.",
+                saved_at,
+            )
+        if snapshot.get("format_version") != PROJECT_FORMAT_VERSION:
+            return RecoveryInfo(
+                path,
+                RECOVERY_OBSOLETE,
+                "Recovery snapshot uses an obsolete project format.",
+                saved_at,
+            )
+        saved_digest = _document_digest(self._saved_document)
+        if _document_digest(snapshot) == saved_digest:
+            return RecoveryInfo(
+                path,
+                RECOVERY_OBSOLETE,
+                "Recovery snapshot matches the saved project.",
+                saved_at,
+            )
+        if base_digest != saved_digest:
+            return RecoveryInfo(
+                path,
+                RECOVERY_OBSOLETE,
+                "The saved project changed after this recovery snapshot "
+                "was written.",
+                saved_at,
+            )
+        return RecoveryInfo(
+            path,
+            RECOVERY_AVAILABLE,
+            "Unsaved changes are available for recovery.",
+            saved_at,
+            snapshot,
+        )
+
+    def write_recovery(self) -> Path | None:
+        """Atomically store unsaved references and edit metadata locally."""
+        path = self.recovery_path()
+        if path is None or not self.dirty:
+            return None
+        document = {
+            "recovery_format": RECOVERY_FORMAT_VERSION,
+            "project_format": PROJECT_FORMAT_VERSION,
+            "saved_at": _utc_now(),
+            "base_digest": _document_digest(self._saved_document),
+            "project": self.to_dict(),
+        }
+        encoded = (
+            json.dumps(document, indent=2, ensure_ascii=False) + "\n"
+        ).encode("utf-8")
+        if len(encoded) > MAX_RECOVERY_BYTES:
+            raise ProjectError(
+                "Recovery snapshot is too large (limit "
+                f"{MAX_RECOVERY_BYTES} bytes)."
+            )
+        _atomic_write(path, encoded, suffix=RECOVERY_SUFFIX)
+        return path
+
+    def dismiss_recovery(self) -> bool:
+        """Delete the recovery snapshot without touching the saved project."""
+        if self._recovery is not None:
+            path = self._recovery.path
+        else:
+            path = self.recovery_path()
+        self._recovery = None
+        if path is None or not path.exists():
+            return False
+        try:
+            path.unlink()
+        except OSError as exc:
+            raise ProjectError(
+                f"Cannot remove recovery snapshot {path}: {exc}"
+            ) from exc
+        return True
+
+    def recover(self) -> WorkbenchProject:
+        """Load the recovery snapshot as unsaved project changes."""
+        info = self._recovery
+        if info is None or not info.available or info.document is None:
+            raise ProjectError("No recovery snapshot is available.")
+        if self._path is None:
+            raise ProjectError(
+                "Recovery needs the project's saved file location."
+            )
+        try:
+            project = type(self)._from_document(
+                info.document,
+                path=self._path,
+                repak_path=self._session.repak_path,
+                env=self._session.env,
+                repak=self._repak,
+            )
+        except ProjectError as exc:
+            self._recovery = replace(
+                info,
+                status=RECOVERY_CORRUPT,
+                detail=f"Cannot read recovery snapshot: {exc}",
+            )
+            raise
+        project._saved_document = copy.deepcopy(self._saved_document)
+        project._recovery = info
+        return project
+
+    def _discard_recovery_after_save(self, previous: Path | None) -> None:
+        paths: set[Path] = set()
+        if self._recovery is not None:
+            paths.add(self._recovery.path)
+        previous_recovery = self._recovery_path_for(previous)
+        if previous_recovery is not None:
+            paths.add(previous_recovery)
+        for item in paths:
+            try:
+                item.unlink(missing_ok=True)
+            except OSError:
+                pass
+        self._recovery = None
 
     @classmethod
     def load(
@@ -1083,39 +1913,36 @@ class WorkbenchProject:
         repak: RepakCli | None = None,
     ) -> WorkbenchProject:
         project_path = Path(path)
-        raw = _read_project_bytes(project_path)
-        try:
-            document = json.loads(
-                raw.decode("utf-8"),
-                object_pairs_hook=_reject_duplicate_keys,
-            )
-        except ProjectError:
-            raise
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise ProjectError(f"Invalid project JSON: {exc}") from exc
-        if not isinstance(document, dict):
-            raise ProjectError("Project JSON root must be an object.")
-        version = document.get("format_version")
-        if not isinstance(version, str) or _version_tuple(version) is None:
-            raise ProjectError(
-                "Project is missing a valid 'format_version'."
-            )
-        if version != PROJECT_FORMAT_VERSION:
-            raise ProjectError(
-                f"Unsupported project format version {version!r}; this "
-                f"build supports {PROJECT_FORMAT_VERSION}."
-            )
-        _exact_keys(
-            document,
-            "Project",
-            {"format_version", "profile", "mod", "assets", "edits", "presets"},
+        document = _parse_project_document(
+            _read_project_bytes(project_path)
         )
+        project = cls._from_document(
+            document,
+            path=project_path,
+            repak_path=repak_path,
+            env=env,
+            repak=repak,
+        )
+        project._recovery = project._inspect_recovery()
+        return project
+
+    @classmethod
+    def _from_document(
+        cls,
+        document: Mapping[str, Any],
+        *,
+        path: Path,
+        repak_path: str | os.PathLike[str] | None = None,
+        env: Mapping[str, str] | None = None,
+        repak: RepakCli | None = None,
+    ) -> WorkbenchProject:
+        document = _validate_project_document(document)
         project = cls(
             profile=_text(document.get("profile"), "Project profile"),
             repak_path=repak_path,
             env=env,
             repak=repak,
-            path=project_path,
+            path=path,
         )
         mod = _require_object(document.get("mod"), "Project mod metadata")
         _exact_keys(mod, "Project mod metadata", {"id", "title", "description"})
@@ -1364,36 +2191,63 @@ class WorkbenchProject:
 
     # -- loading assets ---------------------------------------------------
 
-    def _load_assets(self) -> None:
-        for target in self._asset_order:
-            asset = self._assets[target]
-            try:
-                if asset.source_type == "file":
-                    self._session.load_asset_file(
-                        Path(asset.source_path), target=asset.target
-                    )
-                else:
-                    cache = AssetCache(asset.source_path)
-                    bundle = cache.read_asset(
-                        asset.cache_asset_path or asset.target
-                    )
-                    self._session.load_asset_bundle(asset.target, bundle)
-            except (
-                CreatorError,
-                ContractError,
-                OSError,
-                ValueError,
-            ) as exc:
-                self._asset_status[target] = ("missing", str(exc))
-                continue
-            actual = self._session.asset_file_hashes(target)
-            if actual != dict(asset.files):
-                self._asset_status[target] = (
-                    "changed",
-                    "Source asset files differ from the saved hashes.",
+    def _load_asset_reference(self, asset: ProjectAsset) -> None:
+        try:
+            if asset.source_type == "file":
+                self._session.load_asset_file(
+                    Path(asset.source_path), target=asset.target
                 )
             else:
-                self._asset_status[target] = ("loaded", "")
+                cache = AssetCache(asset.source_path)
+                bundle = cache.read_asset(
+                    asset.cache_asset_path or asset.target
+                )
+                self._session.load_asset_bundle(asset.target, bundle)
+        except (
+            CreatorError,
+            ContractError,
+            OSError,
+            ValueError,
+        ) as exc:
+            self._asset_status[asset.target] = (ASSET_MISSING, str(exc))
+            return
+        actual = self._session.asset_file_hashes(asset.target)
+        if actual != dict(asset.files):
+            self._asset_status[asset.target] = (
+                ASSET_CHANGED,
+                "Source asset files differ from the saved hashes.",
+            )
+        else:
+            self._asset_status[asset.target] = (ASSET_LOADED, "")
+
+    def _load_assets(self) -> None:
+        for target in self._asset_order:
+            self._load_asset_reference(self._assets[target])
+
+    def _sync_assets(self, assets: tuple[ProjectAsset, ...]) -> None:
+        """Make the creator session match one history asset set."""
+        wanted = {asset.target: asset for asset in assets}
+        for info in list(self._session.assets()):
+            current = self._assets.get(info.target)
+            target = wanted.get(info.target)
+            if target is None or current is None or current != target:
+                self._session.remove_asset(info.target)
+        self._assets = {asset.target: asset for asset in assets}
+        self._asset_order = [asset.target for asset in assets]
+        self._asset_status = {}
+        loaded = {info.target for info in self._session.assets()}
+        for asset in assets:
+            if asset.target in loaded:
+                actual = self._session.asset_file_hashes(asset.target)
+                if actual != dict(asset.files):
+                    self._asset_status[asset.target] = (
+                        ASSET_CHANGED,
+                        "Source asset files differ from the saved hashes.",
+                    )
+                else:
+                    self._asset_status[asset.target] = (ASSET_LOADED, "")
+            else:
+                self._load_asset_reference(asset)
 
 
 def _read_project_bytes(path: Path) -> bytes:
@@ -1415,6 +2269,66 @@ def _read_project_bytes(path: Path) -> bytes:
         raise ProjectError(f"Cannot read project {path}: {exc}") from exc
 
 
+def _read_recovery_bytes(path: Path) -> bytes:
+    if path.is_symlink():
+        raise ProjectError(
+            "Recovery snapshot must not be a symbolic link."
+        )
+    try:
+        info = path.stat()
+    except OSError as exc:
+        raise ProjectError(
+            f"Cannot open recovery snapshot {path}: {exc}"
+        ) from exc
+    if not path.is_file():
+        raise ProjectError(
+            f"Recovery snapshot path is not a file: {path}"
+        )
+    if info.st_size > MAX_RECOVERY_BYTES:
+        raise ProjectError(
+            "Recovery snapshot is too large (limit "
+            f"{MAX_RECOVERY_BYTES} bytes)."
+        )
+    try:
+        return path.read_bytes()
+    except OSError as exc:
+        raise ProjectError(
+            f"Cannot read recovery snapshot {path}: {exc}"
+        ) from exc
+
+
+def _parse_project_document(raw: bytes) -> dict[str, Any]:
+    try:
+        document = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=_reject_duplicate_keys,
+        )
+    except ProjectError:
+        raise
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ProjectError(f"Invalid project JSON: {exc}") from exc
+    return _validate_project_document(document)
+
+
+def _validate_project_document(document: object) -> dict[str, Any]:
+    if not isinstance(document, dict):
+        raise ProjectError("Project JSON root must be an object.")
+    version = document.get("format_version")
+    if not isinstance(version, str) or _version_tuple(version) is None:
+        raise ProjectError("Project is missing a valid 'format_version'.")
+    if version != PROJECT_FORMAT_VERSION:
+        raise ProjectError(
+            f"Unsupported project format version {version!r}; this "
+            f"build supports {PROJECT_FORMAT_VERSION}."
+        )
+    _exact_keys(
+        document,
+        "Project",
+        {"format_version", "profile", "mod", "assets", "edits", "presets"},
+    )
+    return document
+
+
 def _require_object(value: object, label: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ProjectError(f"{label} must be an object.")
@@ -1422,19 +2336,34 @@ def _require_object(value: object, label: str) -> dict[str, Any]:
 
 
 __all__ = [
+    "ASSET_CHANGED",
+    "ASSET_LOADED",
+    "ASSET_MISSING",
     "EDIT_ACTIVE",
     "EDIT_INVALID",
     "EDIT_MISSING_ASSET",
     "EDIT_ORPHANED",
     "EDIT_STALE",
     "MAX_PROJECT_BYTES",
+    "MAX_PROJECT_HISTORY",
     "PROJECT_FORMAT_VERSION",
     "PROJECT_PROFILE_RECORD",
     "PROJECT_SUFFIX",
+    "RECOVERY_AVAILABLE",
+    "RECOVERY_CORRUPT",
+    "RECOVERY_FORMAT_VERSION",
+    "RECOVERY_OBSOLETE",
+    "RECOVERY_SUFFIX",
+    "RECOVERY_UNSUPPORTED",
+    "EditReview",
+    "HealthIssue",
     "ProjectAsset",
     "ProjectEdit",
     "ProjectError",
+    "ProjectHealth",
     "ProjectPreset",
+    "RecoveryInfo",
+    "RelinkPreview",
     "WorkbenchProject",
     "edit_key",
     "field_edit_key",
