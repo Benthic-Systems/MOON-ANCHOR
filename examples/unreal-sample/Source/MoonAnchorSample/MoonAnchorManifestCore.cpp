@@ -134,6 +134,22 @@ bool IsBidiWhitespace(std::uint32_t CodePoint)
            CodePoint == 0x205F || CodePoint == 0x3000;
 }
 
+bool IsNonBreakingSpace(std::uint32_t CodePoint)
+{
+    // UAX#14 class GL: these spaces never provide a line break.
+    return CodePoint == 0x00A0 || CodePoint == 0x2007 || CodePoint == 0x202F;
+}
+
+bool IsLineBreakSpace(std::uint32_t CodePoint)
+{
+    return IsBidiWhitespace(CodePoint) && !IsNonBreakingSpace(CodePoint);
+}
+
+bool IsIsolateControl(std::uint32_t CodePoint)
+{
+    return CodePoint >= 0x2066 && CodePoint <= 0x2069;
+}
+
 bool IsUnicodeWhitespace(std::uint32_t CodePoint)
 {
     // Matches Python str.isspace(), which the Python validator uses.
@@ -851,7 +867,7 @@ std::size_t AdvanceCodePoint(const std::string& Text, std::size_t Offset)
     return Offset + Length <= Text.size() ? Offset + Length : Text.size();
 }
 
-bool IsBidiWhitespaceAt(const std::string& Text, std::size_t Offset, std::size_t& OutLength)
+bool IsLineBreakSpaceAt(const std::string& Text, std::size_t Offset, std::size_t& OutLength)
 {
     OutLength = 1;
     if (Offset >= Text.size())
@@ -859,7 +875,7 @@ bool IsBidiWhitespaceAt(const std::string& Text, std::size_t Offset, std::size_t
         return false;
     }
     const std::uint32_t CodePoint = DecodeCodePoint(Text, Offset, OutLength);
-    return IsBidiWhitespace(CodePoint);
+    return IsLineBreakSpace(CodePoint);
 }
 
 std::vector<std::string> WrapParagraphToWidth(
@@ -884,7 +900,7 @@ std::vector<std::string> WrapParagraphToWidth(
     {
         std::size_t SpaceLength = 0;
         while (Start < Paragraph.size() &&
-               IsBidiWhitespaceAt(Paragraph, Start, SpaceLength))
+               IsLineBreakSpaceAt(Paragraph, Start, SpaceLength))
         {
             Start += SpaceLength;
         }
@@ -922,13 +938,13 @@ std::vector<std::string> WrapParagraphToWidth(
         std::size_t End = Offsets[Best];
         std::size_t EndSpaceLength = 0;
         if (End < Paragraph.size() &&
-            !IsBidiWhitespaceAt(Paragraph, End, EndSpaceLength))
+            !IsLineBreakSpaceAt(Paragraph, End, EndSpaceLength))
         {
             std::size_t Break = std::string::npos;
             for (std::size_t Scan = Start; Scan < End; Scan = AdvanceCodePoint(Paragraph, Scan))
             {
                 std::size_t ScanSpaceLength = 0;
-                if (IsBidiWhitespaceAt(Paragraph, Scan, ScanSpaceLength))
+                if (IsLineBreakSpaceAt(Paragraph, Scan, ScanSpaceLength))
                 {
                     Break = Scan;
                 }
@@ -1231,10 +1247,15 @@ std::string RemoveIsolatedText(const std::string& Text)
 
 std::string TrimTrailingBidiWhitespace(const std::string& Text)
 {
+    // UAX#9 L1 also resets isolate formatting characters around trailing
+    // whitespace, so the whole suffix is treated as one sequence. Isolate
+    // controls are zero width: cutting them with the whitespace gives the
+    // same visible result and keeps the line a contiguous prefix.
     std::size_t End = Text.size();
-    while (End > 0)
+    std::size_t Scan = Text.size();
+    while (Scan > 0)
     {
-        std::size_t Start = End - 1;
+        std::size_t Start = Scan - 1;
         while (Start > 0 &&
                (static_cast<unsigned char>(Text[Start]) & 0xC0) == 0x80)
         {
@@ -1242,11 +1263,15 @@ std::string TrimTrailingBidiWhitespace(const std::string& Text)
         }
         std::size_t Length = 0;
         const std::uint32_t CodePoint = DecodeCodePoint(Text, Start, Length);
-        if (!IsBidiWhitespace(CodePoint))
+        if (IsLineBreakSpace(CodePoint))
+        {
+            End = Start;
+        }
+        else if (!IsIsolateControl(CodePoint))
         {
             break;
         }
-        End = Start;
+        Scan = Start;
     }
     return Text.substr(0, End);
 }

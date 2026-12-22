@@ -450,6 +450,11 @@ void TestWrapTextToWidth()
     ExpectLines(
         WrapTextToWidth(Arabic + EnSpace + "hello", 12.0f, Measure),
         {Arabic, "hello"});
+
+    const std::string FigureSpace = "\xE2\x80\x87";
+    ExpectLines(
+        WrapText("X 12" + FigureSpace + "345", 6),
+        {"X", "12" + FigureSpace + "345"});
 }
 
 void TestIsolateStripping()
@@ -474,11 +479,18 @@ void TestTrailingBidiWhitespace()
 {
     const std::string EnSpace = "\xE2\x80\x82";
     const std::string Nbsp = "\xC2\xA0";
+    const std::string FigureSpace = "\xE2\x80\x87";
+    const std::string RLI = "\xE2\x81\xA7";
+    const std::string PDI = "\xE2\x81\xA9";
 
     EXPECT(TrimTrailingBidiWhitespace("abc") == "abc");
     EXPECT(TrimTrailingBidiWhitespace("abc   ") == "abc");
     EXPECT(TrimTrailingBidiWhitespace("abc" + EnSpace) == "abc");
     EXPECT(TrimTrailingBidiWhitespace("abc" + Nbsp) == "abc" + Nbsp);
+    EXPECT(TrimTrailingBidiWhitespace("abc" + FigureSpace) == "abc" + FigureSpace);
+    EXPECT(TrimTrailingBidiWhitespace("A " + RLI + "\xD9\x85 " + PDI) == "A " + RLI + "\xD9\x85");
+    EXPECT(TrimTrailingBidiWhitespace("A" + EnSpace + PDI) == "A");
+    EXPECT(TrimTrailingBidiWhitespace("A" + RLI + "\xD9\x85" + PDI) == "A" + RLI + "\xD9\x85" + PDI);
     EXPECT(TrimTrailingBidiWhitespace(EnSpace + EnSpace).empty());
     EXPECT(TrimTrailingBidiWhitespace("").empty());
 }

@@ -3,6 +3,7 @@
 #include "Camera/CameraActor.h"
 #include "Components/InputComponent.h"
 #include "Engine/GameViewportClient.h"
+#include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "InputCoreTypes.h"
 #include "MoonAnchorContentLoader.h"
@@ -13,6 +14,7 @@ AMoonAnchorSamplePlayerController::AMoonAnchorSamplePlayerController()
     LoadedContent = nullptr;
     ViewCamera = nullptr;
     ContentViewport = nullptr;
+    ContentPlayer = nullptr;
     bLoadError = false;
 }
 
@@ -31,12 +33,13 @@ void AMoonAnchorSamplePlayerController::BeginPlay()
 
 void AMoonAnchorSamplePlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-    if (ContentWidget.IsValid() && ContentViewport != nullptr)
+    if (ContentWidget.IsValid() && ContentViewport != nullptr && ContentPlayer != nullptr)
     {
-        ContentViewport->RemoveViewportWidgetContent(ContentWidget.ToSharedRef());
+        ContentViewport->RemoveViewportWidgetForPlayer(ContentPlayer, ContentWidget.ToSharedRef());
     }
     ContentWidget.Reset();
     ContentViewport = nullptr;
+    ContentPlayer = nullptr;
     Super::EndPlay(EndPlayReason);
 }
 
@@ -108,15 +111,19 @@ void AMoonAnchorSamplePlayerController::CreateContentWidget()
     // worlds, GEngine->GameViewport may belong to a different world.
     UWorld* World = GetWorld();
     UGameViewportClient* GameViewport = World != nullptr ? World->GetGameViewport() : nullptr;
-    if (GameViewport == nullptr)
+    ULocalPlayer* LocalPlayer = GetLocalPlayer();
+    if (GameViewport == nullptr || LocalPlayer == nullptr)
     {
         return;
     }
 
     ContentViewport = GameViewport;
+    ContentPlayer = LocalPlayer;
     ContentWidget = SNew(SMoonAnchorTextView);
     ContentWidget->SetContent(GetEntries(), LoadError, bLoadError);
-    ContentViewport->AddViewportWidgetContent(ContentWidget.ToSharedRef());
+    // Attach per local player so split-screen views keep their own sub-rect.
+    ContentViewport->AddViewportWidgetForPlayer(
+        ContentPlayer, ContentWidget.ToSharedRef(), 0);
 }
 
 const TArray<FMoonAnchorContentEntry>& AMoonAnchorSamplePlayerController::GetEntries() const

@@ -63,9 +63,10 @@ Press Play in the editor, or run the packaged-style game target:
 The project uses the engine's empty `/Engine/Maps/Entry` map. The local
 player controller spawns a camera, loads the manifest, and adds a Slate text
 view to its world's viewport. A game mode only exists on the server, so client
-worlds and split-screen players each drive their own overlay and scrolling. A
-rejected manifest shows the error in red through the same scrollable layout and
-in the log.
+worlds and split-screen players each drive their own overlay and scrolling;
+widgets are attached per local player so split-screen views keep their own
+sub-rect. A rejected manifest shows the error in red through the same
+scrollable layout and in the log.
 
 ## Import
 
@@ -108,10 +109,11 @@ The Slate text view draws the content:
   scripts render in the right order and explicit embeddings or overrides that
   span a soft wrap keep their direction. The remaining run order is the
   paragraph's L2 order restricted to the line.
-- Trailing Unicode whitespace (for example U+2002) is removed from every
-  wrapped line before shaping, which is the visible result of UAX#9 L1
-  resetting whitespace at a line end, so it can never be drawn on the wrong
-  side of a mixed-direction line.
+- Trailing Unicode whitespace (for example U+2002), together with surrounding
+  isolate controls, is removed from every wrapped line before shaping, which
+  is the visible result of UAX#9 L1 resetting the line-end sequence, so it can
+  never be drawn on the wrong side of a mixed-direction line. Non-breaking
+  spaces such as U+2007 are never wrap points and stay attached to their text.
 - Glyphs are shaped at the Slate layout scale, so text stays crisp and
   correctly sized on high-DPI displays; layout measurements are converted back
   to local units.
@@ -178,9 +180,10 @@ Verified in this repository without an engine:
 - The sample manifest and every content file pass the Python validator and
   importer.
 - `MoonAnchorManifestCore` compiles with a plain C++17 compiler and its
-  synthetic suite (305 checks) passes, including `<br>`/CRLF normalization,
+  synthetic suite (312 checks) passes, including `<br>`/CRLF normalization,
   measured-width wrapping, UTF-8-aware text wrapping, isolate stripping for
-  paragraph direction, bidi whitespace trimming, and scroll-range math.
+  paragraph direction, bidi line-end trimming, figure-space preservation, and
+  scroll-range math.
 - The `.uproject`, module wiring, config references, and declarative content
   extensions are checked by `tests/test_unreal_sample.py`.
 
@@ -195,6 +198,8 @@ C++ toolchain:
 - Run two PIE clients and confirm each client's local player controller
   creates its own overlay, scrolls independently, and removes it when that
   world ends.
+- Run two local players in split-screen and confirm each overlay is confined
+  to its own player sub-rect.
 - Point the loader at an invalid manifest and confirm the red error text is
   readable and scrollable when long.
 - Package the project and confirm `Content/MoonAnchor` is staged and readable

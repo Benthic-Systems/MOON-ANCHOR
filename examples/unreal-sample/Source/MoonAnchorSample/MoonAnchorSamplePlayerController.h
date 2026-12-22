@@ -8,6 +8,7 @@
 class ACameraActor;
 class SMoonAnchorTextView;
 class UGameViewportClient;
+class ULocalPlayer;
 
 /**
  * Owns the sample's local view: the scene camera, the Slate content overlay,
@@ -57,6 +58,10 @@ private:
     /** The world's viewport that owns ContentWidget, retained for cleanup. */
     UPROPERTY(Transient)
     UGameViewportClient* ContentViewport;
+
+    /** The local player whose viewport sub-rect owns ContentWidget. */
+    UPROPERTY(Transient)
+    ULocalPlayer* ContentPlayer;
 
     TSharedPtr<SMoonAnchorTextView> ContentWidget;
     FString LoadError;

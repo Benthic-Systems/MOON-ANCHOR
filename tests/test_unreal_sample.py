@@ -71,8 +71,8 @@ class UnrealSampleManifestTests(unittest.TestCase):
         source = SAMPLE / "Source" / "MoonAnchorSample"
         controller = (source / "MoonAnchorSamplePlayerController.cpp").read_text(encoding="utf-8")
         self.assertIn("IsLocalController()", controller)
-        self.assertIn("AddViewportWidgetContent", controller)
-        self.assertIn("RemoveViewportWidgetContent", controller)
+        self.assertIn("AddViewportWidgetForPlayer", controller)
+        self.assertIn("RemoveViewportWidgetForPlayer", controller)
 
         game_mode = (source / "MoonAnchorSampleGameMode.cpp").read_text(encoding="utf-8")
         self.assertNotIn("AddViewportWidgetContent", game_mode)

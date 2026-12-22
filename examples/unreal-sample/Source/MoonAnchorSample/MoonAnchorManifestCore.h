@@ -92,10 +92,12 @@ std::string NormalizeLineBreaks(const std::string& Text);
 std::string RemoveIsolatedText(const std::string& Text);
 
 /**
- * Trim trailing Unicode whitespace that UAX#9 L1 resets at a line end.
+ * Trim the trailing sequence that UAX#9 L1 resets at a line end.
  *
- * This covers the bidirectional classes WS, S, and B (for example U+2002),
- * but not non-breaking spaces such as U+00A0. Wrapping applies it to every
+ * This covers the bidirectional classes WS, S, and B (for example U+2002)
+ * together with surrounding isolate formatting characters (LRI, RLI, FSI,
+ * PDI). Non-breaking spaces such as U+2007 are kept: UAX#14 forbids a break
+ * there, so they stay attached to their text. Wrapping applies it to every
  * line, so trailing whitespace cannot be drawn at the wrong visual end of a
  * wrapped line.
  */
