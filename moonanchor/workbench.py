@@ -505,6 +505,24 @@ class WorkbenchProject:
                 "A cache root is required to reference an extracted asset "
                 "without copying it into the project."
             )
+        try:
+            cache_path = Path(os.fspath(cache_root))
+        except (TypeError, ValueError) as exc:
+            raise ProjectError(
+                "Cache root must be a valid directory path."
+            ) from exc
+        try:
+            exists = cache_path.exists()
+            is_dir = cache_path.is_dir()
+        except (OSError, ValueError) as exc:
+            raise ProjectError(
+                f"Cannot inspect cache root {cache_path}: {exc}"
+            ) from exc
+        if exists and not is_dir:
+            raise ProjectError(
+                f"Cache root is not a directory: {cache_path}"
+            )
+        cache_source_path = str(Path(os.path.abspath(cache_path)))
         if not isinstance(target, str) or not target.strip():
             raise ProjectError("Asset target must be a non-empty path.")
         target_text = target.strip()
@@ -521,7 +539,7 @@ class WorkbenchProject:
         return self._record_asset(
             info,
             source_type="cache",
-            source_path=str(Path(os.path.abspath(cache_root))),
+            source_path=cache_source_path,
             cache_asset_path=cache_key,
         )
 

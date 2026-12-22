@@ -235,6 +235,20 @@ class ModCreatorSessionTests(unittest.TestCase):
             ],
         )
 
+    def test_uasset_bundle_rejects_mismatched_companion(self):
+        target = "Record/Content/Test/DT_Test.uasset"
+        bundle = AssetBundle(
+            {
+                "DT_Test.uasset": self.datatable_bundle.files[
+                    "DT_Test.uasset"
+                ],
+                "Other.uexp": self.datatable_bundle.files["DT_Test.uexp"],
+            }
+        )
+        with self.assertRaisesRegex(CreatorError, "same base name"):
+            self.session.load_asset_bundle(target, bundle)
+        self.assertEqual(self.session.assets(), ())
+
     def test_datatable_scalar_edit_reset_and_unsupported_fields(self):
         self.session.load_asset_file(self.dt_path, target=DT_TARGET)
         fields = self.session.fields()

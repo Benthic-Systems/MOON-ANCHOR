@@ -330,6 +330,16 @@ class WorkbenchProjectTests(unittest.TestCase):
             project.add_asset_bundle(
                 DT_TARGET, self.datatable_bundle, cache_root=None
             )
+        bogus = self.base / "not-a-cache"
+        bogus.write_bytes(b"regular file")
+        with self.assertRaisesRegex(ProjectError, "not a directory"):
+            project.add_asset_bundle(
+                DT_TARGET, self.datatable_bundle, cache_root=bogus
+            )
+        with self.assertRaisesRegex(ProjectError, "valid directory"):
+            project.add_asset_bundle(
+                DT_TARGET, self.datatable_bundle, cache_root=object()
+            )
         self.assertEqual(project.session.modified_count, 1)
         self.assertEqual(project.edits()[0].status, EDIT_ACTIVE)
         self.assertIn(

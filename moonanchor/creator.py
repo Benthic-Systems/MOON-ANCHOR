@@ -1559,6 +1559,15 @@ class ModCreatorSession:
                     "A .uasset bundle must contain exactly one .uasset "
                     "file, at most one .uexp companion, and no other files."
                 )
+            if uexp_names:
+                uasset_stem = uasset_names[0].rsplit(".", 1)[0]
+                uexp_stem = uexp_names[0].rsplit(".", 1)[0]
+                if uasset_stem.casefold() != uexp_stem.casefold():
+                    raise CreatorError(
+                        ".uasset and .uexp companion must share the same "
+                        f"base name: {uasset_names[0]!r} and "
+                        f"{uexp_names[0]!r}."
+                    )
             target_name = validated_target.rsplit("/", 1)[-1]
             uexp_name = target_name[: -len(".uasset")] + ".uexp"
             normalized = {target_name: bundle.files[uasset_names[0]]}
