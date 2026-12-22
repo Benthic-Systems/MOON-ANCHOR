@@ -9,7 +9,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from moonanchor import InstallPayload, InstallPayloadFile
+from moonanchor import AssetCache, InstallPayload, InstallPayloadFile
 from moonanchor import gui as gui_module
 from moonanchor.install import Installer
 from tests.test_mod_creator import DT_TARGET, write_assets
@@ -1325,6 +1325,17 @@ class TkWindowSmokeTests(unittest.TestCase):
         ) as askyesno:
             self.assertIsNone(creator.add_asset())
         askyesno.assert_called_once()
+        message = askyesno.call_args.args[1]
+        self.assertIn("saved:", message)
+        self.assertIn("current:", message)
+        self.assertNotIn("\\n", message)
+        self.assertIn("0" * 64, message)
+        self.assertIn(
+            hashlib.sha256(
+                _dt_bundle.files["DT_Test.uasset"]
+            ).hexdigest(),
+            message,
+        )
         self.assertEqual(
             dict(project.assets()[0].files), dict(tampered.files)
         )
@@ -1337,6 +1348,77 @@ class TkWindowSmokeTests(unittest.TestCase):
         self.assertNotEqual(
             dict(project.assets()[0].files), dict(tampered.files)
         )
+    def test_switching_projects_discards_old_owned_recovery(self):
+        project = gui_module.WorkbenchProject.create(
+            mod_id="gui-project",
+            title="GUI Project",
+            description="Synthetic GUI project.",
+            env={},
+        )
+        dt_path, _da_path, _dt_bundle, _da_bundle = write_assets(self.base)
+        project.add_asset_file(dt_path, target=DT_TARGET)
+        level = next(
+            field
+            for field in project.session.fields()
+            if field.display_path == "Alpha.Level"
+        )
+        project.set_field_text(level.field_id, "9")
+        project.save(self.base / "switching.moonproject")
+        project.set_field_text(level.field_id, "11")
+        recovery = project.write_recovery()
+        creator = gui_module.ModCreatorWindow(
+            self.root, project.session, project=project
+        )
+        self.addCleanup(creator.close, confirm=False)
+        with mock.patch.object(
+            gui_module.messagebox, "askyesno", return_value=True
+        ):
+            creator.new_project()
+        self.assertFalse(recovery.exists())
+
+    def test_cache_replacement_prompt_shows_hashes(self):
+        from dataclasses import replace
+
+        project = gui_module.WorkbenchProject.create(
+            mod_id="gui-project",
+            title="GUI Project",
+            description="Synthetic GUI project.",
+            env={},
+        )
+        creator = gui_module.ModCreatorWindow(
+            self.root, project.session, project=project
+        )
+        self.addCleanup(creator.close, confirm=False)
+        dt_path, _da_path, dt_bundle, _da_bundle = write_assets(self.base)
+        creator._asset_file_var.set(str(dt_path))
+        creator._asset_target_var.set(DT_TARGET)
+        self.assertIsNotNone(creator.add_asset())
+        asset = project.assets()[0]
+        tampered = replace(
+            asset, files={name: "0" * 64 for name in asset.files}
+        )
+        project._assets[asset.target] = tampered
+        project._asset_status[asset.target] = ("changed", "synthetic")
+        project._rebind_all()
+        cache = AssetCache(self.base / "prompt-cache")
+        cache.write_asset(DT_TARGET, dt_bundle)
+
+        with mock.patch.object(
+            gui_module.messagebox, "askyesno", return_value=False
+        ) as askyesno:
+            self.assertIsNone(
+                creator._load_project_asset_bundle(
+                    DT_TARGET, dt_bundle, cache.root, DT_TARGET
+                )
+            )
+        askyesno.assert_called_once()
+        message = askyesno.call_args.args[1]
+        self.assertIn(
+            hashlib.sha256(dt_bundle.files["DT_Test.uasset"]).hexdigest(),
+            message,
+        )
+        self.assertIn("0" * 64, message)
+        self.assertNotIn("\\n", message)
     def test_in_app_update_consults_creator_edits(self):
         check = SimpleNamespace(
             update_available=True,

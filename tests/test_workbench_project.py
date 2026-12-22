@@ -1291,6 +1291,40 @@ class WorkbenchProjectTests(unittest.TestCase):
         self.assertEqual(recovery_path.read_bytes(), original)
         loaded.dismiss_recovery()
         self.assertIsNotNone(loaded.write_recovery())
+    def test_save_keeps_an_unowned_recovery_snapshot(self):
+        project = self.new_project()
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        level = self.field(project, "Alpha.Level")
+        project.set_field_text(level.field_id, "9")
+        project.save(self.project_path)
+        project.set_field_text(level.field_id, "11")
+        recovery = project.write_recovery()
+        loaded = WorkbenchProject.load(self.project_path)
+        self.assertEqual(loaded.recovery.status, "available")
+        loaded.set_metadata(title="Saved without recovering")
+        loaded.save()
+        self.assertTrue(recovery.is_file())
+        loaded.dismiss_recovery()
+        self.assertFalse(recovery.exists())
+
+    def test_foreign_recovery_snapshot_is_not_deleted(self):
+        project = self.new_project()
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        level = self.field(project, "Alpha.Level")
+        project.set_field_text(level.field_id, "9")
+        project.save(self.project_path)
+        project.set_field_text(level.field_id, "11")
+        recovery = project.write_recovery()
+        document = json.loads(recovery.read_text(encoding="utf-8"))
+        document["saved_at"] = "2030-01-01T00:00:00Z"
+        recovery.write_text(json.dumps(document), encoding="utf-8")
+        newer = recovery.read_bytes()
+
+        self.assertFalse(project.discard_owned_recovery())
+        self.assertEqual(recovery.read_bytes(), newer)
+        with self.assertRaisesRegex(ProjectError, "changed since it was read"):
+            project.dismiss_recovery()
+        self.assertEqual(recovery.read_bytes(), newer)
     def test_project_cli_health(self):
         project = self.new_project()
         project.add_asset_file(self.dt_path, target=DT_TARGET)

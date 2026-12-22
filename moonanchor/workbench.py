@@ -307,6 +307,7 @@ class RecoveryInfo:
     detail: str
     saved_at: str = ""
     document: Mapping[str, Any] | None = None
+    fingerprint: str = ""
 
     @property
     def available(self) -> bool:
@@ -463,6 +464,13 @@ def _document_digest(document: object) -> str:
     return _sha256(payload)
 
 
+def _file_digest(path: Path) -> str | None:
+    try:
+        return _sha256(path.read_bytes())
+    except OSError:
+        return None
+
+
 def _utc_now() -> str:
     stamp = datetime.now(UTC).replace(microsecond=0)
     return stamp.isoformat().replace("+00:00", "Z")
@@ -502,7 +510,7 @@ class WorkbenchProject:
         self._history: list[dict[str, Any]] = []
         self._history_index = -1
         self._recovery: RecoveryInfo | None = None
-        self._recovery_owned = False
+        self._recovery_fingerprint: str | None = None
         self._registry = record_registry()
         self._reset_history()
         self._saved_document = copy.deepcopy(self.to_dict())
@@ -1711,7 +1719,7 @@ class WorkbenchProject:
             self._path = previous
             raise
         self._saved_document = copy.deepcopy(document)
-        self._discard_recovery_after_save(previous)
+        self._discard_recovery_after_save()
         return destination
 
     # -- crash recovery ---------------------------------------------------
@@ -1730,6 +1738,12 @@ class WorkbenchProject:
         return self._recovery
 
     def _inspect_recovery(self) -> RecoveryInfo | None:
+        info = self._read_recovery_info()
+        if info is None:
+            return None
+        return replace(info, fingerprint=_file_digest(info.path) or "")
+
+    def _read_recovery_info(self) -> RecoveryInfo | None:
         path = self.recovery_path()
         if path is None or not path.exists():
             return None
@@ -1841,13 +1855,18 @@ class WorkbenchProject:
         path = self.recovery_path()
         if path is None or not self.dirty:
             return None
-        if path.exists() and not self._recovery_owned:
-            if self._recovery is None:
-                self._recovery = self._inspect_recovery()
-            raise ProjectError(
-                "A recovery snapshot already exists for this project. "
-                "Recover or dismiss it before autosave can replace it."
-            )
+        if path.exists():
+            current = _file_digest(path)
+            if (
+                self._recovery_fingerprint is None
+                or current != self._recovery_fingerprint
+            ):
+                if self._recovery is None:
+                    self._recovery = self._inspect_recovery()
+                raise ProjectError(
+                    "A recovery snapshot already exists for this project. "
+                    "Recover or dismiss it before autosave can replace it."
+                )
         saved_at = _utc_now()
         document = {
             "recovery_format": RECOVERY_FORMAT_VERSION,
@@ -1865,13 +1884,15 @@ class WorkbenchProject:
                 f"{MAX_RECOVERY_BYTES} bytes)."
             )
         _atomic_write(path, encoded, suffix=RECOVERY_SUFFIX)
+        fingerprint = _file_digest(path) or ""
         self._recovery = RecoveryInfo(
             path,
             RECOVERY_AVAILABLE,
             "Unsaved changes are available for recovery.",
             saved_at,
+            fingerprint=fingerprint,
         )
-        self._recovery_owned = True
+        self._recovery_fingerprint = fingerprint or None
         return path
 
     def discard_recovery_if_clean(self) -> bool:
@@ -1879,29 +1900,21 @@ class WorkbenchProject:
         if self.dirty:
             return False
         info = self._recovery
-        if (
-            not self._recovery_owned
-            or info is None
-            or info.status != RECOVERY_AVAILABLE
-        ):
+        if info is None or info.status != RECOVERY_AVAILABLE:
             return False
-        return self.dismiss_recovery()
+        return self.discard_owned_recovery()
 
     def discard_owned_recovery(self) -> bool:
-        """Remove a snapshot this session wrote or explicitly recovered."""
-        if not self._recovery_owned:
+        """Remove this session's snapshot, never another writer's file."""
+        fingerprint = self._recovery_fingerprint
+        path = (
+            self._recovery.path
+            if self._recovery is not None
+            else self.recovery_path()
+        )
+        if fingerprint is None or path is None or not path.exists():
             return False
-        return self.dismiss_recovery()
-
-    def dismiss_recovery(self) -> bool:
-        """Delete the recovery snapshot without touching the saved project."""
-        if self._recovery is not None:
-            path = self._recovery.path
-        else:
-            path = self.recovery_path()
-        self._recovery = None
-        self._recovery_owned = False
-        if path is None or not path.exists():
+        if _file_digest(path) != fingerprint:
             return False
         try:
             path.unlink()
@@ -1909,6 +1922,39 @@ class WorkbenchProject:
             raise ProjectError(
                 f"Cannot remove recovery snapshot {path}: {exc}"
             ) from exc
+        self._recovery = None
+        self._recovery_fingerprint = None
+        return True
+
+    def dismiss_recovery(self) -> bool:
+        """Delete the recovery snapshot without touching the saved project."""
+        info = self._recovery
+        path = info.path if info is not None else self.recovery_path()
+        if path is None:
+            self._recovery = None
+            self._recovery_fingerprint = None
+            return False
+        if not path.exists():
+            self._recovery = None
+            self._recovery_fingerprint = None
+            return False
+        if (
+            info is not None
+            and info.fingerprint
+            and _file_digest(path) != info.fingerprint
+        ):
+            raise ProjectError(
+                "The recovery snapshot changed since it was read; reopen "
+                "the project before dismissing it."
+            )
+        try:
+            path.unlink()
+        except OSError as exc:
+            raise ProjectError(
+                f"Cannot remove recovery snapshot {path}: {exc}"
+            ) from exc
+        self._recovery = None
+        self._recovery_fingerprint = None
         return True
 
     def recover(self) -> WorkbenchProject:
@@ -1937,23 +1983,11 @@ class WorkbenchProject:
             raise
         project._saved_document = copy.deepcopy(self._saved_document)
         project._recovery = info
-        project._recovery_owned = True
+        project._recovery_fingerprint = info.fingerprint or None
         return project
 
-    def _discard_recovery_after_save(self, previous: Path | None) -> None:
-        paths: set[Path] = set()
-        if self._recovery is not None:
-            paths.add(self._recovery.path)
-        previous_recovery = self._recovery_path_for(previous)
-        if previous_recovery is not None:
-            paths.add(previous_recovery)
-        for item in paths:
-            try:
-                item.unlink(missing_ok=True)
-            except OSError:
-                pass
-        self._recovery = None
-        self._recovery_owned = False
+    def _discard_recovery_after_save(self) -> None:
+        self.discard_owned_recovery()
 
     @classmethod
     def load(

@@ -281,9 +281,11 @@ asset bytes. On reopen:
 
 Recovering only loads unsaved changes into the editor. The saved project file
 is preserved until an explicit **Save**, which also removes the recovery
-snapshot. Autosave never overwrites an existing snapshot that has not been
-recovered or dismissed, and confirming discard when closing removes the
-snapshot written by that session.
+snapshot written by that session. A snapshot that was kept instead of
+recovered is never deleted by autosave or save; it stays until it is
+explicitly dismissed. Autosave never overwrites an existing snapshot that has
+not been recovered or dismissed, and confirming discard when closing or
+switching projects removes the snapshot written by that session.
 
 ## Project health
 

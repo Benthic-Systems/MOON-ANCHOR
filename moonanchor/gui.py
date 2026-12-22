@@ -2969,11 +2969,13 @@ class ModCreatorWindow:
             return
         if not self._confirm_project_discard("Create a new project"):
             return
+        previous = self._project
         project = WorkbenchProject.create(
             repak_path=self._session.repak_path,
             env=self._session.env,
         )
         self._adopt_project(project)
+        self._discard_owned_recovery_for(previous)
 
     def open_project(self) -> None:
         if self._project is None:
@@ -2994,6 +2996,7 @@ class ModCreatorWindow:
         self._open_project_path(path)
 
     def _open_project_path(self, path: str | os.PathLike[str]) -> bool:
+        previous = self._project
         try:
             project = WorkbenchProject.load(
                 path,
@@ -3007,7 +3010,19 @@ class ModCreatorWindow:
             return False
         project = self._resolve_recovery(project)
         self._adopt_project(project)
+        if previous is not None and previous is not project:
+            self._discard_owned_recovery_for(previous)
         return True
+
+    def _discard_owned_recovery_for(
+        self, project: WorkbenchProject | None
+    ) -> None:
+        if project is None:
+            return
+        try:
+            project.discard_owned_recovery()
+        except ProjectError as exc:
+            self._set_status(str(exc), "error")
 
     def _resolve_recovery(
         self, project: WorkbenchProject
@@ -3145,6 +3160,17 @@ class ModCreatorWindow:
             return False
         return self._relink_asset_path(target, path)
 
+    def _relink_detail(self, preview: Any) -> str:
+        lines = [preview.summary(), ""]
+        for name in sorted(
+            set(preview.expected_files) | set(preview.actual_files)
+        ):
+            saved = preview.expected_files.get(name, "(missing)")
+            current = preview.actual_files.get(name, "(missing)")
+            lines.append(name)
+            lines.append(f"  saved:   {saved}")
+            lines.append(f"  current: {current}")
+        return "\n".join(lines)
     def _relink_asset_path(self, target: str, path: str) -> bool:
         assert self._project is not None
         try:
@@ -3163,23 +3189,11 @@ class ModCreatorWindow:
             return False
         accept_changed = False
         if not preview.exact_match:
-            lines = [preview.summary(), ""]
-            for name in sorted(
-                set(preview.expected_files) | set(preview.actual_files)
-            ):
-                saved = preview.expected_files.get(name, "(missing)")
-                current = preview.actual_files.get(name, "(missing)")
-                lines.append(
-                    f"{name}\\n  saved:   {saved}\\n  current: {current}"
-                )
-            lines.append("")
-            lines.append(
-                "Accept the changed content? Existing edits are kept and "
-                "will be flagged for review."
-            )
             if not messagebox.askyesno(
                 "Changed asset content",
-                "\\n".join(lines),
+                self._relink_detail(preview)
+                + "\n\nAccept the changed content? Existing edits are kept "
+                "and will be flagged for review.",
                 parent=self._window,
             ):
                 return False
@@ -3263,8 +3277,8 @@ class ModCreatorWindow:
             if not preview.exact_match:
                 if not messagebox.askyesno(
                     "Changed asset content",
-                    preview.summary()
-                    + "\\n\\nAccept the changed content? Existing edits are "
+                    self._relink_detail(preview)
+                    + "\n\nAccept the changed content? Existing edits are "
                     "kept and will be flagged for review.",
                     parent=self._window,
                 ):
