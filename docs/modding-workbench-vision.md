@@ -71,9 +71,17 @@ Evaluate project import, undo and redo, and reusable presets as needs emerge.
 ### 3. Character Studio with TWICE
 
 Use [TWICE](https://github.com/Benthic-Systems/TWICE) as the rendering
-foundation. A MOON ANCHOR Studio adapter would handle game-specific loading and
-deterministic animation layering. Validate supported Spine formats, visual
-fidelity, and browser behavior before making the integration a public feature.
+foundation. TWICE is experimental: v0.1.0 accepts native Spine 3.8.99 skeleton
+JSON only (binary `.skel` is not supported, and Spine 4.x is not targeted), and
+no complete Spine runtime parity is claimed. Its
+[compatibility statement](https://github.com/Benthic-Systems/TWICE/blob/v0.1.0/docs/compatibility.md)
+lists the open limitations.
+
+A MOON ANCHOR Studio adapter would handle game-specific loading and
+deterministic animation layering. Pin an exact TWICE release and commit
+(v0.1.0, `a7f68ad`) rather than a branch; if no release is published, pin the
+commit SHA. Validate supported Spine formats, visual fidelity, and browser
+behavior before making the integration a public feature.
 
 Once the integration is validated, assess how Studio previews connect to
 project edits. Only expose exportable character changes after the relevant
@@ -89,7 +97,10 @@ No feature parity with FFR is assumed.
 ## Boundaries
 
 - Keep game assets and extraction inputs local. Follow [SCOPE.md](../SCOPE.md)
-  and the TWICE plan's licensing and distribution requirements.
+  and the TWICE integration plan's licensing and distribution requirements;
+  TWICE's
+  [distribution inventory](https://github.com/Benthic-Systems/TWICE/blob/v0.1.0/docs/distribution.md)
+  records what its package may contain.
 - Preserve the separation between authoring, building, and installation.
 - Keep general renderer improvements in TWICE and game-specific adapters in
   MOON ANCHOR. Use a pinned release and a documented interface.
