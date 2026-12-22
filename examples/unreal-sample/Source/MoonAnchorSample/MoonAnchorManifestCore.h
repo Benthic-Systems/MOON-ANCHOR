@@ -81,6 +81,27 @@ FValidationResult ReadManifest(
 std::string NormalizeLineBreaks(const std::string& Text);
 
 /**
+ * Remove Unicode isolate controls and the text they isolate.
+ *
+ * UAX#9 rule P2 skips characters between an isolate initiator (LRI, RLI,
+ * FSI) and its matching PDI when determining the paragraph direction. The
+ * engine's base-direction helper does not, so callers pass display text
+ * through this first. Nested isolates are matched; an unmatched initiator
+ * removes the rest of the text, and stray PDIs are dropped.
+ */
+std::string RemoveIsolatedText(const std::string& Text);
+
+/**
+ * Trim trailing Unicode whitespace that UAX#9 L1 resets at a line end.
+ *
+ * This covers the bidirectional classes WS, S, and B (for example U+2002),
+ * but not non-breaking spaces such as U+00A0. Wrapping applies it to every
+ * line, so trailing whitespace cannot be drawn at the wrong visual end of a
+ * wrapped line.
+ */
+std::string TrimTrailingBidiWhitespace(const std::string& Text);
+
+/**
  * Wrap display text into lines of at most MaxColumns Unicode code points.
  *
  * Line breaks are normalized first (see NormalizeLineBreaks). A value of 0

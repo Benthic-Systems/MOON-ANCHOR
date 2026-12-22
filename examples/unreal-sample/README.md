@@ -24,8 +24,8 @@ examples/unreal-sample/
     MoonAnchorManifestCore.h/.cpp   portable rules (no Unreal dependencies)
     MoonAnchorContentLoader.h/.cpp  bounded IO, path checks, Unreal conversion
     MoonAnchorContentTypes.h        FMoonAnchorContentEntry, UMoonAnchorContentAsset
-    MoonAnchorSampleGameMode.h/.cpp loads content and hosts the Slate text view
-    MoonAnchorSamplePlayerController.h/.cpp  scroll key bindings
+    MoonAnchorSampleGameMode.h/.cpp  sample game mode (controller selection)
+    MoonAnchorSamplePlayerController.h/.cpp  local camera, content view, scrolling
     MoonAnchorTextView.h/.cpp       shaped Slate text, clipping, scrolling
   Tests/ManifestCoreTests.cpp      synthetic tests for the portable core
 ```
@@ -60,10 +60,12 @@ Press Play in the editor, or run the packaged-style game target:
 & "%UE_ROOT%\Engine\Binaries\Win64\UE4Editor.exe" "$PWD\MoonAnchorSample.uproject" -game
 ```
 
-The project uses the engine's empty `/Engine/Maps/Entry` map. The game mode
-spawns a camera, loads the manifest, and adds a Slate text view to the viewport.
-A rejected manifest shows the error in red through the same scrollable layout
-and in the log.
+The project uses the engine's empty `/Engine/Maps/Entry` map. The local
+player controller spawns a camera, loads the manifest, and adds a Slate text
+view to its world's viewport. A game mode only exists on the server, so client
+worlds and split-screen players each drive their own overlay and scrolling. A
+rejected manifest shows the error in red through the same scrollable layout and
+in the log.
 
 ## Import
 
@@ -98,11 +100,18 @@ The Slate text view draws the content:
   the portable core before wrapping, matching UE's line-break semantics.
 - Lines wrap against the measured width of each candidate line, so wide
   glyphs such as `№` cannot overflow, and UTF-8 sequences are never split.
+- Paragraph direction follows Unicode UAX#9 P2/P3 with the contents of
+  isolates skipped, so `RLI ... PDI` cannot flip the direction of the text
+  around it. Right-to-left paragraphs are aligned to the right edge.
 - Bidirectional runs are resolved once per paragraph, and each wrapped line
   is shaped from those runs with full shaping, so Arabic and other complex
   scripts render in the right order and explicit embeddings or overrides that
-  span a soft wrap keep their direction. Right-to-left paragraphs are aligned
-  to the right edge.
+  span a soft wrap keep their direction. The remaining run order is the
+  paragraph's L2 order restricted to the line.
+- Trailing Unicode whitespace (for example U+2002) is removed from every
+  wrapped line before shaping, which is the visible result of UAX#9 L1
+  resetting whitespace at a line end, so it can never be drawn on the wrong
+  side of a mixed-direction line.
 - Glyphs are shaped at the Slate layout scale, so text stays crisp and
   correctly sized on high-DPI displays; layout measurements are converted back
   to local units.
@@ -169,8 +178,9 @@ Verified in this repository without an engine:
 - The sample manifest and every content file pass the Python validator and
   importer.
 - `MoonAnchorManifestCore` compiles with a plain C++17 compiler and its
-  synthetic suite (281 checks) passes, including `<br>`/CRLF normalization,
-  measured-width wrapping, UTF-8-aware text wrapping, and scroll-range math.
+  synthetic suite (305 checks) passes, including `<br>`/CRLF normalization,
+  measured-width wrapping, UTF-8-aware text wrapping, isolate stripping for
+  paragraph direction, bidi whitespace trimming, and scroll-range math.
 - The `.uproject`, module wiring, config references, and declarative content
   extensions are checked by `tests/test_unreal_sample.py`.
 
@@ -182,8 +192,9 @@ C++ toolchain:
   through a 100-entry manifest, maximum-length values, Japanese text, Arabic
   text, and clipping at the viewport edges.
 - Play at a non-100% DPI scale and confirm text keeps its size and alignment.
-- Run two PIE clients and confirm each world's overlay is owned by its own
-  viewport and removed when that world ends.
+- Run two PIE clients and confirm each client's local player controller
+  creates its own overlay, scrolls independently, and removes it when that
+  world ends.
 - Point the loader at an invalid manifest and confirm the red error text is
   readable and scrollable when long.
 - Package the project and confirm `Content/MoonAnchor` is staged and readable

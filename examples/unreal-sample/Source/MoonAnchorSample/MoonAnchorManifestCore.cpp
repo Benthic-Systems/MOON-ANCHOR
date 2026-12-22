@@ -123,6 +123,17 @@ std::size_t CountCodePoints(const std::string& Text)
     return Count;
 }
 
+bool IsBidiWhitespace(std::uint32_t CodePoint)
+{
+    // UAX#9 L1 resets characters with bidirectional class WS, S, or B.
+    return (CodePoint >= 0x09 && CodePoint <= 0x0D) ||
+           (CodePoint >= 0x1C && CodePoint <= 0x20) ||
+           CodePoint == 0x85 || CodePoint == 0x1680 ||
+           (CodePoint >= 0x2000 && CodePoint <= 0x200A) ||
+           CodePoint == 0x2028 || CodePoint == 0x2029 ||
+           CodePoint == 0x205F || CodePoint == 0x3000;
+}
+
 bool IsUnicodeWhitespace(std::uint32_t CodePoint)
 {
     // Matches Python str.isspace(), which the Python validator uses.
@@ -799,28 +810,56 @@ FValidationResult ValidateTextField(
     return FValidationResult::Ok();
 }
 
-std::size_t AdvanceCodePoint(const std::string& Text, std::size_t Offset)
+std::uint32_t DecodeCodePoint(const std::string& Text, std::size_t Offset, std::size_t& OutLength)
 {
     const unsigned char Lead = static_cast<unsigned char>(Text[Offset]);
     std::size_t Length = 1;
+    std::uint32_t CodePoint = Lead;
     if ((Lead & 0xE0) == 0xC0)
     {
         Length = 2;
+        CodePoint = Lead & 0x1F;
     }
     else if ((Lead & 0xF0) == 0xE0)
     {
         Length = 3;
+        CodePoint = Lead & 0x0F;
     }
     else if ((Lead & 0xF8) == 0xF0)
     {
         Length = 4;
+        CodePoint = Lead & 0x07;
     }
+    if (Offset + Length > Text.size())
+    {
+        OutLength = Text.size() - Offset;
+        return Lead;
+    }
+    for (std::size_t Index = 1; Index < Length; ++Index)
+    {
+        CodePoint = (CodePoint << 6) |
+            (static_cast<unsigned char>(Text[Offset + Index]) & 0x3F);
+    }
+    OutLength = Length;
+    return CodePoint;
+}
+
+std::size_t AdvanceCodePoint(const std::string& Text, std::size_t Offset)
+{
+    std::size_t Length = 1;
+    DecodeCodePoint(Text, Offset, Length);
     return Offset + Length <= Text.size() ? Offset + Length : Text.size();
 }
 
-bool IsDisplaySpace(char Character)
+bool IsBidiWhitespaceAt(const std::string& Text, std::size_t Offset, std::size_t& OutLength)
 {
-    return Character == ' ' || Character == '\t' || Character == '\r';
+    OutLength = 1;
+    if (Offset >= Text.size())
+    {
+        return false;
+    }
+    const std::uint32_t CodePoint = DecodeCodePoint(Text, Offset, OutLength);
+    return IsBidiWhitespace(CodePoint);
 }
 
 std::vector<std::string> WrapParagraphToWidth(
@@ -843,9 +882,11 @@ std::vector<std::string> WrapParagraphToWidth(
     std::size_t Start = 0;
     while (Start < Paragraph.size())
     {
-        while (Start < Paragraph.size() && IsDisplaySpace(Paragraph[Start]))
+        std::size_t SpaceLength = 0;
+        while (Start < Paragraph.size() &&
+               IsBidiWhitespaceAt(Paragraph, Start, SpaceLength))
         {
-            ++Start;
+            Start += SpaceLength;
         }
         if (Start >= Paragraph.size())
         {
@@ -879,12 +920,15 @@ std::vector<std::string> WrapParagraphToWidth(
         }
 
         std::size_t End = Offsets[Best];
-        if (End < Paragraph.size() && !IsDisplaySpace(Paragraph[End]))
+        std::size_t EndSpaceLength = 0;
+        if (End < Paragraph.size() &&
+            !IsBidiWhitespaceAt(Paragraph, End, EndSpaceLength))
         {
             std::size_t Break = std::string::npos;
             for (std::size_t Scan = Start; Scan < End; Scan = AdvanceCodePoint(Paragraph, Scan))
             {
-                if (IsDisplaySpace(Paragraph[Scan]))
+                std::size_t ScanSpaceLength = 0;
+                if (IsBidiWhitespaceAt(Paragraph, Scan, ScanSpaceLength))
                 {
                     Break = Scan;
                 }
@@ -895,12 +939,11 @@ std::vector<std::string> WrapParagraphToWidth(
             }
         }
 
-        std::string Line = Paragraph.substr(Start, End - Start);
-        while (!Line.empty() && IsDisplaySpace(Line.back()))
-        {
-            Line.pop_back();
-        }
-        Lines.push_back(Line);
+        // UAX#9 L1 resets trailing whitespace to the paragraph level on each
+        // line. Removing it has the same visible result and keeps a wrapped
+        // space from being drawn at the wrong end of the line. The remaining
+        // run order is the paragraph's L2 order restricted to this line.
+        Lines.push_back(TrimTrailingBidiWhitespace(Paragraph.substr(Start, End - Start)));
         Start = End;
     }
     if (Lines.empty())
@@ -1155,6 +1198,57 @@ std::string NormalizeLineBreaks(const std::string& Text)
         ++Index;
     }
     return Result;
+}
+
+std::string RemoveIsolatedText(const std::string& Text)
+{
+    std::string Result;
+    Result.reserve(Text.size());
+    int IsolateDepth = 0;
+    for (std::size_t Offset = 0; Offset < Text.size();)
+    {
+        std::size_t Length = 0;
+        const std::uint32_t CodePoint = DecodeCodePoint(Text, Offset, Length);
+        if (CodePoint == 0x2066 || CodePoint == 0x2067 || CodePoint == 0x2068)
+        {
+            ++IsolateDepth;
+        }
+        else if (CodePoint == 0x2069)
+        {
+            if (IsolateDepth > 0)
+            {
+                --IsolateDepth;
+            }
+        }
+        else if (IsolateDepth == 0)
+        {
+            Result.append(Text, Offset, Length);
+        }
+        Offset += Length;
+    }
+    return Result;
+}
+
+std::string TrimTrailingBidiWhitespace(const std::string& Text)
+{
+    std::size_t End = Text.size();
+    while (End > 0)
+    {
+        std::size_t Start = End - 1;
+        while (Start > 0 &&
+               (static_cast<unsigned char>(Text[Start]) & 0xC0) == 0x80)
+        {
+            --Start;
+        }
+        std::size_t Length = 0;
+        const std::uint32_t CodePoint = DecodeCodePoint(Text, Start, Length);
+        if (!IsBidiWhitespace(CodePoint))
+        {
+            break;
+        }
+        End = Start;
+    }
+    return Text.substr(0, End);
 }
 
 std::vector<std::string> WrapText(const std::string& Text, std::size_t MaxColumns)

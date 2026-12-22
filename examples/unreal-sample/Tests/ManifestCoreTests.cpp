@@ -437,6 +437,50 @@ void TestWrapTextToWidth()
     ExpectLines(WrapTextToWidth("", 10.0f, Measure), {""});
     ExpectLines(WrapTextToWidth("abc", 0.0f, Measure), {"abc"});
     ExpectLines(WrapTextToWidth("a\n\nb", 10.0f, Measure), {"a", "", "b"});
+
+    const std::string EnSpace = "\xE2\x80\x82";
+    const std::string Arabic = "\xD9\x85\xD8\xB1\xD8\xAD\xD8\xA8\xD8\xA7";
+    ExpectLines(
+        WrapTextToWidth("abc" + EnSpace + "def", 5.0f, Measure),
+        {"abc", "def"});
+    ExpectLines(WrapTextToWidth("abc" + EnSpace, 100.0f, Measure), {"abc"});
+    ExpectLines(
+        WrapTextToWidth("abc" + std::string("\xC2\xA0"), 100.0f, Measure),
+        {"abc" + std::string("\xC2\xA0")});
+    ExpectLines(
+        WrapTextToWidth(Arabic + EnSpace + "hello", 12.0f, Measure),
+        {Arabic, "hello"});
+}
+
+void TestIsolateStripping()
+{
+    const std::string LRI = "\xE2\x81\xA6";
+    const std::string RLI = "\xE2\x81\xA7";
+    const std::string FSI = "\xE2\x81\xA8";
+    const std::string PDI = "\xE2\x81\xA9";
+    const std::string Arabic = "\xD9\x85\xD8\xB1\xD8\xAD\xD8\xA8\xD8\xA7";
+
+    EXPECT(RemoveIsolatedText("hello") == "hello");
+    EXPECT(RemoveIsolatedText(RLI + Arabic + PDI + " hello") == " hello");
+    EXPECT(RemoveIsolatedText(LRI + "abc" + PDI + " " + Arabic) == " " + Arabic);
+    EXPECT(RemoveIsolatedText(FSI + RLI + "x" + PDI + "y" + PDI + "z") == "z");
+    EXPECT(RemoveIsolatedText("a" + RLI + "bcd") == "a");
+    EXPECT(RemoveIsolatedText("a" + PDI + "b") == "ab");
+    EXPECT(RemoveIsolatedText(LRI + "x" + PDI + RLI + "y" + PDI + "z") == "z");
+    EXPECT(RemoveIsolatedText("").empty());
+}
+
+void TestTrailingBidiWhitespace()
+{
+    const std::string EnSpace = "\xE2\x80\x82";
+    const std::string Nbsp = "\xC2\xA0";
+
+    EXPECT(TrimTrailingBidiWhitespace("abc") == "abc");
+    EXPECT(TrimTrailingBidiWhitespace("abc   ") == "abc");
+    EXPECT(TrimTrailingBidiWhitespace("abc" + EnSpace) == "abc");
+    EXPECT(TrimTrailingBidiWhitespace("abc" + Nbsp) == "abc" + Nbsp);
+    EXPECT(TrimTrailingBidiWhitespace(EnSpace + EnSpace).empty());
+    EXPECT(TrimTrailingBidiWhitespace("").empty());
 }
 
 void TestScrollBounds()
@@ -490,6 +534,8 @@ int main()
     TestWrapText();
     TestNormalizeLineBreaks();
     TestWrapTextToWidth();
+    TestIsolateStripping();
+    TestTrailingBidiWhitespace();
     TestScrollBounds();
     TestSourceRules();
 

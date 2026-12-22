@@ -67,6 +67,20 @@ class UnrealSampleManifestTests(unittest.TestCase):
         game_ini = (SAMPLE / "Config" / "DefaultGame.ini").read_text(encoding="utf-8")
         self.assertIn('+DirectoriesToAlwaysStageAsUFS=(Path="MoonAnchor")', game_ini)
 
+    def test_local_controller_owns_the_view(self):
+        source = SAMPLE / "Source" / "MoonAnchorSample"
+        controller = (source / "MoonAnchorSamplePlayerController.cpp").read_text(encoding="utf-8")
+        self.assertIn("IsLocalController()", controller)
+        self.assertIn("AddViewportWidgetContent", controller)
+        self.assertIn("RemoveViewportWidgetContent", controller)
+
+        game_mode = (source / "MoonAnchorSampleGameMode.cpp").read_text(encoding="utf-8")
+        self.assertNotIn("AddViewportWidgetContent", game_mode)
+        self.assertNotIn("ScrollByLines", game_mode)
+
+        view = (source / "MoonAnchorTextView.cpp").read_text(encoding="utf-8")
+        self.assertIn("RemoveIsolatedText", view)
+
     def test_portable_core_tests_compile_and_pass(self):
         compiler = next(
             (shutil.which(name) for name in ("g++", "clang++") if shutil.which(name)),

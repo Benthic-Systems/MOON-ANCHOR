@@ -1,9 +1,44 @@
 #include "MoonAnchorSamplePlayerController.h"
 
+#include "Camera/CameraActor.h"
 #include "Components/InputComponent.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/World.h"
 #include "InputCoreTypes.h"
-#include "Kismet/GameplayStatics.h"
-#include "MoonAnchorSampleGameMode.h"
+#include "MoonAnchorContentLoader.h"
+#include "MoonAnchorTextView.h"
+
+AMoonAnchorSamplePlayerController::AMoonAnchorSamplePlayerController()
+{
+    LoadedContent = nullptr;
+    ViewCamera = nullptr;
+    ContentViewport = nullptr;
+    bLoadError = false;
+}
+
+void AMoonAnchorSamplePlayerController::BeginPlay()
+{
+    Super::BeginPlay();
+    if (!IsLocalController())
+    {
+        return;
+    }
+
+    LoadContent();
+    SetupSceneCamera();
+    CreateContentWidget();
+}
+
+void AMoonAnchorSamplePlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+    if (ContentWidget.IsValid() && ContentViewport != nullptr)
+    {
+        ContentViewport->RemoveViewportWidgetContent(ContentWidget.ToSharedRef());
+    }
+    ContentWidget.Reset();
+    ContentViewport = nullptr;
+    Super::EndPlay(EndPlayReason);
+}
 
 void AMoonAnchorSamplePlayerController::SetupInputComponent()
 {
@@ -23,56 +58,131 @@ void AMoonAnchorSamplePlayerController::SetupInputComponent()
     InputComponent->BindKey(EKeys::End, IE_Pressed, this, &AMoonAnchorSamplePlayerController::JumpToBottom);
 }
 
+void AMoonAnchorSamplePlayerController::LoadContent()
+{
+    FString Error;
+    LoadedContent = UMoonAnchorContentLoader::LoadManifest(
+        UMoonAnchorContentLoader::DefaultManifestPath(), Error);
+    bLoadError = LoadedContent == nullptr;
+    if (bLoadError)
+    {
+        LoadError = Error.IsEmpty() ? TEXT("Unknown error.") : Error;
+        UE_LOG(LogTemp, Error, TEXT("MOON ANCHOR: %s"), *LoadError);
+    }
+    else
+    {
+        UE_LOG(
+            LogTemp,
+            Display,
+            TEXT("MOON ANCHOR: loaded %d entries from mod '%s' (%s)"),
+            LoadedContent->Entries.Num(),
+            *LoadedContent->ModId,
+            *LoadedContent->FormatVersion);
+    }
+}
+
+void AMoonAnchorSamplePlayerController::SetupSceneCamera()
+{
+    UWorld* World = GetWorld();
+    if (World == nullptr)
+    {
+        return;
+    }
+
+    ViewCamera = World->SpawnActor<ACameraActor>(
+        FVector(0.0f, -1000.0f, 0.0f), FRotator(0.0f, 90.0f, 0.0f));
+    if (ViewCamera != nullptr)
+    {
+        SetViewTarget(ViewCamera);
+    }
+}
+
+void AMoonAnchorSamplePlayerController::CreateContentWidget()
+{
+    if (ContentWidget.IsValid())
+    {
+        return;
+    }
+
+    // Use this world's viewport rather than the global one: with multiple PIE
+    // worlds, GEngine->GameViewport may belong to a different world.
+    UWorld* World = GetWorld();
+    UGameViewportClient* GameViewport = World != nullptr ? World->GetGameViewport() : nullptr;
+    if (GameViewport == nullptr)
+    {
+        return;
+    }
+
+    ContentViewport = GameViewport;
+    ContentWidget = SNew(SMoonAnchorTextView);
+    ContentWidget->SetContent(GetEntries(), LoadError, bLoadError);
+    ContentViewport->AddViewportWidgetContent(ContentWidget.ToSharedRef());
+}
+
+const TArray<FMoonAnchorContentEntry>& AMoonAnchorSamplePlayerController::GetEntries() const
+{
+    static const TArray<FMoonAnchorContentEntry> Empty;
+    return LoadedContent != nullptr ? LoadedContent->Entries : Empty;
+}
+
+void AMoonAnchorSamplePlayerController::ScrollByLines(int32 Count)
+{
+    if (ContentWidget.IsValid())
+    {
+        ContentWidget->ScrollByLines(Count);
+    }
+}
+
+void AMoonAnchorSamplePlayerController::ScrollByPages(int32 Count)
+{
+    if (ContentWidget.IsValid())
+    {
+        ContentWidget->ScrollByPages(Count);
+    }
+}
+
+void AMoonAnchorSamplePlayerController::ScrollToTop()
+{
+    if (ContentWidget.IsValid())
+    {
+        ContentWidget->ScrollToTop();
+    }
+}
+
+void AMoonAnchorSamplePlayerController::ScrollToBottom()
+{
+    if (ContentWidget.IsValid())
+    {
+        ContentWidget->ScrollToBottom();
+    }
+}
+
 void AMoonAnchorSamplePlayerController::ScrollUp()
 {
-    if (AMoonAnchorSampleGameMode* GameMode =
-            Cast<AMoonAnchorSampleGameMode>(UGameplayStatics::GetGameMode(this)))
-    {
-        GameMode->ScrollByLines(1);
-    }
+    ScrollByLines(1);
 }
 
 void AMoonAnchorSamplePlayerController::ScrollDown()
 {
-    if (AMoonAnchorSampleGameMode* GameMode =
-            Cast<AMoonAnchorSampleGameMode>(UGameplayStatics::GetGameMode(this)))
-    {
-        GameMode->ScrollByLines(-1);
-    }
+    ScrollByLines(-1);
 }
 
 void AMoonAnchorSamplePlayerController::PageUp()
 {
-    if (AMoonAnchorSampleGameMode* GameMode =
-            Cast<AMoonAnchorSampleGameMode>(UGameplayStatics::GetGameMode(this)))
-    {
-        GameMode->ScrollByPages(1);
-    }
+    ScrollByPages(1);
 }
 
 void AMoonAnchorSamplePlayerController::PageDown()
 {
-    if (AMoonAnchorSampleGameMode* GameMode =
-            Cast<AMoonAnchorSampleGameMode>(UGameplayStatics::GetGameMode(this)))
-    {
-        GameMode->ScrollByPages(-1);
-    }
+    ScrollByPages(-1);
 }
 
 void AMoonAnchorSamplePlayerController::JumpToTop()
 {
-    if (AMoonAnchorSampleGameMode* GameMode =
-            Cast<AMoonAnchorSampleGameMode>(UGameplayStatics::GetGameMode(this)))
-    {
-        GameMode->ScrollToTop();
-    }
+    ScrollToTop();
 }
 
 void AMoonAnchorSamplePlayerController::JumpToBottom()
 {
-    if (AMoonAnchorSampleGameMode* GameMode =
-            Cast<AMoonAnchorSampleGameMode>(UGameplayStatics::GetGameMode(this)))
-    {
-        GameMode->ScrollToBottom();
-    }
+    ScrollToBottom();
 }

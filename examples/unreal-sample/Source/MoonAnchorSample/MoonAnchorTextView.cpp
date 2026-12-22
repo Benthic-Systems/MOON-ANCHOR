@@ -235,8 +235,13 @@ void SMoonAnchorTextView::RebuildLayout(
         const float BaseHeight = MeasureHeight(FontCache, FontSize, FontScale);
         for (const FString& Paragraph : Paragraphs)
         {
+            // UAX#9 P2 skips isolate content when it picks the paragraph
+            // direction. The engine helper counts strong characters inside
+            // isolates, so remove them first.
+            const FString DirectionText = UTF8_TO_TCHAR(
+                MoonAnchorSample::RemoveIsolatedText(TCHAR_TO_UTF8(*Paragraph)).c_str());
             const TextBiDi::ETextDirection BaseDirection =
-                TextBiDi::ComputeBaseDirection(Paragraph);
+                TextBiDi::ComputeBaseDirection(DirectionText);
             const bool bRightToLeft =
                 BaseDirection == TextBiDi::ETextDirection::RightToLeft;
 
