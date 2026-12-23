@@ -12,7 +12,13 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from moonanchor import API_VERSION, AdapterRegistry, AssetBundle, ContractError
+from moonanchor import (
+    API_VERSION,
+    AdapterRegistry,
+    AssetBundle,
+    ContractError,
+    MemoryAssetSource,
+)
 from moonanchor.adapters.record import (
     AssetCatalog,
     LocResCodec,
@@ -21,6 +27,7 @@ from moonanchor.adapters.record import (
     RecordProfile,
     RepakCli,
     RepakError,
+    ScriptArchiveAssetSource,
     ScriptArchiveError,
 )
 
@@ -246,6 +253,104 @@ class RecordProfileTests(unittest.TestCase):
             profile.installation_fingerprint(),
             baseline((("exe", exe), ("pak", pak))),
         )
+
+    def test_fingerprint_resolves_script_archive_once(self):
+        profile = RecordProfile(self.root, cache_root=self.cache)
+        expected = profile.installation_fingerprint()
+        script = self.root / "Record/Content/Script.uep"
+        # Reproduce the removal race deterministically: a second availability
+        # evaluation in one fingerprint call would observe None.
+        with mock.patch.object(
+            RecordProfile,
+            "script_archive_path",
+            new_callable=mock.PropertyMock,
+            side_effect=[script, None],
+        ):
+            self.assertEqual(profile.installation_fingerprint(), expected)
+
+    def test_fingerprint_treats_vanishing_script_archive_as_absent(self):
+        profile = RecordProfile(self.root, cache_root=self.cache)
+        script = self.root / "Record/Content/Script.uep"
+        real_stat = Path.stat
+
+        def simulated_stat(path, *args, **kwargs):
+            if path == script:
+                raise FileNotFoundError(2, "simulated removal", str(path))
+            return real_stat(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "stat", simulated_stat):
+            during_race = profile.installation_fingerprint()
+        script.unlink()
+        self.assertEqual(during_race, profile.installation_fingerprint())
+
+    def test_fingerprint_ignores_script_archive_replaced_by_directory(self):
+        profile = RecordProfile(self.root, cache_root=self.cache)
+        script = self.root / "Record/Content/Script.uep"
+        directory_info = os.stat(self.base)
+        real_stat = Path.stat
+
+        def simulated_stat(path, *args, **kwargs):
+            if path == script:
+                return directory_info
+            return real_stat(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "stat", simulated_stat):
+            during_race = profile.installation_fingerprint()
+        script.unlink()
+        self.assertEqual(during_race, profile.installation_fingerprint())
+
+    def test_script_archive_rejects_native_linked_ancestor(self):
+        content = self.root / "Record/Content"
+        moved = self.base / "moved-content"
+        content.rename(moved)
+        try:
+            content.symlink_to(moved, target_is_directory=True)
+        except (OSError, NotImplementedError) as exc:
+            moved.rename(content)
+            self.skipTest(f"directory links unavailable: {exc}")
+        try:
+            profile = RecordProfile(self.root, cache_root=self.cache)
+            self.assertFalse(profile.has_script_archive)
+            self.assertIsNone(profile.script_archive_path)
+            with self.assertRaises(ProfileError):
+                profile.asset_source(include_script_archive=True)
+        finally:
+            content.unlink()
+            moved.rename(content)
+
+    def test_script_archive_rejects_simulated_linked_ancestor(self):
+        catalog = AssetCatalog.from_listing("Record/A.uasset\n")
+        profile = RecordProfile(
+            self.root, cache_root=self.cache, catalog=catalog
+        )
+        ancestor = self.root / "Record/Content"
+        script = self.root / "Record/Content/Script.uep"
+        real_is_symlink = Path.is_symlink
+
+        def simulated(path):
+            if path == ancestor:
+                return True
+            return real_is_symlink(path)
+
+        with mock.patch.object(Path, "is_symlink", simulated):
+            self.assertFalse(profile.has_script_archive)
+            self.assertIsNone(profile.script_archive_path)
+            # Ordinary asset workflows are unaffected.
+            self.assertEqual(
+                profile.asset_source().catalog.paths, ("Record/A.uasset",)
+            )
+            with self.assertRaises(ProfileError) as ctx:
+                profile.asset_source(include_script_archive=True)
+            self.assertIn("Script.uep", str(ctx.exception))
+            # The direct source agrees with the profile's availability.
+            direct = ScriptArchiveAssetSource(
+                MemoryAssetSource(
+                    {"Record/Other.bin": AssetBundle({"Other.bin": b"x"})}
+                ),
+                script,
+            )
+            with self.assertRaises(ScriptArchiveError):
+                direct.list_assets()
 
     def test_from_environment_loads_catalog_and_key(self):
         catalog_path = self.base / "catalog.json"

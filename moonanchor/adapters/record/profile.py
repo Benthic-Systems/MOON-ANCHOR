@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import sys
 
 from ...cache import AssetCache
@@ -22,7 +23,12 @@ from ...contracts import (
 )
 from .catalog import AssetCatalog, CatalogError
 from .repak import RepakCli
-from .source import CatalogAssetSource, ScriptArchiveAssetSource
+from .source import (
+    CatalogAssetSource,
+    ScriptArchiveAssetSource,
+    ScriptArchiveError,
+    _assert_no_link_components,
+)
 
 
 class ProfileError(ValueError):
@@ -302,17 +308,17 @@ class RecordProfile:
     def script_archive_path(self) -> Path | None:
         """The loose script archive path, or None when it is unavailable.
 
-        Availability follows the current filesystem state on every access,
-        so adding or removing ``Record/Content/Script.uep`` after the profile
-        is constructed is reflected immediately. Only a regular file that is
-        not a link or junction is considered available.
+        This read-only property follows the current filesystem state on every
+        access, so adding or removing ``Record/Content/Script.uep`` after the
+        profile is constructed is reflected immediately. The archive is
+        available only when it is a regular file reached without any link or
+        junction component, matching ``ScriptArchiveAssetSource`` validation.
         """
         candidate = self._script_archive_path
         try:
-            if candidate.is_symlink() or candidate.is_junction():
-                return None
+            _assert_no_link_components(candidate, "loose script archive")
             return candidate if candidate.is_file() else None
-        except OSError:
+        except (OSError, ScriptArchiveError):
             return None
 
     @property
@@ -379,20 +385,25 @@ class RecordProfile:
             ("exe", self.executable_path),
             ("pak", self.pak_path),
         ]
-        # Keep the script entry last so installations that still have the
-        # loose archive produce the same fingerprint as before it was optional.
-        if self.script_archive_path is not None:
-            files.append(("script", self.script_archive_path))
+        # Resolve availability exactly once: a second evaluation could observe
+        # the archive disappearing in between. Keep the script entry last so
+        # installations that still have the loose archive produce the same
+        # fingerprint as before it was optional.
+        script_archive = self.script_archive_path
+        if script_archive is not None:
+            files.append(("script", script_archive))
         records = []
         for label, path in files:
             try:
                 info = path.stat()
             except OSError as exc:
                 if label == "script":
-                    # Availability is dynamic: the optional archive may
-                    # disappear between the check and this stat.
+                    # The optional archive disappeared after it was resolved.
                     continue
                 raise ProfileError(f"cannot stat {label} file {path}: {exc}") from exc
+            if label == "script" and not stat.S_ISREG(info.st_mode):
+                # It was replaced by a non-regular file after resolution.
+                continue
             records.append(
                 {
                     "kind": label,
