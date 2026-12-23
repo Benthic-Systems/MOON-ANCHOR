@@ -299,6 +299,30 @@ class RecordProfileTests(unittest.TestCase):
         script.unlink()
         self.assertEqual(during_race, profile.installation_fingerprint())
 
+    def test_fingerprint_requires_regular_executable_and_pak(self):
+        for label, relative in (
+            ("executable", "Record/Binaries/Win64/Record-Win64-Shipping.exe"),
+            ("pak", "Record/Content/Paks/Record-WindowsNoEditor.pak"),
+        ):
+            for state in ("directory", "missing"):
+                with self.subTest(label=label, state=state):
+                    root = self._root(f"fp-{state}-{label}")
+                    profile = RecordProfile(
+                        root, cache_root=self.base / f"cache-{state}-{label}"
+                    )
+                    target = root / relative
+                    target.unlink()
+                    if state == "directory":
+                        target.mkdir()
+                    with self.assertRaises(ProfileError) as ctx:
+                        profile.installation_fingerprint()
+                    self.assertIn(label, str(ctx.exception))
+                    self.assertIn(str(target), str(ctx.exception))
+        # Both required files regular with no optional archive still works.
+        root = self._root("fp-no-script", script=False)
+        profile = RecordProfile(root, cache_root=self.base / "cache-no-script")
+        self.assertTrue(profile.installation_fingerprint())
+
     def test_script_archive_rejects_native_linked_ancestor(self):
         content = self.root / "Record/Content"
         moved = self.base / "moved-content"

@@ -401,9 +401,13 @@ class RecordProfile:
                     # The optional archive disappeared after it was resolved.
                     continue
                 raise ProfileError(f"cannot stat {label} file {path}: {exc}") from exc
-            if label == "script" and not stat.S_ISREG(info.st_mode):
-                # It was replaced by a non-regular file after resolution.
-                continue
+            if not stat.S_ISREG(info.st_mode):
+                if label == "script":
+                    # It was replaced by a non-regular file after resolution.
+                    continue
+                raise ProfileError(
+                    f"{label} file is not a regular file: {path}"
+                )
             records.append(
                 {
                     "kind": label,
