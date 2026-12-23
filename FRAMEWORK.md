@@ -329,6 +329,16 @@ game install with the game closed, launch the game to confirm the edited value
 appears, then run `uninstall --apply`; automated tests use synthetic packages
 and stand-in roots and never modify an installed game.
 
+`python -m moonanchor doctor` (or `moonanchor doctor`) prints a grouped,
+read-only diagnostic report for the detected installation, or for
+`--game-root`: executable/main-pak presence, optional `Script.uep`
+availability, profile/catalog/cache access, `repak` and Python availability,
+local install and cache state, and running-game status. It never writes to
+the installation or cache, never installs dependencies or cleans up files,
+performs no network requests, and reports only whether the pak encryption key
+is configured (never its value). A detected installation is not a
+full-release compatibility claim.
+
 ### 5. Community surface
 
 - stable imports from `moonanchor` plus documented CLI commands;

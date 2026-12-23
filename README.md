@@ -109,6 +109,7 @@ From the extracted folder, you can also run individual commands in PowerShell:
 .\moonanchor.exe install path\to\mod --apply
 .\moonanchor.exe update-mod path\to\newer.moonmod --apply
 .\moonanchor.exe uninstall <mod-id> --apply
+.\moonanchor.exe doctor
 .\moonanchor.exe self-update --check
 ```
 
@@ -137,6 +138,26 @@ python -m venv moonanchor-env
 From a source checkout, install the same command with `python -m pip install .`,
 or run it directly with `python -B -m moonanchor`. Release gates and the
 tagging procedure are documented in [docs/releasing.md](docs/releasing.md).
+
+### Check your setup
+
+Run the read-only doctor before building or installing:
+
+```powershell
+python -B -m moonanchor doctor
+```
+
+It reports the detected game root and required files, the optional
+`Script.uep`, asset catalog and cache access, `repak` and Python
+availability, local state, and whether the game is running. It never changes
+game files, installs dependencies, cleans the cache, or makes network
+requests, and it prints only whether the pak encryption key is configured -
+never the key. The exit status is `1` only when a check fails (for example,
+no installation was found).
+
+Use `--game-root`, `--state-dir`, and `--repak` to point it at explicit
+locations. Detecting an installation does not verify compatibility with the
+full game release; support remains limited to the documented demo layout.
 
 <a name="quick-start"></a>
 

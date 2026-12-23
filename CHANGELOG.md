@@ -5,6 +5,14 @@ All notable changes to MOON ANCHOR are documented here.
 ## [Unreleased]
 
 ### Added
+- `moonanchor doctor`: a grouped, read-only diagnostic command for the
+  detected Record installation. It reports required layout files, optional
+  `Script.uep` availability, profile/catalog/cache access, `repak` and
+  Python availability, local install and cache state, and running-game
+  status, with distinct ok/warn/unavailable/failed/skipped/unknown states and
+  actionable details. It never modifies the installation or cache, installs
+  dependencies, cleans up files, performs network requests, or prints the pak
+  encryption key.
 - Self-owned Unreal 4.27 sample project (`examples/unreal-sample`) with a
   portable C++17 manifest/content validation core shared by the Unreal loader
   and synthetic tests, a declarative JSON content import into fixed Unreal

@@ -6,6 +6,7 @@ never writes into the game installation; the asset cache must live outside it.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 import hashlib
 import json
 import os
@@ -44,19 +45,62 @@ _ENV_CATALOG = "MOONANCHOR_RECORD_CATALOG"
 _EXE_RELATIVE = Path("Record/Binaries/Win64/Record-Win64-Shipping.exe")
 _PAK_RELATIVE = Path("Record/Content/Paks/Record-WindowsNoEditor.pak")
 _SCRIPT_RELATIVE = Path("Record/Content/Script.uep")
-# The loose script archive is optional: ordinary asset workflows only need the
-# executable and the main pak. It is required only by the explicit script route.
-_REQUIRED_LAYOUT_FILES = (_EXE_RELATIVE, _PAK_RELATIVE)
+# The executable and main pak are required; the loose script archive is
+# optional and only used by the explicit script-archive route.
 _VDF_MAX_BYTES = 1024 * 1024
 _VDF_PATH_RE = re.compile(r'^\s*"path"\s+"((?:[^"\\]|\\.)*)"\s*$')
 
 
+@dataclass(frozen=True)
+class RecordLayout:
+    """Expected file paths for one Fate/EXTRA Record installation layout."""
+
+    root: Path
+    executable: Path
+    pak: Path
+    script_archive: Path
+
+
+def record_layout(root: str | os.PathLike[str]) -> RecordLayout:
+    """Return the expected Record layout paths without checking the filesystem.
+
+    The executable and main pak are required for profile use; the script
+    archive is optional and only used by the explicit script-archive route.
+    """
+    if not isinstance(root, (str, os.PathLike)) or not str(root):
+        raise ProfileError("game root must be a non-empty path")
+    base = Path(root)
+    return RecordLayout(
+        root=base,
+        executable=base / _EXE_RELATIVE,
+        pak=base / _PAK_RELATIVE,
+        script_archive=base / _SCRIPT_RELATIVE,
+    )
+
+
+def available_script_archive(root: str | os.PathLike[str]) -> Path | None:
+    """Return the loose script archive path when it is safely usable.
+
+    The archive must be a regular file reached without any link or junction
+    component, matching ``ScriptArchiveAssetSource`` validation.
+    """
+    candidate = record_layout(root).script_archive
+    try:
+        _assert_no_link_components(candidate, "loose script archive")
+        return candidate if candidate.is_file() else None
+    except (OSError, ScriptArchiveError):
+        return None
+
+
 def _has_record_layout(root: Path) -> bool:
     try:
-        return root.is_dir() and all(
-            (root / item).is_file() for item in _REQUIRED_LAYOUT_FILES
+        layout = record_layout(root)
+        return (
+            root.is_dir()
+            and layout.executable.is_file()
+            and layout.pak.is_file()
         )
-    except OSError:
+    except (OSError, ProfileError):
         return False
 
 
@@ -279,16 +323,16 @@ class RecordProfile:
             raise ProfileError("catalog must be an AssetCatalog or None")
         self._catalog = catalog
 
+        layout = record_layout(self.root)
         required = {
-            "executable": self.root / _EXE_RELATIVE,
-            "pak": self.root / _PAK_RELATIVE,
+            "executable": layout.executable,
+            "pak": layout.pak,
         }
         for label, path in required.items():
             if not path.is_file():
                 raise ProfileError(f"missing {label}: {path}")
         self.executable_path = required["executable"]
         self.pak_path = required["pak"]
-        self._script_archive_path = self.root / _SCRIPT_RELATIVE
         self._catalog_fingerprint: str | None = None
         if self._catalog is not None and self._can_refresh_catalog():
             self._catalog_fingerprint = self.installation_fingerprint()
@@ -314,12 +358,7 @@ class RecordProfile:
         available only when it is a regular file reached without any link or
         junction component, matching ``ScriptArchiveAssetSource`` validation.
         """
-        candidate = self._script_archive_path
-        try:
-            _assert_no_link_components(candidate, "loose script archive")
-            return candidate if candidate.is_file() else None
-        except (OSError, ScriptArchiveError):
-            return None
+        return available_script_archive(self.root)
 
     @property
     def has_script_archive(self) -> bool:

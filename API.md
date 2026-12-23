@@ -301,6 +301,20 @@ and support, and opens supported bundles through the same codecs as the
 creator. Extracted game content stays in the caller's local folder or
 `AssetCache`; project files store only references and hashes.
 
+## Diagnostics
+
+`moonanchor.doctor` backs the `moonanchor doctor` command:
+`run_doctor(*, game_root=None, state_dir=None, cache_root=None,
+repak_path=None, env=None, platform=None, steam_roots=None,
+processes=None)` runs every read-only check and returns a `DoctorReport`
+with `root`, `checks`, `checks_for(category)`, `overall_status`,
+`overall_text()`, and `render()`. Each `DiagnosticCheck` has a
+`category`, `name`, `status` (`ok`, `warn`, `unavailable`, `failed`,
+`skipped`, or `unknown`), and `detail`. The keyword arguments are
+injectable for tests. The command never writes to the installation or cache,
+installs dependencies, cleans up files, performs network requests, or prints
+the pak encryption key.
+
 ## CLI
 
 Run via the installed `moonanchor` console script or `python -m moonanchor
@@ -328,6 +342,7 @@ Run via the installed `moonanchor` console script or `python -m moonanchor
 - `catalog install <catalog.json-or-https-url> <mod-id> [--download] [--repak <exe>] [--game-root <dir>] [--state-dir <dir>] [--apply]`
 - `plugins list [--group <group>] [--json]`
 - `creator [--repak <exe>]`
+- `doctor [--game-root <dir>] [--state-dir <dir>] [--repak <exe>]`
 - `project validate <project>`
 - `project assets <project>`
 - `project export <project> --output <bundle> [--repak <exe>] [--overwrite]`

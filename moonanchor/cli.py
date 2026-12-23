@@ -148,6 +148,13 @@ def build_parser():
     )
     creator.add_argument("--repak", type=Path, default=None)
 
+    doctor = commands.add_parser(
+        "doctor",
+        help="check the Record installation, dependencies, cache, and runtime",
+    )
+    _add_location_arguments(doctor)
+    doctor.add_argument("--repak", type=Path, default=None)
+
     project = commands.add_parser(
         "project",
         help="validate, inspect, or export a Workbench project",
@@ -1154,6 +1161,18 @@ def _run_project(args) -> int:
     return 0
 
 
+def _run_doctor(args) -> int:
+    from .doctor import STATUS_FAILED, run_doctor
+
+    report = run_doctor(
+        game_root=args.game_root,
+        state_dir=args.state_dir,
+        repak_path=args.repak,
+    )
+    print(report.render(), end="")
+    return 1 if report.overall_status == STATUS_FAILED else 0
+
+
 def _run_creator(args) -> int:
     from .gui import GuiUnavailableError, run_creator
 
@@ -1205,6 +1224,8 @@ def main(argv=None):
             return _run_creator(args)
         if args.command == "project":
             return _run_project(args)
+        if args.command == "doctor":
+            return _run_doctor(args)
         if args.command == "build":
             return _run_build(args)
         if args.command == "preflight":
