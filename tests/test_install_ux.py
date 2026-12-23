@@ -525,6 +525,61 @@ class ProcessCheckTests(unittest.TestCase):
                 list(processes_module.iter_running_processes())
         self.assertIn("running-game check is unavailable", str(ctx.exception))
 
+    def test_scan_is_complete_for_normal_enumeration(self):
+        scan = processes_module.scan_running_game_processes(
+            self.root,
+            processes=lambda: (
+                (1, self.root / "a.exe"),
+                (2, self.other / "b.exe"),
+            ),
+        )
+        self.assertTrue(scan.complete)
+        self.assertIsNone(scan.reason)
+        self.assertEqual([item.pid for item in scan.matches], [1])
+
+    def test_scan_reports_incomplete_enumeration_with_partial_matches(self):
+        def partial():
+            yield 11, self.root / "found.exe"
+            raise processes_module.ProcessScanIncomplete(
+                "1 process image(s) could not be inspected"
+            )
+
+        scan = processes_module.scan_running_game_processes(
+            self.root, processes=partial
+        )
+        self.assertFalse(scan.complete)
+        self.assertIn("could not be inspected", scan.reason)
+        self.assertEqual(
+            [(item.pid, Path(item.executable).name) for item in scan.matches],
+            [(11, "found.exe")],
+        )
+        # find_running_game_processes keeps its best-effort contract.
+        matches = find_running_game_processes(self.root, processes=partial)
+        self.assertEqual([item.pid for item in matches], [11])
+
+    def test_scan_reports_process_next_failure_as_incomplete(self):
+        def truncated():
+            yield 5, self.root / "seen.exe"
+            raise processes_module.ProcessScanIncomplete(
+                "the process list ended before every entry was read"
+            )
+
+        scan = processes_module.scan_running_game_processes(
+            self.root, processes=truncated
+        )
+        self.assertFalse(scan.complete)
+        self.assertIn("process list ended", scan.reason)
+        self.assertEqual([item.pid for item in scan.matches], [5])
+
+    def test_scan_propagates_initial_enumeration_failure(self):
+        def broken():
+            raise processes_module.ProcessCheckError("cannot enumerate")
+
+        with self.assertRaises(ProcessCheckError):
+            processes_module.scan_running_game_processes(
+                self.root, processes=broken
+            )
+
     def test_ensure_raises_with_pid_and_close_instruction(self):
         ensure_game_not_running(self.root, processes=lambda: ())
         matches = lambda: (

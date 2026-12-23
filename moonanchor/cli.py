@@ -1162,7 +1162,7 @@ def _run_project(args) -> int:
 
 
 def _run_doctor(args) -> int:
-    from .doctor import STATUS_FAILED, run_doctor
+    from .doctor import READINESS_DEGRADED, READINESS_READY, run_doctor
 
     report = run_doctor(
         game_root=args.game_root,
@@ -1170,7 +1170,8 @@ def _run_doctor(args) -> int:
         repak_path=args.repak,
     )
     print(report.render(), end="")
-    return 1 if report.overall_status == STATUS_FAILED else 0
+    ready = report.readiness in (READINESS_READY, READINESS_DEGRADED)
+    return 0 if ready else 1
 
 
 def _run_creator(args) -> int:

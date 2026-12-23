@@ -57,9 +57,11 @@ from .paths import STATE_DIR_ENV, default_state_dir
 from .preview import render_preview
 from .processes import (
     ProcessCheckError,
+    ProcessScan,
     RunningProcess,
     ensure_game_not_running,
     find_running_game_processes,
+    scan_running_game_processes,
 )
 from .registry import (
     PLUGIN_ENTRY_POINT_GROUP,
@@ -134,6 +136,7 @@ __all__ = [
     "ProjectError",
     "ProjectPreset",
     "ProcessCheckError",
+    "ProcessScan",
     "RunningProcess",
     "STATE_DIR_ENV",
     "StagedBuild",
@@ -156,6 +159,7 @@ __all__ = [
     "preflight_mod",
     "read_validated_manifest",
     "render_preview",
+    "scan_running_game_processes",
     "stage_build",
     "validate",
 ]

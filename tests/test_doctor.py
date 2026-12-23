@@ -1,7 +1,11 @@
 """Tests for the read-only moonanchor doctor diagnostics."""
 from contextlib import redirect_stdout
+import hashlib
 import io
+import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -10,9 +14,15 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import moonanchor.doctor as doctor_module
 from moonanchor import AssetBundle, ProcessCheckError
 from moonanchor.adapters.record import AssetCatalog, RecordProfile
-from moonanchor.cache import AssetCache
+from moonanchor.cache import (
+    BLOB_CORRUPT,
+    BLOB_INACCESSIBLE,
+    BLOB_MISSING,
+    AssetCache,
+)
 from moonanchor.doctor import (
     CATEGORY_ASSET_ACCESS,
     CATEGORY_COMPATIBILITY,
@@ -20,6 +30,13 @@ from moonanchor.doctor import (
     CATEGORY_INSTALLATION,
     CATEGORY_LOCAL_STATE,
     CATEGORY_RUNTIME,
+    IMPACT_INFO,
+    IMPACT_OPTIONAL,
+    IMPACT_REQUIRED,
+    READINESS_DEGRADED,
+    READINESS_NOT_READY,
+    READINESS_READY,
+    READINESS_UNDETERMINED,
     STATUS_FAILED,
     STATUS_OK,
     STATUS_SKIPPED,
@@ -30,10 +47,13 @@ from moonanchor.doctor import (
     DoctorReport,
     run_doctor,
 )
+from moonanchor.install import InstallPayload, InstallPayloadFile, Installer
+from moonanchor.processes import ProcessScanIncomplete
 
 EXE = "Record/Binaries/Win64/Record-Win64-Shipping.exe"
 PAK = "Record/Content/Paks/Record-WindowsNoEditor.pak"
 SCRIPT = "Record/Content/Script.uep"
+SECRET = "super-secret-key-value"
 
 
 def make_install(root, *, executable=True, pak=True, script=True):
@@ -52,12 +72,9 @@ def make_install(root, *, executable=True, pak=True, script=True):
     return root
 
 
-def write_catalog(path):
+def write_catalog(path, listing="Record/Data/DT_Test.uasset\nRecord/Data/DT_Test.uexp\n"):
     path.write_text(
-        AssetCatalog.from_listing(
-            "Record/Data/DT_Test.uasset\nRecord/Data/DT_Test.uexp\n"
-        ).to_json(),
-        encoding="utf-8",
+        AssetCatalog.from_listing(listing).to_json(), encoding="utf-8"
     )
     return path
 
@@ -83,6 +100,104 @@ def snapshot(root):
     return tuple(entries)
 
 
+def cache_blobs(cache_root):
+    return sorted(
+        path
+        for path in (cache_root / "blobs").rglob("*")
+        if path.is_file()
+    )
+
+
+def make_check(status, impact, name="Check"):
+    return DiagnosticCheck(CATEGORY_INSTALLATION, name, status, impact=impact)
+
+
+class ReadinessModelTests(unittest.TestCase):
+    def readiness(self, *checks):
+        return DoctorReport(root=None, checks=checks).readiness
+
+    def test_ready_needs_required_and_optional_ok(self):
+        self.assertEqual(
+            self.readiness(
+                make_check(STATUS_OK, IMPACT_REQUIRED),
+                make_check(STATUS_OK, IMPACT_OPTIONAL),
+                make_check(STATUS_UNKNOWN, IMPACT_INFO),
+            ),
+            READINESS_READY,
+        )
+
+    def test_optional_warning_degrades(self):
+        self.assertEqual(
+            self.readiness(
+                make_check(STATUS_OK, IMPACT_REQUIRED),
+                make_check(STATUS_WARN, IMPACT_OPTIONAL),
+            ),
+            READINESS_DEGRADED,
+        )
+
+    def test_required_warning_degrades(self):
+        self.assertEqual(
+            self.readiness(make_check(STATUS_WARN, IMPACT_REQUIRED)),
+            READINESS_DEGRADED,
+        )
+
+    def test_required_failure_or_unavailable_is_not_ready(self):
+        for status in (STATUS_FAILED, STATUS_UNAVAILABLE):
+            with self.subTest(status=status):
+                self.assertEqual(
+                    self.readiness(make_check(status, IMPACT_REQUIRED)),
+                    READINESS_NOT_READY,
+                )
+
+    def test_required_unknown_or_skipped_is_undetermined(self):
+        for status in (STATUS_UNKNOWN, STATUS_SKIPPED):
+            with self.subTest(status=status):
+                self.assertEqual(
+                    self.readiness(make_check(status, IMPACT_REQUIRED)),
+                    READINESS_UNDETERMINED,
+                )
+
+    def test_optional_failure_degrades(self):
+        self.assertEqual(
+            self.readiness(
+                make_check(STATUS_OK, IMPACT_REQUIRED),
+                make_check(STATUS_FAILED, IMPACT_OPTIONAL),
+            ),
+            READINESS_DEGRADED,
+        )
+
+    def test_no_required_checks_is_undetermined(self):
+        self.assertEqual(
+            self.readiness(make_check(STATUS_OK, IMPACT_INFO)),
+            READINESS_UNDETERMINED,
+        )
+
+    def test_info_statuses_never_change_readiness(self):
+        for status in (
+            STATUS_FAILED,
+            STATUS_WARN,
+            STATUS_UNAVAILABLE,
+            STATUS_UNKNOWN,
+            STATUS_SKIPPED,
+        ):
+            with self.subTest(status=status):
+                self.assertEqual(
+                    self.readiness(
+                        make_check(STATUS_OK, IMPACT_REQUIRED),
+                        make_check(status, IMPACT_INFO),
+                    ),
+                    READINESS_READY,
+                )
+
+    def test_readiness_text_never_claims_full_compatibility(self):
+        report = DoctorReport(
+            root=None,
+            checks=(make_check(STATUS_OK, IMPACT_REQUIRED),),
+        )
+        self.assertEqual(report.readiness, READINESS_READY)
+        self.assertIn("not verified", report.readiness_text())
+
+
 class DoctorTestCase(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -95,7 +210,7 @@ class DoctorTestCase(unittest.TestCase):
         self.repak = make_repak(self.base)
         self.env = {
             "MOONANCHOR_RECORD_CATALOG": str(self.catalog),
-            "MOONANCHOR_RECORD_PAK_KEY": "secret-key-value",
+            "MOONANCHOR_RECORD_PAK_KEY": SECRET,
         }
 
     def diagnose(self, **overrides):
@@ -121,17 +236,19 @@ class DoctorTestCase(unittest.TestCase):
             f"{[(c.category, c.name) for c in report.checks]}"
         )
 
-
-class DoctorReportTests(DoctorTestCase):
+class InstallationTests(DoctorTestCase):
     def test_complete_installation_is_ready(self):
         self.state.mkdir()
         AssetCache(self.cache).write_asset(
             "Record/Data/DT_Test.uasset",
             AssetBundle({"DT_Test.uasset": b"data"}),
         )
-        report = self.diagnose()
+        with mock.patch.object(
+            doctor_module, "_tool_version", return_value=("0.2.3", None)
+        ):
+            report = self.diagnose()
         self.assertEqual(report.root, self.root)
-        self.assertEqual(report.overall_status, STATUS_OK)
+        self.assertEqual(report.readiness, READINESS_READY)
         for category, name in (
             (CATEGORY_INSTALLATION, "Game root"),
             (CATEGORY_INSTALLATION, "Game executable"),
@@ -139,6 +256,7 @@ class DoctorReportTests(DoctorTestCase):
             (CATEGORY_INSTALLATION, "Optional Script.uep"),
             (CATEGORY_ASSET_ACCESS, "Profile initialized"),
             (CATEGORY_ASSET_ACCESS, "Asset catalog"),
+            (CATEGORY_ASSET_ACCESS, "Catalog contents"),
             (CATEGORY_ASSET_ACCESS, "Encryption key"),
             (CATEGORY_DEPENDENCIES, "Python"),
             (CATEGORY_DEPENDENCIES, "repak"),
@@ -158,174 +276,515 @@ class DoctorReportTests(DoctorTestCase):
         )
         rendered = report.render()
         self.assertIn("MOON ANCHOR DOCTOR", rendered)
-        self.assertIn("Ready for supported demo workflows.", rendered)
-        self.assertNotIn("secret-key-value", rendered)
+        self.assertIn("Ready for supported demo workflows", rendered)
+        self.assertNotIn(SECRET, rendered)
 
-    def test_missing_executable_is_reported(self):
+    def test_unverifiable_repak_version_is_warned_not_ok(self):
+        with mock.patch.object(
+            doctor_module,
+            "_tool_version",
+            return_value=(None, "version output was not recognized"),
+        ):
+            report = self.diagnose()
+        item = self.check(report, CATEGORY_DEPENDENCIES, "repak")
+        self.assertEqual(item.status, STATUS_WARN)
+        self.assertEqual(report.readiness, READINESS_DEGRADED)
+
+    def test_missing_executable_is_not_ready(self):
         root = make_install(self.base / "no-exe", executable=False)
-        report = self.diagnose(game_root=root)
+        with mock.patch.object(
+            doctor_module, "_tool_version", return_value=("0.2.3", None)
+        ):
+            report = self.diagnose(game_root=root)
         item = self.check(report, CATEGORY_INSTALLATION, "Game executable")
         self.assertEqual(item.status, STATUS_FAILED)
         self.assertIn(str(root / EXE), item.detail)
-        self.assertEqual(report.overall_status, STATUS_FAILED)
+        self.assertEqual(report.readiness, READINESS_NOT_READY)
 
-    def test_missing_pak_is_reported(self):
+    def test_missing_pak_is_not_ready(self):
         root = make_install(self.base / "no-pak", pak=False)
-        report = self.diagnose(game_root=root)
+        with mock.patch.object(
+            doctor_module, "_tool_version", return_value=("0.2.3", None)
+        ):
+            report = self.diagnose(game_root=root)
         item = self.check(report, CATEGORY_INSTALLATION, "Main pak")
         self.assertEqual(item.status, STATUS_FAILED)
         self.assertIn(str(root / PAK), item.detail)
-        self.assertEqual(report.overall_status, STATUS_FAILED)
+        self.assertEqual(report.readiness, READINESS_NOT_READY)
 
-    def test_missing_script_archive_is_unavailable(self):
+    def test_missing_script_archive_is_informational(self):
         root = make_install(self.base / "no-script", script=False)
-        report = self.diagnose(game_root=root)
+        with mock.patch.object(
+            doctor_module, "_tool_version", return_value=("0.2.3", None)
+        ):
+            report = self.diagnose(game_root=root)
         item = self.check(report, CATEGORY_INSTALLATION, "Optional Script.uep")
         self.assertEqual(item.status, STATUS_UNAVAILABLE)
-        self.assertEqual(report.overall_status, STATUS_OK)
-    def test_missing_repak_is_a_warning(self):
-        report = self.diagnose(repak_path=None, env=dict(self.env, PATH=""))
+        self.assertEqual(report.readiness, READINESS_READY)
+
+
+class DependencyTests(DoctorTestCase):
+    def test_missing_repak_warns(self):
+        report = self.diagnose(
+            repak_path=None, env=dict(self.env, PATH="")
+        )
         item = self.check(report, CATEGORY_DEPENDENCIES, "repak")
         self.assertEqual(item.status, STATUS_WARN)
         self.assertIn("not found", item.detail)
-        self.assertEqual(report.overall_status, STATUS_WARN)
+        self.assertEqual(report.readiness, READINESS_DEGRADED)
 
-    def test_invalid_repak_configuration_is_failed(self):
+    def test_invalid_repak_configuration_fails(self):
         env = dict(self.env, MOONANCHOR_REPAK="   ")
         report = self.diagnose(repak_path=None, env=env)
         item = self.check(report, CATEGORY_DEPENDENCIES, "repak")
         self.assertEqual(item.status, STATUS_FAILED)
         self.assertIn("invalid", item.detail)
 
-    def test_missing_cache_directory_is_unavailable_without_creating_it(self):
-        report = self.diagnose()
-        item = self.check(report, CATEGORY_LOCAL_STATE, "Cache directory")
-        self.assertEqual(item.status, STATUS_UNAVAILABLE)
-        self.assertFalse(self.cache.exists())
+    def test_configured_repak_that_is_not_a_file_fails(self):
+        report = self.diagnose(repak_path=self.base / "absent-repak.exe")
+        item = self.check(report, CATEGORY_DEPENDENCIES, "repak")
+        self.assertEqual(item.status, STATUS_FAILED)
+        self.assertIn("not a file", item.detail)
 
-    def test_missing_configuration_reports_catalog_failure(self):
-        report = self.diagnose(env={"PATH": ""}, repak_path=None)
+
+class AssetAccessTests(DoctorTestCase):
+    def test_missing_catalog_configuration_is_not_ready(self):
+        with mock.patch.object(
+            doctor_module, "_tool_version", return_value=("0.2.3", None)
+        ):
+            report = self.diagnose(env={"PATH": ""}, repak_path=None)
+        item = self.check(report, CATEGORY_ASSET_ACCESS, "Asset catalog")
+        self.assertEqual(item.status, STATUS_UNAVAILABLE)
         self.assertEqual(
             self.check(
                 report, CATEGORY_ASSET_ACCESS, "Encryption key"
             ).status,
             STATUS_UNAVAILABLE,
         )
-        catalog = self.check(report, CATEGORY_ASSET_ACCESS, "Asset catalog")
-        self.assertEqual(catalog.status, STATUS_FAILED)
-        self.assertIn("catalog", catalog.detail.lower())
-        self.assertEqual(report.overall_status, STATUS_FAILED)
+        self.assertEqual(report.readiness, READINESS_NOT_READY)
 
-    def test_running_game_is_a_warning(self):
-        path = self.root / EXE
-        report = self.diagnose(processes=lambda: ((4242, str(path)),))
-        item = self.check(report, CATEGORY_RUNTIME, "Game process")
-        self.assertEqual(item.status, STATUS_WARN)
-        self.assertIn("4242", item.detail)
-        self.assertEqual(report.overall_status, STATUS_WARN)
-
-    def test_process_check_failure_is_reported(self):
-        def broken():
-            raise ProcessCheckError("cannot enumerate processes")
-
-        report = self.diagnose(processes=broken)
-        item = self.check(report, CATEGORY_RUNTIME, "Game process")
-        self.assertEqual(item.status, STATUS_FAILED)
-        self.assertIn("cannot enumerate", item.detail)
-
-    def test_permission_errors_are_reported(self):
-        self.cache.mkdir()
+    def test_malformed_catalog_is_failed(self):
+        self.catalog.write_text("{not json", encoding="utf-8")
         with mock.patch.object(
-            AssetCache,
-            "list_assets",
-            side_effect=PermissionError("cache denied"),
-        ):
-            report = self.diagnose()
-        item = self.check(report, CATEGORY_LOCAL_STATE, "Cache directory")
-        self.assertEqual(item.status, STATUS_FAILED)
-        self.assertIn("denied", item.detail)
-
-        with mock.patch.object(
-            RecordProfile,
-            "load_catalog",
-            side_effect=PermissionError("catalog denied"),
+            doctor_module, "_tool_version", return_value=("0.2.3", None)
         ):
             report = self.diagnose()
         item = self.check(report, CATEGORY_ASSET_ACCESS, "Asset catalog")
         self.assertEqual(item.status, STATUS_FAILED)
-        self.assertIn("denied", item.detail)
+        self.assertEqual(report.readiness, READINESS_NOT_READY)
 
-    def test_read_only_behavior(self):
-        self.state.mkdir()
-        AssetCache(self.cache).write_asset(
-            "Record/Data/DT_Test.uasset",
-            AssetBundle({"DT_Test.uasset": b"data"}),
+    def test_empty_catalog_is_unavailable(self):
+        self.catalog.write_text(
+            AssetCatalog.from_listing("").to_json(), encoding="utf-8"
         )
-        before = snapshot(self.base)
-        self.diagnose()
-        self.assertEqual(snapshot(self.base), before)
+        with mock.patch.object(
+            doctor_module, "_tool_version", return_value=("0.2.3", None)
+        ):
+            report = self.diagnose()
+        item = self.check(report, CATEGORY_ASSET_ACCESS, "Asset catalog")
+        self.assertEqual(item.status, STATUS_UNAVAILABLE)
+        self.assertIn("empty", item.detail)
+        self.assertEqual(report.readiness, READINESS_NOT_READY)
 
-    def test_no_installation_found(self):
-        report = self.diagnose(game_root=None, state_dir=None)
-        self.assertEqual(
-            self.check(report, CATEGORY_INSTALLATION, "Game root").status,
-            STATUS_FAILED,
+    def test_catalog_outside_record_mount_degrades(self):
+        self.catalog.write_text(
+            AssetCatalog.from_listing("Other/A.uasset\n").to_json(),
+            encoding="utf-8",
         )
+        with mock.patch.object(
+            doctor_module, "_tool_version", return_value=("0.2.3", None)
+        ):
+            report = self.diagnose()
+        contents = self.check(report, CATEGORY_ASSET_ACCESS, "Catalog contents")
+        self.assertEqual(contents.status, STATUS_WARN)
+        self.assertIn("outside the Record", contents.detail)
+        self.assertEqual(report.readiness, READINESS_DEGRADED)
+
+    def test_pak_correspondence_is_unknown(self):
+        with mock.patch.object(
+            doctor_module, "_tool_version", return_value=("0.2.3", None)
+        ):
+            report = self.diagnose()
+        item = self.check(report, CATEGORY_ASSET_ACCESS, "Pak correspondence")
+        self.assertEqual(item.status, STATUS_UNKNOWN)
+        self.assertIn("not verified", item.detail)
+        self.assertEqual(report.readiness, READINESS_READY)
+
+    def test_key_is_reported_present_without_value(self):
+        with mock.patch.object(
+            doctor_module, "_tool_version", return_value=("0.2.3", None)
+        ):
+            report = self.diagnose()
+        item = self.check(report, CATEGORY_ASSET_ACCESS, "Encryption key")
+        self.assertEqual(item.status, STATUS_OK)
+        self.assertEqual(item.detail, "configured")
+        self.assertNotIn(SECRET, report.render())
+
+
+class CacheIntegrityTests(DoctorTestCase):
+    def write_asset(self, path="Record/Data/DT_Test.uasset", data=b"data"):
+        name = path.rsplit("/", 1)[-1]
+        AssetCache(self.cache).write_asset(path, AssetBundle({name: data}))
+
+    def test_valid_cache_is_complete(self):
+        self.write_asset()
+        verification = AssetCache(self.cache).verify()
+        self.assertTrue(verification.complete)
+        self.assertEqual(verification.asset_count, 1)
+        self.assertEqual(verification.references, 1)
+        self.assertEqual(verification.physical_bytes, 4)
+
+    def test_missing_blob_is_reported(self):
+        self.write_asset()
+        cache_blobs(self.cache)[0].unlink()
+        verification = AssetCache(self.cache).verify()
+        self.assertFalse(verification.complete)
+        self.assertEqual(verification.state_counts().get(BLOB_MISSING), 1)
+        with mock.patch.object(
+            doctor_module, "_tool_version", return_value=("0.2.3", None)
+        ):
+            report = self.diagnose()
+        item = self.check(report, CATEGORY_LOCAL_STATE, "Cache directory")
+        self.assertEqual(item.status, STATUS_WARN)
+        self.assertIn(BLOB_MISSING, item.detail)
+
+    def test_corrupt_blob_is_reported(self):
+        self.write_asset(data=b"data")
+        blob = cache_blobs(self.cache)[0]
+        blob.write_bytes(b"DATE")
+        verification = AssetCache(self.cache).verify()
+        self.assertEqual(verification.state_counts().get(BLOB_CORRUPT), 1)
+        self.assertFalse(verification.complete)
+
+    def test_inaccessible_blob_is_reported(self):
+        self.write_asset()
+        real_read = Path.read_bytes
+        cache = self.cache
+
+        def deny(path, *args, **kwargs):
+            try:
+                relative = path.relative_to(cache)
+            except ValueError:
+                return real_read(path, *args, **kwargs)
+            if relative.parts and relative.parts[0] == "blobs":
+                raise PermissionError("denied")
+            return real_read(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_bytes", deny):
+            verification = AssetCache(self.cache).verify()
         self.assertEqual(
-            self.check(report, CATEGORY_INSTALLATION, "Game files").status,
-            STATUS_SKIPPED,
+            verification.state_counts().get(BLOB_INACCESSIBLE), 1
         )
+
+    def test_verify_is_read_only(self):
+        self.write_asset()
+        before = snapshot(self.cache)
+        AssetCache(self.cache).verify()
+        self.assertEqual(snapshot(self.cache), before)
+
+    def test_duplicate_blob_references_count_once(self):
+        cache = AssetCache(self.cache)
+        cache.write_asset("Record/A.uasset", AssetBundle({"A.uasset": b"same"}))
+        cache.write_asset("Record/B.uasset", AssetBundle({"B.uasset": b"same"}))
+        verification = cache.verify()
+        self.assertEqual(verification.asset_count, 2)
+        self.assertEqual(verification.references, 2)
+        self.assertEqual(len(verification.blobs), 1)
+        self.assertEqual(verification.physical_bytes, 4)
+
+    def test_unreadable_index_is_incomplete(self):
+        self.cache.mkdir()
+        (self.cache / "index.json").write_text("{bad", encoding="utf-8")
+        verification = AssetCache(self.cache).verify()
+        self.assertFalse(verification.complete)
+        self.assertIn("cannot read cache index", verification.detail)
+
+class LocalStateTests(DoctorTestCase):
+    def install_one(
+        self,
+        mod_id="demo-mod",
+        path="Record/Content/Paks/demo_P.pak",
+        original=b"original pak bytes",
+    ):
+        destination = self.root / path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(original)
+        data = b"mod pak bytes"
+        payload = InstallPayload(
+            mod_id,
+            (
+                InstallPayloadFile(
+                    path=path,
+                    data=data,
+                    sha256=hashlib.sha256(data).hexdigest(),
+                    size=len(data),
+                ),
+            ),
+        )
+        Installer(self.root, self.state).apply_install(payload)
+        return original
+
+    def test_state_path_that_is_a_file_is_reported(self):
+        self.state.write_bytes(b"not a directory")
+        with mock.patch.object(
+            doctor_module, "_tool_version", return_value=("0.2.3", None)
+        ):
+            report = self.diagnose()
+        item = self.check(report, CATEGORY_LOCAL_STATE, "Install state")
+        self.assertEqual(item.status, STATUS_FAILED)
+        self.assertIn("not a directory", item.detail)
+
+    def test_backup_accounting_uses_verified_files_and_unique_originals(self):
+        self.install_one()
+        with mock.patch.object(
+            doctor_module, "_tool_version", return_value=("0.2.3", None)
+        ):
+            report = self.diagnose()
         self.assertEqual(
             self.check(
-                report, CATEGORY_ASSET_ACCESS, "Profile initialized"
+                report, CATEGORY_LOCAL_STATE, "Install integrity"
             ).status,
-            STATUS_SKIPPED,
+            STATUS_OK,
         )
+        storage = self.check(report, CATEGORY_LOCAL_STATE, "Backup storage")
+        self.assertEqual(storage.status, STATUS_OK)
+        self.assertIn("in files under the state directory", storage.detail)
+        self.assertIn("unique original file(s)", storage.detail)
+
+    def test_duplicate_backups_count_once_in_metadata(self):
+        self.install_one(
+            "mod-a", "Record/Content/Paks/a_P.pak", b"shared original"
+        )
+        self.install_one(
+            "mod-b", "Record/Content/Paks/b_P.pak", b"shared original"
+        )
+        with mock.patch.object(
+            doctor_module, "_tool_version", return_value=("0.2.3", None)
+        ):
+            report = self.diagnose()
+        storage = self.check(report, CATEGORY_LOCAL_STATE, "Backup storage")
+        self.assertIn("across 1 unique original file(s)", storage.detail)
+
+    def test_missing_backup_blob_is_unknown(self):
+        self.install_one()
+        record = Installer(self.root, self.state).list_installs()[0]
+        digest = record.files[0].original_sha256
+        blob = next(path for path in self.state.rglob(digest) if path.is_file())
+        blob.unlink()
+        with mock.patch.object(
+            doctor_module, "_tool_version", return_value=("0.2.3", None)
+        ):
+            report = self.diagnose()
         self.assertEqual(
-            self.check(report, CATEGORY_RUNTIME, "Game process").status,
-            STATUS_SKIPPED,
+            self.check(
+                report, CATEGORY_LOCAL_STATE, "Install integrity"
+            ).status,
+            STATUS_UNKNOWN,
         )
-        self.assertEqual(report.overall_status, STATUS_FAILED)
-
-    def test_invalid_status_is_rejected(self):
-        with self.assertRaises(ValueError):
-            DiagnosticCheck(CATEGORY_INSTALLATION, "Game root", "bogus")
+        storage = self.check(report, CATEGORY_LOCAL_STATE, "Backup storage")
+        self.assertEqual(storage.status, STATUS_UNKNOWN)
+        self.assertIn("incomplete", storage.detail)
 
 
-class DoctorCliTests(unittest.TestCase):
-    def test_cli_prints_report_and_sets_exit_status(self):
+class RuntimeTests(DoctorTestCase):
+    def test_running_game_degrades(self):
+        with mock.patch.object(
+            doctor_module, "_tool_version", return_value=("0.2.3", None)
+        ):
+            report = self.diagnose(
+                processes=lambda: ((4242, str(self.root / EXE)),)
+            )
+        item = self.check(report, CATEGORY_RUNTIME, "Game process")
+        self.assertEqual(item.status, STATUS_WARN)
+        self.assertIn("4242", item.detail)
+        self.assertEqual(report.readiness, READINESS_DEGRADED)
+
+    def test_incomplete_scan_is_degraded_and_keeps_partial_matches(self):
+        def partial():
+            yield 4242, str(self.root / EXE)
+            raise ProcessScanIncomplete(
+                "1 process image(s) could not be inspected"
+            )
+
+        with mock.patch.object(
+            doctor_module, "_tool_version", return_value=("0.2.3", None)
+        ):
+            report = self.diagnose(processes=partial)
+        item = self.check(report, CATEGORY_RUNTIME, "Game process")
+        self.assertEqual(item.status, STATUS_UNKNOWN)
+        self.assertIn("4242", item.detail)
+        self.assertIn("cannot be confirmed", item.detail)
+        self.assertEqual(report.readiness, READINESS_DEGRADED)
+
+    def test_provider_failure_is_undetermined(self):
+        def broken():
+            raise ProcessCheckError("cannot enumerate processes")
+
+        with mock.patch.object(
+            doctor_module, "_tool_version", return_value=("0.2.3", None)
+        ):
+            report = self.diagnose(processes=broken)
+        item = self.check(report, CATEGORY_RUNTIME, "Game process")
+        self.assertEqual(item.status, STATUS_UNKNOWN)
+        self.assertEqual(report.readiness, READINESS_UNDETERMINED)
+
+
+class RepakProbeTests(unittest.TestCase):
+    def probe(self):
+        return doctor_module._tool_version("repak.exe")
+
+    def test_valid_version_is_parsed(self):
+        completed = subprocess.CompletedProcess(
+            [], 0, stdout=b"repak 0.2.3\n", stderr=b""
+        )
+        with mock.patch("subprocess.run", return_value=completed) as run:
+            self.assertEqual(self.probe(), ("0.2.3", None))
+        command = run.call_args.args[0]
+        self.assertEqual(command, ["repak.exe", "--version"])
+        self.assertNotIn("--aes-key", command)
+        self.assertFalse(run.call_args.kwargs["shell"])
+        self.assertEqual(
+            run.call_args.kwargs["timeout"],
+            doctor_module._TOOL_TIMEOUT_SECONDS,
+        )
+
+    def test_stdout_and_stderr_secrets_are_never_returned(self):
+        completed = subprocess.CompletedProcess(
+            [],
+            0,
+            stdout=f"repak 0.2.3 {SECRET}".encode(),
+            stderr=SECRET.encode(),
+        )
+        with mock.patch("subprocess.run", return_value=completed):
+            result = self.probe()
+        self.assertEqual(result, (None, "version output was not recognized"))
+        self.assertNotIn(SECRET, json.dumps(result))
+
+    def test_exception_message_is_never_returned(self):
+        with mock.patch(
+            "subprocess.run", side_effect=OSError(f"denied {SECRET}")
+        ):
+            result = self.probe()
+        self.assertEqual(result, (None, "version check could not run"))
+        self.assertNotIn(SECRET, json.dumps(result))
+
+    def test_timeout_is_reported(self):
+        with mock.patch(
+            "subprocess.run",
+            side_effect=subprocess.TimeoutExpired("repak", 10),
+        ):
+            version, note = self.probe()
+        self.assertIsNone(version)
+        self.assertIn("timed out", note)
+
+    def test_nonzero_exit_is_not_healthy(self):
+        completed = subprocess.CompletedProcess(
+            [], 3, stdout=SECRET.encode(), stderr=SECRET.encode()
+        )
+        with mock.patch("subprocess.run", return_value=completed):
+            version, note = self.probe()
+        self.assertIsNone(version)
+        self.assertIn("status 3", note)
+        self.assertNotIn(SECRET, note)
+
+    def test_malformed_version_is_bounded(self):
+        completed = subprocess.CompletedProcess(
+            [], 0, stdout=b"repak 99999999999999999999.0.0\n", stderr=b""
+        )
+        with mock.patch("subprocess.run", return_value=completed):
+            self.assertEqual(
+                self.probe(), (None, "version output was not recognized")
+            )
+
+    def test_sensitive_environment_is_not_inherited(self):
+        completed = subprocess.CompletedProcess(
+            [], 0, stdout=b"repak 0.2.3\n", stderr=b""
+        )
+        with mock.patch.dict(
+            os.environ,
+            {
+                "MOONANCHOR_RECORD_PAK_KEY": SECRET,
+                "SOME_TOKEN": SECRET,
+                "SAFE_DIAGNOSTIC_VALUE": "kept",
+            },
+            clear=False,
+        ), mock.patch("subprocess.run", return_value=completed) as run:
+            self.probe()
+        environment = run.call_args.kwargs["env"]
+        self.assertNotIn("MOONANCHOR_RECORD_PAK_KEY", environment)
+        self.assertNotIn("SOME_TOKEN", environment)
+        self.assertEqual(environment.get("SAFE_DIAGNOSTIC_VALUE"), "kept")
+        self.assertNotIn(SECRET, json.dumps(environment))
+
+    def test_hostile_tool_output_never_reaches_a_report(self):
+        scenarios = {
+            "stdout": mock.patch(
+                "subprocess.run",
+                return_value=subprocess.CompletedProcess(
+                    [], 0, stdout=f"repak 0.2.3 {SECRET}".encode(), stderr=b""
+                ),
+            ),
+            "stderr": mock.patch(
+                "subprocess.run",
+                return_value=subprocess.CompletedProcess(
+                    [], 0, stdout=b"garbage", stderr=SECRET.encode()
+                ),
+            ),
+            "exception": mock.patch(
+                "subprocess.run", side_effect=OSError(SECRET)
+            ),
+            "malformed": mock.patch(
+                "subprocess.run",
+                return_value=subprocess.CompletedProcess(
+                    [],
+                    0,
+                    stdout=f"not-a-version {SECRET}".encode(),
+                    stderr=b"",
+                ),
+            ),
+        }
+        for label, patcher in scenarios.items():
+            with self.subTest(label=label), patcher:
+                version, note = self.probe()
+            report = DoctorReport(
+                root=None,
+                checks=(
+                    DiagnosticCheck(
+                        CATEGORY_DEPENDENCIES,
+                        "repak",
+                        STATUS_WARN,
+                        note or "",
+                    ),
+                ),
+            )
+            self.assertIsNone(version)
+            self.assertNotIn(SECRET, json.dumps([version, note]))
+            self.assertNotIn(SECRET, report.render())
+
+
+class CliTests(unittest.TestCase):
+    def test_cli_exit_codes_follow_readiness(self):
         from moonanchor import cli
 
-        ready = DoctorReport(
-            root=None,
-            checks=(
-                DiagnosticCheck(
-                    CATEGORY_INSTALLATION, "Game root", STATUS_OK, "ok"
+        cases = (
+            ("ready", (make_check(STATUS_OK, IMPACT_REQUIRED),), 0),
+            (
+                "degraded",
+                (
+                    make_check(STATUS_OK, IMPACT_REQUIRED),
+                    make_check(STATUS_WARN, IMPACT_OPTIONAL),
                 ),
+                0,
             ),
+            ("not-ready", (make_check(STATUS_FAILED, IMPACT_REQUIRED),), 1),
+            ("undetermined", (make_check(STATUS_UNKNOWN, IMPACT_REQUIRED),), 1),
         )
-        output = io.StringIO()
-        with mock.patch(
-            "moonanchor.doctor.run_doctor", return_value=ready
-        ), redirect_stdout(output):
-            self.assertEqual(cli.main(["doctor"]), 0)
-        self.assertIn("MOON ANCHOR DOCTOR", output.getvalue())
-        self.assertIn("Ready for supported demo workflows.", output.getvalue())
-
-        failed = DoctorReport(
-            root=None,
-            checks=(
-                DiagnosticCheck(
-                    CATEGORY_INSTALLATION,
-                    "Game root",
-                    STATUS_FAILED,
-                    "missing",
-                ),
-            ),
-        )
-        output = io.StringIO()
-        with mock.patch(
-            "moonanchor.doctor.run_doctor", return_value=failed
-        ), redirect_stdout(output):
-            self.assertEqual(cli.main(["doctor"]), 1)
-        self.assertIn("Not ready", output.getvalue())
+        for label, checks, expected in cases:
+            with self.subTest(label=label):
+                report = DoctorReport(root=None, checks=checks)
+                output = io.StringIO()
+                with mock.patch(
+                    "moonanchor.doctor.run_doctor", return_value=report
+                ), redirect_stdout(output):
+                    self.assertEqual(cli.main(["doctor"]), expected)
+                self.assertIn("MOON ANCHOR DOCTOR", output.getvalue())

@@ -25,6 +25,7 @@ from ...contracts import (
 from .catalog import AssetCatalog, CatalogError
 from .repak import RepakCli
 from .source import (
+    MAX_SCRIPT_ARCHIVE_BYTES,
     CatalogAssetSource,
     ScriptArchiveAssetSource,
     ScriptArchiveError,
@@ -82,12 +83,16 @@ def available_script_archive(root: str | os.PathLike[str]) -> Path | None:
     """Return the loose script archive path when it is safely usable.
 
     The archive must be a regular file reached without any link or junction
-    component, matching ``ScriptArchiveAssetSource`` validation.
+    component and within the ``ScriptArchiveAssetSource`` size limit.
     """
     candidate = record_layout(root).script_archive
     try:
         _assert_no_link_components(candidate, "loose script archive")
-        return candidate if candidate.is_file() else None
+        if not candidate.is_file():
+            return None
+        if candidate.stat().st_size > MAX_SCRIPT_ARCHIVE_BYTES:
+            return None
+        return candidate
     except (OSError, ScriptArchiveError):
         return None
 

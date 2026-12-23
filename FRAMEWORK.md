@@ -332,12 +332,20 @@ and stand-in roots and never modify an installed game.
 `python -m moonanchor doctor` (or `moonanchor doctor`) prints a grouped,
 read-only diagnostic report for the detected installation, or for
 `--game-root`: executable/main-pak presence, optional `Script.uep`
-availability, profile/catalog/cache access, `repak` and Python availability,
-local install and cache state, and running-game status. It never writes to
-the installation or cache, never installs dependencies or cleans up files,
-performs no network requests, and reports only whether the pak encryption key
-is configured (never its value). A detected installation is not a
-full-release compatibility claim.
+availability, profile initialization, catalog usability, cache integrity
+(existence, size, and SHA-256 of every referenced blob), `repak` and Python
+availability, verified install and backup state, and running-game status.
+Each check is `ok`, `warn`, `unavailable`, `failed`, `skipped`, or
+`unknown` and carries an impact (`required`, `optional`, or `info`) that
+feeds an explicit readiness model: ready, degraded, not-ready, or
+undetermined. Unknown, unavailable, and skipped results are never treated as
+success. It never writes to the installation or cache, never installs
+dependencies or cleans up files, performs no network requests, and reports
+only whether the pak encryption key is configured (never its value). Its
+`repak --version` probe uses a short timeout, no encryption key, and a
+sanitized environment. A detected installation is not a full-release
+compatibility claim, and the external repak executable itself remains
+user-supplied code whose behavior MOON ANCHOR cannot guarantee.
 
 ### 5. Community surface
 

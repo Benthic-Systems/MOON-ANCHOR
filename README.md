@@ -152,12 +152,16 @@ It reports the detected game root and required files, the optional
 availability, local state, and whether the game is running. It never changes
 game files, installs dependencies, cleans the cache, or makes network
 requests, and it prints only whether the pak encryption key is configured -
-never the key. The exit status is `1` only when a check fails (for example,
-no installation was found).
+never the key. The summary is one of ready, degraded, not-ready, or
+undetermined; the exit status is `1` for not-ready or undetermined and `0`
+for ready or degraded.
 
 Use `--game-root`, `--state-dir`, and `--repak` to point it at explicit
 locations. Detecting an installation does not verify compatibility with the
 full game release; support remains limited to the documented demo layout.
+The repak probe runs an external program you configure: MOON ANCHOR bounds
+it and strips likely secrets from its environment, but cannot guarantee the
+behavior of an arbitrary executable or of paths on remote filesystems.
 
 <a name="quick-start"></a>
 

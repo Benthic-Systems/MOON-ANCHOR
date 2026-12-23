@@ -9,11 +9,13 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from contextlib import contextmanager
+from dataclasses import dataclass
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import stat
 import tempfile
 import threading
 import time
@@ -34,6 +36,10 @@ _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
 _MAX_INDEX_BYTES = 64 * 1024 * 1024
 _THREAD_LOCK = threading.RLock()
 _LOCK_TIMEOUT = 30.0
+BLOB_VALID = "valid"
+BLOB_MISSING = "missing"
+BLOB_CORRUPT = "corrupt"
+BLOB_INACCESSIBLE = "inaccessible"
 
 
 def _is_int(value: object) -> bool:
@@ -113,6 +119,43 @@ def _atomic_write(path: Path, data: bytes) -> None:
         except OSError:
             pass
         raise
+
+
+@dataclass(frozen=True)
+class CacheBlobReport:
+    """Read-only integrity result for one unique cached blob."""
+
+    digest: str
+    size: int
+    state: str
+    detail: str = ""
+
+
+@dataclass(frozen=True)
+class CacheVerification:
+    """Read-only integrity summary for a whole asset cache."""
+
+    asset_count: int
+    references: int
+    blobs: tuple[CacheBlobReport, ...]
+    complete: bool
+    detail: str = ""
+
+    def blobs_in_state(self, state: str) -> tuple[CacheBlobReport, ...]:
+        return tuple(blob for blob in self.blobs if blob.state == state)
+
+    def state_counts(self) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for blob in self.blobs:
+            counts[blob.state] = counts.get(blob.state, 0) + 1
+        return counts
+
+    @property
+    def physical_bytes(self) -> int:
+        """Bytes of unique blobs verified as valid (actual storage)."""
+        return sum(
+            blob.size for blob in self.blobs if blob.state == BLOB_VALID
+        )
 
 
 class AssetCache:
@@ -323,6 +366,97 @@ class AssetCache:
             raise CacheError(f"cache bundle digest mismatch for {path!r}")
         return bundle
 
+
+    def _verify_blob(self, digest: str, size: int) -> CacheBlobReport:
+        blob_path = self._blob_path(digest)
+        try:
+            if blob_path.is_symlink():
+                return CacheBlobReport(
+                    digest, size, BLOB_INACCESSIBLE, "blob is a symbolic link"
+                )
+            info = blob_path.stat()
+        except FileNotFoundError:
+            return CacheBlobReport(digest, size, BLOB_MISSING, "blob is missing")
+        except OSError as exc:
+            return CacheBlobReport(
+                digest, size, BLOB_INACCESSIBLE, f"cannot inspect blob: {exc}"
+            )
+        if not stat.S_ISREG(info.st_mode):
+            return CacheBlobReport(
+                digest, size, BLOB_INACCESSIBLE, "blob is not a regular file"
+            )
+        if info.st_size != size:
+            return CacheBlobReport(
+                digest,
+                size,
+                BLOB_CORRUPT,
+                f"size mismatch: metadata {size}, file {info.st_size}",
+            )
+        try:
+            data = blob_path.read_bytes()
+        except OSError as exc:
+            return CacheBlobReport(
+                digest, size, BLOB_INACCESSIBLE, f"cannot read blob: {exc}"
+            )
+        if len(data) != size:
+            return CacheBlobReport(
+                digest, size, BLOB_CORRUPT, "read size does not match metadata"
+            )
+        if hashlib.sha256(data).hexdigest() != digest:
+            return CacheBlobReport(digest, size, BLOB_CORRUPT, "SHA-256 mismatch")
+        return CacheBlobReport(digest, size, BLOB_VALID)
+
+    def verify(self) -> CacheVerification:
+        """Read-only integrity scan of every blob referenced by the index.
+
+        Checks existence, regular-file type, size, and SHA-256 for each unique
+        blob and never repairs, deletes, or rewrites anything. Duplicate
+        references are counted once for physical storage.
+        """
+        try:
+            index = self._load_index()
+        except (CacheError, ContractError) as exc:
+            return CacheVerification(
+                asset_count=0,
+                references=0,
+                blobs=(),
+                complete=False,
+                detail=f"cannot read cache index: {exc}",
+            )
+        sizes: dict[str, int] = {}
+        references = 0
+        inconsistent: set[str] = set()
+        for record in index["assets"].values():
+            for file_record in record["files"].values():
+                references += 1
+                digest = file_record["sha256"]
+                size = file_record["size"]
+                previous = sizes.get(digest)
+                if previous is not None and previous != size:
+                    inconsistent.add(digest)
+                else:
+                    sizes.setdefault(digest, size)
+        blobs = tuple(
+            self._verify_blob(digest, size)
+            for digest, size in sorted(sizes.items())
+        )
+        complete = (
+            not inconsistent
+            and all(blob.state == BLOB_VALID for blob in blobs)
+        )
+        detail = ""
+        if inconsistent:
+            detail = (
+                f"{len(inconsistent)} blob(s) have inconsistent size metadata"
+            )
+        return CacheVerification(
+            asset_count=len(index["assets"]),
+            references=references,
+            blobs=blobs,
+            complete=complete,
+            detail=detail,
+        )
+
     def read_asset(self, path: str) -> AssetBundle:
         """Load and verify a cached bundle; raise ``ContractError`` if absent."""
         validate_asset_path(path)
@@ -386,4 +520,13 @@ class AssetCache:
         return iter(self.list_assets())
 
 
-__all__ = ["AssetCache", "CacheError"]
+__all__ = [
+    "AssetCache",
+    "BLOB_CORRUPT",
+    "BLOB_INACCESSIBLE",
+    "BLOB_MISSING",
+    "BLOB_VALID",
+    "CacheBlobReport",
+    "CacheError",
+    "CacheVerification",
+]

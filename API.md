@@ -90,7 +90,14 @@ from moonanchor import LoadedMod, ContentRecord
   `RunningProcess` entries whose executable/mappings are below the game root
   (Windows Toolhelp32, Linux `/proc` including Wine/Proton cmdline/maps,
   macOS `libproc` via `ctypes`; unsupported platforms and enumeration failures
-  fail closed).
+  fail closed). This keeps its best-effort tuple contract for existing
+  callers.
+- `scan_running_game_processes(game_root, *, processes=None)` -
+  `ProcessScan` with `matches` (partial matches are preserved), `complete`,
+  and `reason`. A provider reports partial enumeration by raising
+  `ProcessScanIncomplete` after yielding what it could inspect; the Windows
+  provider does so when a process image is inaccessible or the process list
+  ends before every entry was read.
 - `ensure_game_not_running(game_root, *, processes=None)` -
   `ProcessCheckError` when a visible game process is running.
 - `RunningProcess`, `ProcessCheckError`.
@@ -117,7 +124,14 @@ by `moonanchor self-update` and the desktop window:
 ## Assets and adapters
 
 - `AssetBundle`, `AssetInfo`, `AssetSource`.
-- `AssetCache`, `CacheError`.
+- `AssetCache`, `CacheError` - the local SHA-256 blob cache.
+  `AssetCache.verify()` is a read-only integrity scan returning
+  `CacheVerification` (`asset_count`, `references`, `blobs`, `complete`,
+  `detail`, `physical_bytes`, `state_counts()`); each `CacheBlobReport`
+  is `valid`, `missing`, `corrupt`, or `inaccessible` (constants
+  `BLOB_VALID`, `BLOB_MISSING`, `BLOB_CORRUPT`, `BLOB_INACCESSIBLE`).
+  Duplicate references are counted once for physical storage, and nothing is
+  repaired, deleted, or rewritten.
 - `Codec`, `GameProfile`, `ModOperation`.
 - `OperationConflictHandler`, `OperationDiagnosticHandler`,
   `OperationHandler`, `OperationPayloadHandler` (optional
@@ -174,8 +188,9 @@ loose-file installer backup/restore path; patch-pak packaging rejects that
 target.
 
 `RecordProfile.script_archive_path` is a read-only property with return
-type `Path | None`: the loose path only while a regular file exists there
-without any link or junction ancestor, otherwise `None`. Assigning to it is
+type `Path | None`: the loose path only while a regular file within
+`MAX_SCRIPT_ARCHIVE_BYTES` exists there without any link or junction
+ancestor, otherwise `None`. Assigning to it is
 not supported, and availability is evaluated against the current filesystem
 state on every access rather than snapshotted when the profile is constructed.
 `RecordProfile.has_script_archive` reflects that same current availability.
@@ -307,13 +322,22 @@ creator. Extracted game content stays in the caller's local folder or
 `run_doctor(*, game_root=None, state_dir=None, cache_root=None,
 repak_path=None, env=None, platform=None, steam_roots=None,
 processes=None)` runs every read-only check and returns a `DoctorReport`
-with `root`, `checks`, `checks_for(category)`, `overall_status`,
-`overall_text()`, and `render()`. Each `DiagnosticCheck` has a
+with `root`, `checks`, `checks_for(category)`, `readiness`,
+`readiness_text()`, and `render()`. Each `DiagnosticCheck` has a
 `category`, `name`, `status` (`ok`, `warn`, `unavailable`, `failed`,
-`skipped`, or `unknown`), and `detail`. The keyword arguments are
-injectable for tests. The command never writes to the installation or cache,
-installs dependencies, cleans up files, performs network requests, or prints
-the pak encryption key.
+`skipped`, or `unknown`), `detail`, and `impact` (`required`,
+`optional`, or `info`). Readiness is `ready` when every required and
+optional check is `ok`, `degraded` when a required check warns or an
+optional check is not `ok`, `not-ready` when a required check failed or is
+unavailable, and `undetermined` when a required check is unknown or skipped
+(or no required check ran). Informational checks, including full-release
+compatibility (`unknown`), never change readiness. The keyword arguments
+are injectable for tests. The command never writes to the installation or
+cache, installs dependencies, cleans up files, performs network requests, or
+prints the pak encryption key. Its only subprocess is a bounded
+`repak --version` probe run without an encryption key and with sensitive
+environment variables removed; raw tool output is never included in the
+report.
 
 ## CLI
 

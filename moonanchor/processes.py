@@ -112,6 +112,9 @@ def _is_wine_or_proton_process(
     return False
 
 
+_ERROR_NO_MORE_FILES = 18
+
+
 def _iter_windows_processes() -> Iterator[tuple[int, tuple[str, ...]]]:
     if sys.platform != "win32":
         return
@@ -181,6 +184,8 @@ def _iter_windows_processes() -> Iterator[tuple[int, tuple[str, ...]]]:
                 "cannot enumerate running processes on Windows; "
                 "close the game before applying changes"
             )
+        inaccessible = 0
+        truncated = False
         while True:
             pid = int(entry.th32ProcessID)
             if pid:
@@ -198,10 +203,27 @@ def _iter_windows_processes() -> Iterator[tuple[int, tuple[str, ...]]]:
                             ctypes.byref(size),
                         ):
                             yield pid, (buffer.value,)
+                        else:
+                            inaccessible += 1
                     finally:
                         kernel32.CloseHandle(handle)
+                else:
+                    inaccessible += 1
             if not kernel32.Process32NextW(snapshot, ctypes.byref(entry)):
+                if ctypes.get_last_error() != _ERROR_NO_MORE_FILES:
+                    truncated = True
                 break
+        reasons = []
+        if truncated:
+            reasons.append(
+                "the process list ended before every entry was read"
+            )
+        if inaccessible:
+            reasons.append(
+                f"{inaccessible} process image(s) could not be inspected"
+            )
+        if reasons:
+            raise ProcessScanIncomplete("; ".join(reasons))
     finally:
         kernel32.CloseHandle(snapshot)
 
@@ -421,16 +443,36 @@ def _iter_candidates(value: object) -> tuple[object, ...]:
     return ()
 
 
-def find_running_game_processes(
+@dataclass(frozen=True)
+class ProcessScan:
+    """Result of one running-game process scan.
+
+    complete is False when the platform provider could not inspect every
+    process (for example an inaccessible process image on Windows). Matches
+    found before the provider stopped are preserved, but an incomplete scan
+    is never proof that the game is not running.
+    """
+
+    matches: tuple[RunningProcess, ...]
+    complete: bool = True
+    reason: str | None = None
+
+
+class ProcessScanIncomplete(ProcessCheckError):
+    """Raised by a process provider after partial results, marking the scan incomplete."""
+
+
+def scan_running_game_processes(
     game_root: str | os.PathLike[str],
     *,
     processes: Callable[[], Iterable[tuple[int, object]]] | None = None,
-) -> tuple[RunningProcess, ...]:
-    """Return visible processes whose executable/mappings use ``game_root``."""
+) -> ProcessScan:
+    """Return matches plus whether the provider could enumerate completely."""
     root_key = _normalize_path(game_root)
     provider = iter_running_processes if processes is None else processes
     matches: list[RunningProcess] = []
     seen_pids: set[int] = set()
+    incomplete: str | None = None
     try:
         entries = provider()
         for entry in entries:
@@ -459,6 +501,8 @@ def find_running_game_processes(
                 seen_pids.add(pid)
                 matches.append(RunningProcess(pid=pid, executable=text))
                 break
+    except ProcessScanIncomplete as exc:
+        incomplete = str(exc) or "process enumeration was incomplete"
     except ProcessCheckError:
         raise
     except OSError as exc:
@@ -467,7 +511,27 @@ def find_running_game_processes(
             "close the game before applying changes"
         ) from exc
     matches.sort(key=lambda item: (item.pid, os.path.normcase(item.executable)))
-    return tuple(matches)
+    return ProcessScan(
+        matches=tuple(matches),
+        complete=incomplete is None,
+        reason=incomplete,
+    )
+
+
+def find_running_game_processes(
+    game_root: str | os.PathLike[str],
+    *,
+    processes: Callable[[], Iterable[tuple[int, object]]] | None = None,
+) -> tuple[RunningProcess, ...]:
+    """Return visible processes whose executable/mappings use the game root.
+
+    This stays best-effort for compatibility with existing callers: a provider
+    may stop early after yielding partial results. Use
+    scan_running_game_processes when completeness must be reported.
+    """
+    return scan_running_game_processes(
+        game_root, processes=processes
+    ).matches
 
 
 def ensure_game_not_running(
@@ -494,8 +558,11 @@ def ensure_game_not_running(
 
 __all__ = [
     "ProcessCheckError",
+    "ProcessScan",
+    "ProcessScanIncomplete",
     "RunningProcess",
     "ensure_game_not_running",
     "find_running_game_processes",
     "iter_running_processes",
+    "scan_running_game_processes",
 ]
