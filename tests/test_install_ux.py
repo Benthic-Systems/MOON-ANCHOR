@@ -260,6 +260,36 @@ class RecordGameDiscoveryTests(unittest.TestCase):
                         env={"MOONANCHOR_RECORD_DIR": value}
                     )
 
+    def test_script_archive_is_optional_for_discovery(self):
+        game = self.make_game(self.base / "no script", complete=False)
+        self.assertEqual(
+            find_record_game_roots(env={"MOONANCHOR_RECORD_DIR": str(game)}),
+            (game.resolve(),),
+        )
+        self.assertEqual(
+            discover_record_game_root(
+                env={"MOONANCHOR_RECORD_DIR": str(game)}
+            ),
+            game.resolve(),
+        )
+
+    def test_discovery_still_requires_executable_and_pak(self):
+        for label, relative in (
+            ("executable", "Record/Binaries/Win64/Record-Win64-Shipping.exe"),
+            ("pak", "Record/Content/Paks/Record-WindowsNoEditor.pak"),
+        ):
+            with self.subTest(label=label):
+                game = self.make_game(self.base / f"missing-{label}")
+                (game / relative).unlink()
+                with self.assertRaises(ProfileError) as ctx:
+                    find_record_game_roots(
+                        env={"MOONANCHOR_RECORD_DIR": str(game)}
+                    )
+                self.assertIn(
+                    "does not contain the Record game layout",
+                    str(ctx.exception),
+                )
+
     def test_steam_libraries_find_unique_and_multiple_roots(self):
         steam = self.base / "steam"
         game_one = self.make_game(steam / "steamapps" / "common" / "Game One")

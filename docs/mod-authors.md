@@ -916,7 +916,9 @@ game root. Patch paks are placed only as a new
 
 The loose `Record/Content/Script.uep` target is excluded by default. Pass
 `--script-archive` to `build`/`preflight` to opt in to reading the loose
-`Script.uep` file as a read-only target; install its staged build with
+`Script.uep` file as a read-only target. The flag requires the loose file to
+exist: without it, ordinary asset builds work unchanged and script-archive
+access reports a clear error. Install its staged build with
 `install <stage> --apply` (loose file with backup/restore). Patch-pak
 packaging rejects the `Script.uep` target because engine pak-override
 behavior is unverified and not relied on.

@@ -279,7 +279,8 @@ By default the Record asset source exposes only catalogued pak assets and never
 the loose `Record/Content/Script.uep` file. Pass `--script-archive` to
 `build` or `preflight` (or call
 `profile.asset_source(include_script_archive=True)`) to explicitly expose
-`Record/Content/Script.uep` as a read-only single-file build target; reads are
+`Record/Content/Script.uep` as a read-only single-file build target when the
+loose file exists (ordinary asset workflows do not need it); reads are
 bounded regular-file reads that reject links, junctions, and files over 256
 MiB. Staged script-archive output is installed as a loose file through the
 normal `install <stage> --apply` path with backup and restore; patch-pak

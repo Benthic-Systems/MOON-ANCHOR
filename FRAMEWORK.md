@@ -190,7 +190,8 @@ The initial Record adapter package lives in `moonanchor/adapters/record/`:
 - `ScriptArchiveAssetSource` and
   `RecordProfile.asset_source(include_script_archive=True)` plus CLI
   `--script-archive` explicitly expose the loose `Record/Content/Script.uep`
-  target with bounded, link-rejecting regular-file reads; staged output uses
+  target when it is present (ordinary asset workflows do not require it) with
+  bounded, link-rejecting regular-file reads; staged output uses
   the generic loose-file installer with backup/restore while patch-pak
   packaging rejects that target;
 - `OperationPayloadHandler` is an optional handler capability whose

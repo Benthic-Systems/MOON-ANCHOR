@@ -22,12 +22,13 @@ from moonanchor.adapters.record import (
 )
 
 
-def make_install(root):
+def make_install(root, *, script=True):
     files = {
         "Record/Binaries/Win64/Record-Win64-Shipping.exe": b"exe",
         "Record/Content/Paks/Record-WindowsNoEditor.pak": b"pak",
-        "Record/Content/Script.uep": b"uep",
     }
+    if script:
+        files["Record/Content/Script.uep"] = b"uep"
     for relative, data in files.items():
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -79,10 +80,56 @@ class RecordProfileTests(unittest.TestCase):
             with self.assertRaises(ProfileError):
                 RecordProfile(self.root, cache_root=cache)
 
-    def test_rejects_missing_install_files(self):
+    def _root(self, name, *, script=True):
+        root = self.base / name
+        root.mkdir()
+        make_install(root, script=script)
+        return root
+
+    def test_rejects_missing_executable_or_pak(self):
+        for label, relative in (
+            ("executable", "Record/Binaries/Win64/Record-Win64-Shipping.exe"),
+            ("pak", "Record/Content/Paks/Record-WindowsNoEditor.pak"),
+        ):
+            with self.subTest(label=label):
+                root = self._root(f"missing-{label}")
+                (root / relative).unlink()
+                with self.assertRaises(ProfileError) as ctx:
+                    RecordProfile(root, cache_root=self.base / f"cache-{label}")
+                self.assertIn(label, str(ctx.exception))
+
+    def test_script_archive_is_optional_for_ordinary_assets(self):
+        root = self._root("no-script", script=False)
+        catalog = AssetCatalog.from_listing("Record/A.uasset\n")
+        profile = RecordProfile(root, cache_root=self.cache, catalog=catalog)
+        self.assertIsNone(profile.script_archive_path)
+        self.assertFalse(profile.has_script_archive)
+        source = profile.asset_source()
+        self.assertEqual(source.catalog.paths, ("Record/A.uasset",))
+        with self.assertRaises(ProfileError) as ctx:
+            profile.asset_source(include_script_archive=True)
+        self.assertIn("Script.uep", str(ctx.exception))
+        self.assertIn("not available", str(ctx.exception))
+
+    def test_script_archive_is_reported_when_present(self):
+        profile = RecordProfile(self.root, cache_root=self.cache)
+        self.assertTrue(profile.has_script_archive)
+        self.assertEqual(
+            profile.script_archive_path,
+            self.root / "Record/Content/Script.uep",
+        )
+
+    def test_fingerprint_handles_optional_script_archive(self):
+        with_script = RecordProfile(self.root, cache_root=self.cache)
+        before = with_script.installation_fingerprint()
         (self.root / "Record/Content/Script.uep").unlink()
-        with self.assertRaises(ProfileError):
-            RecordProfile(self.root, cache_root=self.cache)
+        without_script = RecordProfile(self.root, cache_root=self.cache)
+        after = without_script.installation_fingerprint()
+        # Same root, only the optional script entry differs.
+        self.assertNotEqual(before, after)
+        self.assertEqual(after, without_script.installation_fingerprint())
+        without_script.pak_path.write_bytes(b"updated pak")
+        self.assertNotEqual(after, without_script.installation_fingerprint())
 
     def test_from_environment_loads_catalog_and_key(self):
         catalog_path = self.base / "catalog.json"
