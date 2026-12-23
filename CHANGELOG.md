@@ -30,6 +30,18 @@ All notable changes to MOON ANCHOR are documented here.
   reopen; and a linked project health summary. Adds `project health` to the
   CLI and extends Workbench documentation and tests.
 
+### Changed
+- Record profile: the loose `Record/Content/Script.uep` archive is now
+  optional for ordinary asset workflows, and its availability is checked
+  against the current filesystem state instead of being snapshotted when the
+  profile is constructed. The executable and main pak remain required for
+  detection, `asset_source(include_script_archive=True)` reports a clear
+  error when the loose file is missing, and installation fingerprinting
+  includes the script archive only when present (fingerprints for existing
+  installs that have the file are unchanged). Detecting an installation still
+  does not establish full game compatibility, and script/bytecode editing
+  remains unsupported.
+
 ## [1.13.0] - 2026-12-21
 
 ### Added

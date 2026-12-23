@@ -47,8 +47,9 @@ effective behavior until Option B passes the remaining gates and ships.
 - `raw.replace_asset` / `record.raw` can replace an entirely uninterpreted
   asset bundle from manifest 1.2.0 verified payloads, but it does not parse
   MCPK and is not a typed script operation.
-- `Script.uep` is required for Record profile detection, but it is not part
-  of the default `repak`-backed asset catalog/source. An explicit opt-in
+- `Script.uep` is optional for Record profile detection (the executable and
+  main pak are required), and it is not part of the default `repak`-backed
+  asset catalog/source. An explicit opt-in
   (`RecordProfile.asset_source(include_script_archive=True)` /
   `ScriptArchiveAssetSource` / CLI `--script-archive`) now exposes the loose
   `Record/Content/Script.uep` file as a read-only single-file build target

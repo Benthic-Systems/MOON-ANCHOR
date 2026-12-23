@@ -18,9 +18,14 @@ synthetic fixtures and tests are supported.
 
 ## Record profile and formats
 
-- **Install layout:** `Record/Binaries/Win64/Record-Win64-Shipping.exe`,
-  `Record/Content/Paks/Record-WindowsNoEditor.pak`, and
-  `Record/Content/Script.uep` are required for auto-detection/profile use.
+- **Install layout:** `Record/Binaries/Win64/Record-Win64-Shipping.exe` and
+  `Record/Content/Paks/Record-WindowsNoEditor.pak` are required for
+  auto-detection/profile use. The loose `Record/Content/Script.uep` archive is
+  optional: only the explicit script-archive route needs it, and its presence
+  does not imply script or bytecode editing support (only opaque
+  container-level `mcpk.replace_entry` replacement is supported). Detecting an
+  installation does not establish compatibility with the full game; support
+  remains limited to the documented demo layout.
 - **Asset catalog:** `repak list` output or a strict JSON catalog snapshot;
   asset caches stay outside the game installation.
 - **DataTable:** UE4.27 versioned cooked `.uasset` + `.uexp` packages with one

@@ -1,4 +1,6 @@
 from pathlib import Path
+import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -10,7 +12,13 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from moonanchor import API_VERSION, AdapterRegistry, AssetBundle, ContractError
+from moonanchor import (
+    API_VERSION,
+    AdapterRegistry,
+    AssetBundle,
+    ContractError,
+    MemoryAssetSource,
+)
 from moonanchor.adapters.record import (
     AssetCatalog,
     LocResCodec,
@@ -19,15 +27,18 @@ from moonanchor.adapters.record import (
     RecordProfile,
     RepakCli,
     RepakError,
+    ScriptArchiveAssetSource,
+    ScriptArchiveError,
 )
 
 
-def make_install(root):
+def make_install(root, *, script=True):
     files = {
         "Record/Binaries/Win64/Record-Win64-Shipping.exe": b"exe",
         "Record/Content/Paks/Record-WindowsNoEditor.pak": b"pak",
-        "Record/Content/Script.uep": b"uep",
     }
+    if script:
+        files["Record/Content/Script.uep"] = b"uep"
     for relative, data in files.items():
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -79,10 +90,291 @@ class RecordProfileTests(unittest.TestCase):
             with self.assertRaises(ProfileError):
                 RecordProfile(self.root, cache_root=cache)
 
-    def test_rejects_missing_install_files(self):
+    def _root(self, name, *, script=True):
+        root = self.base / name
+        root.mkdir()
+        make_install(root, script=script)
+        return root
+
+    def test_rejects_missing_executable_or_pak(self):
+        for label, relative in (
+            ("executable", "Record/Binaries/Win64/Record-Win64-Shipping.exe"),
+            ("pak", "Record/Content/Paks/Record-WindowsNoEditor.pak"),
+        ):
+            with self.subTest(label=label):
+                root = self._root(f"missing-{label}")
+                (root / relative).unlink()
+                with self.assertRaises(ProfileError) as ctx:
+                    RecordProfile(root, cache_root=self.base / f"cache-{label}")
+                self.assertIn(label, str(ctx.exception))
+
+    def test_script_archive_is_optional_for_ordinary_assets(self):
+        root = self._root("no-script", script=False)
+        catalog = AssetCatalog.from_listing("Record/A.uasset\n")
+        profile = RecordProfile(root, cache_root=self.cache, catalog=catalog)
+        self.assertIsNone(profile.script_archive_path)
+        self.assertFalse(profile.has_script_archive)
+        source = profile.asset_source()
+        self.assertEqual(source.catalog.paths, ("Record/A.uasset",))
+        with self.assertRaises(ProfileError) as ctx:
+            profile.asset_source(include_script_archive=True)
+        self.assertIn("Script.uep", str(ctx.exception))
+        self.assertIn("not available", str(ctx.exception))
+
+    def test_script_archive_is_reported_when_present(self):
+        profile = RecordProfile(self.root, cache_root=self.cache)
+        self.assertTrue(profile.has_script_archive)
+        self.assertEqual(
+            profile.script_archive_path,
+            self.root / "Record/Content/Script.uep",
+        )
+
+    def test_fingerprint_handles_optional_script_archive(self):
+        profile = RecordProfile(self.root, cache_root=self.cache)
+        with_script = profile.installation_fingerprint()
         (self.root / "Record/Content/Script.uep").unlink()
+        without_script = profile.installation_fingerprint()
+        # Same profile instance, only the optional script entry differs.
+        self.assertNotEqual(with_script, without_script)
+        self.assertEqual(without_script, profile.installation_fingerprint())
+        profile.pak_path.write_bytes(b"updated pak")
+        self.assertNotEqual(without_script, profile.installation_fingerprint())
+
+    def test_script_archive_availability_tracks_filesystem(self):
+        catalog = AssetCatalog.from_listing(
+            "Record/Data/DT_Test.uasset\nRecord/Data/DT_Test.uexp\n"
+        )
+        script = self.root / "Record/Content/Script.uep"
+        script.unlink()
+        profile = RecordProfile(
+            self.root,
+            cache_root=self.cache,
+            pak_key="key",
+            repak_path=self.base / "repak.exe",
+            catalog=catalog,
+        )
+        self.assertFalse(profile.has_script_archive)
+        self.assertIsNone(profile.script_archive_path)
+
+        def fake_get(pak_path, asset_path):
+            return asset_path.encode("utf-8")
+
+        with mock.patch.object(RepakCli, "get_file", side_effect=fake_get), \
+                mock.patch.object(
+                    RepakCli, "list_catalog", return_value=catalog
+                ):
+            source = profile.asset_source()
+            first = source.read_asset("Record/Data/DT_Test.uasset")
+            self.assertEqual(
+                first.files,
+                {
+                    "DT_Test.uasset": b"Record/Data/DT_Test.uasset",
+                    "DT_Test.uexp": b"Record/Data/DT_Test.uexp",
+                },
+            )
+
+            script.write_bytes(b"new-script")
+            self.assertTrue(profile.has_script_archive)
+            self.assertEqual(profile.script_archive_path, script)
+            script_source = profile.asset_source(include_script_archive=True)
+            self.assertEqual(
+                script_source.read_asset("Record/Content/Script.uep").files,
+                {"Script.uep": b"new-script"},
+            )
+
+            script.unlink()
+            self.assertFalse(profile.has_script_archive)
+            self.assertIsNone(profile.script_archive_path)
+            # An already-created script source re-checks the file on read.
+            with self.assertRaises(ScriptArchiveError):
+                script_source.read_asset("Record/Content/Script.uep")
+            # Ordinary reads keep working on the same source and profile.
+            self.assertEqual(
+                source.read_asset("Record/Data/DT_Test.uasset").files,
+                first.files,
+            )
+            with self.assertRaises(ProfileError) as ctx:
+                profile.asset_source(include_script_archive=True)
+            self.assertIn("Script.uep", str(ctx.exception))
+
+            script.write_bytes(b"restored-script")
+            self.assertTrue(profile.has_script_archive)
+            self.assertEqual(
+                profile.asset_source(include_script_archive=True)
+                .read_asset("Record/Content/Script.uep")
+                .files,
+                {"Script.uep": b"restored-script"},
+            )
+
+    def test_script_archive_requires_a_regular_non_link_file(self):
+        script = self.root / "Record/Content/Script.uep"
+        script.unlink()
+        script.mkdir()
+        profile = RecordProfile(self.root, cache_root=self.cache)
+        self.assertFalse(profile.has_script_archive)
+        self.assertIsNone(profile.script_archive_path)
         with self.assertRaises(ProfileError):
-            RecordProfile(self.root, cache_root=self.cache)
+            profile.asset_source(include_script_archive=True)
+
+    def test_fingerprint_serialization_matches_original_baseline(self):
+        profile = RecordProfile(self.root, cache_root=self.cache)
+
+        def baseline(entries):
+            payload = {
+                "root": str(profile.root),
+                "files": [
+                    {
+                        "kind": kind,
+                        "size": path.stat().st_size,
+                        "mtime_ns": path.stat().st_mtime_ns,
+                    }
+                    for kind, path in entries
+                ],
+            }
+            encoded = json.dumps(
+                payload,
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=False,
+            ).encode("utf-8")
+            return hashlib.sha256(encoded).hexdigest()
+
+        exe = profile.root / "Record/Binaries/Win64/Record-Win64-Shipping.exe"
+        pak = profile.root / "Record/Content/Paks/Record-WindowsNoEditor.pak"
+        script = profile.root / "Record/Content/Script.uep"
+        # Original serialization: exe, pak, script in that order, sorted keys,
+        # compact separators, UTF-8, hex SHA-256.
+        self.assertEqual(
+            profile.installation_fingerprint(),
+            baseline((("exe", exe), ("pak", pak), ("script", script))),
+        )
+        script.unlink()
+        self.assertEqual(
+            profile.installation_fingerprint(),
+            baseline((("exe", exe), ("pak", pak))),
+        )
+
+    def test_fingerprint_resolves_script_archive_once(self):
+        profile = RecordProfile(self.root, cache_root=self.cache)
+        expected = profile.installation_fingerprint()
+        script = self.root / "Record/Content/Script.uep"
+        # Reproduce the removal race deterministically: a second availability
+        # evaluation in one fingerprint call would observe None.
+        with mock.patch.object(
+            RecordProfile,
+            "script_archive_path",
+            new_callable=mock.PropertyMock,
+            side_effect=[script, None],
+        ):
+            self.assertEqual(profile.installation_fingerprint(), expected)
+
+    def test_fingerprint_treats_vanishing_script_archive_as_absent(self):
+        profile = RecordProfile(self.root, cache_root=self.cache)
+        script = self.root / "Record/Content/Script.uep"
+        real_stat = Path.stat
+
+        def simulated_stat(path, *args, **kwargs):
+            if path == script:
+                raise FileNotFoundError(2, "simulated removal", str(path))
+            return real_stat(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "stat", simulated_stat):
+            during_race = profile.installation_fingerprint()
+        script.unlink()
+        self.assertEqual(during_race, profile.installation_fingerprint())
+
+    def test_fingerprint_ignores_script_archive_replaced_by_directory(self):
+        profile = RecordProfile(self.root, cache_root=self.cache)
+        script = self.root / "Record/Content/Script.uep"
+        directory_info = os.stat(self.base)
+        real_stat = Path.stat
+
+        def simulated_stat(path, *args, **kwargs):
+            if path == script:
+                return directory_info
+            return real_stat(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "stat", simulated_stat):
+            during_race = profile.installation_fingerprint()
+        script.unlink()
+        self.assertEqual(during_race, profile.installation_fingerprint())
+
+    def test_fingerprint_requires_regular_executable_and_pak(self):
+        for label, relative in (
+            ("executable", "Record/Binaries/Win64/Record-Win64-Shipping.exe"),
+            ("pak", "Record/Content/Paks/Record-WindowsNoEditor.pak"),
+        ):
+            for state in ("directory", "missing"):
+                with self.subTest(label=label, state=state):
+                    root = self._root(f"fp-{state}-{label}")
+                    profile = RecordProfile(
+                        root, cache_root=self.base / f"cache-{state}-{label}"
+                    )
+                    target = root / relative
+                    target.unlink()
+                    if state == "directory":
+                        target.mkdir()
+                    with self.assertRaises(ProfileError) as ctx:
+                        profile.installation_fingerprint()
+                    self.assertIn(label, str(ctx.exception))
+                    self.assertIn(str(target), str(ctx.exception))
+        # Both required files regular with no optional archive still works.
+        root = self._root("fp-no-script", script=False)
+        profile = RecordProfile(root, cache_root=self.base / "cache-no-script")
+        self.assertTrue(profile.installation_fingerprint())
+
+    def test_script_archive_rejects_native_linked_ancestor(self):
+        content = self.root / "Record/Content"
+        moved = self.base / "moved-content"
+        content.rename(moved)
+        try:
+            content.symlink_to(moved, target_is_directory=True)
+        except (OSError, NotImplementedError) as exc:
+            moved.rename(content)
+            self.skipTest(f"directory links unavailable: {exc}")
+        try:
+            profile = RecordProfile(self.root, cache_root=self.cache)
+            self.assertFalse(profile.has_script_archive)
+            self.assertIsNone(profile.script_archive_path)
+            with self.assertRaises(ProfileError):
+                profile.asset_source(include_script_archive=True)
+        finally:
+            content.unlink()
+            moved.rename(content)
+
+    def test_script_archive_rejects_simulated_linked_ancestor(self):
+        catalog = AssetCatalog.from_listing("Record/A.uasset\n")
+        profile = RecordProfile(
+            self.root, cache_root=self.cache, catalog=catalog
+        )
+        ancestor = self.root / "Record/Content"
+        script = self.root / "Record/Content/Script.uep"
+        real_is_symlink = Path.is_symlink
+
+        def simulated(path):
+            if path == ancestor:
+                return True
+            return real_is_symlink(path)
+
+        with mock.patch.object(Path, "is_symlink", simulated):
+            self.assertFalse(profile.has_script_archive)
+            self.assertIsNone(profile.script_archive_path)
+            # Ordinary asset workflows are unaffected.
+            self.assertEqual(
+                profile.asset_source().catalog.paths, ("Record/A.uasset",)
+            )
+            with self.assertRaises(ProfileError) as ctx:
+                profile.asset_source(include_script_archive=True)
+            self.assertIn("Script.uep", str(ctx.exception))
+            # The direct source agrees with the profile's availability.
+            direct = ScriptArchiveAssetSource(
+                MemoryAssetSource(
+                    {"Record/Other.bin": AssetBundle({"Other.bin": b"x"})}
+                ),
+                script,
+            )
+            with self.assertRaises(ScriptArchiveError):
+                direct.list_assets()
 
     def test_from_environment_loads_catalog_and_key(self):
         catalog_path = self.base / "catalog.json"

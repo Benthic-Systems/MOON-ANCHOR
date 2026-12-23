@@ -173,6 +173,18 @@ single-file build target. Staged script-archive output uses the normal
 loose-file installer backup/restore path; patch-pak packaging rejects that
 target.
 
+`RecordProfile.script_archive_path` is a read-only property with return
+type `Path | None`: the loose path only while a regular file exists there
+without any link or junction ancestor, otherwise `None`. Assigning to it is
+not supported, and availability is evaluated against the current filesystem
+state on every access rather than snapshotted when the profile is constructed.
+`RecordProfile.has_script_archive` reflects that same current availability.
+`include_script_archive=True` validates the archive at request time and raises
+`ProfileError` while it is unavailable. Installation detection (the executable
+and main pak) and script archive availability are separate states: a detected
+installation does not by itself provide a script archive, and script archive
+availability does not imply script or bytecode editing support.
+
 Record data asset exports (all in `moonanchor.adapters.record`) are
 `DataAsset`, `DataAssetCodec` (codec `record.dataasset`), `DataAssetError`,
 and `DataAssetSetPropertyHandler` (operation `dataasset.set_property`;

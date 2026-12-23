@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import sys
 
 from ...cache import AssetCache
@@ -22,7 +23,12 @@ from ...contracts import (
 )
 from .catalog import AssetCatalog, CatalogError
 from .repak import RepakCli
-from .source import CatalogAssetSource, ScriptArchiveAssetSource
+from .source import (
+    CatalogAssetSource,
+    ScriptArchiveAssetSource,
+    ScriptArchiveError,
+    _assert_no_link_components,
+)
 
 
 class ProfileError(ValueError):
@@ -38,7 +44,9 @@ _ENV_CATALOG = "MOONANCHOR_RECORD_CATALOG"
 _EXE_RELATIVE = Path("Record/Binaries/Win64/Record-Win64-Shipping.exe")
 _PAK_RELATIVE = Path("Record/Content/Paks/Record-WindowsNoEditor.pak")
 _SCRIPT_RELATIVE = Path("Record/Content/Script.uep")
-_LAYOUT_FILES = (_EXE_RELATIVE, _PAK_RELATIVE, _SCRIPT_RELATIVE)
+# The loose script archive is optional: ordinary asset workflows only need the
+# executable and the main pak. It is required only by the explicit script route.
+_REQUIRED_LAYOUT_FILES = (_EXE_RELATIVE, _PAK_RELATIVE)
 _VDF_MAX_BYTES = 1024 * 1024
 _VDF_PATH_RE = re.compile(r'^\s*"path"\s+"((?:[^"\\]|\\.)*)"\s*$')
 
@@ -46,7 +54,7 @@ _VDF_PATH_RE = re.compile(r'^\s*"path"\s+"((?:[^"\\]|\\.)*)"\s*$')
 def _has_record_layout(root: Path) -> bool:
     try:
         return root.is_dir() and all(
-            (root / item).is_file() for item in _LAYOUT_FILES
+            (root / item).is_file() for item in _REQUIRED_LAYOUT_FILES
         )
     except OSError:
         return False
@@ -224,7 +232,15 @@ def _is_within(candidate: Path, root: Path) -> bool:
 
 
 class RecordProfile:
-    """Game profile for the installed Fate/EXTRA Record demo layout."""
+    """Game profile for an installed Fate/EXTRA Record demo layout.
+
+    The shipping executable and main pak are required. The loose
+    ``Record/Content/Script.uep`` archive is optional and only used by the
+    explicit script-archive route; its availability is checked against the
+    current filesystem state and its presence does not imply script or
+    bytecode editing support. Detecting this layout does not establish
+    compatibility with another game build.
+    """
 
     profile_id = "record.pc"
     api_version = API_VERSION
@@ -266,14 +282,13 @@ class RecordProfile:
         required = {
             "executable": self.root / _EXE_RELATIVE,
             "pak": self.root / _PAK_RELATIVE,
-            "script archive": self.root / _SCRIPT_RELATIVE,
         }
         for label, path in required.items():
             if not path.is_file():
                 raise ProfileError(f"missing {label}: {path}")
         self.executable_path = required["executable"]
         self.pak_path = required["pak"]
-        self.script_archive_path = required["script archive"]
+        self._script_archive_path = self.root / _SCRIPT_RELATIVE
         self._catalog_fingerprint: str | None = None
         if self._catalog is not None and self._can_refresh_catalog():
             self._catalog_fingerprint = self.installation_fingerprint()
@@ -288,6 +303,28 @@ class RecordProfile:
     @property
     def has_pak_key(self) -> bool:
         return self._pak_key is not None
+
+    @property
+    def script_archive_path(self) -> Path | None:
+        """The loose script archive path, or None when it is unavailable.
+
+        This read-only property follows the current filesystem state on every
+        access, so adding or removing ``Record/Content/Script.uep`` after the
+        profile is constructed is reflected immediately. The archive is
+        available only when it is a regular file reached without any link or
+        junction component, matching ``ScriptArchiveAssetSource`` validation.
+        """
+        candidate = self._script_archive_path
+        try:
+            _assert_no_link_components(candidate, "loose script archive")
+            return candidate if candidate.is_file() else None
+        except (OSError, ScriptArchiveError):
+            return None
+
+    @property
+    def has_script_archive(self) -> bool:
+        """Whether the optional loose ``Script.uep`` archive is available."""
+        return self.script_archive_path is not None
 
     @classmethod
     def from_environment(cls, env: Mapping[str, str] | None = None) -> "RecordProfile":
@@ -339,26 +376,43 @@ class RecordProfile:
     def installation_fingerprint(self) -> str:
         """Digest identifying this installation and its key archive files.
 
-        Uses the resolved install path plus size/mtime of the executable, pak,
-        and script archive so a replaced install or updated pak invalidates
-        cached assets without hashing the multi-gigabyte pak.
+        Uses the resolved install path plus size/mtime of the executable and
+        pak, and of the script archive when it is present, so a replaced
+        install or updated pak invalidates cached assets without hashing the
+        multi-gigabyte pak.
         """
-        files = (
+        files = [
             ("exe", self.executable_path),
             ("pak", self.pak_path),
-            ("script", self.script_archive_path),
-        )
+        ]
+        # Resolve availability exactly once: a second evaluation could observe
+        # the archive disappearing in between. Keep the script entry last so
+        # installations that still have the loose archive produce the same
+        # fingerprint as before it was optional.
+        script_archive = self.script_archive_path
+        if script_archive is not None:
+            files.append(("script", script_archive))
         records = []
         for label, path in files:
             try:
-                stat = path.stat()
+                info = path.stat()
             except OSError as exc:
+                if label == "script":
+                    # The optional archive disappeared after it was resolved.
+                    continue
                 raise ProfileError(f"cannot stat {label} file {path}: {exc}") from exc
+            if not stat.S_ISREG(info.st_mode):
+                if label == "script":
+                    # It was replaced by a non-regular file after resolution.
+                    continue
+                raise ProfileError(
+                    f"{label} file is not a regular file: {path}"
+                )
             records.append(
                 {
                     "kind": label,
-                    "size": stat.st_size,
-                    "mtime_ns": stat.st_mtime_ns,
+                    "size": info.st_size,
+                    "mtime_ns": info.st_mtime_ns,
                 }
             )
         payload = {"root": str(self.root), "files": records}
@@ -391,6 +445,17 @@ class RecordProfile:
     ) -> CatalogAssetSource | ScriptArchiveAssetSource:
         if not isinstance(include_script_archive, bool):
             raise ProfileError("include_script_archive must be a boolean")
+        script_path = None
+        if include_script_archive:
+            # Validate the archive at request time; the source re-checks it on
+            # every read, so a later removal cannot be served from stale state.
+            script_path = self.script_archive_path
+            if script_path is None:
+                raise ProfileError(
+                    "the loose script archive is not available: expected a "
+                    f"regular file at {self.root / _SCRIPT_RELATIVE}; ordinary "
+                    "asset workflows do not require it"
+                )
         self.load_catalog()
         cache = AssetCache(self.cache_root)
         fetcher = self._make_fetcher()
@@ -400,9 +465,9 @@ class RecordProfile:
             fetcher=fetcher,
             source_fingerprint=self.installation_fingerprint,
         )
-        if not include_script_archive:
+        if script_path is None:
             return source
-        return ScriptArchiveAssetSource(source, self.script_archive_path)
+        return ScriptArchiveAssetSource(source, script_path)
 
 
 __all__ = [
