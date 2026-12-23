@@ -230,7 +230,8 @@ class RecordProfile:
 
     The shipping executable and main pak are required. The loose
     ``Record/Content/Script.uep`` archive is optional and only used by the
-    explicit script-archive route; its presence does not imply script or
+    explicit script-archive route; its availability is checked against the
+    current filesystem state and its presence does not imply script or
     bytecode editing support. Detecting this layout does not establish
     compatibility with another game build.
     """
@@ -281,10 +282,7 @@ class RecordProfile:
                 raise ProfileError(f"missing {label}: {path}")
         self.executable_path = required["executable"]
         self.pak_path = required["pak"]
-        script_path = self.root / _SCRIPT_RELATIVE
-        self.script_archive_path: Path | None = (
-            script_path if script_path.is_file() else None
-        )
+        self._script_archive_path = self.root / _SCRIPT_RELATIVE
         self._catalog_fingerprint: str | None = None
         if self._catalog is not None and self._can_refresh_catalog():
             self._catalog_fingerprint = self.installation_fingerprint()
@@ -299,6 +297,23 @@ class RecordProfile:
     @property
     def has_pak_key(self) -> bool:
         return self._pak_key is not None
+
+    @property
+    def script_archive_path(self) -> Path | None:
+        """The loose script archive path, or None when it is unavailable.
+
+        Availability follows the current filesystem state on every access,
+        so adding or removing ``Record/Content/Script.uep`` after the profile
+        is constructed is reflected immediately. Only a regular file that is
+        not a link or junction is considered available.
+        """
+        candidate = self._script_archive_path
+        try:
+            if candidate.is_symlink() or candidate.is_junction():
+                return None
+            return candidate if candidate.is_file() else None
+        except OSError:
+            return None
 
     @property
     def has_script_archive(self) -> bool:
@@ -371,14 +386,18 @@ class RecordProfile:
         records = []
         for label, path in files:
             try:
-                stat = path.stat()
+                info = path.stat()
             except OSError as exc:
+                if label == "script":
+                    # Availability is dynamic: the optional archive may
+                    # disappear between the check and this stat.
+                    continue
                 raise ProfileError(f"cannot stat {label} file {path}: {exc}") from exc
             records.append(
                 {
                     "kind": label,
-                    "size": stat.st_size,
-                    "mtime_ns": stat.st_mtime_ns,
+                    "size": info.st_size,
+                    "mtime_ns": info.st_mtime_ns,
                 }
             )
         payload = {"root": str(self.root), "files": records}
@@ -411,12 +430,17 @@ class RecordProfile:
     ) -> CatalogAssetSource | ScriptArchiveAssetSource:
         if not isinstance(include_script_archive, bool):
             raise ProfileError("include_script_archive must be a boolean")
-        if include_script_archive and self.script_archive_path is None:
-            raise ProfileError(
-                "the loose script archive is not available: expected a "
-                f"regular file at {self.root / _SCRIPT_RELATIVE}; ordinary "
-                "asset workflows do not require it"
-            )
+        script_path = None
+        if include_script_archive:
+            # Validate the archive at request time; the source re-checks it on
+            # every read, so a later removal cannot be served from stale state.
+            script_path = self.script_archive_path
+            if script_path is None:
+                raise ProfileError(
+                    "the loose script archive is not available: expected a "
+                    f"regular file at {self.root / _SCRIPT_RELATIVE}; ordinary "
+                    "asset workflows do not require it"
+                )
         self.load_catalog()
         cache = AssetCache(self.cache_root)
         fetcher = self._make_fetcher()
@@ -426,9 +450,9 @@ class RecordProfile:
             fetcher=fetcher,
             source_fingerprint=self.installation_fingerprint,
         )
-        if not include_script_archive:
+        if script_path is None:
             return source
-        return ScriptArchiveAssetSource(source, self.script_archive_path)
+        return ScriptArchiveAssetSource(source, script_path)
 
 
 __all__ = [
