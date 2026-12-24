@@ -101,10 +101,13 @@ def _extract_maps_paths(data: bytes) -> tuple[tuple[str, ...], bool]:
             path = path[: -len(" (deleted)")]
         if path in seen:
             continue
+        if len(paths) >= _MAX_MAPS_PATHS:
+            # Never retain more than the documented maximum; still report
+            # truncation so the caller marks the scan incomplete.
+            truncated = True
+            break
         seen.add(path)
         paths.append(path)
-        if len(paths) > _MAX_MAPS_PATHS:
-            truncated = True
     return tuple(paths), truncated
 
 
@@ -633,9 +636,9 @@ def _read_proc_file(
     Exceeding max_bytes raises ProcessScanIncomplete so a partial mapping
     list is never mistaken for a complete one.
     """
+    chunks: list[bytes] = []
     try:
         with path.open("rb") as handle:
-            chunks: list[bytes] = []
             total = 0
             while True:
                 chunk = handle.read(min(65536, max_bytes + 1 - total))
@@ -660,6 +663,44 @@ def _read_proc_file(
         raise ProcessScanIncomplete(
             f"cannot read {path}: {exc}"
         ) from exc
+
+
+def _read_proc_maps_partial(
+    path: Path, max_bytes: int, *, entry: Path | None = None
+) -> tuple[bytes | None, str | None]:
+    """Read maps up to max_bytes, preserving partial evidence on overflow.
+
+    Returns (data, None) on a complete read, (partial_data, reason) when the
+    inspection limit is exceeded, and (None, reason) on other failures.
+    A missing proc file returns (None, None) only when the process itself has
+    independently disappeared.
+    """
+    chunks: list[bytes] = []
+    try:
+        with path.open("rb") as handle:
+            total = 0
+            while True:
+                chunk = handle.read(min(65536, max_bytes + 1 - total))
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    return (
+                        b"".join(chunks),
+                        f"cannot read {path}: exceeded the inspection limit "
+                        f"of {max_bytes} bytes",
+                    )
+                chunks.append(chunk)
+            return b"".join(chunks), None
+    except (FileNotFoundError, ProcessLookupError) as exc:
+        if entry is not None and _proc_entry_exists(entry):
+            return b"".join(chunks), (
+                f"cannot read {path}: proc file missing while the process "
+                "still exists"
+            )
+        return None, None
+    except OSError as exc:
+        return b"".join(chunks), f"cannot read {path}: {exc}"
 
 
 def _iter_proc_processes(
@@ -716,23 +757,20 @@ def _iter_proc_processes(
             if cmdline:
                 for candidate in _extract_cmdline_paths(cmdline):
                     add(candidate)
-            try:
-                maps = _read_proc_file(
-                    entry / "maps", 8 * 1024 * 1024, entry=entry
-                )
-            except ProcessScanIncomplete as exc:
-                if incomplete_reason is None:
-                    incomplete_reason = str(exc)
-                maps = None
+            maps, maps_error = _read_proc_maps_partial(
+                entry / "maps", 8 * 1024 * 1024, entry=entry
+            )
             if maps:
                 map_paths, maps_truncated = _extract_maps_paths(maps)
                 for candidate in map_paths:
                     add(candidate)
-                if maps_truncated and incomplete_reason is None:
-                    incomplete_reason = (
+                if maps_truncated and maps_error is None:
+                    maps_error = (
                         f"process {pid} mapping list exceeded the inspection "
                         "limit"
                     )
+            if maps_error is not None and incomplete_reason is None:
+                incomplete_reason = maps_error
         # Preserve candidates identified before the failure, then report the
         # incomplete enumeration so guards fail closed.
         if candidates:

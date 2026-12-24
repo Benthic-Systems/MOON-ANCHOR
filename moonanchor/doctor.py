@@ -30,6 +30,7 @@ import stat
 import threading
 from pathlib import Path
 import re
+from urllib.parse import unquote
 import subprocess
 import sys
 
@@ -147,11 +148,9 @@ class DiagnosticCheck:
             raise ValueError("diagnostic check name must be a non-empty string")
         if not isinstance(self.detail, str):
             raise ValueError("diagnostic check detail must be a string")
-        # Length bound only; environment-driven redaction happens explicitly
-        # with the per-invocation context when the report is sealed.
-        object.__setattr__(
-            self, "detail", " ".join(self.detail.split())[:1000]
-        )
+        # No truncation here: long secrets must reach the redaction policy
+        # intact. Bounded output is applied only *after* redaction in
+        # _seal_check, so no unredacted prefix or suffix can survive.
 
     def render(self) -> str:
         line = f"  {_MARKERS[self.status]} {self.name}"
@@ -272,29 +271,105 @@ _QUERY_CREDENTIAL_RE = re.compile(
     r"[^=&#;\s]*)=([^&#;\s]+)",
     re.IGNORECASE,
 )
+_QUERY_PARAM_RE = re.compile(r"[?&;]([^=&#;\s]+)=([^&#;\s]+)", re.IGNORECASE)
 _STRUCTURED_CREDENTIAL_RE = re.compile(
     r"(?:^|[\s,&;])([^=\s:&;]{0,40}(?:pass|pwd|token|secret|key|auth|"
     r"credential|apikey)[^=\s:&;]{0,40})=([^\s,&;]+)",
     re.IGNORECASE,
 )
+# Bounds keep preprocessing linear and regex construction bounded without
+# truncating secrets before redaction.
 _MAX_REDACTION_INPUT = 2 * 1024 * 1024
-_MAX_POLICY_CHARS = 200000
+_MAX_POLICY_CHARS = 2 * 1024 * 1024
+_MAX_DECODE_ROUNDS = 3
+_MAX_COMPONENTS_PER_ENV = 64
+_MIN_CREDENTIAL_COMPONENT = 3
+_CREDENTIAL_HINT_RE = re.compile(
+    r"(?:://|pass|pwd|token|secret|key|auth|credential|apikey)",
+    re.IGNORECASE,
+)
+_MAX_CREDENTIAL_SCAN = 65536
+
+
+def _expand_credential_value(value: str) -> set[str]:
+    """Collect a credential value plus decoded and nested components."""
+    found: set[str] = set()
+    if len(value) > 4096:
+        # Very long values are preserved verbatim (whitespace-compact and
+        # percent-decoded); splitting them into many large substrings would
+        # make policy construction quadratic. Shorter nested credentials are
+        # still extracted by the outer regexes over the full env value.
+        found.add(value.strip())
+        compact = "".join(value.split())
+        if compact:
+            found.add(compact)
+        decoded = unquote(value.strip())
+        if decoded != value.strip():
+            found.add(decoded)
+            compact_decoded = "".join(decoded.split())
+            if compact_decoded:
+                found.add(compact_decoded)
+        return found
+    pending = [value]
+    for _ in range(_MAX_DECODE_ROUNDS):
+        nxt: list[str] = []
+        for item in pending:
+            stripped = item.strip()
+            if not stripped:
+                continue
+            found.add(stripped)
+            compact = "".join(stripped.split())
+            if compact:
+                found.add(compact)
+            if len(found) >= _MAX_COMPONENTS_PER_ENV:
+                return found
+            decoded = unquote(stripped)
+            if decoded != stripped:
+                nxt.append(decoded)
+            # Recurse into nested query / structured values such as
+            # redirect=https%3A%2F%2Fhost%2F%3Ftoken%3Dsynthetic
+            for piece in re.split(r"[?&;=,\s]+", decoded):
+                if len(piece) >= _MIN_CREDENTIAL_COMPONENT:
+                    nxt.append(piece)
+            # Also cover percent-encoded URI delimiters inside a token.
+            for piece in re.split(r"(?:%3[Dd]|%26|%3[Bb]|%3[Ff]|%3[Cc])", stripped):
+                if len(piece) >= _MIN_CREDENTIAL_COMPONENT:
+                    nxt.append(piece)
+        pending = nxt
+    return found
 
 
 def _credential_components(item: str) -> set[str]:
-    """Extract userinfo, passwords, tokens and query credentials from values."""
+    """Extract userinfo, passwords, tokens and nested query credentials."""
+    if not _CREDENTIAL_HINT_RE.search(item):
+        return set()
+    if len(item) > _MAX_CREDENTIAL_SCAN:
+        item = item[:_MAX_CREDENTIAL_SCAN]
     parts: set[str] = set()
     for match in _URL_USERINFO_RE.finditer(item):
         userinfo = match.group(1)
-        parts.add(userinfo)
+        parts.update(_expand_credential_value(userinfo))
         for component in userinfo.split(":"):
             if component:
-                parts.add(component)
+                parts.update(_expand_credential_value(component))
     for pattern in (_QUERY_CREDENTIAL_RE, _STRUCTURED_CREDENTIAL_RE):
         for match in pattern.finditer(item):
             for group in match.groups():
-                if group and len(group.strip()) >= 3:
-                    parts.add(group.strip())
+                if group and len(group.strip()) >= _MIN_CREDENTIAL_COMPONENT:
+                    parts.update(_expand_credential_value(group.strip()))
+    # Nested URL-encoded query values may hide credential parameters behind
+    # a benign outer name such as "next" or "redirect".
+    if "%3D" in item.lower() or "%26" in item.lower() or "://" in item:
+        for match in _QUERY_PARAM_RE.finditer(item):
+            value = match.group(2)
+            if len(value) < _MIN_CREDENTIAL_COMPONENT:
+                continue
+            decoded = unquote(value)
+            if _CREDENTIAL_HINT_RE.search(decoded) or "%3D" in decoded.lower():
+                for nested in _QUERY_CREDENTIAL_RE.finditer("?" + decoded):
+                    for group in nested.groups():
+                        if group and len(group.strip()) >= _MIN_CREDENTIAL_COMPONENT:
+                            parts.update(_expand_credential_value(group.strip()))
     return parts
 
 
@@ -307,11 +382,14 @@ class _RedactionPolicy:
     without re-scanning the entire secret set for every report field.
     """
 
-    __slots__ = ("_pattern", "_safe")
+    __slots__ = ("_pattern", "_long_patterns", "_safe")
+
+    _MAX_ALTERNATION_SECRET = 512
 
     def __init__(self, env: Mapping[str, str]):
         self._safe = False
         self._pattern = None
+        self._long_patterns: tuple[re.Pattern[str], ...] = ()
         try:
             secrets: set[str] = set()
             for name, item in env.items():
@@ -319,10 +397,15 @@ class _RedactionPolicy:
                     return
                 if not item:
                     continue
-                for candidate in (item, item.strip(), *_credential_components(item)):
+                candidates = [item, item.strip()]
+                if len(item) <= _MAX_REDACTION_INPUT:
+                    candidates.extend(_credential_components(item))
+                for candidate in candidates:
                     compact = "".join(candidate.split())
                     if compact:
                         secrets.add(compact)
+                if len(secrets) > _MAX_COMPONENTS_PER_ENV * 4096:
+                    return
             if not secrets:
                 self._safe = True
                 self._pattern = re.compile(r"(?!x)x")
@@ -330,11 +413,22 @@ class _RedactionPolicy:
             ordered = sorted(secrets, key=len, reverse=True)
             total = sum(len(secret) for secret in ordered)
             if total > _MAX_POLICY_CHARS:
-                # Environment too large for safe per-invocation preprocessing;
+                # Environment exceeds the documented preprocessing bound;
                 # fail closed rather than emit unredacted diagnostic text.
                 return
-            combined = "|".join(re.escape(secret) for secret in ordered)
-            self._pattern = re.compile(combined, re.IGNORECASE)
+            # Python's regex compiler scales poorly with very long literal
+            # alternatives; keep long secrets as individual single-literal
+            # patterns searched linearly on the whitespace-projected text.
+            short = [secret for secret in ordered if len(secret) <= self._MAX_ALTERNATION_SECRET]
+            long = [secret for secret in ordered if len(secret) > self._MAX_ALTERNATION_SECRET]
+            if short:
+                combined = "|".join(re.escape(secret) for secret in short)
+                self._pattern = re.compile(combined, re.IGNORECASE)
+            else:
+                self._pattern = re.compile(r"(?!x)x")
+            self._long_patterns = tuple(
+                re.compile(re.escape(secret), re.IGNORECASE) for secret in long
+            )
             self._safe = True
         except Exception:
             self._safe = False
@@ -363,8 +457,14 @@ class _RedactionPolicy:
             return value
         compact = "".join(compact_chars)
         spans = [match.span() for match in self._pattern.finditer(compact)]
+        for long_pattern in self._long_patterns:
+            for match in long_pattern.finditer(compact):
+                start, end = match.span()
+                if start < end:
+                    spans.append((start, end))
         if not spans:
             return value
+        spans.sort()
         pieces: list[str] = []
         cursor = 0
         for start, end in spans:
@@ -453,8 +553,8 @@ def _seal_check(check: DiagnosticCheck, context: _DoctorContext) -> DiagnosticCh
     category = check.category if check.category in _STRUCTURAL_CATEGORIES else CATEGORY_RUNTIME
     status = check.status if check.status in _STRUCTURAL_STATUSES else STATUS_UNKNOWN
     impact = check.impact if check.impact in _STRUCTURAL_IMPACTS else IMPACT_REQUIRED
-    name = context.redact(check.name) or "Diagnostic check"
-    detail = context.redact(check.detail)
+    name = context.bound(check.name, 1000) or "Diagnostic check"
+    detail = context.bound(check.detail, 1000)
     try:
         return DiagnosticCheck(category, name, status, detail, impact)
     except (TypeError, ValueError):
@@ -704,7 +804,8 @@ def _bounded_stream_read(pipe, limit, result, on_overflow=None):
     finally:
         result["data"] = b"".join(chunks)
         result["oversized"] = oversized
-        result["closed"] = True
+        # Pipe closure is owned by _tool_version so stdout/stderr close
+        # outcomes are tracked independently after both readers finish.
         if oversized and on_overflow is not None:
             on_overflow()
 
@@ -829,6 +930,8 @@ class _WindowsJob:
             ]
 
         class JOBOBJECT_BASIC_ACCOUNTING_INFORMATION(ctypes.Structure):
+            # Exact winnt.h order: ActiveProcesses precedes
+            # TotalTerminatedProcesses. Size is 40 bytes on 32/64-bit.
             _fields_ = [
                 ("TotalUserTime", ctypes.c_longlong),
                 ("TotalKernelTime", ctypes.c_longlong),
@@ -836,9 +939,25 @@ class _WindowsJob:
                 ("ThisPeriodTotalKernelTime", ctypes.c_longlong),
                 ("TotalPageFaultCount", wintypes.DWORD),
                 ("TotalProcesses", wintypes.DWORD),
-                ("TotalTerminatedProcesses", wintypes.DWORD),
                 ("ActiveProcesses", wintypes.DWORD),
+                ("TotalTerminatedProcesses", wintypes.DWORD),
             ]
+
+        accounting = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION
+        assert ctypes.sizeof(accounting) == 48
+        assert {
+            name: getattr(accounting, name).offset
+            for name, _ in accounting._fields_
+        } == {
+            "TotalUserTime": 0,
+            "TotalKernelTime": 8,
+            "ThisPeriodTotalUserTime": 16,
+            "ThisPeriodTotalKernelTime": 24,
+            "TotalPageFaultCount": 32,
+            "TotalProcesses": 36,
+            "ActiveProcesses": 40,
+            "TotalTerminatedProcesses": 44,
+        }
 
         job._accounting_type = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION
         handle = kernel32.CreateJobObjectW(None, None)
@@ -1174,7 +1293,9 @@ def _tool_version(
     try:
         process, containment = _contained_popen(executable, environment)
     except _ContainmentError as exc:
-        return None, str(exc)
+        return None, _redact_sensitive(str(exc), environment)
+    except Exception:
+        return None, "version check could not be safely contained"
     if process is None:
         return None, "version check could not be safely contained"
     stdout_result = {"data": b"", "oversized": False, "error": None, "closed": False}
@@ -1216,12 +1337,25 @@ def _tool_version(
     if oversized or reader_error:
         stop_child()
     cleaned = _cleanup_contained(process, containment)
-    for pipe in (process.stdout, process.stderr):
+    # Close each pipe independently and record the outcome; a failure to close
+    # either stream is a containment failure, never a successful version check.
+    stdout_pipe_closed = False
+    stderr_pipe_closed = False
+    for label, pipe in (("stdout", process.stdout), ("stderr", process.stderr)):
         try:
-            pipe.close()
-        except (AttributeError, OSError, ValueError):
-            pass
-    pipes_closed = bool(stdout_result["closed"] and stderr_result["closed"])
+            closer = getattr(pipe, "close", None)
+            if closer is not None:
+                closer()
+            if label == "stdout":
+                stdout_pipe_closed = True
+            else:
+                stderr_pipe_closed = True
+        except Exception as exc:
+            if label == "stdout":
+                stdout_result["error"] = stdout_result["error"] or type(exc).__name__
+            else:
+                stderr_result["error"] = stderr_result["error"] or type(exc).__name__
+    pipes_closed = bool(stdout_pipe_closed and stderr_pipe_closed)
     workers_done = not (stdout_thread.is_alive() or stderr_thread.is_alive())
     if not (cleaned and pipes_closed and workers_done):
         return None, "version check cleanup could not be verified"

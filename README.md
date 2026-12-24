@@ -163,9 +163,12 @@ The repak probe runs an external program you configure: MOON ANCHOR isolates
 it in a private Windows Job Object with kill-on-close (or its own POSIX
 process group), bounds each output stream to 4 KiB, passes only an explicit
 allowlist of non-secret environment variables, and verifies whole-tree
-termination via job accounting and retained native handles plus reader-thread
-and pipe cleanup. It reports an unverified limitation rather than claiming
-success if containment or cleanup cannot be established.
+termination via `JOBOBJECT_BASIC_ACCOUNTING_INFORMATION` (winnt.h field
+order: `ActiveProcesses` at offset 40, `TotalTerminatedProcesses` at offset
+44; 48 bytes total) and retained native handles plus independent stdout/stderr
+pipe-close verification and reader-thread completion. It reports an unverified
+limitation rather than claiming success if containment or cleanup cannot be
+established.
 
 <a name="quick-start"></a>
 

@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import moonanchor.doctor as doctor_module
+import moonanchor.processes as processes
 from moonanchor.doctor import (
     CATEGORY_DEPENDENCIES,
     CATEGORY_INSTALLATION,
@@ -611,7 +612,15 @@ class NativeWindowsContainmentRegressionTests(unittest.TestCase):
             time.sleep(0.05)
         self.fail("grandchild did not record its PID")
 
-    def _native_pid_alive(self, pid):
+    @staticmethod
+    def _native_pid_outcome(pid: int) -> str:
+        """Return 'alive', 'terminated' or 'inspection-unavailable'.
+
+        A retained handle with a non-STILL_ACTIVE exit code confirms exit;
+        a failed OpenProcess is confirmed as termination only via the
+        production corroboration contract (repeated 87 + complete fresh
+        Toolhelp32 snapshot lacking the PID). Uncertainty never passes.
+        """
         import ctypes
         from ctypes import wintypes
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -621,16 +630,27 @@ class NativeWindowsContainmentRegressionTests(unittest.TestCase):
         kernel32.GetExitCodeProcess.restype = wintypes.BOOL
         kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
         kernel32.CloseHandle.restype = wintypes.BOOL
+        ctypes.set_last_error(0)
         handle = kernel32.OpenProcess(0x1000 | 0x00100000, 0, pid)
         if not handle:
-            return None  # inspection failed, never proof of termination
+            error = ctypes.get_last_error()
+            if processes._windows_corroborate_exit(kernel32, pid, error) == "confirmed":
+                return "terminated"
+            return "inspection-unavailable"
         try:
             code = wintypes.DWORD(0)
             if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
-                return None
-            return int(code.value) == 259
+                return "inspection-unavailable"
+            return "alive" if int(code.value) == 259 else "terminated"
         finally:
             kernel32.CloseHandle(handle)
+
+    def _assert_terminated_pid(self, pid: int) -> None:
+        outcome = self._native_pid_outcome(pid)
+        self.assertEqual(
+            outcome, "terminated",
+            f"descendant {pid} outcome was {outcome!r}, not confirmed terminated",
+        )
 
     def _assert_probe_contained(self, wrapper, *, expect_note=None):
         with mock.patch.object(doctor_module, "_TOOL_TIMEOUT_SECONDS", 2):
@@ -641,11 +661,7 @@ class NativeWindowsContainmentRegressionTests(unittest.TestCase):
         if self.marker.exists():
             text = self.marker.read_text(encoding="utf-8").strip()
             if text and self.tag in text:
-                pid = int(text.split()[0])
-                self.assertNotEqual(
-                    self._native_pid_alive(pid), True,
-                    f"grandchild {pid} still running",
-                )
+                self._assert_terminated_pid(int(text.split()[0]))
         if expect_note is not None:
             self.assertIsNone(result[0])
             self.assertIn(expect_note, result[1])
@@ -678,8 +694,7 @@ class NativeWindowsContainmentRegressionTests(unittest.TestCase):
         if self.marker.exists():
             text = self.marker.read_text(encoding="utf-8").strip()
             if text and self.tag in text:
-                pid = int(text.split()[0])
-                self.assertNotEqual(self._native_pid_alive(pid), True)
+                self._assert_terminated_pid(int(text.split()[0]))
         self.assertIn("timed out", result[1])
 
     def test_cleanup_failure_reports_unverified_job(self):
@@ -753,8 +768,8 @@ class FindingRemediationTests(unittest.TestCase):
                 ("ThisPeriodTotalKernelTime", ctypes.c_longlong),
                 ("TotalPageFaultCount", wintypes.DWORD),
                 ("TotalProcesses", wintypes.DWORD),
-                ("TotalTerminatedProcesses", wintypes.DWORD),
                 ("ActiveProcesses", wintypes.DWORD),
+                ("TotalTerminatedProcesses", wintypes.DWORD),
             ]
 
         kernel = mock.Mock()
