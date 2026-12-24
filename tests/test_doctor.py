@@ -667,6 +667,8 @@ class _FakeProcess:
         self.returncode = None if wait_error is not None else returncode
         self._final_returncode = returncode
         self.pid = 4242
+        self._handle = 4242
+        self._thread_handle = 5555
         self._wait_error = wait_error
         self._wait_calls = 0
     def poll(self):
@@ -688,7 +690,32 @@ class _FakeProcess:
         self.returncode = -9
 
 
-class RepakProbeTests(unittest.TestCase):
+class _ContainedFakeProcessMixin:
+    """Simulate POSIX containment for deterministic fake-process tests."""
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(doctor_module.sys, "platform", "linux")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher2 = mock.patch.object(doctor_module.os, "getpgid", lambda pid: pid, create=True)
+        patcher2.start()
+        self.addCleanup(patcher2.stop)
+        patcher3 = mock.patch.object(
+            doctor_module.os, "kill",
+            side_effect=ProcessLookupError("fake process gone"), create=True,
+        )
+        patcher3.start()
+        self.addCleanup(patcher3.stop)
+        patcher4 = mock.patch.object(
+            doctor_module.os, "killpg",
+            side_effect=ProcessLookupError("fake process gone"), create=True,
+        )
+        patcher4.start()
+        self.addCleanup(patcher4.stop)
+
+
+class RepakProbeTests(_ContainedFakeProcessMixin, unittest.TestCase):
     def probe(self):
         return doctor_module._tool_version("repak.exe")
 
@@ -719,7 +746,7 @@ class RepakProbeTests(unittest.TestCase):
             "subprocess.Popen", side_effect=OSError(f"denied {SECRET}")
         ):
             result = self.probe()
-        self.assertEqual(result, (None, "version check could not run"))
+        self.assertEqual(result, (None, "version check could not be safely contained"))
         self.assertNotIn(SECRET, json.dumps(result))
 
     def test_timeout_is_reported(self):
@@ -753,20 +780,16 @@ class RepakProbeTests(unittest.TestCase):
 
     def test_sensitive_environment_is_not_inherited(self):
         process = _FakeProcess(stdout=b"repak 0.2.3\n", stderr=b"", returncode=0)
-        with mock.patch.dict(
-            os.environ,
-            {
-                "MOONANCHOR_RECORD_PAK_KEY": SECRET,
-                "SOME_TOKEN": SECRET,
-                "SAFE_DIAGNOSTIC_VALUE": "kept",
-            },
-            clear=False,
-        ), mock.patch("subprocess.Popen", return_value=process) as run:
-            self.probe()
+        env = {
+            "MOONANCHOR_RECORD_PAK_KEY": SECRET,
+            "SOME_TOKEN": SECRET,
+            "SAFE_DIAGNOSTIC_VALUE": "kept",
+            "PATH": "/usr/bin",
+        }
+        with mock.patch("subprocess.Popen", return_value=process) as run:
+            doctor_module._tool_version("repak.exe", env=env)
         environment = run.call_args.kwargs["env"]
-        self.assertNotIn("MOONANCHOR_RECORD_PAK_KEY", environment)
-        self.assertNotIn("SOME_TOKEN", environment)
-        self.assertEqual(environment.get("SAFE_DIAGNOSTIC_VALUE"), "kept")
+        self.assertEqual(environment, {"PATH": "/usr/bin"})
         self.assertNotIn(SECRET, json.dumps(environment))
 
     def test_hostile_tool_output_never_reaches_a_report(self):
@@ -811,7 +834,7 @@ class RepakProbeTests(unittest.TestCase):
             self.assertNotIn(SECRET, report.render())
 
 
-class BoundedSubprocessStressTests(unittest.TestCase):
+class BoundedSubprocessStressTests(_ContainedFakeProcessMixin, unittest.TestCase):
     """Deterministic tests for concurrent bounded stream reads and termination."""
 
     def _fake_process(self, stdout, stderr, *, returncode=0, wait_error=None):
@@ -907,20 +930,37 @@ class BoundedSubprocessStressTests(unittest.TestCase):
         self.assertEqual(len(active), 2)
         self.assertTrue(all(not thread.is_alive() for thread in active))
 
-    def test_process_tree_termination_uses_taskkill_on_windows(self):
+    def test_taskkill_fallback_checks_result_and_verifies_termination(self):
         process = _FakeProcess(b"", b"")
         with (
             mock.patch.object(doctor_module.sys, "platform", "win32"),
-            mock.patch.object(doctor_module.subprocess, "run") as run,
+            mock.patch.object(
+                doctor_module.subprocess, "run",
+                return_value=subprocess.CompletedProcess([], 0),
+            ) as run,
+            mock.patch.object(
+                doctor_module, "_windows_handle_exited", return_value=True,
+            ) as exited,
         ):
-            doctor_module._terminate_process_tree(process)
+            self.assertTrue(doctor_module._terminate_process_tree(process))
         command = run.call_args.args[0]
         self.assertEqual(command[:4], ["taskkill", "/T", "/F", "/PID"])
         self.assertEqual(command[4], str(process.pid))
-        self.assertEqual(process.returncode, -9)
+        exited.assert_called_once()
+
+    def test_taskkill_failure_is_not_reported_as_verified(self):
+        process = _FakeProcess(b"", b"")
+        with (
+            mock.patch.object(doctor_module.sys, "platform", "win32"),
+            mock.patch.object(
+                doctor_module.subprocess, "run",
+                side_effect=OSError("taskkill failed"),
+            ),
+        ):
+            self.assertFalse(doctor_module._terminate_process_tree(process))
 
 
-class AdversarialRedactionTests(unittest.TestCase):
+class AdversarialRedactionTests(_ContainedFakeProcessMixin, unittest.TestCase):
     """Adversarial secret-redaction checks for diagnostics."""
 
     def test_key_in_exception_messages_and_process_failures(self):
@@ -991,16 +1031,15 @@ class AdversarialRedactionTests(unittest.TestCase):
 
     def test_diagnostic_check_detail_is_redacted_at_construction(self):
         env = {"MOONANCHOR_RECORD_PAK_KEY": SECRET}
-        with mock.patch.object(doctor_module, "_ENVIRONMENT", env):
-            check = DiagnosticCheck(
-                CATEGORY_INSTALLATION, "Game root", STATUS_FAILED,
-                f"cannot inspect {SECRET}",
-            )
-        self.assertNotIn(SECRET, check.render())
-        self.assertIn("[redacted]", check.detail)
+        report = doctor_module.run_doctor(
+            game_root=None, env=env, processes=lambda: ()
+        )
+        self.assertNotIn(SECRET, report.render())
+        self.assertNotIn(SECRET, json.dumps(report.checks, default=str))
+        self.assertIsNone(doctor_module._ENVIRONMENT if hasattr(doctor_module, "_ENVIRONMENT") else None)
 
 
-class FinalRemediationTests(DoctorTestCase):
+class FinalRemediationTests(_ContainedFakeProcessMixin, DoctorTestCase):
     def test_stale_cached_asset_is_not_readable(self):
         self.write_cached_asset()
         catalog = AssetCatalog.load(self.catalog)
@@ -1054,7 +1093,7 @@ class FinalRemediationTests(DoctorTestCase):
                 path.unlink()
             return real_stat(path, *args, **kwargs)
         with mock.patch.object(Path, "stat", stat_with_vanish):
-            known, complete, reason = doctor_module._measure_directory(self.state)
+            known, complete, reason = doctor_module._measure_directory(self.state, {})
         self.assertEqual(known, 4)
         self.assertFalse(complete)
         self.assertIn("disappeared", reason)
@@ -1067,7 +1106,7 @@ class FinalRemediationTests(DoctorTestCase):
             yield from real_walk(root, *args, **kwargs)
             raise PermissionError("scan denied")
         with mock.patch.object(doctor_module.os, "walk", broken_walk):
-            known, complete, reason = doctor_module._measure_directory(self.state)
+            known, complete, reason = doctor_module._measure_directory(self.state, {})
         self.assertFalse(complete)
         self.assertIn("scan denied", reason)
 
@@ -1080,7 +1119,7 @@ class FinalRemediationTests(DoctorTestCase):
         def fake_is_symlink(path):
             return path.name == "linked.bin" or real_is_symlink(path)
         with mock.patch.object(Path, "is_symlink", fake_is_symlink):
-            known, complete, reason = doctor_module._measure_directory(self.state)
+            known, complete, reason = doctor_module._measure_directory(self.state, {})
         self.assertEqual(known, 4)
         self.assertTrue(complete)
         self.assertIsNone(reason)

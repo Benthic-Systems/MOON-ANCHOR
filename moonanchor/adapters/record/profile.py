@@ -428,10 +428,12 @@ class RecordProfile:
         """
         candidate = record_layout(self.root).script_archive
         try:
-            if not candidate.is_file():
-                return None
-            return candidate
-        except OSError:
+            # Historical M1-A used ``self.script_archive_path``: reject any
+            # symlink/junction component, but include any regular file
+            # regardless of size. Reader size limits remain separate.
+            _assert_no_link_components(candidate, "loose script archive")
+            return candidate if candidate.is_file() else None
+        except (OSError, ScriptArchiveError):
             return None
 
     def installation_fingerprint(self) -> str:

@@ -155,5 +155,107 @@ class FingerprintCompatibilityTests(unittest.TestCase):
         )
 
 
+class HistoricalM1AFingerprintComparisonTests(unittest.TestCase):
+    """Direct comparison with the M1-A implementation (05ec7715)."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name).resolve()
+        self.root = self.base / "game"
+        for relative, data in (
+            ("Record/Binaries/Win64/Record-Win64-Shipping.exe", b"exe"),
+            ("Record/Content/Paks/Record-WindowsNoEditor.pak", b"pak"),
+            ("Record/Content/Script.uep", b"uep"),
+        ):
+            path = self.root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        self.cache = self.base / "cache"
+        self.profile = RecordProfile(self.root, cache_root=self.cache)
+        self.script = self.root / "Record/Content/Script.uep"
+
+    def historical_m1a_fingerprint(self, profile, *, link_rejected=False,
+                                   size_limit_rejected=False):
+        """Exact M1-A serialization, including its link and size semantics."""
+        script = None if link_rejected or size_limit_rejected else self.script
+        return historical_fingerprint(profile, script)
+
+    def test_regular_archive_matches_historical(self):
+        self.assertEqual(
+            self.profile.installation_fingerprint(),
+            self.historical_m1a_fingerprint(self.profile),
+        )
+
+    def test_missing_archive_matches_historical(self):
+        self.script.unlink()
+        self.assertEqual(
+            self.profile.installation_fingerprint(),
+            self.historical_m1a_fingerprint(self.profile, link_rejected=True),
+        )
+        self.assertFalse(self.profile.has_script_archive)
+
+    @unittest.skipUnless(hasattr(Path, "symlink_to"), "symlinks unsupported")
+    def test_symlinked_archive_matches_historical_and_is_rejected_by_reader(self):
+        target = self.base / "external.uep"
+        target.write_bytes(b"uep")
+        try:
+            self.script.unlink()
+            self.script.symlink_to(target)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"cannot create symlink: {exc}")
+        self.assertEqual(
+            self.profile.installation_fingerprint(),
+            self.historical_m1a_fingerprint(self.profile, link_rejected=True),
+        )
+        self.assertFalse(self.profile.has_script_archive)
+        self.assertIsNone(self.profile.script_archive_path)
+        with self.assertRaises(ProfileError):
+            self.profile.asset_source(include_script_archive=True)
+
+    @unittest.skipUnless(hasattr(Path, "symlink_to"), "symlinks unsupported")
+    def test_linked_ancestor_matches_historical_and_is_rejected_by_reader(self):
+        real_content = self.base / "real-content"
+        real_content.mkdir()
+        (real_content / "Script.uep").write_bytes(b"uep")
+        content_dir = self.root / "Record" / "Content"
+        import shutil
+        shutil.rmtree(content_dir)
+        try:
+            content_dir.symlink_to(real_content, target_is_directory=True)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"cannot create directory symlink: {exc}")
+        self.assertEqual(
+            self.profile.installation_fingerprint(),
+            self.historical_m1a_fingerprint(self.profile, link_rejected=True),
+        )
+        self.assertFalse(self.profile.has_script_archive)
+        with self.assertRaises(ProfileError):
+            self.profile.asset_source(include_script_archive=True)
+
+    def test_oversized_regular_archive_matches_historical(self):
+        with self.script.open("wb") as handle:
+            handle.truncate(MAX_SCRIPT_ARCHIVE_BYTES + 1)
+        self.assertEqual(
+            self.profile.installation_fingerprint(),
+            self.historical_m1a_fingerprint(self.profile),
+        )
+        self.assertFalse(self.profile.has_script_archive)
+        self.assertEqual(MAX_SCRIPT_ARCHIVE_BYTES, 256 * 1024 * 1024)
+
+    def test_link_rejection_is_deterministic_even_without_symlink_privilege(self):
+        import moonanchor.adapters.record.profile as profile_module
+        with mock.patch.object(
+            profile_module, "_assert_no_link_components",
+            side_effect=ScriptArchiveError("link detected"),
+        ):
+            self.assertEqual(
+                self.profile.installation_fingerprint(),
+                self.historical_m1a_fingerprint(self.profile, link_rejected=True),
+            )
+            self.assertFalse(self.profile.has_script_archive)
+            self.assertIsNone(self.profile.script_archive_path)
+
+
 if __name__ == "__main__":
     unittest.main()

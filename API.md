@@ -104,7 +104,28 @@ from moonanchor import LoadedMod, ContentRecord
   `ProcessCheckError` when a visible game process is running **or** when the
   process scan is incomplete/unavailable (even with zero matches). Installation
   guards in the CLI, GUI, and launcher all use this completeness-aware API.
-- `RunningProcess`, `ProcessCheckError`.
+  Production guards always call the configured platform provider; no
+  environment variable can substitute a successful empty process scan.
+  Tests inject an explicit provider via `processes`.
+- `RunningProcess`, `ProcessCheckError`, `ProcessScanIncomplete`, `ProcessScan`.
+
+Platform exit classification:
+
+- Windows: `ERROR_PROC_NOT_FOUND` (60) and `ERROR_INVALID_PARAMETER` (87) from
+  `OpenProcess` count as natural exit only when corroborated by a fresh
+  Toolhelp32 snapshot lacking the PID and a repeated `OpenProcess` failure;
+  a query failure on a held handle counts as natural exit only when
+  `GetExitCodeProcess` reports a non-`STILL_ACTIVE` exit code.
+  `ERROR_INVALID_HANDLE` (6), `ERROR_NETWORK_ACCESS_DENIED` (65), and other
+  errors never prove termination and leave the scan incomplete.
+- macOS: `libproc` is loaded with `ctypes` errno support; `ESRCH` is natural
+  exit, `EPERM`/`EACCES` are inaccessible, and other errno/type failures are
+  unexpected. Native return values and buffers are initialized before calls.
+- Linux: `/proc/<pid>/maps` extraction is bounded at 4096 unique paths and
+  exceeding that limit marks the scan incomplete (never silently truncates).
+  A missing proc file is natural exit only when `/proc/<pid>/stat` shows the
+  process has disappeared; otherwise the scan is incomplete. Inaccessible
+  `exe`/`cmdline`/`maps` files and unexpected read errors also fail closed.
 
 ## Updates
 

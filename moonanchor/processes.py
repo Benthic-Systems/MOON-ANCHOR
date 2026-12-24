@@ -78,9 +78,18 @@ def _extract_cmdline_paths(data: bytes) -> tuple[str, ...]:
     return tuple(paths)
 
 
-def _extract_maps_paths(data: bytes) -> tuple[str, ...]:
+_MAX_MAPS_PATHS = 4096
+
+
+def _extract_maps_paths(data: bytes) -> tuple[tuple[str, ...], bool]:
+    """Return unique mapping paths plus whether extraction was truncated.
+
+    A bounded limit protects against hostile proc files, but exceeding it
+    never silently drops paths: the caller marks the scan incomplete.
+    """
     paths: list[str] = []
     seen: set[str] = set()
+    truncated = False
     for line in data.decode("utf-8", errors="replace").splitlines():
         parts = line.split(maxsplit=5)
         if len(parts) != 6:
@@ -90,10 +99,14 @@ def _extract_maps_paths(data: bytes) -> tuple[str, ...]:
             continue
         if path.endswith(" (deleted)"):
             path = path[: -len(" (deleted)")]
-        if path not in seen and len(paths) < 4096:
+        if path in seen:
+            continue
+        if path not in seen:
             seen.add(path)
             paths.append(path)
-    return tuple(paths)
+            if len(paths) > _MAX_MAPS_PATHS:
+                truncated = True
+    return tuple(paths), truncated
 
 
 def _is_wine_or_proton_process(
@@ -114,16 +127,33 @@ def _is_wine_or_proton_process(
 
 
 # Windows system error codes used to classify process inspection failures.
-# 18  ERROR_NO_MORE_FILES   normal Process32Next completion
-# 5   ERROR_ACCESS_DENIED   process is alive but its image cannot be queried
-# 6   ERROR_INVALID_HANDLE  process exited while a handle was held
-# 60  ERROR_PROC_NOT_FOUND  process exited before OpenProcess
+# Documented Win32 semantics (OpenProcess / QueryFullProcessImageNameW):
+#   18  ERROR_NO_MORE_FILES        normal Process32Next completion
+#    5  ERROR_ACCESS_DENIED        process exists but access is denied
+#    6  ERROR_INVALID_HANDLE       invalid handle; NOT proof of process exit
+#   60  ERROR_PROC_NOT_FOUND       process not found
+#   65  ERROR_NETWORK_ACCESS_DENIED  network access denied; NOT proof of exit
+#   87  ERROR_INVALID_PARAMETER    invalid PID (including System Idle Process 0)
+#                                  or process object no longer exists
+#  122  ERROR_INSUFFICIENT_BUFFER  image name buffer too small
+#  259  STILL_ACTIVE               GetExitCodeProcess result for a live process
+#
+# Because ERROR_INVALID_PARAMETER and ERROR_INVALID_HANDLE are overloaded and
+# can also signal access/argument problems, an exit is only accepted when
+# corroborated by native evidence (see _windows_confirm_exited). Everything
+# else stays incomplete; an uncertain process is never classified as gone.
 _WINDOWS_ERROR_NO_MORE_FILES = 18
 _WINDOWS_ERROR_ACCESS_DENIED = 5
 _WINDOWS_ERROR_INVALID_HANDLE = 6
 _WINDOWS_ERROR_PROC_NOT_FOUND = 60
-_WINDOWS_EXITED_ERRORS = frozenset(
-    (_WINDOWS_ERROR_INVALID_HANDLE, _WINDOWS_ERROR_PROC_NOT_FOUND)
+_WINDOWS_ERROR_NETWORK_ACCESS_DENIED = 65
+_WINDOWS_ERROR_INVALID_PARAMETER = 87
+_WINDOWS_ERROR_INSUFFICIENT_BUFFER = 122
+_WINDOWS_STILL_ACTIVE = 259
+_WINDOWS_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+_WINDOWS_SYNCHRONIZE = 0x00100000
+_WINDOWS_POSSIBLE_EXIT_ERRORS = frozenset(
+    (_WINDOWS_ERROR_PROC_NOT_FOUND, _WINDOWS_ERROR_INVALID_PARAMETER)
 )
 # macOS errno values distinguishing natural termination from denial/failure.
 _MACOS_ESRCH = 3
@@ -131,15 +161,11 @@ _MACOS_EPERM = 1
 _MACOS_EACCES = 13
 
 
-def _iter_windows_processes() -> Iterator[tuple[int, tuple[str, ...]]]:
-    if sys.platform != "win32":
-        return
-    import ctypes
-    from ctypes import wintypes
-
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    th32cs_snapprocess = 0x00000002
-    process_query_limited_information = 0x1000
+def _windows_entry_class(ctypes, wintypes):
+    """Return one shared PROCESSENTRY32W structure for Win32 calls."""
+    cached = getattr(ctypes, "_MOONANCHOR_PROCESSENTRY32W", None)
+    if cached is not None:
+        return cached
 
     class PROCESSENTRY32W(ctypes.Structure):
         _fields_ = [
@@ -154,6 +180,90 @@ def _iter_windows_processes() -> Iterator[tuple[int, tuple[str, ...]]]:
             ("dwFlags", wintypes.DWORD),
             ("szExeFile", wintypes.WCHAR * 260),
         ]
+
+    try:
+        setattr(ctypes, "_MOONANCHOR_PROCESSENTRY32W", PROCESSENTRY32W)
+    except (AttributeError, TypeError):
+        pass
+    return PROCESSENTRY32W
+
+
+def _windows_process_in_snapshot(kernel32, snapshot_handle, target_pid: int) -> bool:
+    """Check whether a PID is still present in a fresh Toolhelp32 snapshot."""
+    import ctypes
+    from ctypes import wintypes
+
+    PROCESSENTRY32W = _windows_entry_class(ctypes, wintypes)
+
+    found = False
+    entry = PROCESSENTRY32W()
+    entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+    if not kernel32.Process32FirstW(snapshot_handle, ctypes.byref(entry)):
+        return False
+    while True:
+        if int(entry.th32ProcessID) == target_pid:
+            found = True
+            break
+        if not kernel32.Process32NextW(snapshot_handle, ctypes.byref(entry)):
+            break
+    return found
+
+
+def _windows_confirm_exited(kernel32, pid: int, error: int) -> bool:
+    """Corroborate an ambiguous OpenProcess failure with native evidence.
+
+    Only ERROR_PROC_NOT_FOUND / ERROR_INVALID_PARAMETER are candidates, and
+    only when a fresh Toolhelp32 snapshot no longer lists the PID and a
+    repeated OpenProcess with the same access rights yields the same error.
+    PID 0 is the System Idle Process, never a game process.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    if pid <= 0 or error not in _WINDOWS_POSSIBLE_EXIT_ERRORS:
+        return False
+    retry = kernel32.OpenProcess(
+        _WINDOWS_PROCESS_QUERY_LIMITED_INFORMATION, 0, pid
+    )
+    retry_error = ctypes.get_last_error() if not retry else 0
+    if retry:
+        kernel32.CloseHandle(retry)
+        return False
+    if retry_error not in _WINDOWS_POSSIBLE_EXIT_ERRORS:
+        return False
+    fresh = kernel32.CreateToolhelp32Snapshot(0x00000002, 0)
+    if not fresh or fresh == ctypes.c_void_p(-1).value:
+        return False
+    try:
+        return not _windows_process_in_snapshot(kernel32, fresh, pid)
+    finally:
+        kernel32.CloseHandle(fresh)
+
+
+def _windows_handle_confirms_exit(kernel32, handle) -> bool:
+    """Use GetExitCodeProcess on an already-opened handle to confirm exit."""
+    import ctypes
+    from ctypes import wintypes
+
+    code = wintypes.DWORD(0)
+    try:
+        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+            return False
+    except (AttributeError, OSError, ValueError):
+        return False
+    return int(code.value) != _WINDOWS_STILL_ACTIVE
+
+
+def _iter_windows_processes() -> Iterator[tuple[int, tuple[str, ...]]]:
+    if sys.platform != "win32":
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    th32cs_snapprocess = 0x00000002
+
+    PROCESSENTRY32W = _windows_entry_class(ctypes, wintypes)
 
     kernel32.CreateToolhelp32Snapshot.argtypes = [
         wintypes.DWORD,
@@ -183,6 +293,11 @@ def _iter_windows_processes() -> Iterator[tuple[int, tuple[str, ...]]]:
         ctypes.POINTER(wintypes.DWORD),
     ]
     kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+    kernel32.GetExitCodeProcess.argtypes = [
+        wintypes.HANDLE,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    kernel32.GetExitCodeProcess.restype = wintypes.BOOL
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     kernel32.CloseHandle.restype = wintypes.BOOL
 
@@ -201,14 +316,13 @@ def _iter_windows_processes() -> Iterator[tuple[int, tuple[str, ...]]]:
                 "close the game before applying changes"
             )
         inaccessible = 0
-        exited = 0
         unexpected: list[str] = []
         truncated = False
         while True:
             pid = int(entry.th32ProcessID)
             if pid:
                 handle = kernel32.OpenProcess(
-                    process_query_limited_information, 0, pid
+                    _WINDOWS_PROCESS_QUERY_LIMITED_INFORMATION, 0, pid
                 )
                 if handle:
                     try:
@@ -220,18 +334,23 @@ def _iter_windows_processes() -> Iterator[tuple[int, tuple[str, ...]]]:
                             buffer,
                             ctypes.byref(size),
                         ):
-                            yield pid, (buffer.value,)
+                            image = buffer.value
+                            if image and os.path.isabs(image):
+                                yield pid, (image,)
+                            else:
+                                inaccessible += 1
                         else:
                             error = ctypes.get_last_error()
-                            if error == _WINDOWS_ERROR_ACCESS_DENIED:
-                                # SYSTEM/protected processes query as denied.
-                                inaccessible += 1
-                            elif error in _WINDOWS_EXITED_ERRORS:
-                                exited += 1
-                            else:
-                                unexpected.append(
-                                    f"pid {pid}: image query failed (error {error})"
-                                )
+                            # A query failure on a held handle is only a
+                            # natural exit if GetExitCodeProcess corroborates
+                            # termination; otherwise the image is uncertain.
+                            if not _windows_handle_confirms_exit(kernel32, handle):
+                                if error == _WINDOWS_ERROR_ACCESS_DENIED:
+                                    inaccessible += 1
+                                else:
+                                    unexpected.append(
+                                        f"pid {pid}: image query failed (error {error})"
+                                    )
                     finally:
                         kernel32.CloseHandle(handle)
                 else:
@@ -239,9 +358,7 @@ def _iter_windows_processes() -> Iterator[tuple[int, tuple[str, ...]]]:
                     if error == _WINDOWS_ERROR_ACCESS_DENIED:
                         # The process stayed alive but cannot be opened.
                         inaccessible += 1
-                    elif error in _WINDOWS_EXITED_ERRORS:
-                        exited += 1
-                    else:
+                    elif not _windows_confirm_exited(kernel32, pid, error):
                         unexpected.append(
                             f"pid {pid}: OpenProcess failed (error {error})"
                         )
@@ -258,8 +375,6 @@ def _iter_windows_processes() -> Iterator[tuple[int, tuple[str, ...]]]:
             reasons.append(
                 f"{inaccessible} process image(s) could not be inspected"
             )
-        # Natural process termination is not an inspection failure and must
-        # not mark enumeration incomplete on any platform.
         if unexpected:
             reasons.append(
                 "unexpected Windows process inspection failure: "
@@ -294,8 +409,14 @@ def _load_macos_libproc():
     library = None
     for candidate in candidates:
         try:
-            library = ctypes.CDLL(candidate)
+            library = ctypes.CDLL(candidate, use_errno=True)
             break
+        except TypeError:
+            try:
+                library = ctypes.CDLL(candidate)
+                break
+            except OSError as exc:
+                last_error = exc
         except OSError as exc:
             last_error = exc
     if library is None:
@@ -330,13 +451,16 @@ def _iter_macos_processes(libproc=None) -> Iterator[tuple[int, tuple[str, ...]]]
 
     if libproc is None:
         libproc = _load_macos_libproc()
+    initial = -1
+    ctypes.set_errno(0)
     try:
         initial = int(libproc.proc_listallpids(None, 0))
+        initial_errno = ctypes.get_errno()
     except (OSError, ValueError, TypeError) as exc:
         raise ProcessCheckError(
             f"cannot enumerate running processes on macOS: {exc}"
         ) from exc
-    if initial <= 0:
+    if initial <= 0 or initial_errno not in (0, errno.ESRCH):
         raise ProcessCheckError(
             "cannot enumerate running processes on macOS; "
             "close the game before applying changes"
@@ -345,17 +469,20 @@ def _iter_macos_processes(libproc=None) -> Iterator[tuple[int, tuple[str, ...]]]
     pids: list[int] = []
     for _ in range(_MACOS_PID_RETRIES):
         pids_buffer = (ctypes.c_int * capacity)()
+        written = -1
+        ctypes.set_errno(0)
         try:
             written = int(
                 libproc.proc_listallpids(
                     pids_buffer, ctypes.sizeof(pids_buffer)
                 )
             )
+            written_errno = ctypes.get_errno()
         except (OSError, ValueError, TypeError) as exc:
             raise ProcessCheckError(
                 f"cannot enumerate running processes on macOS: {exc}"
             ) from exc
-        if written <= 0:
+        if written <= 0 or written_errno not in (0, errno.ESRCH):
             raise ProcessCheckError(
                 "cannot enumerate running processes on macOS; "
                 "close the game before applying changes"
@@ -386,6 +513,8 @@ def _iter_macos_processes(libproc=None) -> Iterator[tuple[int, tuple[str, ...]]]
             continue
         seen_pids.add(pid)
         error = 0
+        length = -1
+        path_buffer.value = b""
         ctypes.set_errno(0)
         try:
             length = int(
@@ -393,13 +522,12 @@ def _iter_macos_processes(libproc=None) -> Iterator[tuple[int, tuple[str, ...]]]
                     pid, path_buffer, ctypes.sizeof(path_buffer)
                 )
             )
+            error = ctypes.get_errno()
         except OSError as exc:
             error = exc.errno or ctypes.get_errno()
         except (ValueError, TypeError) as exc:
             unexpected.append(f"pid {pid}: {type(exc).__name__}")
             continue
-        if length <= 0 and error == 0:
-            error = ctypes.get_errno()
         if error != 0 or length <= 0:
             if error == _MACOS_ESRCH:
                 exited += 1
@@ -442,12 +570,31 @@ def _iter_macos_processes(libproc=None) -> Iterator[tuple[int, tuple[str, ...]]]
         raise ProcessScanIncomplete("; ".join(reasons))
 
 
-def _read_proc_file(path: Path, max_bytes: int) -> bytes | None:
+def _proc_entry_exists(entry: Path) -> bool:
+    """Distinguish a disappeared process from an inaccessible proc file."""
+    try:
+        with (entry / "stat").open("rb") as handle:
+            return bool(handle.read(64))
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+    except OSError:
+        # Disappearance is not established when stat itself cannot be read.
+        return True
+
+
+def _read_proc_file(
+    path: Path, max_bytes: int, *, entry: Path | None = None
+) -> bytes | None:
+    """Read a proc file, returning None only when the process disappeared."""
     try:
         with path.open("rb") as handle:
             return handle.read(max_bytes)
-    except FileNotFoundError:
-        # The process exited while its files were being read.
+    except (FileNotFoundError, ProcessLookupError) as exc:
+        if entry is not None and _proc_entry_exists(entry):
+            raise ProcessScanIncomplete(
+                f"cannot read {path}: proc file missing while the process "
+                "still exists"
+            ) from exc
         return None
     except OSError as exc:
         raise ProcessScanIncomplete(
@@ -481,8 +628,12 @@ def _iter_proc_processes(
         exe_target: str | None = None
         try:
             exe_target = os.readlink(entry / "exe")
-        except FileNotFoundError:
-            # The process exited naturally while it was being inspected.
+        except (FileNotFoundError, ProcessLookupError) as exc:
+            if _proc_entry_exists(entry):
+                raise ProcessScanIncomplete(
+                    f"cannot inspect process {pid}: exe link missing while "
+                    "the process still exists"
+                ) from exc
             continue
         except OSError as exc:
             raise ProcessScanIncomplete(
@@ -496,7 +647,9 @@ def _iter_proc_processes(
         incomplete_reason: str | None = None
         cmdline: bytes | None = None
         try:
-            cmdline = _read_proc_file(entry / "cmdline", 64 * 1024)
+            cmdline = _read_proc_file(
+                entry / "cmdline", 64 * 1024, entry=entry
+            )
         except ProcessScanIncomplete as exc:
             incomplete_reason = str(exc)
         if cmdline is not None and _is_wine_or_proton_process(exe_target, cmdline):
@@ -504,14 +657,22 @@ def _iter_proc_processes(
                 for candidate in _extract_cmdline_paths(cmdline):
                     add(candidate)
             try:
-                maps = _read_proc_file(entry / "maps", 8 * 1024 * 1024)
+                maps = _read_proc_file(
+                    entry / "maps", 8 * 1024 * 1024, entry=entry
+                )
             except ProcessScanIncomplete as exc:
                 if incomplete_reason is None:
                     incomplete_reason = str(exc)
                 maps = None
             if maps:
-                for candidate in _extract_maps_paths(maps):
+                map_paths, maps_truncated = _extract_maps_paths(maps)
+                for candidate in map_paths:
                     add(candidate)
+                if maps_truncated and incomplete_reason is None:
+                    incomplete_reason = (
+                        f"process {pid} mapping list exceeded the inspection "
+                        "limit"
+                    )
         # Preserve candidates identified before the failure, then report the
         # incomplete enumeration so guards fail closed.
         if candidates:
@@ -573,15 +734,9 @@ def scan_running_game_processes(
 ) -> ProcessScan:
     """Return matches plus whether the provider could enumerate completely."""
     root_key = _normalize_path(game_root)
-    # Deterministic empty-complete provider used only by CLI integration
-    # tests on hosts with protected process images; never a production fallback.
-    if (
-        processes is None
-        and os.environ.get("MOONANCHOR_TEST_PROCESS_PROVIDER") == "empty-complete"
-    ):
-        provider = lambda: ()
-    else:
-        provider = iter_running_processes if processes is None else processes
+    # Production guards always call the actual configured platform provider;
+    # tests inject an explicit provider via the ``processes`` argument.
+    provider = iter_running_processes if processes is None else processes
     matches: list[RunningProcess] = []
     seen_pids: set[int] = set()
     incomplete: str | None = None

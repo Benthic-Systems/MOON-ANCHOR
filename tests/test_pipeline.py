@@ -885,12 +885,17 @@ class CliPipelineTests(unittest.TestCase):
         self.stage = stage_build(self.result, self.base / "stage")
 
     def run_cli(self, *arguments, env=None):
-        child_env = dict(os.environ if env is None else env)
-        child_env["MOONANCHOR_TEST_PROCESS_PROVIDER"] = "empty-complete"
+        # Explicit dependency injection of a deterministic platform provider
+        # into the real CLI guard path; never via an environment variable.
+        bootstrap = (
+            "import moonanchor.cli as cli, moonanchor.processes as processes; "
+            "processes.iter_running_processes = lambda: (); "
+            "raise SystemExit(cli.main(%r))" % (list(arguments),)
+        )
         return subprocess.run(
-            [sys.executable, "-B", "-m", "moonanchor", *arguments],
+            [sys.executable, "-B", "-c", bootstrap],
             cwd=ROOT,
-            env=child_env,
+            env=dict(os.environ if env is None else env),
             capture_output=True,
             text=True,
             encoding="utf-8",

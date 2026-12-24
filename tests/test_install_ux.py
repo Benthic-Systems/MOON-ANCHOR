@@ -507,7 +507,7 @@ class ProcessCheckTests(unittest.TestCase):
             b"7f04-7f05 r-xp 00000000 08:01 124 /games/root/Old.exe (deleted)\n"
         )
         self.assertEqual(
-            maps, ("/games/root/Game.exe", "/games/root/Old.exe")
+            maps, (("/games/root/Game.exe", "/games/root/Old.exe"), False)
         )
 
     def test_provider_errors_and_unsupported_platform_fail_closed(self):

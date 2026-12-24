@@ -44,21 +44,30 @@ class _FakeWinKernel:
     """Deterministic stand-in for the Win32 toolhelp/process APIs."""
 
     def __init__(self, entries, *, first_fails=False, next_error=None,
-                 open_errors=None, query_errors=None, snapshot_fails=False):
+                 open_errors=None, query_errors=None, snapshot_fails=False,
+                 exited_pids=(), fresh_snapshot_pids=None, exit_codes=None):
         self.entries = list(entries)
         self.first_fails = first_fails
         self.next_error = next_error
         self.open_errors = dict(open_errors or {})
         self.query_errors = dict(query_errors or {})
         self.snapshot_fails = snapshot_fails
+        self.exited_pids = set(exited_pids)
+        self.fresh_snapshot_pids = (
+            list(entries) if fresh_snapshot_pids is None
+            else list(fresh_snapshot_pids)
+        )
+        self.exit_codes = dict(exit_codes or {})
         self._last_error = 0
         self._index = -1
+        self._expect_fresh_snapshot = False
         self.closed_handles = []
         self.snapshot_closed = False
         self.query_calls = []
         for name in (
             "CreateToolhelp32Snapshot", "Process32FirstW", "Process32NextW",
-            "OpenProcess", "QueryFullProcessImageNameW", "CloseHandle",
+            "OpenProcess", "QueryFullProcessImageNameW", "GetExitCodeProcess",
+            "CloseHandle",
         ):
             setattr(self, name, _Fn(getattr(self, "_" + name)))
 
@@ -73,28 +82,39 @@ class _FakeWinKernel:
             self._set_error(processes._WINDOWS_ERROR_ACCESS_DENIED)
             return 0
         self._set_error(0)
-        return 12345
+        fresh = self._expect_fresh_snapshot
+        self._expect_fresh_snapshot = False
+        return 54321 if fresh else 12345
 
     def _Process32FirstW(self, snapshot, entry):
-        if self.first_fails:
+        if self.first_fails and snapshot == 12345:
             self._set_error(processes._WINDOWS_ERROR_ACCESS_DENIED)
             return 0
         self._index = 0
+        self._is_fresh_snapshot = snapshot == 54321
         return self._fill(entry)
 
     def _Process32NextW(self, snapshot, entry):
         self._index += 1
-        if self._index >= len(self.entries):
+        source = (
+            self.entries if snapshot == 12345
+            else self.fresh_snapshot_pids
+        )
+        if self._index >= len(source):
             self._set_error(
                 self.next_error
-                if self.next_error is not None
+                if self.next_error is not None and snapshot == 12345
                 else processes._WINDOWS_ERROR_NO_MORE_FILES
             )
             return 0
         return self._fill(entry)
 
     def _fill(self, entry):
-        pid = self.entries[self._index]
+        source = (
+            self.fresh_snapshot_pids if self._is_fresh_snapshot
+            else self.entries
+        )
+        pid = source[self._index]
         target = entry._obj if hasattr(entry, "_obj") else entry
         target.th32ProcessID = pid
         self._set_error(0)
@@ -103,6 +123,8 @@ class _FakeWinKernel:
     def _OpenProcess(self, access, inherit, pid):
         if pid in self.open_errors:
             self._set_error(self.open_errors[pid])
+            if self.open_errors[pid] in processes._WINDOWS_POSSIBLE_EXIT_ERRORS:
+                self._expect_fresh_snapshot = True
             return 0
         self._set_error(0)
         return 100000 + pid
@@ -113,12 +135,21 @@ class _FakeWinKernel:
         if pid in self.query_errors:
             self._set_error(self.query_errors[pid])
             return 0
-        buffer.value = r"C:gamespid-%d.exe" % pid
+        buffer.value = r"C:\games\pid-%d.exe" % pid
+        self._set_error(0)
+        return 1
+
+    def _GetExitCodeProcess(self, handle, code_ptr):
+        pid = handle - 100000
+        value = self.exit_codes.get(pid, 0 if pid in self.exited_pids
+                                    else processes._WINDOWS_STILL_ACTIVE)
+        obj = code_ptr._obj if hasattr(code_ptr, "_obj") else code_ptr
+        obj.value = value
         self._set_error(0)
         return 1
 
     def _CloseHandle(self, handle):
-        if handle == 12345:
+        if handle in (12345, 54321):
             self.snapshot_closed = True
         else:
             self.closed_handles.append(handle)
@@ -200,40 +231,80 @@ class WindowsProviderTests(unittest.TestCase):
         with self.assertRaises(ProcessCheckError):
             self._guard(kernel)
 
-    def test_process_exits_before_open_process_is_natural(self):
+    def test_process_exited_before_open_process_is_natural_when_corroborated(self):
         for code in (processes._WINDOWS_ERROR_PROC_NOT_FOUND,
-                     processes._WINDOWS_ERROR_INVALID_HANDLE):
+                     processes._WINDOWS_ERROR_INVALID_PARAMETER):
             with self.subTest(code=code):
-                kernel = _FakeWinKernel([101, 102], open_errors={102: code})
+                kernel = _FakeWinKernel(
+                    [101, 102],
+                    open_errors={102: code},
+                    fresh_snapshot_pids=[101],
+                )
                 scan = self._scan(kernel)
                 self.assertTrue(scan.complete)
                 self.assertIsNone(scan.reason)
                 self._guard(kernel)
 
-    def test_process_exits_during_image_query_is_natural(self):
-        for code in (processes._WINDOWS_ERROR_PROC_NOT_FOUND,
-                     processes._WINDOWS_ERROR_INVALID_HANDLE):
+    def test_invalid_parameter_without_corroboration_is_incomplete(self):
+        for code in (processes._WINDOWS_ERROR_INVALID_PARAMETER,
+                     processes._WINDOWS_ERROR_PROC_NOT_FOUND):
             with self.subTest(code=code):
-                kernel = _FakeWinKernel([101, 102], query_errors={102: code})
+                kernel = _FakeWinKernel(
+                    [101, 102],
+                    open_errors={102: code},
+                    fresh_snapshot_pids=[101, 102],
+                )
+                scan = self._scan(kernel)
+                self.assertFalse(scan.complete)
+                self.assertIn(f"OpenProcess failed (error {code})", scan.reason)
+                with self.assertRaises(ProcessCheckError):
+                    self._guard(kernel)
+
+    def test_process_exited_during_image_lookup_is_natural_when_corroborated(self):
+        for code in (processes._WINDOWS_ERROR_PROC_NOT_FOUND,
+                     processes._WINDOWS_ERROR_INVALID_HANDLE,
+                     processes._WINDOWS_ERROR_INVALID_PARAMETER):
+            with self.subTest(code=code):
+                kernel = _FakeWinKernel(
+                    [101, 102], query_errors={102: code}, exited_pids={102},
+                )
                 scan = self._scan(kernel)
                 self.assertTrue(scan.complete)
                 self.assertIsNone(scan.reason)
                 self._guard(kernel)
 
-    def test_unexpected_open_process_error_is_incomplete(self):
-        kernel = _FakeWinKernel([101, 102], open_errors={102: 87})
+    def test_invalid_handle_and_network_error_are_never_proof_of_exit(self):
+        for code in (processes._WINDOWS_ERROR_INVALID_HANDLE,
+                     processes._WINDOWS_ERROR_NETWORK_ACCESS_DENIED,
+                     processes._WINDOWS_ERROR_INSUFFICIENT_BUFFER,
+                     8):
+            with self.subTest(code=code):
+                kernel = _FakeWinKernel(
+                    [101, 102], open_errors={102: code},
+                    fresh_snapshot_pids=[101],
+                )
+                scan = self._scan(kernel)
+                self.assertFalse(scan.complete)
+                self.assertIn(f"OpenProcess failed (error {code})", scan.reason)
+                with self.assertRaises(ProcessCheckError):
+                    self._guard(kernel)
+
+    def test_query_failure_with_still_active_handle_is_incomplete(self):
+        kernel = _FakeWinKernel(
+            [101, 102], query_errors={102: processes._WINDOWS_ERROR_INVALID_HANDLE},
+            exit_codes={102: processes._WINDOWS_STILL_ACTIVE},
+        )
         scan = self._scan(kernel)
         self.assertFalse(scan.complete)
-        self.assertIn("OpenProcess failed (error 87)", scan.reason)
-        with self.assertRaises(ProcessCheckError) as ctx:
+        self.assertIn("image query failed", scan.reason)
+        with self.assertRaises(ProcessCheckError):
             self._guard(kernel)
-        self.assertFalse(ctx.exception.complete)
 
     def test_unexpected_image_query_error_is_incomplete(self):
-        kernel = _FakeWinKernel([101, 102], query_errors={102: 87})
+        kernel = _FakeWinKernel([101, 102], query_errors={102: 8})
         scan = self._scan(kernel)
         self.assertFalse(scan.complete)
-        self.assertIn("image query failed (error 87)", scan.reason)
+        self.assertIn("image query failed (error 8)", scan.reason)
         with self.assertRaises(ProcessCheckError):
             self._guard(kernel)
 
@@ -266,6 +337,7 @@ class WindowsProviderTests(unittest.TestCase):
                 )
                 with self.assertRaises(ProcessCheckError):
                     self._guard(kernel)
+
 
 
 class _FakeMacLibproc:
@@ -311,7 +383,6 @@ class MacProviderContractTests(unittest.TestCase):
         self.root.mkdir()
         # Simulate macOS path semantics on any host, accepting both POSIX
         # paths and host-absolute fixture paths built by tempfile.
-        import ntpath
         self.posix_abs = mock.patch.object(
             os.path, "isabs",
             lambda value: posixpath.isabs(value) or (len(value) >= 3 and value[1] == ":"),
@@ -330,6 +401,14 @@ class MacProviderContractTests(unittest.TestCase):
             self.root,
             processes=lambda: processes._iter_macos_processes(libproc),
         )
+
+    def test_loads_libproc_with_errno_support(self):
+        fake = _FakeMacLibproc([1], {})
+        fake.proc_listallpids = _Fn(fake.proc_listallpids)
+        fake.proc_pidpath = _Fn(fake.proc_pidpath)
+        with mock.patch("ctypes.CDLL", return_value=fake) as cdll:
+            processes._load_macos_libproc()
+        self.assertTrue(cdll.call_args.kwargs.get("use_errno"))
 
     def test_complete_enumeration_without_matches(self):
         libproc = _FakeMacLibproc([101, 102], {101: "/usr/bin/python", 102: "/bin/sh"})
@@ -402,6 +481,31 @@ class MacProviderContractTests(unittest.TestCase):
         with self.assertRaises(ProcessCheckError):
             self._guard(libproc)
 
+    def test_first_call_failure_does_not_use_uninitialized_values(self):
+        class FirstCallFails(_FakeMacLibproc):
+            def proc_pidpath(self, pid, buffer, size):
+                ctypes.set_errno(processes._MACOS_EACCES)
+                return 0
+        libproc = FirstCallFails([101, 102], {101: "/usr/bin/python"})
+        scan = self._scan(libproc)
+        self.assertFalse(scan.complete)
+        self.assertIn("2 process image(s) could not be inspected", scan.reason)
+        with self.assertRaises(ProcessCheckError):
+            self._guard(libproc)
+
+    def test_subsequent_failure_does_not_reuse_previous_path_buffer(self):
+        class LaterFails(_FakeMacLibproc):
+            def proc_pidpath(self, pid, buffer, size):
+                if pid == 102:
+                    ctypes.set_errno(processes._MACOS_ESRCH)
+                    return 0
+                return super().proc_pidpath(pid, buffer, size)
+        exe = str(self.root / "Game")
+        libproc = LaterFails([101, 102], {101: exe})
+        scan = self._scan(libproc)
+        self.assertTrue(scan.complete)
+        self.assertEqual([item.pid for item in scan.matches], [101])
+
     def test_partial_matching_process_survives_incomplete_lookup(self):
         exe = str(self.root / "Game")
         libproc = _FakeMacLibproc(
@@ -419,9 +523,9 @@ class MacProviderContractTests(unittest.TestCase):
         class BrokenLibproc(_FakeMacLibproc):
             def proc_listallpids(self, buffer, size):
                 raise OSError(errno.EPERM, "denied")
-
         with self.assertRaises(ProcessCheckError):
             self._guard(BrokenLibproc([101], {}))
+
 
 
 class LinuxProviderContractTests(unittest.TestCase):
@@ -455,6 +559,12 @@ class LinuxProviderContractTests(unittest.TestCase):
             mock.patch.object(Path, "is_symlink", is_symlink),
             mock.patch.object(os, "readlink", readlink),
         )
+
+    def _maps_with_paths(self, paths):
+        return "".join(
+            f"7f000000-7f001000 r--p 00000000 08:01 1 {path}\n"
+            for path in paths
+        ).encode("utf-8")
 
     def test_read_permission_error_is_incomplete_with_partial_matches(self):
         exe = self.root / "Game.exe"
@@ -496,6 +606,110 @@ class LinuxProviderContractTests(unittest.TestCase):
         self.assertIn("cannot read", scan.reason)
         self.assertEqual([item.pid for item in scan.matches], [301])
 
+    def test_missing_maps_while_process_exists_is_incomplete(self):
+        exe = self.root / "Game.exe"
+        proc, patchers = self._fake_proc({"401": str(exe)})
+        (proc / "401" / "stat").write_bytes(b"401 (Game) S 1 1 1 0 -1\n")
+        (proc / "401" / "cmdline").write_bytes(
+            b"/usr/bin/wine\x00" + str(exe).encode() + b"\x00"
+        )
+        real_open = Path.open
+        def missing_maps(path, *args, **kwargs):
+            if path.name == "maps":
+                raise FileNotFoundError(errno.ENOENT, "no maps")
+            return real_open(path, *args, **kwargs)
+        with patchers[0], patchers[1], mock.patch.object(Path, "open", missing_maps):
+            scan = scan_running_game_processes(
+                self.root,
+                processes=lambda: processes._iter_proc_processes(proc),
+            )
+        self.assertFalse(scan.complete)
+        self.assertIn("proc file missing while the process still exists", scan.reason)
+        self.assertEqual([item.pid for item in scan.matches], [401])
+
+    def test_process_disappearing_during_inspection_is_natural(self):
+        exe = self.root / "Game.exe"
+        proc, patchers = self._fake_proc({"501": str(exe)})
+        (proc / "501" / "cmdline").write_bytes(b"/usr/bin/wine\x00")
+        real_open = Path.open
+        def vanished(path, *args, **kwargs):
+            if path.name == "maps":
+                import shutil
+                shutil.rmtree(proc / "501")
+                raise FileNotFoundError(errno.ENOENT, "gone")
+            return real_open(path, *args, **kwargs)
+        with patchers[0], patchers[1], mock.patch.object(Path, "open", vanished):
+            scan = scan_running_game_processes(
+                self.root,
+                processes=lambda: processes._iter_proc_processes(proc),
+            )
+        self.assertTrue(scan.complete)
+        self.assertIsNone(scan.reason)
+
+    def test_unexpected_read_error_is_incomplete(self):
+        exe = self.root / "Game.exe"
+        proc, patchers = self._fake_proc({"601": str(exe)})
+        real_open = Path.open
+        def broken(path, *args, **kwargs):
+            if path.name == "cmdline":
+                raise OSError(errno.EIO, "I/O error")
+            return real_open(path, *args, **kwargs)
+        with patchers[0], patchers[1], mock.patch.object(Path, "open", broken):
+            scan = scan_running_game_processes(
+                self.root,
+                processes=lambda: processes._iter_proc_processes(proc),
+            )
+        self.assertFalse(scan.complete)
+        self.assertIn("cannot read", scan.reason)
+        self.assertEqual([item.pid for item in scan.matches], [601])
+
+    def test_4097_mappings_with_game_path_last_is_incomplete(self):
+        exe = "/usr/bin/wine"
+        proc, patchers = self._fake_proc({"701": exe})
+        (proc / "701" / "cmdline").write_bytes(b"/usr/bin/wine\x00")
+        (proc / "701" / "maps").write_bytes(
+            self._maps_with_paths(
+                [f"/usr/lib/lib-{index}.so" for index in range(4097)]
+            )
+        )
+        with patchers[0], patchers[1]:
+            scan = scan_running_game_processes(
+                self.root,
+                processes=lambda: processes._iter_proc_processes(proc),
+            )
+        self.assertFalse(scan.complete)
+        self.assertIn("mapping list exceeded the inspection limit", scan.reason)
+
+    def test_partial_match_followed_by_truncation_is_incomplete(self):
+        exe = self.root / "Game.exe"
+        proc, patchers = self._fake_proc({"801": str(exe), "802": "/usr/bin/wine"})
+        (proc / "801" / "stat").write_bytes(b"801 (Game) S 1 1 1 0 -1\n")
+        (proc / "802" / "cmdline").write_bytes(b"/usr/bin/wine\x00")
+        (proc / "802" / "maps").write_bytes(
+            self._maps_with_paths(
+                [f"/usr/lib/lib-{index}.so" for index in range(4097)]
+            )
+        )
+        real_open = Path.open
+        def only_802_maps(path, *args, **kwargs):
+            if path.name == "maps" and path.parent.name == "801":
+                raise FileNotFoundError(errno.ENOENT, "gone")
+            return real_open(path, *args, **kwargs)
+        with patchers[0], patchers[1], mock.patch.object(Path, "open", only_802_maps):
+            scan = scan_running_game_processes(
+                self.root,
+                processes=lambda: processes._iter_proc_processes(proc),
+            )
+            self.assertFalse(scan.complete)
+            self.assertEqual([item.pid for item in scan.matches], [801])
+            with self.assertRaises(ProcessCheckError) as ctx:
+                ensure_game_not_running(
+                    self.root,
+                    processes=lambda: processes._iter_proc_processes(proc),
+                )
+            self.assertFalse(ctx.exception.complete)
+            self.assertEqual([item.pid for item in ctx.exception.matches], [801])
+
     def test_proc_iterdir_failure_is_unavailable(self):
         with self.assertRaises(ProcessCheckError):
             ensure_game_not_running(
@@ -504,6 +718,46 @@ class LinuxProviderContractTests(unittest.TestCase):
                     self.base / "missing-proc"
                 ),
             )
+
+
+class ProductionProviderOverrideTests(unittest.TestCase):
+    def test_former_test_override_cannot_bypass_a_failing_real_provider(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(root, ignore_errors=True))
+        with (
+            mock.patch.dict(
+                os.environ, {"MOONANCHOR_TEST_PROCESS_PROVIDER": "empty-complete"}
+            ),
+            mock.patch.object(
+                processes, "iter_running_processes",
+                side_effect=ProcessCheckError("cannot enumerate"),
+            ),
+        ):
+            with self.assertRaises(ProcessCheckError) as ctx:
+                ensure_game_not_running(root)
+            self.assertIn("cannot enumerate", str(ctx.exception))
+            # Unavailable real provider fails closed despite the env var.
+            with self.assertRaises(ProcessCheckError) as scan_err:
+                scan_running_game_processes(root)
+            self.assertIn("cannot enumerate", str(scan_err.exception))
+
+    def test_former_test_override_cannot_make_a_real_match_disappear(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(root, ignore_errors=True))
+        with (
+            mock.patch.dict(
+                os.environ, {"MOONANCHOR_TEST_PROCESS_PROVIDER": "empty-complete"}
+            ),
+            mock.patch.object(
+                processes, "iter_running_processes",
+                return_value=((999, str(root / "Game.exe")),),
+            ),
+        ):
+            scan = scan_running_game_processes(root)
+            self.assertTrue(scan.complete)
+            self.assertEqual([item.pid for item in scan.matches], [999])
+            with self.assertRaises(ProcessCheckError):
+                ensure_game_not_running(root)
 
 
 if __name__ == "__main__":

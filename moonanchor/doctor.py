@@ -25,6 +25,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 import os
+import signal
 import stat
 import threading
 from pathlib import Path
@@ -103,11 +104,21 @@ _REPAK_ENV = "MOONANCHOR_REPAK"
 _MINIMUM_PYTHON = (3, 12)
 _TOOL_TIMEOUT_SECONDS = 10
 _MAX_TOOL_OUTPUT = 4096
+_SIGKILL = getattr(signal, "SIGKILL", 9)
 _REPAK_VERSION_RE = re.compile(
     r"repak +v?(\d{1,4})\.(\d{1,4})\.(\d{1,4})", re.IGNORECASE
 )
-_SENSITIVE_ENV_MARKERS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL")
-_ENVIRONMENT: Mapping[str, str] | None = None
+_SENSITIVE_ENV_MARKERS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL", "AUTH")
+# Explicit allowlist of environment variables genuinely needed for a
+# keyless version probe. Never inherit arbitrary host variables.
+_CHILD_ENV_ALLOWLIST_WINDOWS = (
+    "SYSTEMROOT", "WINDIR", "PATH", "PATHEXT", "COMSPEC",
+    "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
+)
+_CHILD_ENV_ALLOWLIST_POSIX = (
+    "PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "USER", "LOGNAME",
+)
+_REDACTED_DETAIL = "[redacted diagnostic detail]"
 
 
 @dataclass(frozen=True)
@@ -136,10 +147,10 @@ class DiagnosticCheck:
             raise ValueError("diagnostic check name must be a non-empty string")
         if not isinstance(self.detail, str):
             raise ValueError("diagnostic check detail must be a string")
-        # Defense in depth: secrets from the injected environment must never
-        # appear in any check detail, regardless of which helper produced it.
+        # Length bound only; environment-driven redaction happens explicitly
+        # with the per-invocation context when the report is sealed.
         object.__setattr__(
-            self, "detail", _bounded(self.detail, limit=1000)
+            self, "detail", " ".join(self.detail.split())[:1000]
         )
 
     def render(self) -> str:
@@ -217,19 +228,6 @@ class DoctorReport:
         lines.append(f"Overall: {self.readiness_text()}")
         return "\n".join(lines) + "\n"
 
-@dataclass(frozen=True)
-class _DoctorContext:
-    env: Mapping[str, str]
-    platform: str
-    game_root: Path | None
-    cache_root: Path
-    state_dir: Path | None
-    state_error: str | None
-    repak: str | None
-    repak_error: str | None
-    processes: Callable[[], Iterable[tuple[int, object]]] | None
-
-
 def _format_size(size: int) -> str:
     value = float(size)
     for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
@@ -243,52 +241,74 @@ def _format_size(size: int) -> str:
     return f"{size} B"
 
 
-def _environment_for_redaction(
+def _snapshot_env(
     env: Mapping[str, str] | None = None,
-) -> Mapping[str, str] | None:
-    if env is not None:
-        return env
-    return _ENVIRONMENT if _ENVIRONMENT is not None else os.environ
+) -> dict[str, str] | None:
+    """Snapshot the environment once, failing closed on hostile mappings."""
+    values = os.environ if env is None else env
+    try:
+        if not isinstance(values, Mapping):
+            return None
+        snapshot: dict[str, str] = {}
+        for name, value in values.items():
+            if not isinstance(name, str) or not isinstance(value, str):
+                return None
+            snapshot[name] = value
+        return snapshot
+    except Exception:
+        return None
+
+
+def _secret_values(env: Mapping[str, str]) -> set[str]:
+    """Collect every non-empty env value; no fixed sensitive-name list."""
+    values: set[str] = set()
+    for name, item in env.items():
+        if not isinstance(name, str) or not isinstance(item, str):
+            raise ValueError("invalid environment entry")
+        if not item:
+            continue
+        stripped = item.strip()
+        if stripped:
+            values.add(stripped)
+        # Also cover values embedded inside benign-named variables.
+        values.add(item)
+    return {value for value in values if value}
+
+
+def _secret_pattern(secret: str) -> re.Pattern[str]:
+    """Match a secret with arbitrary whitespace/newlines inserted anywhere."""
+    compact = "".join(secret.split())
+    if not compact:
+        return re.compile(r"(?!)")
+    if len(compact) > 512:
+        # Avoid pathological regex construction for very long values; match
+        # the exact compact form literally as a fallback.
+        return re.compile(re.escape(compact))
+    pattern = r"\s*".join(re.escape(char) for char in compact)
+    flags = re.IGNORECASE if len(compact) >= 6 else 0
+    return re.compile(pattern, flags)
 
 
 def _redact_sensitive(text: object, env: Mapping[str, str] | None = None) -> str:
-    """Remove configured secrets from diagnostic text.
+    """Remove every environment-derived secret from diagnostic text.
 
     Returns a generic placeholder rather than raw text when the environment
     cannot be inspected reliably, so raw exception messages are never
     exposed without established safe redaction.
     """
     value = str(text)
-    values = _environment_for_redaction(env)
-    if not isinstance(values, Mapping):
-        return "[redacted diagnostic detail]"
-    secret_values: set[str] = set()
-    for name, item in values.items():
-        if not isinstance(name, str):
-            return "[redacted diagnostic detail]"
-        if name == _PAK_KEY_ENV or any(
-            marker in name.upper() for marker in _SENSITIVE_ENV_MARKERS
-        ):
-            if item is None:
-                continue
-            if not isinstance(item, str):
-                return "[redacted diagnostic detail]"
-            if item:
-                secret_values.add(item)
-                secret_values.add(item.strip())
-    for secret in sorted(secret_values, key=len, reverse=True):
-        if not secret:
-            continue
-        # Tolerate whitespace/formatting variations around multi-character
-        # secrets without requiring the exact byte sequence.
-        tokens = [re.escape(part) for part in secret.split() if part]
-        pattern = (
-            r"\s*".join(tokens)
-            if len(tokens) > 1
-            else re.escape(secret)
-        )
-        flags = re.IGNORECASE if len(secret.strip()) >= 6 else 0
-        value = re.sub(pattern, "[redacted]", value, flags=flags)
+    if env is None or not isinstance(env, Mapping):
+        return _REDACTED_DETAIL
+    try:
+        secrets = sorted(_secret_values(env), key=len, reverse=True)
+        patterns = [(secret, _secret_pattern(secret)) for secret in secrets]
+    except Exception:
+        return _REDACTED_DETAIL
+    for secret, pattern in patterns:
+        value = pattern.sub("[redacted]", value)
+        compact = "".join(secret.split())
+        if compact and compact != secret:
+            value = value.replace(compact, "[redacted]")
     return value
 
 
@@ -306,13 +326,54 @@ def _safe_exception(exc: object, env: Mapping[str, str] | None = None) -> str:
     return _bounded(exc, env=env)
 
 
+@dataclass(frozen=True)
+class _DoctorContext:
+    """Immutable per-invocation diagnostic context (never a module global)."""
+
+    env: Mapping[str, str]
+    platform: str
+    game_root: Path | None
+    cache_root: Path
+    state_dir: Path | None
+    state_error: str | None
+    repak: str | None
+    repak_error: str | None
+    processes: Callable[[], Iterable[tuple[int, object]]] | None
+
+    def redact(self, text: object) -> str:
+        return _redact_sensitive(text, self.env)
+
+    def bound(self, text: object, limit: int = 300) -> str:
+        return _bounded(text, limit=limit, env=self.env)
+
+
+def _seal_check(check: DiagnosticCheck, context: _DoctorContext) -> DiagnosticCheck:
+    """Redact every string field of a check, not just its detail."""
+    return DiagnosticCheck(
+        context.redact(check.category),
+        context.redact(check.name),
+        context.redact(check.status),
+        context.redact(check.detail),
+        context.redact(check.impact),
+    )
+
+
+def _seal_root(root: Path | None, context: _DoctorContext) -> Path | None:
+    if root is None:
+        return None
+    sealed = context.redact(str(root))
+    if sealed == _REDACTED_DETAIL or "[redacted]" in sealed or "\x00" in sealed:
+        return None
+    return Path(sealed)
+
+
 def _find_game_root(game_root, env, platform, steam_roots):
     if game_root is not None:
         candidate = Path(game_root)
         try:
             return candidate.resolve(strict=False), None
         except (OSError, RuntimeError, ValueError) as exc:
-            return None, _bounded(f"invalid game root {candidate}: {exc}")
+            return None, _bounded(f"invalid game root {candidate}: {exc}", env=env)
     try:
         return (
             discover_record_game_root(
@@ -321,11 +382,11 @@ def _find_game_root(game_root, env, platform, steam_roots):
             None,
         )
     except (ProfileError, OSError, ValueError) as exc:
-        return None, _bounded(exc)
+        return None, _bounded(exc, env=env)
 
 
 def _installation_checks(
-    root: Path | None, root_error: str | None
+    root: Path | None, root_error: str | None, context: _DoctorContext
 ) -> list[DiagnosticCheck]:
     if root is None:
         detail = root_error or "no Record installation was found"
@@ -362,7 +423,7 @@ def _installation_checks(
                 CATEGORY_INSTALLATION,
                 "Game root",
                 STATUS_FAILED,
-                f"cannot inspect {root}: {_bounded(exc)}",
+                f"cannot inspect {root}: {context.bound(exc)}",
                 impact=IMPACT_REQUIRED,
             )
         )
@@ -393,7 +454,7 @@ def _installation_checks(
                 CATEGORY_INSTALLATION,
                 "Game files",
                 STATUS_FAILED,
-                _bounded(exc),
+                context.bound(exc),
                 impact=IMPACT_REQUIRED,
             )
         )
@@ -402,7 +463,7 @@ def _installation_checks(
         ("Game executable", layout.executable),
         ("Main pak", layout.pak),
     ):
-        checks.append(_required_file_check(name, path))
+        checks.append(_required_file_check(name, path, context))
     script = available_script_archive(root)
     if script is not None:
         checks.append(
@@ -428,7 +489,9 @@ def _installation_checks(
     return checks
 
 
-def _required_file_check(name: str, path: Path) -> DiagnosticCheck:
+def _required_file_check(
+    name: str, path: Path, context: _DoctorContext
+) -> DiagnosticCheck:
     try:
         if not path.exists():
             return DiagnosticCheck(
@@ -451,7 +514,7 @@ def _required_file_check(name: str, path: Path) -> DiagnosticCheck:
             CATEGORY_INSTALLATION,
             name,
             STATUS_FAILED,
-            f"cannot inspect {path}: {_bounded(exc)}",
+            f"cannot inspect {path}: {context.bound(exc)}",
             impact=IMPACT_REQUIRED,
         )
     return DiagnosticCheck(
@@ -463,60 +526,209 @@ def _required_file_check(name: str, path: Path) -> DiagnosticCheck:
     )
 
 
+def _child_env_allowlist(platform: str) -> tuple[str, ...]:
+    if platform == "win32" or platform.startswith("win"):
+        return _CHILD_ENV_ALLOWLIST_WINDOWS
+    return _CHILD_ENV_ALLOWLIST_POSIX
+
+
 def _sanitized_environment(
     env: Mapping[str, str] | None = None,
-) -> dict[str, str]:
-    """Environment for diagnostic subprocesses without likely secrets."""
-    values = _environment_for_redaction(env)
-    secret_values: set[str] = set()
-    pak_key = values.get(_PAK_KEY_ENV) if isinstance(values, Mapping) else None
-    if isinstance(pak_key, str) and pak_key.strip():
-        secret_values.add(pak_key.strip())
-    if isinstance(values, Mapping):
-        for name, value in values.items():
-            if any(marker in name.upper() for marker in _SENSITIVE_ENV_MARKERS):
-                if value:
-                    secret_values.add(value)
-
+    *,
+    platform: str | None = None,
+) -> dict[str, str] | None:
+    """Explicit allowlist environment for the keyless version probe."""
+    values = _snapshot_env(env)
+    if values is None:
+        return None
+    allowlist = _child_env_allowlist(
+        sys.platform if platform is None else platform
+    )
     environment: dict[str, str] = {}
-    for name, value in (values.items() if isinstance(values, Mapping) else ()):
+    for name in allowlist:
+        if name not in values:
+            continue
         if any(marker in name.upper() for marker in _SENSITIVE_ENV_MARKERS):
             continue
-        if value and any(secret and secret in value for secret in secret_values):
+        value = values[name]
+        if not isinstance(value, str):
+            return None
+        # Exclude any value that also appears in another environment
+        # variable (e.g. a credential-bearing variable or PATH duplication).
+        # The variable's own value is not a secret against itself.
+        if any(
+            other_name != name
+            and isinstance(other_value, str)
+            and other_value
+            and other_value in value
+            for other_name, other_value in values.items()
+        ):
             continue
         environment[name] = value
     return environment
 
 
 def _bounded_stream_read(pipe, limit, result, on_overflow=None):
-    """Read at most ``limit`` bytes from ``pipe`` into ``result"."""
+    """Read at most limit bytes from pipe into result."""
     chunks: list[bytes] = []
     size = 0
     oversized = False
-    while True:
-        chunk = pipe.read(4096)
-        if not chunk:
-            break
-        if size + len(chunk) > limit:
-            remaining = limit - size
-            if remaining > 0:
-                chunks.append(chunk[:remaining])
-            oversized = True
-            break
-        chunks.append(chunk)
-        size += len(chunk)
-    result["data"] = b"".join(chunks)
-    result["oversized"] = oversized
-    if oversized and on_overflow is not None:
-        on_overflow()
+    try:
+        while True:
+            chunk = pipe.read(4096)
+            if not chunk:
+                break
+            if size + len(chunk) > limit:
+                remaining = limit - size
+                if remaining > 0:
+                    chunks.append(chunk[:remaining])
+                oversized = True
+                break
+            chunks.append(chunk)
+            size += len(chunk)
+    except Exception as exc:
+        result["error"] = type(exc).__name__
+        oversized = True
+    finally:
+        result["data"] = b"".join(chunks)
+        result["oversized"] = oversized
+        result["closed"] = True
+        if oversized and on_overflow is not None:
+            on_overflow()
 
 
-def _terminate_process_tree(process: subprocess.Popen) -> None:
-    """Kill only the subprocess tree spawned by this diagnostic probe."""
-    if sys.platform == "win32":
-        # A .bat/.cmd launcher can spawn a grandchild holding the pipes open.
+def _windows_handle_exited(kernel32, pid: int) -> bool:
+    """Verify a Windows process has exited using a fresh native handle."""
+    import ctypes
+    from ctypes import wintypes
+
+    handle = kernel32.OpenProcess(0x1000 | 0x00100000, 0, pid)
+    if not handle:
+        return True
+    try:
+        code = wintypes.DWORD(0)
+        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+            return False
+        return int(code.value) != 259  # STILL_ACTIVE
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+class _WindowsJob:
+    """Private Job Object with KILL_ON_JOB_CLOSE for one probe process."""
+
+    _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+
+    def __init__(self, kernel32, ctypes, wintypes):
+        self.kernel32 = kernel32
+        self.ctypes = ctypes
+        self.wintypes = wintypes
+        self.job = None
+
+    @classmethod
+    def create(cls):
+        import ctypes
+        from ctypes import wintypes
+
         try:
-            subprocess.run(
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
+            kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+            kernel32.SetInformationJobObject.argtypes = [
+                wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+            ]
+            kernel32.SetInformationJobObject.restype = wintypes.BOOL
+            kernel32.AssignProcessToJobObject.argtypes = [
+                wintypes.HANDLE, wintypes.HANDLE,
+            ]
+            kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
+            kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+            kernel32.CloseHandle.restype = wintypes.BOOL
+            kernel32.OpenProcess.argtypes = [
+                wintypes.DWORD, wintypes.BOOL, wintypes.DWORD,
+            ]
+            kernel32.OpenProcess.restype = wintypes.HANDLE
+            kernel32.GetExitCodeProcess.argtypes = [
+                wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD),
+            ]
+            kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+        except (AttributeError, OSError, ValueError):
+            return None
+        job = cls(kernel32, ctypes, wintypes)
+
+        class IO_COUNTERS(ctypes.Structure):
+            _fields_ = [
+                (name, ctypes.c_ulonglong)
+                for name in (
+                    "ReadOperationCount", "WriteOperationCount",
+                    "OtherOperationCount", "ReadTransferCount",
+                    "WriteTransferCount", "OtherTransferCount",
+                )
+            ]
+
+        class JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+            _fields_ = [
+                ("PerProcessUserTimeLimit", ctypes.c_longlong),
+                ("PerJobUserTimeLimit", ctypes.c_longlong),
+                ("LimitFlags", wintypes.DWORD),
+                ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t),
+                ("ActiveProcessLimit", wintypes.DWORD),
+                ("Affinity", ctypes.c_void_p),
+                ("PriorityClass", wintypes.DWORD),
+                ("SchedulingClass", wintypes.DWORD),
+            ]
+
+        class JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+            _fields_ = [
+                ("BasicLimitInformation", JOBOBJECT_BASIC_LIMIT_INFORMATION),
+                ("IoInfo", IO_COUNTERS),
+                ("ProcessMemoryLimit", ctypes.c_size_t),
+                ("JobMemoryLimit", ctypes.c_size_t),
+                ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                ("PeakJobMemoryUsed", ctypes.c_size_t),
+            ]
+
+        handle = kernel32.CreateJobObjectW(None, None)
+        if not handle or handle == ctypes.c_void_p(-1).value:
+            return None
+        job.job = handle
+        info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+        info.BasicLimitInformation.LimitFlags = (
+            job._JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        )
+        if not kernel32.SetInformationJobObject(
+            handle, 9, ctypes.byref(info), ctypes.sizeof(info)
+        ):
+            job.close()
+            return None
+        return job
+
+    def assign(self, process) -> bool:
+        return bool(
+            self.kernel32.AssignProcessToJobObject(self.job, process._handle)
+        )
+
+    def close(self) -> None:
+        if self.job is not None:
+            try:
+                self.kernel32.CloseHandle(self.job)
+            except (OSError, ValueError):
+                pass
+            self.job = None
+
+    def verify_exited(self, pid: int) -> bool:
+        try:
+            return _windows_handle_exited(self.kernel32, pid)
+        except (AttributeError, OSError, ValueError):
+            return False
+
+
+def _terminate_process_tree(process: subprocess.Popen) -> bool:
+    """Kill only this probe's process tree and verify termination."""
+    if sys.platform == "win32":
+        try:
+            completed = subprocess.run(
                 ["taskkill", "/T", "/F", "/PID", str(process.pid)],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -524,28 +736,138 @@ def _terminate_process_tree(process: subprocess.Popen) -> None:
                 timeout=2,
                 check=False,
             )
+            if completed.returncode not in (0, 128):
+                return False
         except (OSError, subprocess.SubprocessError):
-            pass
+            return False
     else:
         try:
-            os.killpg(process.pid, 15)
+            os.killpg(process.pid, _SIGKILL)
         except (OSError, AttributeError, ProcessLookupError):
             pass
     try:
-        process.kill()
-    except OSError:
-        pass
-    try:
-        process.wait(timeout=1)
+        process.wait(timeout=2)
     except subprocess.SubprocessError:
-        pass
+        return False
+    if sys.platform == "win32":
+        import ctypes
+        try:
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            return _windows_handle_exited(kernel32, process.pid)
+        except (AttributeError, OSError, ValueError):
+            return False
+    try:
+        if process.poll() is None:
+            return False
+        os.kill(process.pid, 0)
+    except ProcessLookupError:
+        return True
+    except OSError:
+        return False
+    return False
 
 
-def _tool_version(
-    executable: str, env: Mapping[str, str] | None = None
-) -> tuple[str | None, str | None]:
-    """Return (repak version, safe note) without exposing raw tool output."""
-    environment = _sanitized_environment(env)
+def _windows_resume_process(kernel32, process) -> bool:
+    """Resume a CREATE_SUSPENDED probe via its primary thread handle."""
+    import ctypes
+    from ctypes import wintypes
+
+    thread_handle = getattr(process, "_thread_handle", None)
+    if thread_handle is None:
+        # CPython on some Windows builds exposes only a process Handle, not
+        # the thread handle. Discover the suspended initial thread natively.
+        class THREADENTRY32(ctypes.Structure):
+            _fields_ = [
+                ("dwSize", wintypes.DWORD),
+                ("cntUsage", wintypes.DWORD),
+                ("th32ThreadID", wintypes.DWORD),
+                ("th32OwnerProcessID", wintypes.DWORD),
+                ("tpBasePri", ctypes.c_long),
+                ("tpDeltaPri", ctypes.c_long),
+                ("dwFlags", wintypes.DWORD),
+            ]
+
+        kernel32.CreateToolhelp32Snapshot.argtypes = [
+            wintypes.DWORD, wintypes.DWORD,
+        ]
+        kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+        kernel32.Thread32First.argtypes = [
+            wintypes.HANDLE, ctypes.POINTER(THREADENTRY32),
+        ]
+        kernel32.Thread32First.restype = wintypes.BOOL
+        kernel32.Thread32Next.argtypes = [
+            wintypes.HANDLE, ctypes.POINTER(THREADENTRY32),
+        ]
+        kernel32.Thread32Next.restype = wintypes.BOOL
+        kernel32.OpenThread.argtypes = [
+            wintypes.DWORD, wintypes.BOOL, wintypes.DWORD,
+        ]
+        kernel32.OpenThread.restype = wintypes.HANDLE
+        kernel32.ResumeThread.argtypes = [wintypes.HANDLE]
+        kernel32.ResumeThread.restype = wintypes.DWORD
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+
+        snapshot = kernel32.CreateToolhelp32Snapshot(0x00000004, process.pid)
+        if not snapshot or snapshot == ctypes.c_void_p(-1).value:
+            return False
+        try:
+            entry = THREADENTRY32()
+            entry.dwSize = ctypes.sizeof(THREADENTRY32)
+            ok = kernel32.Thread32First(snapshot, ctypes.byref(entry))
+            tid = 0
+            while ok:
+                if int(entry.th32OwnerProcessID) == process.pid:
+                    tid = int(entry.th32ThreadID)
+                    break
+                ok = kernel32.Thread32Next(snapshot, ctypes.byref(entry))
+            if not tid:
+                return False
+            thread_handle = kernel32.OpenThread(0x0002, 0, tid)
+            if not thread_handle:
+                return False
+            try:
+                return kernel32.ResumeThread(thread_handle) != 0xFFFFFFFF
+            finally:
+                kernel32.CloseHandle(thread_handle)
+        finally:
+            kernel32.CloseHandle(snapshot)
+    kernel32.ResumeThread.argtypes = [wintypes.HANDLE]
+    kernel32.ResumeThread.restype = wintypes.DWORD
+    return kernel32.ResumeThread(thread_handle) != 0xFFFFFFFF
+
+
+def _contained_popen(executable: str, environment: dict[str, str]):
+    """Launch one isolated probe process and return (process, containment)."""
+    if sys.platform == "win32":
+        job = _WindowsJob.create()
+        if job is None:
+            return None, None
+        creationflags = getattr(subprocess, "CREATE_SUSPENDED", 0x00000004)
+        try:
+            process = subprocess.Popen(
+                [executable, "--version"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                shell=False,
+                env=environment,
+                creationflags=creationflags,
+            )
+        except (OSError, ValueError):
+            job.close()
+            return None, None
+        # Assign before the suspended process begins meaningful work, then
+        # resume its primary thread. Fail closed if the thread handle is absent.
+        try:
+            if not job.assign(process):
+                raise OSError("could not assign probe to Job Object")
+            if not _windows_resume_process(job.kernel32, process):
+                raise OSError("could not resume suspended probe")
+        except (AttributeError, OSError, ValueError):
+            job.close()
+            _terminate_process_tree(process)
+            return None, None
+        return process, job
     try:
         process = subprocess.Popen(
             [executable, "--version"],
@@ -553,12 +875,70 @@ def _tool_version(
             stderr=subprocess.PIPE,
             shell=False,
             env=environment,
+            start_new_session=True,
         )
     except (OSError, ValueError):
-        return None, "version check could not run"
-    stdout_result = {"data": b"", "oversized": False}
-    stderr_result = {"data": b"", "oversized": False}
+        return None, None
+    try:
+        # Verify the child leads its own process group before any killpg.
+        if os.getpgid(process.pid) != process.pid:
+            raise OSError("child was not isolated into its own process group")
+    except OSError:
+        try:
+            process.kill()
+            process.wait(timeout=1)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return None, None
+    return process, None
+
+
+def _cleanup_contained(process, containment, *, timeout: float = 2.0) -> bool:
+    """Close the containment primitive, reap the child, and verify cleanup."""
+    verified = True
+    if containment is not None:
+        containment.close()
+        if not containment.verify_exited(process.pid):
+            verified = False
+    else:
+        try:
+            os.killpg(process.pid, _SIGKILL)
+        except ProcessLookupError:
+            pass
+        except (OSError, AttributeError):
+            verified = False
+    try:
+        process.wait(timeout=timeout)
+    except subprocess.SubprocessError:
+        verified = False
+    if process.poll() is None:
+        verified = False
+    if sys.platform != "win32":
+        try:
+            os.kill(process.pid, 0)
+        except ProcessLookupError:
+            pass
+        except OSError:
+            verified = False
+        else:
+            verified = False
+    return verified
+
+
+def _tool_version(
+    executable: str, env: Mapping[str, str] | None = None
+) -> tuple[str | None, str | None]:
+    """Return (repak version, safe note) without exposing raw tool output."""
+    environment = _sanitized_environment(env)
+    if environment is None or _snapshot_env(env) is None:
+        return None, "version check could not run safely"
+    process, containment = _contained_popen(executable, environment)
+    if process is None:
+        return None, "version check could not be safely contained"
+    stdout_result = {"data": b"", "oversized": False, "error": None, "closed": False}
+    stderr_result = {"data": b"", "oversized": False, "error": None, "closed": False}
     terminated = threading.Event()
+
     def stop_child():
         if not terminated.is_set():
             terminated.set()
@@ -582,18 +962,29 @@ def _tool_version(
     except subprocess.TimeoutExpired:
         timed_out = True
         stop_child()
-    # Join readers before inspecting captured bytes so buffered pipe content
-    # is always accounted for, including when the child exited quickly.
-    stdout_thread.join(timeout=1)
-    stderr_thread.join(timeout=1)
+    stdout_thread.join(timeout=2)
+    stderr_thread.join(timeout=2)
     oversized = (
         stdout_result["oversized"]
         or stderr_result["oversized"]
         or stdout_thread.is_alive()
         or stderr_thread.is_alive()
     )
-    if oversized:
+    reader_error = bool(stdout_result["error"] or stderr_result["error"])
+    if oversized or reader_error:
         stop_child()
+    cleaned = _cleanup_contained(process, containment)
+    for pipe in (process.stdout, process.stderr):
+        try:
+            pipe.close()
+        except (AttributeError, OSError, ValueError):
+            pass
+    pipes_closed = bool(stdout_result["closed"] and stderr_result["closed"])
+    workers_done = not (stdout_thread.is_alive() or stderr_thread.is_alive())
+    if not (cleaned and pipes_closed and workers_done):
+        return None, "version check cleanup could not be verified"
+    if reader_error:
+        return None, "version output could not be read safely"
     if timed_out:
         return None, f"version check timed out after {_TOOL_TIMEOUT_SECONDS}s"
     if oversized:
@@ -612,6 +1003,7 @@ def _tool_version(
         f"{match.group(1)}.{match.group(2)}.{match.group(3)}",
         None,
     )
+
 
 def _make_profile(context: _DoctorContext) -> RecordProfile:
     # Construct explicitly so a bad catalog is reported by _catalog_checks
@@ -677,7 +1069,7 @@ def _asset_checks(context: _DoctorContext) -> list[DiagnosticCheck]:
                 CATEGORY_ASSET_ACCESS,
                 "Profile initialized",
                 STATUS_FAILED,
-                _bounded(exc),
+                context.bound(exc),
                 impact=IMPACT_REQUIRED,
             )
         )
@@ -746,7 +1138,7 @@ def _catalog_checks(context: _DoctorContext) -> list[DiagnosticCheck]:
                 CATEGORY_ASSET_ACCESS,
                 "Asset catalog",
                 STATUS_FAILED,
-                _bounded(exc),
+                context.bound(exc),
                 impact=IMPACT_REQUIRED,
             )
         )
@@ -903,7 +1295,7 @@ def _catalog_checks(context: _DoctorContext) -> list[DiagnosticCheck]:
             cache_ready = cache_root.exists() and cache_root.is_dir()
         except OSError as exc:
             cache_ready = False
-            cache_error = _bounded(exc)
+            cache_error = context.bound(exc)
         else:
             cache_error = ""
         if not cache_ready:
@@ -949,7 +1341,7 @@ def _catalog_checks(context: _DoctorContext) -> list[DiagnosticCheck]:
                         CATEGORY_ASSET_ACCESS,
                         "Asset readability",
                         STATUS_FAILED,
-                        _bounded(exc),
+                        context.bound(exc),
                         impact=IMPACT_REQUIRED,
                     )
                 )
@@ -1053,14 +1445,16 @@ def _dependency_checks(context: _DoctorContext) -> list[DiagnosticCheck]:
                 )
     return checks
 
-def _measure_directory(root: Path) -> tuple[int, bool, str | None]:
+def _measure_directory(
+    root: Path, env: Mapping[str, str] | None
+) -> tuple[int, bool, str | None]:
     """Measure regular files below ``root`` without repairing anything."""
     total = 0
     complete = True
     reasons: list[str] = []
     try:
         for dirpath, dirnames, filenames in os.walk(
-            root, onerror=lambda exc: reasons.append(_bounded(exc)), followlinks=False
+            root, onerror=lambda exc: reasons.append(_bounded(exc, env=env)), followlinks=False
         ):
             retained_dirs: list[str] = []
             for name in dirnames:
@@ -1071,7 +1465,7 @@ def _measure_directory(root: Path) -> tuple[int, bool, str | None]:
                     retained_dirs.append(name)
                 except OSError as exc:
                     complete = False
-                    reasons.append(f"cannot inspect {candidate}: {_bounded(exc)}")
+                    reasons.append(f"cannot inspect {candidate}: {_bounded(exc, env=env)}")
             dirnames[:] = retained_dirs
             for filename in filenames:
                 path = Path(dirpath) / filename
@@ -1085,14 +1479,14 @@ def _measure_directory(root: Path) -> tuple[int, bool, str | None]:
                     continue
                 except OSError as exc:
                     complete = False
-                    reasons.append(f"cannot inspect {path}: {_bounded(exc)}")
+                    reasons.append(f"cannot inspect {path}: {_bounded(exc, env=env)}")
                     continue
                 if not stat.S_ISREG(info.st_mode):
                     continue
                 total += info.st_size
     except OSError as exc:
         complete = False
-        reasons.append(_bounded(exc))
+        reasons.append(_bounded(exc, env=env))
     if reasons:
         complete = False
     reason = "; ".join(reasons) if reasons else None
@@ -1118,7 +1512,7 @@ def _local_state_checks(context: _DoctorContext) -> list[DiagnosticCheck]:
                 CATEGORY_LOCAL_STATE,
                 "Cache directory",
                 STATUS_FAILED,
-                f"cannot inspect {cache_root}: {_bounded(exc)}",
+                f"cannot inspect {cache_root}: {context.bound(exc)}",
                 impact=IMPACT_OPTIONAL,
             )
         )
@@ -1153,7 +1547,7 @@ def _local_state_checks(context: _DoctorContext) -> list[DiagnosticCheck]:
                         CATEGORY_LOCAL_STATE,
                         "Cache directory",
                         STATUS_FAILED,
-                        _bounded(exc),
+                        context.bound(exc),
                         impact=IMPACT_OPTIONAL,
                     )
                 )
@@ -1226,7 +1620,7 @@ def _local_state_checks(context: _DoctorContext) -> list[DiagnosticCheck]:
                 CATEGORY_LOCAL_STATE,
                 "Install state",
                 STATUS_FAILED,
-                f"cannot inspect {state}: {_bounded(exc)}",
+                f"cannot inspect {state}: {context.bound(exc)}",
                 impact=IMPACT_OPTIONAL,
             )
         )
@@ -1263,7 +1657,7 @@ def _local_state_checks(context: _DoctorContext) -> list[DiagnosticCheck]:
                 CATEGORY_LOCAL_STATE,
                 "Install state",
                 STATUS_FAILED,
-                _bounded(exc),
+                context.bound(exc),
                 impact=IMPACT_OPTIONAL,
             )
         )
@@ -1283,7 +1677,7 @@ def _local_state_checks(context: _DoctorContext) -> list[DiagnosticCheck]:
         try:
             installer.verify_install(record.mod_id)
         except (InstallError, ValueError, OSError) as exc:
-            failures.append(f"{record.mod_id}: {_bounded(exc, 120)}")
+            failures.append(f"{record.mod_id}: {context.bound(exc, 120)}")
         else:
             verified += 1
     if failures:
@@ -1317,7 +1711,9 @@ def _local_state_checks(context: _DoctorContext) -> list[DiagnosticCheck]:
             ):
                 declared.setdefault(item.original_sha256, item.original_size)
     metadata_bytes = sum(declared.values())
-    physical, storage_complete, storage_reason = _measure_directory(state)
+    physical, storage_complete, storage_reason = _measure_directory(
+        state, context.env
+    )
     if not storage_complete:
         checks.append(
             DiagnosticCheck(
@@ -1380,7 +1776,7 @@ def _runtime_checks(context: _DoctorContext) -> list[DiagnosticCheck]:
                 "Game process",
                 STATUS_UNKNOWN,
                 f"cannot determine whether the game is running: "
-                f"{_bounded(exc)}",
+                f"{context.bound(exc)}",
                 impact=IMPACT_REQUIRED,
             )
         ]
@@ -1457,12 +1853,22 @@ def run_doctor(
     """Run every read-only diagnostic and return the grouped report.
 
     The env, platform, steam_roots, and processes arguments are injectable
-    for tests. Nothing is written, installed, cleaned, or fetched.
+    for tests. Each invocation uses an immutable snapshot of env passed
+    explicitly into every check; concurrent calls never share mutable state.
+    Nothing is written, installed, cleaned, or fetched.
     """
-    global _ENVIRONMENT
-    previous_environment = _ENVIRONMENT
-    _ENVIRONMENT = values = os.environ if env is None else env
+    values = _snapshot_env(env)
     plat = sys.platform if platform is None else platform
+    if values is None:
+        # Fail closed: no environment means no established safe redaction.
+        sealed = DiagnosticCheck(
+            CATEGORY_RUNTIME,
+            "Diagnostic environment",
+            STATUS_UNKNOWN,
+            _REDACTED_DETAIL,
+            impact=IMPACT_REQUIRED,
+        )
+        return DoctorReport(root=None, checks=(sealed,))
     root, root_error = _find_game_root(game_root, values, plat, steam_roots)
     if cache_root is not None:
         cache = Path(cache_root)
@@ -1484,7 +1890,8 @@ def run_doctor(
             )
         except (OSError, ValueError) as exc:
             state_error = (
-                f"cannot resolve the default state directory: {_bounded(exc)}"
+                f"cannot resolve the default state directory: "
+                f"{_bounded(exc, env=values)}"
             )
     explicit_repak = (
         repak_path
@@ -1497,7 +1904,9 @@ def run_doctor(
     except RepakError as exc:
         # A missing tool is a warning; an invalid configured value is an error.
         repak = None
-        repak_error = _bounded(exc) if explicit_repak is not None else None
+        repak_error = (
+            _bounded(exc, env=values) if explicit_repak is not None else None
+        )
     context = _DoctorContext(
         env=values,
         platform=plat,
@@ -1509,21 +1918,12 @@ def run_doctor(
         repak_error=repak_error,
         processes=processes,
     )
-    try:
-        checks: list[DiagnosticCheck] = []
-        checks.extend(_installation_checks(root, root_error))
-        checks.extend(_asset_checks(context))
-        checks.extend(_dependency_checks(context))
-        checks.extend(_local_state_checks(context))
-        checks.extend(_runtime_checks(context))
-        checks.extend(_compatibility_checks())
-        return DoctorReport(root=root, checks=tuple(checks))
-    finally:
-        _ENVIRONMENT = previous_environment
-
-
-__all__ = [
-    "DiagnosticCheck",
-    "DoctorReport",
-    "run_doctor",
-]
+    checks: list[DiagnosticCheck] = []
+    checks.extend(_installation_checks(root, root_error, context))
+    checks.extend(_asset_checks(context))
+    checks.extend(_dependency_checks(context))
+    checks.extend(_local_state_checks(context))
+    checks.extend(_runtime_checks(context))
+    checks.extend(_compatibility_checks())
+    sealed_checks = tuple(_seal_check(check, context) for check in checks)
+    return DoctorReport(root=_seal_root(root, context), checks=sealed_checks)

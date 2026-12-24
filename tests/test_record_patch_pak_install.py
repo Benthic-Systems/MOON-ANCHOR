@@ -2731,7 +2731,7 @@ class CliInstallPakTests(unittest.TestCase):
         stdout = io.StringIO()
         stderr = io.StringIO()
         with (
-            mock.patch.dict(os.environ, {"MOONANCHOR_TEST_PROCESS_PROVIDER": "empty-complete"}),
+            mock.patch("moonanchor.processes.iter_running_processes", return_value=()),
             mock.patch.object(RepakCli, "pak_info", return_value=info),
             mock.patch.object(RepakCli, "hash_list", return_value=dict(listing)),
             redirect_stdout(stdout),
@@ -2826,12 +2826,12 @@ class CliInstallPakTests(unittest.TestCase):
         self.pak_path.write_bytes(self.pak_bytes)
         env = {
             "MOONANCHOR_REPAK": "fake-repak.exe",
-            "MOONANCHOR_TEST_PROCESS_PROVIDER": "empty-complete",
         }
         stdout = io.StringIO()
         stderr = io.StringIO()
         with (
             mock.patch.dict(os.environ, env),
+            mock.patch("moonanchor.processes.iter_running_processes", return_value=()),
             mock.patch.object(RepakCli, "pak_info", return_value=self.info),
             mock.patch.object(
                 RepakCli, "hash_list", return_value=dict(self.listing)
