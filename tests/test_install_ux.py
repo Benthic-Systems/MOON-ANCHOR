@@ -632,6 +632,36 @@ class ProcessCheckTests(unittest.TestCase):
         with self.assertRaises(ProcessCheckError):
             ensure_game_not_running(self.root, processes=broken)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "procfs test requires Linux")
+    def test_linux_inaccessible_executable_marks_scan_incomplete_with_partial_matches(self):
+        proc = self.base / "proc"
+        pid = proc / "201"
+        pid.mkdir(parents=True)
+        game_exe = self.root / "Record" / "Game.exe"
+        game_exe.parent.mkdir(parents=True, exist_ok=True)
+        game_exe.write_bytes(b"")
+        os.symlink(game_exe, pid / "exe")
+        real_readlink = os.readlink
+        def deny(relink_path, *args, **kwargs):
+            if str(relink_path).endswith("200/exe"):
+                raise PermissionError("access denied")
+            return real_readlink(relink_path, *args, **kwargs)
+        blocked = proc / "200"
+        blocked.mkdir(parents=True)
+        with mock.patch.object(os, "readlink", deny):
+            scan = processes_module.scan_running_game_processes(
+                self.root,
+                processes=lambda: processes_module._iter_proc_processes(proc),
+            )
+        self.assertFalse(scan.complete)
+        self.assertEqual([item.pid for item in scan.matches], [201])
+
+    def test_unavailable_enumeration_blocks_installation_guard(self):
+        def unavailable():
+            raise processes_module.ProcessCheckError("enumeration unavailable")
+        with self.assertRaises(ProcessCheckError):
+            ensure_game_not_running(self.root, processes=unavailable)
+
     def test_native_process_scan_observes_a_child_process(self):
         if (
             sys.platform != "win32"

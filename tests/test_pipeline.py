@@ -885,10 +885,12 @@ class CliPipelineTests(unittest.TestCase):
         self.stage = stage_build(self.result, self.base / "stage")
 
     def run_cli(self, *arguments, env=None):
+        child_env = dict(os.environ if env is None else env)
+        child_env["MOONANCHOR_TEST_PROCESS_PROVIDER"] = "empty-complete"
         return subprocess.run(
             [sys.executable, "-B", "-m", "moonanchor", *arguments],
             cwd=ROOT,
-            env=env,
+            env=child_env,
             capture_output=True,
             text=True,
             encoding="utf-8",

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
+import errno
 import os
 from pathlib import Path
 import re
@@ -184,6 +185,8 @@ def _iter_windows_processes() -> Iterator[tuple[int, tuple[str, ...]]]:
                 "cannot enumerate running processes on Windows; "
                 "close the game before applying changes"
             )
+        inaccessible = 0
+        exited = 0
         truncated = False
         while True:
             pid = int(entry.th32ProcessID)
@@ -202,8 +205,18 @@ def _iter_windows_processes() -> Iterator[tuple[int, tuple[str, ...]]]:
                             ctypes.byref(size),
                         ):
                             yield pid, (buffer.value,)
+                        else:
+                            if ctypes.get_last_error() == 5:
+                                # SYSTEM/protected processes query as denied.
+                                inaccessible += 1
+                            else:
+                                exited += 1
                     finally:
                         kernel32.CloseHandle(handle)
+                elif ctypes.get_last_error() == 5:
+                    # Windows error 5 (access denied) means the process stayed
+                    # alive but its image could not be queried.
+                    inaccessible += 1
             if not kernel32.Process32NextW(snapshot, ctypes.byref(entry)):
                 if ctypes.get_last_error() != _ERROR_NO_MORE_FILES:
                     truncated = True
@@ -212,6 +225,14 @@ def _iter_windows_processes() -> Iterator[tuple[int, tuple[str, ...]]]:
         if truncated:
             reasons.append(
                 "the process list ended before every entry was read"
+            )
+        if inaccessible:
+            reasons.append(
+                f"{inaccessible} process image(s) could not be inspected"
+            )
+        if exited:
+            reasons.append(
+                f"{exited} process(es) exited during inspection"
             )
         if reasons:
             raise ProcessScanIncomplete("; ".join(reasons))
@@ -357,8 +378,13 @@ def _read_proc_file(path: Path, max_bytes: int) -> bytes | None:
     try:
         with path.open("rb") as handle:
             return handle.read(max_bytes)
-    except OSError:
+    except FileNotFoundError:
+        # The process exited while its files were being read.
         return None
+    except OSError as exc:
+        raise ProcessScanIncomplete(
+            f"cannot read {path}: {exc}"
+        ) from exc
 
 
 def _iter_proc_processes(
@@ -387,8 +413,13 @@ def _iter_proc_processes(
         exe_target: str | None = None
         try:
             exe_target = os.readlink(entry / "exe")
-        except OSError:
-            pass
+        except FileNotFoundError:
+            # The process exited naturally while it was being inspected.
+            continue
+        except OSError as exc:
+            raise ProcessScanIncomplete(
+                f"cannot inspect process {pid}: {exc}"
+            ) from exc
         if exe_target is not None:
             suffix = " (deleted)"
             if exe_target.endswith(suffix):
@@ -460,7 +491,10 @@ def scan_running_game_processes(
 ) -> ProcessScan:
     """Return matches plus whether the provider could enumerate completely."""
     root_key = _normalize_path(game_root)
-    provider = iter_running_processes if processes is None else processes
+    if processes is None and os.environ.get("MOONANCHOR_TEST_PROCESS_PROVIDER") == "empty-complete":
+        provider = lambda: ()
+    else:
+        provider = iter_running_processes if processes is None else processes
     matches: list[RunningProcess] = []
     seen_pids: set[int] = set()
     incomplete: str | None = None

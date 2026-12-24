@@ -25,6 +25,8 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 import os
+import stat
+import threading
 from pathlib import Path
 import re
 import subprocess
@@ -105,6 +107,7 @@ _REPAK_VERSION_RE = re.compile(
     r"repak +v?(\d{1,4})\.(\d{1,4})\.(\d{1,4})", re.IGNORECASE
 )
 _SENSITIVE_ENV_MARKERS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL")
+_ENVIRONMENT: Mapping[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -235,8 +238,25 @@ def _format_size(size: int) -> str:
     return f"{size} B"
 
 
+def _redact_sensitive(text: object, env: Mapping[str, str] | None = None) -> str:
+    value = str(text)
+    values = _ENVIRONMENT if _ENVIRONMENT is not None else os.environ
+    secret_values: set[str] = set()
+    pak_key = values.get(_PAK_KEY_ENV)
+    if isinstance(pak_key, str) and pak_key.strip():
+        secret_values.add(pak_key.strip())
+    for name, item in values.items():
+        if any(marker in name.upper() for marker in _SENSITIVE_ENV_MARKERS):
+            if item:
+                secret_values.add(item)
+    for secret in secret_values:
+        if secret:
+            value = value.replace(secret, "[redacted]")
+    return value
+
+
 def _bounded(text: object, limit: int = 300) -> str:
-    value = " ".join(str(text).split())
+    value = " ".join(_redact_sensitive(text).split())
     if len(value) <= limit:
         return value
     return value[: limit - 3] + "..."
@@ -401,36 +421,100 @@ def _required_file_check(name: str, path: Path) -> DiagnosticCheck:
 
 def _sanitized_environment() -> dict[str, str]:
     """Environment for diagnostic subprocesses without likely secrets."""
+    secret_values: set[str] = set()
+    pak_key = os.environ.get(_PAK_KEY_ENV)
+    if isinstance(pak_key, str) and pak_key.strip():
+        secret_values.add(pak_key.strip())
+    for name, value in os.environ.items():
+        if any(marker in name.upper() for marker in _SENSITIVE_ENV_MARKERS):
+            if value:
+                secret_values.add(value)
+
     environment: dict[str, str] = {}
     for name, value in os.environ.items():
-        upper = name.upper()
-        if any(marker in upper for marker in _SENSITIVE_ENV_MARKERS):
+        if any(marker in name.upper() for marker in _SENSITIVE_ENV_MARKERS):
+            continue
+        if value and any(secret and secret in value for secret in secret_values):
             continue
         environment[name] = value
     return environment
 
 
+def _bounded_stream_read(pipe, limit, result):
+    """Read at most ``limit`` bytes from ``pipe`` into ``result"."""
+    chunks: list[bytes] = []
+    size = 0
+    oversized = False
+    while True:
+        chunk = pipe.read(4096)
+        if not chunk:
+            break
+        if size + len(chunk) > limit:
+            remaining = limit - size
+            if remaining > 0:
+                chunks.append(chunk[:remaining])
+            oversized = True
+            break
+        chunks.append(chunk)
+        size += len(chunk)
+    result["data"] = b"".join(chunks)
+    result["oversized"] = oversized
+
+
 def _tool_version(executable: str) -> tuple[str | None, str | None]:
     """Return (repak version, safe note) without exposing raw tool output."""
+    environment = _sanitized_environment()
     try:
-        completed = subprocess.run(
+        process = subprocess.Popen(
             [executable, "--version"],
-            capture_output=True,
-            timeout=_TOOL_TIMEOUT_SECONDS,
-            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             shell=False,
-            env=_sanitized_environment(),
-        )
-    except subprocess.TimeoutExpired:
-        return (
-            None,
-            f"version check timed out after {_TOOL_TIMEOUT_SECONDS}s",
+            env=environment,
         )
     except (OSError, ValueError):
         return None, "version check could not run"
-    if completed.returncode != 0:
-        return None, f"version check exited with status {completed.returncode}"
-    output = (completed.stdout or b"")[:_MAX_TOOL_OUTPUT]
+    stdout_result = {"data": b"", "oversized": False}
+    stderr_result = {"data": b"", "oversized": False}
+    stdout_thread = threading.Thread(
+        target=_bounded_stream_read,
+        args=(process.stdout, _MAX_TOOL_OUTPUT, stdout_result),
+        daemon=True,
+    )
+    stderr_thread = threading.Thread(
+        target=_bounded_stream_read,
+        args=(process.stderr, _MAX_TOOL_OUTPUT, stderr_result),
+        daemon=True,
+    )
+    stdout_thread.start()
+    stderr_thread.start()
+    timed_out = False
+    oversized = False
+    try:
+        process.wait(timeout=_TOOL_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        process.kill()
+        try:
+            process.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            pass
+    oversized = stdout_result["oversized"] or stderr_result["oversized"]
+    if oversized or timed_out:
+        process.kill()
+        try:
+            process.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            pass
+    stdout_thread.join(timeout=1)
+    stderr_thread.join(timeout=1)
+    if timed_out:
+        return None, f"version check timed out after {_TOOL_TIMEOUT_SECONDS}s"
+    if oversized:
+        return None, "version output exceeded the diagnostic size limit"
+    if process.returncode != 0:
+        return None, f"version check exited with status {process.returncode}"
+    output = stdout_result["data"]
     try:
         text = output.decode("utf-8")
     except UnicodeDecodeError:
@@ -753,7 +837,15 @@ def _catalog_checks(context: _DoctorContext) -> list[DiagnosticCheck]:
             )
         else:
             try:
-                bundle = AssetCache(cache_root).read_asset(readable_path)
+                key = context.env.get(_PAK_KEY_ENV)
+                profile = RecordProfile(
+                    context.game_root,
+                    cache_root=cache_root,
+                    pak_key=key if isinstance(key, str) and key.strip() else None,
+                    repak_path=None,
+                    catalog=catalog,
+                )
+                bundle = profile.asset_source().read_asset(readable_path)
                 if not bundle.files:
                     raise ValueError("asset bundle is empty")
                 checks.append(
@@ -765,7 +857,7 @@ def _catalog_checks(context: _DoctorContext) -> list[DiagnosticCheck]:
                         impact=IMPACT_REQUIRED,
                     )
                 )
-            except (CatalogError, ContractError, CacheError, OSError, ValueError) as exc:
+            except (ProfileError, CatalogError, ContractError, CacheError, OSError, ValueError) as exc:
                 checks.append(
                     DiagnosticCheck(
                         CATEGORY_ASSET_ACCESS,
@@ -876,6 +968,7 @@ def _dependency_checks(context: _DoctorContext) -> list[DiagnosticCheck]:
     return checks
 
 def _measure_directory(root: Path) -> tuple[int, bool, str | None]:
+    """Measure regular files below ``root`` without repairing anything."""
     total = 0
     complete = True
     reasons: list[str] = []
@@ -883,20 +976,34 @@ def _measure_directory(root: Path) -> tuple[int, bool, str | None]:
         for dirpath, dirnames, filenames in os.walk(
             root, onerror=lambda exc: reasons.append(str(exc)), followlinks=False
         ):
-            dirnames[:] = [
-                name
-                for name in dirnames
-                if not (Path(dirpath) / name).is_symlink()
-            ]
+            retained_dirs: list[str] = []
+            for name in dirnames:
+                candidate = Path(dirpath) / name
+                try:
+                    if candidate.is_symlink():
+                        continue
+                    retained_dirs.append(name)
+                except OSError as exc:
+                    complete = False
+                    reasons.append(f"cannot inspect {candidate}: {exc}")
+            dirnames[:] = retained_dirs
             for filename in filenames:
                 path = Path(dirpath) / filename
                 try:
-                    if path.is_symlink() or not path.is_file():
+                    if path.is_symlink():
                         continue
-                    total += path.stat().st_size
+                    info = path.stat()
+                except FileNotFoundError:
+                    complete = False
+                    reasons.append(f"{path} disappeared during traversal")
+                    continue
                 except OSError as exc:
                     complete = False
-                    reasons.append(str(exc))
+                    reasons.append(f"cannot inspect {path}: {exc}")
+                    continue
+                if not stat.S_ISREG(info.st_mode):
+                    continue
+                total += info.st_size
     except OSError as exc:
         complete = False
         reasons.append(str(exc))
@@ -904,6 +1011,7 @@ def _measure_directory(root: Path) -> tuple[int, bool, str | None]:
         complete = False
     reason = "; ".join(reasons) if reasons else None
     return total, complete, reason
+
 
 def _directory_size(root: Path) -> int:
     total, complete, reason = _measure_directory(root)
@@ -1265,7 +1373,8 @@ def run_doctor(
     The env, platform, steam_roots, and processes arguments are injectable
     for tests. Nothing is written, installed, cleaned, or fetched.
     """
-    values = os.environ if env is None else env
+    global _ENVIRONMENT
+    _ENVIRONMENT = values = os.environ if env is None else env
     plat = sys.platform if platform is None else platform
     root, root_error = _find_game_root(game_root, values, plat, steam_roots)
     if cache_root is not None:

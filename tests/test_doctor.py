@@ -213,6 +213,32 @@ class DoctorTestCase(unittest.TestCase):
             "MOONANCHOR_RECORD_PAK_KEY": SECRET,
         }
 
+    def write_cached_asset(self, path="Record/Data/DT_Test.uasset", data=b"data", root=None):
+        from moonanchor.adapters.record.profile import RecordProfile
+        catalog = AssetCatalog.load(self.catalog)
+        key = self.env.get("MOONANCHOR_RECORD_PAK_KEY")
+        if root is None:
+            root = self.root
+        profile = RecordProfile(
+            root,
+            cache_root=self.cache,
+            pak_key=key if isinstance(key, str) and key.strip() else None,
+            repak_path=None,
+            catalog=catalog,
+        )
+        name = path.rsplit("/", 1)[-1]
+        source = profile.asset_source()
+        catalog = profile.load_catalog()
+        entries = source._expected_entries(catalog, path)
+        fingerprint = source._bundle_fingerprint(entries, profile.installation_fingerprint())
+        files = {name: data}
+        companion = path[: -len(".uasset")] + ".uexp" if path.endswith(".uasset") else None
+        if companion in catalog:
+            files[companion.rsplit("/", 1)[-1]] = data
+        AssetCache(self.cache).write_asset(
+            path, AssetBundle(files), fingerprint=fingerprint
+        )
+
     def diagnose(self, **overrides):
         kwargs = {
             "game_root": self.root,
@@ -239,10 +265,7 @@ class DoctorTestCase(unittest.TestCase):
 class InstallationTests(DoctorTestCase):
     def test_complete_installation_is_ready(self):
         self.state.mkdir()
-        AssetCache(self.cache).write_asset(
-            "Record/Data/DT_Test.uasset",
-            AssetBundle({"DT_Test.uasset": b"data"}),
-        )
+        self.write_cached_asset()
         with mock.patch.object(
             doctor_module, "_tool_version", return_value=("0.2.3", None)
         ):
@@ -280,10 +303,7 @@ class InstallationTests(DoctorTestCase):
         self.assertNotIn(SECRET, rendered)
 
     def test_unverifiable_repak_version_is_warned_not_ok(self):
-        AssetCache(self.cache).write_asset(
-            "Record/Data/DT_Test.uasset",
-            AssetBundle({"DT_Test.uasset": b"data"}),
-        )
+        self.write_cached_asset()
         with mock.patch.object(
             doctor_module,
             "_tool_version",
@@ -318,10 +338,7 @@ class InstallationTests(DoctorTestCase):
 
     def test_missing_script_archive_is_informational(self):
         root = make_install(self.base / "no-script", script=False)
-        AssetCache(self.cache).write_asset(
-            "Record/Data/DT_Test.uasset",
-            AssetBundle({"DT_Test.uasset": b"data"}),
-        )
+        self.write_cached_asset(root=root)
         with mock.patch.object(
             doctor_module, "_tool_version", return_value=("0.2.3", None)
         ):
@@ -333,10 +350,7 @@ class InstallationTests(DoctorTestCase):
 
 class DependencyTests(DoctorTestCase):
     def test_missing_repak_warns(self):
-        AssetCache(self.cache).write_asset(
-            "Record/Data/DT_Test.uasset",
-            AssetBundle({"DT_Test.uasset": b"data"}),
-        )
+        self.write_cached_asset()
         report = self.diagnose(
             repak_path=None, env=dict(self.env, PATH="")
         )
@@ -413,10 +427,7 @@ class AssetAccessTests(DoctorTestCase):
         self.assertEqual(report.readiness, READINESS_NOT_READY)
 
     def test_pak_correspondence_is_unknown(self):
-        AssetCache(self.cache).write_asset(
-            "Record/Data/DT_Test.uasset",
-            AssetBundle({"DT_Test.uasset": b"data"}),
-        )
+        self.write_cached_asset()
         with mock.patch.object(
             doctor_module, "_tool_version", return_value=("0.2.3", None)
         ):
@@ -604,10 +615,7 @@ class LocalStateTests(DoctorTestCase):
 
 class RuntimeTests(DoctorTestCase):
     def test_running_game_degrades(self):
-        AssetCache(self.cache).write_asset(
-            "Record/Data/DT_Test.uasset",
-            AssetBundle({"DT_Test.uasset": b"data"}),
-        )
+        self.write_cached_asset()
         with mock.patch.object(
             doctor_module, "_tool_version", return_value=("0.2.3", None)
         ):
@@ -620,10 +628,7 @@ class RuntimeTests(DoctorTestCase):
         self.assertEqual(report.readiness, READINESS_DEGRADED)
 
     def test_incomplete_scan_is_degraded_and_keeps_partial_matches(self):
-        AssetCache(self.cache).write_asset(
-            "Record/Data/DT_Test.uasset",
-            AssetBundle({"DT_Test.uasset": b"data"}),
-        )
+        self.write_cached_asset()
         def partial():
             yield 4242, str(self.root / EXE)
             raise ProcessScanIncomplete(
@@ -641,10 +646,7 @@ class RuntimeTests(DoctorTestCase):
         self.assertEqual(report.readiness, READINESS_UNDETERMINED)
 
     def test_provider_failure_is_undetermined(self):
-        AssetCache(self.cache).write_asset(
-            "Record/Data/DT_Test.uasset",
-            AssetBundle({"DT_Test.uasset": b"data"}),
-        )
+        self.write_cached_asset()
         def broken():
             raise ProcessCheckError("cannot enumerate processes")
 
@@ -657,77 +659,83 @@ class RuntimeTests(DoctorTestCase):
         self.assertEqual(report.readiness, READINESS_UNDETERMINED)
 
 
+class _FakeProcess:
+    def __init__(self, stdout=b"", stderr=b"", returncode=0, wait_error=None):
+        self.stdout = __import__("io").BytesIO(stdout)
+        self.stderr = __import__("io").BytesIO(stderr)
+        self.returncode = returncode
+        self._wait_error = wait_error
+        self._wait_calls = 0
+    def wait(self, timeout=None):
+        self._wait_calls += 1
+        if self._wait_error is not None and self._wait_calls == 1:
+            raise self._wait_error
+        return self.returncode
+    def kill(self):
+        self.returncode = -9
+
+
 class RepakProbeTests(unittest.TestCase):
     def probe(self):
         return doctor_module._tool_version("repak.exe")
 
     def test_valid_version_is_parsed(self):
-        completed = subprocess.CompletedProcess(
-            [], 0, stdout=b"repak 0.2.3\n", stderr=b""
-        )
-        with mock.patch("subprocess.run", return_value=completed) as run:
+        process = _FakeProcess(stdout=b"repak 0.2.3\n", stderr=b"", returncode=0)
+        with mock.patch("subprocess.Popen", return_value=process) as run:
             self.assertEqual(self.probe(), ("0.2.3", None))
         command = run.call_args.args[0]
         self.assertEqual(command, ["repak.exe", "--version"])
         self.assertNotIn("--aes-key", command)
         self.assertFalse(run.call_args.kwargs["shell"])
-        self.assertEqual(
-            run.call_args.kwargs["timeout"],
-            doctor_module._TOOL_TIMEOUT_SECONDS,
-        )
+        self.assertEqual(run.call_args.kwargs["stdout"], subprocess.PIPE)
+        self.assertEqual(run.call_args.kwargs["stderr"], subprocess.PIPE)
 
     def test_stdout_and_stderr_secrets_are_never_returned(self):
-        completed = subprocess.CompletedProcess(
-            [],
-            0,
+        process = _FakeProcess(
             stdout=f"repak 0.2.3 {SECRET}".encode(),
             stderr=SECRET.encode(),
+            returncode=0,
         )
-        with mock.patch("subprocess.run", return_value=completed):
+        with mock.patch("subprocess.Popen", return_value=process):
             result = self.probe()
         self.assertEqual(result, (None, "version output was not recognized"))
         self.assertNotIn(SECRET, json.dumps(result))
 
     def test_exception_message_is_never_returned(self):
         with mock.patch(
-            "subprocess.run", side_effect=OSError(f"denied {SECRET}")
+            "subprocess.Popen", side_effect=OSError(f"denied {SECRET}")
         ):
             result = self.probe()
         self.assertEqual(result, (None, "version check could not run"))
         self.assertNotIn(SECRET, json.dumps(result))
 
     def test_timeout_is_reported(self):
-        with mock.patch(
-            "subprocess.run",
-            side_effect=subprocess.TimeoutExpired("repak", 10),
-        ):
+        process = _FakeProcess(
+            stdout=b"", stderr=b"", returncode=0,
+            wait_error=subprocess.TimeoutExpired("repak", 10),
+        )
+        with mock.patch("subprocess.Popen", return_value=process):
             version, note = self.probe()
         self.assertIsNone(version)
         self.assertIn("timed out", note)
 
     def test_nonzero_exit_is_not_healthy(self):
-        completed = subprocess.CompletedProcess(
-            [], 3, stdout=SECRET.encode(), stderr=SECRET.encode()
-        )
-        with mock.patch("subprocess.run", return_value=completed):
+        process = _FakeProcess(stdout=SECRET.encode(), stderr=SECRET.encode(), returncode=3)
+        with mock.patch("subprocess.Popen", return_value=process):
             version, note = self.probe()
         self.assertIsNone(version)
         self.assertIn("status 3", note)
         self.assertNotIn(SECRET, note)
 
     def test_malformed_version_is_bounded(self):
-        completed = subprocess.CompletedProcess(
-            [], 0, stdout=b"repak 99999999999999999999.0.0\n", stderr=b""
-        )
-        with mock.patch("subprocess.run", return_value=completed):
+        process = _FakeProcess(stdout=b"repak 99999999999999999999.0.0\n", stderr=b"", returncode=0)
+        with mock.patch("subprocess.Popen", return_value=process):
             self.assertEqual(
                 self.probe(), (None, "version output was not recognized")
             )
 
     def test_sensitive_environment_is_not_inherited(self):
-        completed = subprocess.CompletedProcess(
-            [], 0, stdout=b"repak 0.2.3\n", stderr=b""
-        )
+        process = _FakeProcess(stdout=b"repak 0.2.3\n", stderr=b"", returncode=0)
         with mock.patch.dict(
             os.environ,
             {
@@ -736,7 +744,7 @@ class RepakProbeTests(unittest.TestCase):
                 "SAFE_DIAGNOSTIC_VALUE": "kept",
             },
             clear=False,
-        ), mock.patch("subprocess.run", return_value=completed) as run:
+        ), mock.patch("subprocess.Popen", return_value=process) as run:
             self.probe()
         environment = run.call_args.kwargs["env"]
         self.assertNotIn("MOONANCHOR_RECORD_PAK_KEY", environment)
@@ -747,19 +755,15 @@ class RepakProbeTests(unittest.TestCase):
     def test_hostile_tool_output_never_reaches_a_report(self):
         scenarios = {
             "stdout": mock.patch(
-                "subprocess.run",
-                return_value=subprocess.CompletedProcess(
-                    [], 0, stdout=f"repak 0.2.3 {SECRET}".encode(), stderr=b""
-                ),
+                "subprocess.Popen",
+                return_value=_FakeProcess(stdout=f"repak 0.2.3 {SECRET}".encode(), stderr=b"", returncode=0),
             ),
             "stderr": mock.patch(
-                "subprocess.run",
-                return_value=subprocess.CompletedProcess(
-                    [], 0, stdout=b"garbage", stderr=SECRET.encode()
-                ),
+                "subprocess.Popen",
+                return_value=_FakeProcess(stdout=b"garbage", stderr=SECRET.encode(), returncode=0),
             ),
             "exception": mock.patch(
-                "subprocess.run", side_effect=OSError(SECRET)
+                "subprocess.Popen", side_effect=OSError(SECRET)
             ),
             "malformed": mock.patch(
                 "subprocess.run",
@@ -788,6 +792,89 @@ class RepakProbeTests(unittest.TestCase):
             self.assertIsNone(version)
             self.assertNotIn(SECRET, json.dumps([version, note]))
             self.assertNotIn(SECRET, report.render())
+
+
+class FinalRemediationTests(DoctorTestCase):
+    def test_stale_cached_asset_is_not_readable(self):
+        self.write_cached_asset()
+        catalog = AssetCatalog.load(self.catalog)
+        profile = RecordProfile(self.root, cache_root=self.cache, pak_key=SECRET, repak_path=None, catalog=catalog)
+        source = profile.asset_source()
+        entries = source._expected_entries(catalog, "Record/Data/DT_Test.uasset")
+        stale = source._bundle_fingerprint(entries, "stale-install-revision")
+        index = AssetCache(self.cache)._load_index()
+        index["assets"]["Record/Data/DT_Test.uasset"]["fingerprint"] = stale
+        AssetCache(self.cache)._write_index(index)
+        with mock.patch.object(doctor_module, "_tool_version", return_value=("0.2.3", None)):
+            report = self.diagnose()
+        item = self.check(report, CATEGORY_ASSET_ACCESS, "Asset readability")
+        self.assertEqual(item.status, STATUS_FAILED)
+        self.assertEqual(report.readiness, READINESS_NOT_READY)
+        self.assertNotIn(SECRET, report.render())
+
+    def test_configured_key_injected_into_process_exception_is_redacted(self):
+        def secret_failure():
+            raise ProcessCheckError(f"cannot enumerate: key={SECRET}")
+        with mock.patch.object(doctor_module, "_tool_version", return_value=("0.2.3", None)):
+            report = self.diagnose(processes=secret_failure)
+        item = self.check(report, CATEGORY_RUNTIME, "Game process")
+        self.assertEqual(item.status, STATUS_UNKNOWN)
+        self.assertNotIn(SECRET, item.detail)
+        self.assertNotIn(SECRET, report.render())
+        self.assertNotIn(SECRET, json.dumps([item.detail]))
+
+    def test_oversized_stdout_and_stderr_cannot_be_accepted_or_leak(self):
+        stdout = b"repak 0.2.3\n" + b"A" * (doctor_module._MAX_TOOL_OUTPUT * 4)
+        stderr = SECRET.encode() * (doctor_module._MAX_TOOL_OUTPUT * 4)
+        process = _FakeProcess(stdout=stdout, stderr=stderr, returncode=0)
+        with mock.patch("subprocess.Popen", return_value=process):
+            version, note = doctor_module._tool_version("repak.exe")
+        self.assertIsNone(version)
+        self.assertIn("size limit", note)
+        self.assertTrue(process._wait_calls >= 2)
+        self.assertNotIn(SECRET, json.dumps([version, note]))
+
+    def test_measure_directory_detects_vanished_file(self):
+        self.state.mkdir()
+        (self.state / "a.bin").write_bytes(b"1234")
+        disappearing = self.state / "gone.bin"
+        disappearing.write_bytes(b"56789")
+        real_stat = Path.stat
+        def stat_with_vanish(path, *args, **kwargs):
+            if path == disappearing:
+                path.unlink()
+            return real_stat(path, *args, **kwargs)
+        with mock.patch.object(Path, "stat", stat_with_vanish):
+            known, complete, reason = doctor_module._measure_directory(self.state)
+        self.assertEqual(known, 4)
+        self.assertFalse(complete)
+        self.assertIn("disappeared", reason)
+
+    def test_measure_directory_detects_permission_failure_and_vanished_dir(self):
+        self.state.mkdir()
+        (self.state / "a.bin").write_bytes(b"1234")
+        real_walk = doctor_module.os.walk
+        def broken_walk(root, *args, **kwargs):
+            yield from real_walk(root, *args, **kwargs)
+            raise PermissionError("scan denied")
+        with mock.patch.object(doctor_module.os, "walk", broken_walk):
+            known, complete, reason = doctor_module._measure_directory(self.state)
+        self.assertFalse(complete)
+        self.assertIn("scan denied", reason)
+
+    def test_measure_directory_excludes_symlinks_without_incomplete(self):
+        self.state.mkdir()
+        (self.state / "a.bin").write_bytes(b"1234")
+        target = self.base / "external.bin"
+        target.write_bytes(b"99999999")
+        real_is_symlink = Path.is_symlink
+        def fake_is_symlink(path):
+            return path.name == "linked.bin" or real_is_symlink(path)
+        with mock.patch.object(Path, "is_symlink", fake_is_symlink):
+            known, complete, reason = doctor_module._measure_directory(self.state)
+        self.assertEqual(known, 4)
+        self.assertTrue(complete)
+        self.assertIsNone(reason)
 
 
 class CliTests(unittest.TestCase):
