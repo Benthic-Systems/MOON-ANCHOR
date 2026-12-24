@@ -113,7 +113,22 @@ def _is_wine_or_proton_process(
     return False
 
 
-_ERROR_NO_MORE_FILES = 18
+# Windows system error codes used to classify process inspection failures.
+# 18  ERROR_NO_MORE_FILES   normal Process32Next completion
+# 5   ERROR_ACCESS_DENIED   process is alive but its image cannot be queried
+# 6   ERROR_INVALID_HANDLE  process exited while a handle was held
+# 60  ERROR_PROC_NOT_FOUND  process exited before OpenProcess
+_WINDOWS_ERROR_NO_MORE_FILES = 18
+_WINDOWS_ERROR_ACCESS_DENIED = 5
+_WINDOWS_ERROR_INVALID_HANDLE = 6
+_WINDOWS_ERROR_PROC_NOT_FOUND = 60
+_WINDOWS_EXITED_ERRORS = frozenset(
+    (_WINDOWS_ERROR_INVALID_HANDLE, _WINDOWS_ERROR_PROC_NOT_FOUND)
+)
+# macOS errno values distinguishing natural termination from denial/failure.
+_MACOS_ESRCH = 3
+_MACOS_EPERM = 1
+_MACOS_EACCES = 13
 
 
 def _iter_windows_processes() -> Iterator[tuple[int, tuple[str, ...]]]:
@@ -187,6 +202,7 @@ def _iter_windows_processes() -> Iterator[tuple[int, tuple[str, ...]]]:
             )
         inaccessible = 0
         exited = 0
+        unexpected: list[str] = []
         truncated = False
         while True:
             pid = int(entry.th32ProcessID)
@@ -206,19 +222,31 @@ def _iter_windows_processes() -> Iterator[tuple[int, tuple[str, ...]]]:
                         ):
                             yield pid, (buffer.value,)
                         else:
-                            if ctypes.get_last_error() == 5:
+                            error = ctypes.get_last_error()
+                            if error == _WINDOWS_ERROR_ACCESS_DENIED:
                                 # SYSTEM/protected processes query as denied.
                                 inaccessible += 1
-                            else:
+                            elif error in _WINDOWS_EXITED_ERRORS:
                                 exited += 1
+                            else:
+                                unexpected.append(
+                                    f"pid {pid}: image query failed (error {error})"
+                                )
                     finally:
                         kernel32.CloseHandle(handle)
-                elif ctypes.get_last_error() == 5:
-                    # Windows error 5 (access denied) means the process stayed
-                    # alive but its image could not be queried.
-                    inaccessible += 1
+                else:
+                    error = ctypes.get_last_error()
+                    if error == _WINDOWS_ERROR_ACCESS_DENIED:
+                        # The process stayed alive but cannot be opened.
+                        inaccessible += 1
+                    elif error in _WINDOWS_EXITED_ERRORS:
+                        exited += 1
+                    else:
+                        unexpected.append(
+                            f"pid {pid}: OpenProcess failed (error {error})"
+                        )
             if not kernel32.Process32NextW(snapshot, ctypes.byref(entry)):
-                if ctypes.get_last_error() != _ERROR_NO_MORE_FILES:
+                if ctypes.get_last_error() != _WINDOWS_ERROR_NO_MORE_FILES:
                     truncated = True
                 break
         reasons = []
@@ -230,9 +258,12 @@ def _iter_windows_processes() -> Iterator[tuple[int, tuple[str, ...]]]:
             reasons.append(
                 f"{inaccessible} process image(s) could not be inspected"
             )
-        if exited:
+        # Natural process termination is not an inspection failure and must
+        # not mark enumeration incomplete on any platform.
+        if unexpected:
             reasons.append(
-                f"{exited} process(es) exited during inspection"
+                "unexpected Windows process inspection failure: "
+                + "; ".join(unexpected[:5])
             )
         if reasons:
             raise ProcessScanIncomplete("; ".join(reasons))
@@ -347,31 +378,68 @@ def _iter_macos_processes(libproc=None) -> Iterator[tuple[int, tuple[str, ...]]]
     current_pid = os.getpid()
     path_buffer = ctypes.create_string_buffer(_MACOS_PIDPATH_MAX)
     seen_pids: set[int] = set()
+    inaccessible = 0
+    exited = 0
+    unexpected: list[str] = []
     for pid in pids:
         if pid in seen_pids or pid == current_pid:
             continue
         seen_pids.add(pid)
+        error = 0
+        ctypes.set_errno(0)
         try:
             length = int(
                 libproc.proc_pidpath(
                     pid, path_buffer, ctypes.sizeof(path_buffer)
                 )
             )
-        except (OSError, ValueError, TypeError):
+        except OSError as exc:
+            error = exc.errno or ctypes.get_errno()
+        except (ValueError, TypeError) as exc:
+            unexpected.append(f"pid {pid}: {type(exc).__name__}")
             continue
-        if length <= 0:
+        if length <= 0 and error == 0:
+            error = ctypes.get_errno()
+        if error != 0 or length <= 0:
+            if error == _MACOS_ESRCH:
+                exited += 1
+            elif error in (_MACOS_EPERM, _MACOS_EACCES):
+                inaccessible += 1
+            elif error != 0:
+                unexpected.append(f"pid {pid}: errno {error}")
+            else:
+                # proc_pidpath returned 0 or a negative value without an
+                # errno; the image could not be established reliably.
+                inaccessible += 1
             continue
         raw = path_buffer.raw[: min(length, _MACOS_PIDPATH_MAX)]
         raw = raw.split(b"\x00", 1)[0]
         if not raw or b"\x00" in raw:
+            inaccessible += 1
             continue
         try:
             executable = os.fsdecode(raw)
         except (UnicodeError, ValueError):
+            inaccessible += 1
             continue
         if not executable or not os.path.isabs(executable):
+            inaccessible += 1
             continue
         yield pid, (executable,)
+    reasons = []
+    if inaccessible:
+        reasons.append(
+            f"{inaccessible} process image(s) could not be inspected"
+        )
+    # Natural process termination is not an inspection failure and must
+    # not mark enumeration incomplete on any platform.
+    if unexpected:
+        reasons.append(
+            "unexpected macOS process inspection failure: "
+            + "; ".join(unexpected[:5])
+        )
+    if reasons:
+        raise ProcessScanIncomplete("; ".join(reasons))
 
 
 def _read_proc_file(path: Path, max_bytes: int) -> bytes | None:
@@ -425,17 +493,31 @@ def _iter_proc_processes(
             if exe_target.endswith(suffix):
                 exe_target = exe_target[: -len(suffix)]
             add(exe_target)
-        cmdline = _read_proc_file(entry / "cmdline", 64 * 1024)
-        if _is_wine_or_proton_process(exe_target, cmdline):
+        incomplete_reason: str | None = None
+        cmdline: bytes | None = None
+        try:
+            cmdline = _read_proc_file(entry / "cmdline", 64 * 1024)
+        except ProcessScanIncomplete as exc:
+            incomplete_reason = str(exc)
+        if cmdline is not None and _is_wine_or_proton_process(exe_target, cmdline):
             if cmdline:
                 for candidate in _extract_cmdline_paths(cmdline):
                     add(candidate)
-            maps = _read_proc_file(entry / "maps", 8 * 1024 * 1024)
+            try:
+                maps = _read_proc_file(entry / "maps", 8 * 1024 * 1024)
+            except ProcessScanIncomplete as exc:
+                if incomplete_reason is None:
+                    incomplete_reason = str(exc)
+                maps = None
             if maps:
                 for candidate in _extract_maps_paths(maps):
                     add(candidate)
+        # Preserve candidates identified before the failure, then report the
+        # incomplete enumeration so guards fail closed.
         if candidates:
             yield pid, tuple(candidates)
+        if incomplete_reason is not None:
+            raise ProcessScanIncomplete(incomplete_reason)
 
 
 def iter_running_processes(
@@ -491,7 +573,12 @@ def scan_running_game_processes(
 ) -> ProcessScan:
     """Return matches plus whether the provider could enumerate completely."""
     root_key = _normalize_path(game_root)
-    if processes is None and os.environ.get("MOONANCHOR_TEST_PROCESS_PROVIDER") == "empty-complete":
+    # Deterministic empty-complete provider used only by CLI integration
+    # tests on hosts with protected process images; never a production fallback.
+    if (
+        processes is None
+        and os.environ.get("MOONANCHOR_TEST_PROCESS_PROVIDER") == "empty-complete"
+    ):
         provider = lambda: ()
     else:
         provider = iter_running_processes if processes is None else processes

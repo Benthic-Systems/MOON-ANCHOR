@@ -94,12 +94,16 @@ from moonanchor import LoadedMod, ContentRecord
   callers.
 - `scan_running_game_processes(game_root, *, processes=None)` -
   `ProcessScan` with `matches` (partial matches are preserved), `complete`,
-  and `reason`. A provider reports partial enumeration by raising
-  `ProcessScanIncomplete` after yielding what it could inspect; the Windows
-  provider does so when a process image is inaccessible or the process list
-  ends before every entry was read.
+  and `reason`. All three platform providers share one contract: complete
+  enumeration and natural process termination stay complete; inaccessible
+  process images, unexpected inspection failures, and truncated process lists
+  raise `ProcessScanIncomplete` after yielding what could be inspected, so
+  `complete` is False with partial matches retained. Unavailable enumeration
+  raises `ProcessCheckError`.
 - `ensure_game_not_running(game_root, *, processes=None)` -
-  `ProcessCheckError` when a visible game process is running.
+  `ProcessCheckError` when a visible game process is running **or** when the
+  process scan is incomplete/unavailable (even with zero matches). Installation
+  guards in the CLI, GUI, and launcher all use this completeness-aware API.
 - `RunningProcess`, `ProcessCheckError`.
 
 ## Updates

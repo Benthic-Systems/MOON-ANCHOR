@@ -3,6 +3,7 @@ from contextlib import redirect_stdout
 import hashlib
 import io
 import json
+import threading
 import os
 from pathlib import Path
 import subprocess
@@ -663,13 +664,25 @@ class _FakeProcess:
     def __init__(self, stdout=b"", stderr=b"", returncode=0, wait_error=None):
         self.stdout = __import__("io").BytesIO(stdout)
         self.stderr = __import__("io").BytesIO(stderr)
-        self.returncode = returncode
+        self.returncode = None if wait_error is not None else returncode
+        self._final_returncode = returncode
+        self.pid = 4242
         self._wait_error = wait_error
         self._wait_calls = 0
+    def poll(self):
+        return self.returncode
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
     def wait(self, timeout=None):
         self._wait_calls += 1
         if self._wait_error is not None and self._wait_calls == 1:
             raise self._wait_error
+        if self.returncode is None:
+            self.returncode = self._final_returncode
         return self.returncode
     def kill(self):
         self.returncode = -9
@@ -714,10 +727,14 @@ class RepakProbeTests(unittest.TestCase):
             stdout=b"", stderr=b"", returncode=0,
             wait_error=subprocess.TimeoutExpired("repak", 10),
         )
-        with mock.patch("subprocess.Popen", return_value=process):
+        with (
+            mock.patch("subprocess.Popen", return_value=process),
+            mock.patch.object(doctor_module, "_terminate_process_tree") as terminate,
+        ):
             version, note = self.probe()
         self.assertIsNone(version)
         self.assertIn("timed out", note)
+        terminate.assert_called_once_with(process)
 
     def test_nonzero_exit_is_not_healthy(self):
         process = _FakeProcess(stdout=SECRET.encode(), stderr=SECRET.encode(), returncode=3)
@@ -794,6 +811,195 @@ class RepakProbeTests(unittest.TestCase):
             self.assertNotIn(SECRET, report.render())
 
 
+class BoundedSubprocessStressTests(unittest.TestCase):
+    """Deterministic tests for concurrent bounded stream reads and termination."""
+
+    def _fake_process(self, stdout, stderr, *, returncode=0, wait_error=None):
+        process = _FakeProcess(stdout=stdout, stderr=stderr, returncode=returncode)
+        if wait_error is not None:
+            original_wait = process.wait
+            calls = [0]
+            def wait(timeout=None):
+                calls[0] += 1
+                if calls[0] == 1:
+                    raise wait_error
+                return original_wait(timeout)
+            process.wait = wait
+        return process
+
+    def test_simultaneous_high_volume_stdout_and_stderr_are_bounded(self):
+        stdout = b"A" * 200000
+        stderr = b"B" * 200000
+        process = self._fake_process(stdout, stderr)
+        with (
+            mock.patch("subprocess.Popen", return_value=process),
+            mock.patch.object(doctor_module, "_terminate_process_tree") as terminate,
+        ):
+            version, note = doctor_module._tool_version("repak.exe")
+        self.assertIsNone(version)
+        self.assertIn("size limit", note)
+        terminate.assert_called_once_with(process)
+
+    def test_stdout_only_overflow_kills_child(self):
+        process = self._fake_process(
+            b"A" * 100000, b"repak 0.2.3\n" if False else b"", returncode=0
+        )
+        with (
+            mock.patch("subprocess.Popen", return_value=process),
+            mock.patch.object(doctor_module, "_terminate_process_tree") as terminate,
+        ):
+            version, note = doctor_module._tool_version("repak.exe")
+        self.assertIsNone(version)
+        self.assertIn("size limit", note)
+        terminate.assert_called_once_with(process)
+
+    def test_stderr_only_overflow_kills_child(self):
+        process = self._fake_process(b"repak 0.2.3\n", b"B" * 100000)
+        with (
+            mock.patch("subprocess.Popen", return_value=process),
+            mock.patch.object(doctor_module, "_terminate_process_tree") as terminate,
+        ):
+            version, note = doctor_module._tool_version("repak.exe")
+        self.assertIsNone(version)
+        self.assertIn("size limit", note)
+        terminate.assert_called_once_with(process)
+
+    def test_both_streams_overflow_rejects_truncated_output(self):
+        process = self._fake_process(
+            b"repak 0.2.3" + b"A" * 100000, b"B" * 100000
+        )
+        with (
+            mock.patch("subprocess.Popen", return_value=process),
+            mock.patch.object(doctor_module, "_terminate_process_tree") as terminate,
+        ):
+            version, note = doctor_module._tool_version("repak.exe")
+        self.assertIsNone(version)
+        self.assertIn("size limit", note)
+        terminate.assert_called_once_with(process)
+
+    def test_timeout_during_concurrent_output_terminates_child(self):
+        process = self._fake_process(
+            b"A" * 100, b"B" * 100,
+            wait_error=subprocess.TimeoutExpired("repak", 10),
+        )
+        with (
+            mock.patch("subprocess.Popen", return_value=process),
+            mock.patch.object(doctor_module, "_terminate_process_tree") as terminate,
+        ):
+            version, note = doctor_module._tool_version("repak.exe")
+        self.assertIsNone(version)
+        self.assertIn("timed out", note)
+        terminate.assert_called_once_with(process)
+
+    def test_reader_threads_are_joined(self):
+        process = self._fake_process(b"repak 0.2.3\n", b"")
+        active = []
+        real_thread = threading.Thread
+        def tracking_thread(*args, **kwargs):
+            thread = real_thread(*args, **kwargs)
+            active.append(thread)
+            return thread
+        with (
+            mock.patch("subprocess.Popen", return_value=process),
+            mock.patch.object(doctor_module.threading, "Thread", tracking_thread),
+        ):
+            self.assertEqual(doctor_module._tool_version("repak.exe"), ("0.2.3", None))
+        self.assertEqual(len(active), 2)
+        self.assertTrue(all(not thread.is_alive() for thread in active))
+
+    def test_process_tree_termination_uses_taskkill_on_windows(self):
+        process = _FakeProcess(b"", b"")
+        with (
+            mock.patch.object(doctor_module.sys, "platform", "win32"),
+            mock.patch.object(doctor_module.subprocess, "run") as run,
+        ):
+            doctor_module._terminate_process_tree(process)
+        command = run.call_args.args[0]
+        self.assertEqual(command[:4], ["taskkill", "/T", "/F", "/PID"])
+        self.assertEqual(command[4], str(process.pid))
+        self.assertEqual(process.returncode, -9)
+
+
+class AdversarialRedactionTests(unittest.TestCase):
+    """Adversarial secret-redaction checks for diagnostics."""
+
+    def test_key_in_exception_messages_and_process_failures(self):
+        def secret_failure():
+            raise RuntimeError(f"failed with key={SECRET}")
+
+        env = {
+            "MOONANCHOR_RECORD_PAK_KEY": SECRET,
+            "CUSTOM_API_TOKEN": "token-value-xyz",
+            "DATABASE_PASSWORD": "pw-value-xyz",
+        }
+        with mock.patch.object(doctor_module, "_tool_version", return_value=("0.2.3", None)):
+            report = doctor_module.run_doctor(
+                game_root=None, env=env, processes=secret_failure
+            )
+        rendered = report.render()
+        serialized = json.dumps([c.detail for c in report.checks])
+        for value in (SECRET, "token-value-xyz", "pw-value-xyz"):
+            self.assertNotIn(value, rendered)
+            self.assertNotIn(value, serialized)
+
+    def test_whitespace_and_formatting_variations_are_redacted(self):
+        env = {"MOONANCHOR_RECORD_PAK_KEY": "SECRET KEY 123"}
+        text = "key='SECRET   KEY   123' and SECRET\nKEY\t123 and secret key 123"
+        result = doctor_module._redact_sensitive(text, env=env)
+        self.assertNotIn("SECRET", result)
+        self.assertEqual(result.count("[redacted]"), 3)
+
+    def test_direct_env_argument_is_honored(self):
+        env = {"MOONANCHOR_RECORD_PAK_KEY": "DIRECT-ONLY-KEY"}
+        self.assertEqual(
+            doctor_module._redact_sensitive("boom DIRECT-ONLY-KEY", env=env),
+            "boom [redacted]",
+        )
+
+    def test_unsafe_environment_fails_closed(self):
+        self.assertEqual(
+            doctor_module._redact_sensitive("raw secret", env=object()),
+            "[redacted diagnostic detail]",
+        )
+
+    def test_secrets_in_subprocess_output_never_reach_report(self):
+        env = {
+            "MOONANCHOR_RECORD_PAK_KEY": SECRET,
+            "MOONANCHOR_REPAK": "C:\\repak.exe",
+        }
+        child_env = doctor_module._sanitized_environment(env)
+        self.assertNotIn("MOONANCHOR_RECORD_PAK_KEY", child_env)
+        self.assertNotIn(SECRET, json.dumps(child_env))
+        process = _FakeProcess(
+            stdout=f"repak 0.2.3 {SECRET}".encode(),
+            stderr=SECRET.encode(),
+            returncode=3,
+        )
+        with mock.patch("subprocess.Popen", return_value=process):
+            version, note = doctor_module._tool_version("repak.exe", env=env)
+        self.assertIsNone(version)
+        self.assertNotIn(SECRET, json.dumps([version, note]))
+        report = DoctorReport(
+            root=None,
+            checks=(
+                DiagnosticCheck(
+                    CATEGORY_DEPENDENCIES, "repak", STATUS_WARN, note or "",
+                ),
+            ),
+        )
+        self.assertNotIn(SECRET, report.render())
+
+    def test_diagnostic_check_detail_is_redacted_at_construction(self):
+        env = {"MOONANCHOR_RECORD_PAK_KEY": SECRET}
+        with mock.patch.object(doctor_module, "_ENVIRONMENT", env):
+            check = DiagnosticCheck(
+                CATEGORY_INSTALLATION, "Game root", STATUS_FAILED,
+                f"cannot inspect {SECRET}",
+            )
+        self.assertNotIn(SECRET, check.render())
+        self.assertIn("[redacted]", check.detail)
+
+
 class FinalRemediationTests(DoctorTestCase):
     def test_stale_cached_asset_is_not_readable(self):
         self.write_cached_asset()
@@ -827,11 +1033,14 @@ class FinalRemediationTests(DoctorTestCase):
         stdout = b"repak 0.2.3\n" + b"A" * (doctor_module._MAX_TOOL_OUTPUT * 4)
         stderr = SECRET.encode() * (doctor_module._MAX_TOOL_OUTPUT * 4)
         process = _FakeProcess(stdout=stdout, stderr=stderr, returncode=0)
-        with mock.patch("subprocess.Popen", return_value=process):
+        with (
+            mock.patch("subprocess.Popen", return_value=process),
+            mock.patch.object(doctor_module, "_terminate_process_tree") as terminate,
+        ):
             version, note = doctor_module._tool_version("repak.exe")
         self.assertIsNone(version)
         self.assertIn("size limit", note)
-        self.assertTrue(process._wait_calls >= 2)
+        terminate.assert_called_once_with(process)
         self.assertNotIn(SECRET, json.dumps([version, note]))
 
     def test_measure_directory_detects_vanished_file(self):

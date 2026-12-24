@@ -417,23 +417,41 @@ class RecordProfile:
         self._catalog_fingerprint = current_fingerprint
         return catalog
 
+    def _fingerprint_script_archive(self) -> Path | None:
+        """Return Script.uep for fingerprinting, independent of reader limits.
+
+        Historical fingerprints included any regular loose script archive by
+        size and mtime, including archives larger than the reader's 256 MiB
+        limit. Fingerprint inclusion is deliberately distinct from
+        ``script_archive_path``, which enforces link and size checks for the
+        explicit script-archive route.
+        """
+        candidate = record_layout(self.root).script_archive
+        try:
+            if not candidate.is_file():
+                return None
+            return candidate
+        except OSError:
+            return None
+
     def installation_fingerprint(self) -> str:
         """Digest identifying this installation and its key archive files.
 
         Uses the resolved install path plus size/mtime of the executable and
-        pak, and of the script archive when it is present, so a replaced
-        install or updated pak invalidates cached assets without hashing the
-        multi-gigabyte pak.
+        pak, and of any regular script archive at the expected path, so a
+        replaced install or updated pak invalidates cached assets without
+        hashing the multi-gigabyte pak. An oversized regular Script.uep is
+        included here even though the script reader refuses to open it.
         """
         files = [
             ("exe", self.executable_path),
             ("pak", self.pak_path),
         ]
-        # Resolve availability exactly once: a second evaluation could observe
-        # the archive disappearing in between. Keep the script entry last so
+        # Resolve the optional archive exactly once: a second evaluation could
+        # observe it disappearing in between. Keep the script entry last so
         # installations that still have the loose archive produce the same
         # fingerprint as before it was optional.
-        script_archive = self.script_archive_path
+        script_archive = self._fingerprint_script_archive()
         if script_archive is not None:
             files.append(("script", script_archive))
         records = []
