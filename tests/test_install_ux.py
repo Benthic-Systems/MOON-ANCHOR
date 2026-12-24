@@ -595,6 +595,43 @@ class ProcessCheckTests(unittest.TestCase):
         self.assertIn("and 1 more process(es)", message)
         self.assertIn("close the game", message)
 
+    def test_ensure_blocks_incomplete_scan_without_matches(self):
+        def partial():
+            raise processes_module.ProcessScanIncomplete(
+                "1 process image(s) could not be inspected"
+            )
+
+        with self.assertRaises(ProcessCheckError) as ctx:
+            ensure_game_not_running(self.root, processes=partial)
+        self.assertIn("cannot confirm", str(ctx.exception))
+        self.assertIn("could not be inspected", str(ctx.exception))
+        self.assertFalse(ctx.exception.complete)
+        self.assertEqual(ctx.exception.matches, ())
+
+    def test_ensure_blocks_incomplete_scan_with_matches(self):
+        def partial():
+            yield 11, self.root / "found.exe"
+            raise processes_module.ProcessScanIncomplete(
+                "1 process image(s) could not be inspected"
+            )
+
+        with self.assertRaises(ProcessCheckError) as ctx:
+            ensure_game_not_running(self.root, processes=partial)
+        self.assertIn("identified process(es): 11", str(ctx.exception))
+        self.assertEqual(
+            [item.pid for item in ctx.exception.matches], [11]
+        )
+
+    def test_ensure_permits_complete_scan_without_matches(self):
+        ensure_game_not_running(self.root, processes=lambda: ())
+
+    def test_ensure_blocks_unavailable_scan(self):
+        def broken():
+            raise processes_module.ProcessCheckError("cannot enumerate")
+
+        with self.assertRaises(ProcessCheckError):
+            ensure_game_not_running(self.root, processes=broken)
+
     def test_native_process_scan_observes_a_child_process(self):
         if (
             sys.platform != "win32"

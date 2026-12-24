@@ -144,6 +144,19 @@ class AssetCacheTests(unittest.TestCase):
                 with self.assertRaises(ContractError):
                     self.cache.write_asset(bad, self.bundle)
 
+    def test_corrupt_bundle_digest_fails_verification(self):
+        path = "Record/Data/DT_Test.uasset"
+        self.cache.write_asset(path, self.bundle)
+        index = self.cache._load_index()
+        index["assets"][path]["digest"] = "0" * 64
+        self.cache._write_index(index)
+        verification = self.cache.verify()
+        self.assertFalse(verification.complete)
+        self.assertEqual(verification.bundle_digest_mismatches, 1)
+        self.assertIn("bundle digest mismatch", verification.detail)
+        with self.assertRaises(CacheError):
+            self.cache.read_asset(path)
+
     def test_corrupt_blob_fails_integrity_check(self):
         path = "Record/Data/DT_Test.uasset"
         self.cache.write_asset(path, self.bundle)

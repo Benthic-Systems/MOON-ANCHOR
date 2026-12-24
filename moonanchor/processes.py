@@ -184,7 +184,6 @@ def _iter_windows_processes() -> Iterator[tuple[int, tuple[str, ...]]]:
                 "cannot enumerate running processes on Windows; "
                 "close the game before applying changes"
             )
-        inaccessible = 0
         truncated = False
         while True:
             pid = int(entry.th32ProcessID)
@@ -203,12 +202,8 @@ def _iter_windows_processes() -> Iterator[tuple[int, tuple[str, ...]]]:
                             ctypes.byref(size),
                         ):
                             yield pid, (buffer.value,)
-                        else:
-                            inaccessible += 1
                     finally:
                         kernel32.CloseHandle(handle)
-                else:
-                    inaccessible += 1
             if not kernel32.Process32NextW(snapshot, ctypes.byref(entry)):
                 if ctypes.get_last_error() != _ERROR_NO_MORE_FILES:
                     truncated = True
@@ -217,10 +212,6 @@ def _iter_windows_processes() -> Iterator[tuple[int, tuple[str, ...]]]:
         if truncated:
             reasons.append(
                 "the process list ended before every entry was read"
-            )
-        if inaccessible:
-            reasons.append(
-                f"{inaccessible} process image(s) could not be inspected"
             )
         if reasons:
             raise ProcessScanIncomplete("; ".join(reasons))
@@ -539,8 +530,24 @@ def ensure_game_not_running(
     *,
     processes: Callable[[], Iterable[tuple[int, object]]] | None = None,
 ) -> None:
-    """Raise ``ProcessCheckError`` when a match runs below ``game_root``."""
-    matches = find_running_game_processes(game_root, processes=processes)
+    """Raise ``ProcessCheckError`` when the game may be running."""
+    scan = scan_running_game_processes(game_root, processes=processes)
+    if not scan.complete:
+        reason = scan.reason or "process enumeration was incomplete"
+        if scan.matches:
+            pids = ", ".join(str(item.pid) for item in scan.matches)
+            identified = f" (identified process(es): {pids})"
+        else:
+            identified = " (no matching process was identified)"
+        error = ProcessCheckError(
+            "cannot confirm the game is not running: "
+            f"{reason}{identified}; close the game before applying changes"
+        )
+        error.matches = scan.matches
+        error.complete = False
+        error.reason = scan.reason
+        raise error
+    matches = scan.matches
     if not matches:
         return
     first = matches[0]

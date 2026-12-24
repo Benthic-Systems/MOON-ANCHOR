@@ -280,6 +280,10 @@ class InstallationTests(DoctorTestCase):
         self.assertNotIn(SECRET, rendered)
 
     def test_unverifiable_repak_version_is_warned_not_ok(self):
+        AssetCache(self.cache).write_asset(
+            "Record/Data/DT_Test.uasset",
+            AssetBundle({"DT_Test.uasset": b"data"}),
+        )
         with mock.patch.object(
             doctor_module,
             "_tool_version",
@@ -314,6 +318,10 @@ class InstallationTests(DoctorTestCase):
 
     def test_missing_script_archive_is_informational(self):
         root = make_install(self.base / "no-script", script=False)
+        AssetCache(self.cache).write_asset(
+            "Record/Data/DT_Test.uasset",
+            AssetBundle({"DT_Test.uasset": b"data"}),
+        )
         with mock.patch.object(
             doctor_module, "_tool_version", return_value=("0.2.3", None)
         ):
@@ -325,6 +333,10 @@ class InstallationTests(DoctorTestCase):
 
 class DependencyTests(DoctorTestCase):
     def test_missing_repak_warns(self):
+        AssetCache(self.cache).write_asset(
+            "Record/Data/DT_Test.uasset",
+            AssetBundle({"DT_Test.uasset": b"data"}),
+        )
         report = self.diagnose(
             repak_path=None, env=dict(self.env, PATH="")
         )
@@ -398,9 +410,13 @@ class AssetAccessTests(DoctorTestCase):
         contents = self.check(report, CATEGORY_ASSET_ACCESS, "Catalog contents")
         self.assertEqual(contents.status, STATUS_WARN)
         self.assertIn("outside the Record", contents.detail)
-        self.assertEqual(report.readiness, READINESS_DEGRADED)
+        self.assertEqual(report.readiness, READINESS_NOT_READY)
 
     def test_pak_correspondence_is_unknown(self):
+        AssetCache(self.cache).write_asset(
+            "Record/Data/DT_Test.uasset",
+            AssetBundle({"DT_Test.uasset": b"data"}),
+        )
         with mock.patch.object(
             doctor_module, "_tool_version", return_value=("0.2.3", None)
         ):
@@ -588,6 +604,10 @@ class LocalStateTests(DoctorTestCase):
 
 class RuntimeTests(DoctorTestCase):
     def test_running_game_degrades(self):
+        AssetCache(self.cache).write_asset(
+            "Record/Data/DT_Test.uasset",
+            AssetBundle({"DT_Test.uasset": b"data"}),
+        )
         with mock.patch.object(
             doctor_module, "_tool_version", return_value=("0.2.3", None)
         ):
@@ -600,6 +620,10 @@ class RuntimeTests(DoctorTestCase):
         self.assertEqual(report.readiness, READINESS_DEGRADED)
 
     def test_incomplete_scan_is_degraded_and_keeps_partial_matches(self):
+        AssetCache(self.cache).write_asset(
+            "Record/Data/DT_Test.uasset",
+            AssetBundle({"DT_Test.uasset": b"data"}),
+        )
         def partial():
             yield 4242, str(self.root / EXE)
             raise ProcessScanIncomplete(
@@ -614,9 +638,13 @@ class RuntimeTests(DoctorTestCase):
         self.assertEqual(item.status, STATUS_UNKNOWN)
         self.assertIn("4242", item.detail)
         self.assertIn("cannot be confirmed", item.detail)
-        self.assertEqual(report.readiness, READINESS_DEGRADED)
+        self.assertEqual(report.readiness, READINESS_UNDETERMINED)
 
     def test_provider_failure_is_undetermined(self):
+        AssetCache(self.cache).write_asset(
+            "Record/Data/DT_Test.uasset",
+            AssetBundle({"DT_Test.uasset": b"data"}),
+        )
         def broken():
             raise ProcessCheckError("cannot enumerate processes")
 

@@ -654,6 +654,129 @@ def _catalog_checks(context: _DoctorContext) -> list[DiagnosticCheck]:
                 impact=IMPACT_REQUIRED,
             )
         )
+    if context.repak is None:
+        if context.repak_error is None:
+            checks.append(
+                DiagnosticCheck(
+                    CATEGORY_ASSET_ACCESS,
+                    "Asset backend",
+                    STATUS_UNAVAILABLE,
+                    "repak was not found; cached assets can still be read, "
+                    "but pak-backed fetches need it",
+                    impact=IMPACT_OPTIONAL,
+                )
+            )
+        else:
+            checks.append(
+                DiagnosticCheck(
+                    CATEGORY_ASSET_ACCESS,
+                    "Asset backend",
+                    STATUS_FAILED,
+                    context.repak_error,
+                    impact=IMPACT_OPTIONAL,
+                )
+            )
+    else:
+        executable = Path(context.repak)
+        try:
+            exists = executable.is_file()
+        except OSError:
+            exists = False
+        if not exists:
+            checks.append(
+                DiagnosticCheck(
+                    CATEGORY_ASSET_ACCESS,
+                    "Asset backend",
+                    STATUS_FAILED,
+                    f"not a file: {executable}",
+                    impact=IMPACT_OPTIONAL,
+                )
+            )
+        else:
+            checks.append(
+                DiagnosticCheck(
+                    CATEGORY_ASSET_ACCESS,
+                    "Asset backend",
+                    STATUS_OK,
+                    str(executable),
+                    impact=IMPACT_OPTIONAL,
+                )
+            )
+
+    readable_path = next(
+        (path for path in catalog.paths if path.startswith("Record/")),
+        None,
+    )
+    if readable_path is None:
+        checks.append(
+            DiagnosticCheck(
+                CATEGORY_ASSET_ACCESS,
+                "Asset readability",
+                STATUS_UNAVAILABLE,
+                "no catalog entry is under the Record mount",
+                impact=IMPACT_REQUIRED,
+            )
+        )
+    elif False:
+        checks.append(
+            DiagnosticCheck(
+                CATEGORY_ASSET_ACCESS,
+                "Asset readability",
+                STATUS_UNAVAILABLE,
+                "asset backend is unavailable",
+                impact=IMPACT_REQUIRED,
+            )
+        )
+    else:
+        try:
+            cache_root = context.cache_root
+            cache_ready = cache_root.exists() and cache_root.is_dir()
+        except OSError as exc:
+            cache_ready = False
+            cache_error = str(exc)
+        else:
+            cache_error = ""
+        if not cache_ready:
+            detail = (
+                f"cache is unavailable: {cache_error}"
+                if cache_error
+                else f"cache is unavailable: {cache_root}"
+            )
+            checks.append(
+                DiagnosticCheck(
+                    CATEGORY_ASSET_ACCESS,
+                    "Asset readability",
+                    STATUS_UNAVAILABLE,
+                    detail,
+                    impact=IMPACT_REQUIRED,
+                )
+            )
+        else:
+            try:
+                bundle = AssetCache(cache_root).read_asset(readable_path)
+                if not bundle.files:
+                    raise ValueError("asset bundle is empty")
+                checks.append(
+                    DiagnosticCheck(
+                        CATEGORY_ASSET_ACCESS,
+                        "Asset readability",
+                        STATUS_OK,
+                        f"read {readable_path} ({len(bundle.files)} file(s))",
+                        impact=IMPACT_REQUIRED,
+                    )
+                )
+            except (CatalogError, ContractError, CacheError, OSError, ValueError) as exc:
+                checks.append(
+                    DiagnosticCheck(
+                        CATEGORY_ASSET_ACCESS,
+                        "Asset readability",
+                        STATUS_FAILED,
+                        _bounded(exc),
+                        impact=IMPACT_REQUIRED,
+                    )
+                )
+
+
     checks.append(
         DiagnosticCheck(
             CATEGORY_ASSET_ACCESS,
@@ -752,12 +875,40 @@ def _dependency_checks(context: _DoctorContext) -> list[DiagnosticCheck]:
                 )
     return checks
 
-def _directory_size(root: Path) -> int:
+def _measure_directory(root: Path) -> tuple[int, bool, str | None]:
     total = 0
-    for path in root.rglob("*"):
-        if path.is_symlink() or not path.is_file():
-            continue
-        total += path.stat().st_size
+    complete = True
+    reasons: list[str] = []
+    try:
+        for dirpath, dirnames, filenames in os.walk(
+            root, onerror=lambda exc: reasons.append(str(exc)), followlinks=False
+        ):
+            dirnames[:] = [
+                name
+                for name in dirnames
+                if not (Path(dirpath) / name).is_symlink()
+            ]
+            for filename in filenames:
+                path = Path(dirpath) / filename
+                try:
+                    if path.is_symlink() or not path.is_file():
+                        continue
+                    total += path.stat().st_size
+                except OSError as exc:
+                    complete = False
+                    reasons.append(str(exc))
+    except OSError as exc:
+        complete = False
+        reasons.append(str(exc))
+    if reasons:
+        complete = False
+    reason = "; ".join(reasons) if reasons else None
+    return total, complete, reason
+
+def _directory_size(root: Path) -> int:
+    total, complete, reason = _measure_directory(root)
+    if not complete:
+        raise OSError(reason or 'incomplete')
     return total
 
 
@@ -972,43 +1123,44 @@ def _local_state_checks(context: _DoctorContext) -> list[DiagnosticCheck]:
             ):
                 declared.setdefault(item.original_sha256, item.original_size)
     metadata_bytes = sum(declared.values())
-    try:
-        physical = _directory_size(state)
-    except OSError as exc:
+    physical, storage_complete, storage_reason = _measure_directory(state)
+    if not storage_complete:
         checks.append(
             DiagnosticCheck(
                 CATEGORY_LOCAL_STATE,
                 "Backup storage",
                 STATUS_UNKNOWN,
-                f"cannot measure {state}: {exc}",
+                f"incomplete enumeration of {state}: {storage_reason}; "
+                f"{_format_size(physical)} known in files under the state "
+                f"directory; {_format_size(metadata_bytes)} declared across "
+                f"{len(declared)} unique original file(s)",
+                impact=IMPACT_OPTIONAL,
+            )
+        )
+    elif failures:
+        checks.append(
+            DiagnosticCheck(
+                CATEGORY_LOCAL_STATE,
+                "Backup storage",
+                STATUS_UNKNOWN,
+                f"incomplete: {_format_size(physical)} in files under the "
+                f"state directory; {_format_size(metadata_bytes)} declared "
+                f"across {len(declared)} unique original file(s)",
                 impact=IMPACT_OPTIONAL,
             )
         )
     else:
-        if failures:
-            checks.append(
-                DiagnosticCheck(
-                    CATEGORY_LOCAL_STATE,
-                    "Backup storage",
-                    STATUS_UNKNOWN,
-                    f"incomplete: {_format_size(physical)} in files under the "
-                    f"state directory; {_format_size(metadata_bytes)} declared "
-                    f"across {len(declared)} unique original file(s)",
-                    impact=IMPACT_OPTIONAL,
-                )
+        checks.append(
+            DiagnosticCheck(
+                CATEGORY_LOCAL_STATE,
+                "Backup storage",
+                STATUS_OK,
+                f"{_format_size(physical)} in files under the state "
+                f"directory; {_format_size(metadata_bytes)} declared "
+                f"across {len(declared)} unique original file(s)",
+                impact=IMPACT_INFO,
             )
-        else:
-            checks.append(
-                DiagnosticCheck(
-                    CATEGORY_LOCAL_STATE,
-                    "Backup storage",
-                    STATUS_OK,
-                    f"{_format_size(physical)} in files under the state "
-                    f"directory; {_format_size(metadata_bytes)} declared "
-                    f"across {len(declared)} unique original file(s)",
-                    impact=IMPACT_INFO,
-                )
-            )
+        )
     return checks
 
 
@@ -1051,7 +1203,7 @@ def _runtime_checks(context: _DoctorContext) -> list[DiagnosticCheck]:
                 STATUS_UNKNOWN,
                 f"{reason}{identified}; install and removal safety cannot be "
                 "confirmed",
-                impact=IMPACT_OPTIONAL,
+                impact=IMPACT_REQUIRED,
             )
         ]
     if scan.matches:

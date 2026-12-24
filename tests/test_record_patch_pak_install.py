@@ -2733,6 +2733,7 @@ class CliInstallPakTests(unittest.TestCase):
         with (
             mock.patch.object(RepakCli, "pak_info", return_value=info),
             mock.patch.object(RepakCli, "hash_list", return_value=dict(listing)),
+            mock.patch.object(cli_module, "ensure_game_not_running"),
             redirect_stdout(stdout),
             redirect_stderr(stderr),
         ):

@@ -140,6 +140,8 @@ class CacheVerification:
     blobs: tuple[CacheBlobReport, ...]
     complete: bool
     detail: str = ""
+    bundle_digest_mismatches: int = 0
+    reconstruction_failures: int = 0
 
     def blobs_in_state(self, state: str) -> tuple[CacheBlobReport, ...]:
         return tuple(blob for blob in self.blobs if blob.state == state)
@@ -440,21 +442,59 @@ class AssetCache:
             self._verify_blob(digest, size)
             for digest, size in sorted(sizes.items())
         )
+        blob_states = {blob.digest: blob.state for blob in blobs}
+        bundle_digest_mismatches = 0
+        reconstruction_failures = 0
+        details = []
+        if inconsistent:
+            details.append(
+                f"{len(inconsistent)} blob(s) have inconsistent size metadata"
+            )
+        if all(blob.state == BLOB_VALID for blob in blobs):
+            for asset_path, record in index["assets"].items():
+                referenced = tuple(
+                    file_record["sha256"]
+                    for file_record in record["files"].values()
+                )
+                if any(
+                    blob_states.get(digest) != BLOB_VALID
+                    for digest in referenced
+                ):
+                    continue
+                try:
+                    self._read_record(asset_path, record)
+                except CacheError as exc:
+                    message = str(exc)
+                    if "bundle digest mismatch" in message:
+                        bundle_digest_mismatches += 1
+                    else:
+                        reconstruction_failures += 1
+                except (ContractError, OSError, ValueError):
+                    reconstruction_failures += 1
+        if bundle_digest_mismatches:
+            details.append(
+                f"{bundle_digest_mismatches} bundle digest mismatch(es)"
+            )
+        if reconstruction_failures:
+            details.append(
+                f"{reconstruction_failures} bundle reconstruction failure(s)"
+            )
         complete = (
             not inconsistent
             and all(blob.state == BLOB_VALID for blob in blobs)
+            and bundle_digest_mismatches == 0
+            and reconstruction_failures == 0
         )
-        detail = ""
-        if inconsistent:
-            detail = (
-                f"{len(inconsistent)} blob(s) have inconsistent size metadata"
-            )
+        if not complete and not details:
+            details.append("integrity scan incomplete")
         return CacheVerification(
             asset_count=len(index["assets"]),
             references=references,
             blobs=blobs,
             complete=complete,
-            detail=detail,
+            detail="; ".join(details),
+            bundle_digest_mismatches=bundle_digest_mismatches,
+            reconstruction_failures=reconstruction_failures,
         )
 
     def read_asset(self, path: str) -> AssetBundle:
