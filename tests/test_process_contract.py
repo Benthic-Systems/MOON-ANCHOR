@@ -45,7 +45,9 @@ class _FakeWinKernel:
 
     def __init__(self, entries, *, first_fails=False, next_error=None,
                  open_errors=None, query_errors=None, snapshot_fails=False,
-                 exited_pids=(), fresh_snapshot_pids=None, exit_codes=None):
+                 exited_pids=(), fresh_snapshot_pids=None, exit_codes=None,
+                 fresh_snapshot_fails=False, fresh_first_fails=False,
+                 fresh_next_error=None):
         self.entries = list(entries)
         self.first_fails = first_fails
         self.next_error = next_error
@@ -58,6 +60,9 @@ class _FakeWinKernel:
             else list(fresh_snapshot_pids)
         )
         self.exit_codes = dict(exit_codes or {})
+        self.fresh_snapshot_fails = fresh_snapshot_fails
+        self.fresh_first_fails = fresh_first_fails
+        self.fresh_next_error = fresh_next_error
         self._last_error = 0
         self._index = -1
         self._expect_fresh_snapshot = False
@@ -78,16 +83,26 @@ class _FakeWinKernel:
         return self._last_error
 
     def _CreateToolhelp32Snapshot(self, flags, pid):
+        fresh = self._expect_fresh_snapshot
+        self._expect_fresh_snapshot = False
+        if fresh:
+            if self.fresh_snapshot_fails:
+                self._set_error(processes._WINDOWS_ERROR_ACCESS_DENIED)
+                return 0
+            self._set_error(0)
+            return 54321
         if self.snapshot_fails:
             self._set_error(processes._WINDOWS_ERROR_ACCESS_DENIED)
             return 0
         self._set_error(0)
-        fresh = self._expect_fresh_snapshot
-        self._expect_fresh_snapshot = False
-        return 54321 if fresh else 12345
+        return 12345
 
     def _Process32FirstW(self, snapshot, entry):
-        if self.first_fails and snapshot == 12345:
+        if snapshot == 54321:
+            if self.fresh_first_fails:
+                self._set_error(processes._WINDOWS_ERROR_ACCESS_DENIED)
+                return 0
+        elif self.first_fails:
             self._set_error(processes._WINDOWS_ERROR_ACCESS_DENIED)
             return 0
         self._index = 0
@@ -96,14 +111,12 @@ class _FakeWinKernel:
 
     def _Process32NextW(self, snapshot, entry):
         self._index += 1
-        source = (
-            self.entries if snapshot == 12345
-            else self.fresh_snapshot_pids
-        )
+        fresh = snapshot == 54321
+        source = self.fresh_snapshot_pids if fresh else self.entries
+        error = self.fresh_next_error if fresh else self.next_error
         if self._index >= len(source):
             self._set_error(
-                self.next_error
-                if self.next_error is not None and snapshot == 12345
+                error if error is not None
                 else processes._WINDOWS_ERROR_NO_MORE_FILES
             )
             return 0
@@ -231,23 +244,32 @@ class WindowsProviderTests(unittest.TestCase):
         with self.assertRaises(ProcessCheckError):
             self._guard(kernel)
 
+    def test_windows_error_constants_match_winerror_h(self):
+        self.assertEqual(processes._WINDOWS_ERROR_ACCESS_DENIED, 5)
+        self.assertEqual(processes._WINDOWS_ERROR_INVALID_HANDLE, 6)
+        self.assertEqual(processes._WINDOWS_ERROR_NO_MORE_FILES, 18)
+        self.assertEqual(processes._WINDOWS_ERROR_BAD_REM_ADAP, 60)
+        self.assertEqual(processes._WINDOWS_ERROR_NETWORK_ACCESS_DENIED, 65)
+        self.assertEqual(processes._WINDOWS_ERROR_INVALID_PARAMETER, 87)
+        self.assertEqual(processes._WINDOWS_ERROR_INSUFFICIENT_BUFFER, 122)
+        self.assertEqual(processes._WINDOWS_ERROR_PROC_NOT_FOUND, 127)
+        self.assertEqual(processes._WINDOWS_STILL_ACTIVE, 259)
+
     def test_process_exited_before_open_process_is_natural_when_corroborated(self):
-        for code in (processes._WINDOWS_ERROR_PROC_NOT_FOUND,
-                     processes._WINDOWS_ERROR_INVALID_PARAMETER):
-            with self.subTest(code=code):
-                kernel = _FakeWinKernel(
-                    [101, 102],
-                    open_errors={102: code},
-                    fresh_snapshot_pids=[101],
-                )
-                scan = self._scan(kernel)
-                self.assertTrue(scan.complete)
-                self.assertIsNone(scan.reason)
-                self._guard(kernel)
+        kernel = _FakeWinKernel(
+            [101, 102],
+            open_errors={102: processes._WINDOWS_ERROR_INVALID_PARAMETER},
+            fresh_snapshot_pids=[101],
+        )
+        scan = self._scan(kernel)
+        self.assertTrue(scan.complete)
+        self.assertIsNone(scan.reason)
+        self._guard(kernel)
 
     def test_invalid_parameter_without_corroboration_is_incomplete(self):
         for code in (processes._WINDOWS_ERROR_INVALID_PARAMETER,
-                     processes._WINDOWS_ERROR_PROC_NOT_FOUND):
+                     processes._WINDOWS_ERROR_PROC_NOT_FOUND,
+                     processes._WINDOWS_ERROR_BAD_REM_ADAP):
             with self.subTest(code=code):
                 kernel = _FakeWinKernel(
                     [101, 102],
@@ -260,9 +282,59 @@ class WindowsProviderTests(unittest.TestCase):
                 with self.assertRaises(ProcessCheckError):
                     self._guard(kernel)
 
+    def test_failed_corroborating_snapshot_is_incomplete(self):
+        for kind in ("snapshot", "first", "next"):
+            with self.subTest(kind=kind):
+                kernel = _FakeWinKernel(
+                    [101, 102],
+                    open_errors={102: processes._WINDOWS_ERROR_INVALID_PARAMETER},
+                    fresh_snapshot_pids=[101],
+                    fresh_snapshot_fails=(kind == "snapshot"),
+                    fresh_first_fails=(kind == "first"),
+                    fresh_next_error=(
+                        processes._WINDOWS_ERROR_ACCESS_DENIED
+                        if kind == "next" else None
+                    ),
+                )
+                scan = self._scan(kernel)
+                self.assertFalse(scan.complete)
+                self.assertIn(
+                    "corroborating process snapshot could not be enumerated",
+                    scan.reason,
+                )
+                with self.assertRaises(ProcessCheckError) as ctx:
+                    self._guard(kernel)
+                self.assertFalse(ctx.exception.complete)
+
+    def test_partially_enumerated_corroborating_snapshot_is_incomplete(self):
+        # Snapshot stops after PID 101 with an error before reaching 102, so
+        # absence of 102 in the partial list cannot be treated as proof of exit.
+        kernel = _FakeWinKernel(
+            [101, 102],
+            open_errors={102: processes._WINDOWS_ERROR_INVALID_PARAMETER},
+            fresh_snapshot_pids=[101],
+            fresh_next_error=processes._WINDOWS_ERROR_ACCESS_DENIED,
+        )
+        scan = self._scan(kernel)
+        self.assertFalse(scan.complete)
+        self.assertIn("could not be enumerated", scan.reason)
+        with self.assertRaises(ProcessCheckError):
+            self._guard(kernel)
+
+    def test_exit_never_inferred_from_inability_to_enumerate(self):
+        kernel = _FakeWinKernel(
+            [101, 102],
+            open_errors={102: processes._WINDOWS_ERROR_INVALID_PARAMETER},
+            fresh_snapshot_pids=[101, 102],
+            fresh_first_fails=True,
+        )
+        scan = self._scan(kernel)
+        self.assertFalse(scan.complete)
+        with self.assertRaises(ProcessCheckError):
+            self._guard(kernel)
+
     def test_process_exited_during_image_lookup_is_natural_when_corroborated(self):
-        for code in (processes._WINDOWS_ERROR_PROC_NOT_FOUND,
-                     processes._WINDOWS_ERROR_INVALID_HANDLE,
+        for code in (processes._WINDOWS_ERROR_INVALID_HANDLE,
                      processes._WINDOWS_ERROR_INVALID_PARAMETER):
             with self.subTest(code=code):
                 kernel = _FakeWinKernel(
@@ -275,8 +347,10 @@ class WindowsProviderTests(unittest.TestCase):
 
     def test_invalid_handle_and_network_error_are_never_proof_of_exit(self):
         for code in (processes._WINDOWS_ERROR_INVALID_HANDLE,
+                     processes._WINDOWS_ERROR_BAD_REM_ADAP,
                      processes._WINDOWS_ERROR_NETWORK_ACCESS_DENIED,
                      processes._WINDOWS_ERROR_INSUFFICIENT_BUFFER,
+                     processes._WINDOWS_ERROR_PROC_NOT_FOUND,
                      8):
             with self.subTest(code=code):
                 kernel = _FakeWinKernel(
@@ -709,6 +783,117 @@ class LinuxProviderContractTests(unittest.TestCase):
                 )
             self.assertFalse(ctx.exception.complete)
             self.assertEqual([item.pid for item in ctx.exception.matches], [801])
+
+    def _write_large_maps(self, path: Path, *, padding_bytes: int,
+                          game_path: str | None = None) -> None:
+        line = f"7f000000-7f001000 r--p 00000000 08:01 1 /usr/lib/block.so\n"
+        repeats = padding_bytes // len(line.encode("utf-8"))
+        with path.open("wb") as handle:
+            for _ in range(repeats):
+                handle.write(line.encode("utf-8"))
+            if game_path is not None:
+                handle.write(
+                    f"7f100000-7f101000 r--p 00000000 08:01 2 {game_path}\n".encode()
+                )
+
+    def test_mapping_larger_than_8_mib_with_game_mapping_at_end_is_incomplete(self):
+        exe = "/usr/bin/wine"
+        game = str(self.root / "Game.exe")
+        proc, patchers = self._fake_proc({"901": exe})
+        (proc / "901" / "cmdline").write_bytes(b"/usr/bin/wine\x00")
+        self._write_large_maps(
+            proc / "901" / "maps", padding_bytes=8 * 1024 * 1024 + 4096,
+            game_path=game,
+        )
+        with patchers[0], patchers[1]:
+            scan = scan_running_game_processes(
+                self.root,
+                processes=lambda: processes._iter_proc_processes(proc),
+            )
+        self.assertFalse(scan.complete)
+        self.assertIn("exceeded the inspection limit", scan.reason)
+        self.assertEqual(scan.matches, ())
+
+    def test_exact_maps_boundary_is_complete(self):
+        exe = str(self.root / "Game.exe")
+        game = str(self.root / "Game.exe")
+        proc, patchers = self._fake_proc({"902": exe})
+        (proc / "902" / "cmdline").write_bytes(b"/usr/bin/wine\x00")
+        line = b"7f000000-7f001000 r--p 00000000 08:01 1 /usr/lib/block.so\n"
+        limit = 8 * 1024 * 1024
+        game_line = (
+            f"7f100000-7f101000 r--p 00000000 08:01 2 {game}\n".encode()
+        )
+        repeats = (limit - len(game_line)) // len(line)
+        with (proc / "902" / "maps").open("wb") as handle:
+            handle.write(line * repeats)
+            handle.write(game_line)
+        self.assertLessEqual(len(game_line) + repeats * len(line), limit)
+        with patchers[0], patchers[1]:
+            scan = scan_running_game_processes(
+                self.root,
+                processes=lambda: processes._iter_proc_processes(proc),
+            )
+        self.assertTrue(scan.complete)
+        self.assertEqual([item.pid for item in scan.matches], [902])
+
+    def test_missing_maps_does_not_imply_process_exit_when_stat_disappears(self):
+        exe = str(self.root / "Game.exe")
+        proc, patchers = self._fake_proc({"903": exe})
+        real_open = Path.open
+        def vanished(path, *args, **kwargs):
+            if path.name == "maps":
+                import shutil
+                shutil.rmtree(proc / "903")
+                raise FileNotFoundError(errno.ENOENT, "gone")
+            return real_open(path, *args, **kwargs)
+        with patchers[0], patchers[1], mock.patch.object(Path, "open", vanished):
+            scan = scan_running_game_processes(
+                self.root,
+                processes=lambda: processes._iter_proc_processes(proc),
+            )
+        self.assertTrue(scan.complete)
+        self.assertIsNone(scan.reason)
+
+    def test_maps_permission_failure_is_incomplete_with_partial_match(self):
+        exe = str(self.root / "Game.exe")
+        proc, patchers = self._fake_proc({"904": "/usr/bin/wine", "905": exe})
+        (proc / "904" / "cmdline").write_bytes(
+            b"/usr/bin/wine\x00" + str(exe).encode() + b"\x00"
+        )
+        (proc / "905" / "cmdline").write_bytes(b"/usr/bin/wine\x00")
+        (proc / "904" / "maps").write_bytes(self._maps_with_paths(["/usr/lib/a.so"]))
+        real_open = Path.open
+        def deny_maps(path, *args, **kwargs):
+            if path.name == "maps" and path.parent.name == "905":
+                raise PermissionError(errno.EACCES, "denied")
+            return real_open(path, *args, **kwargs)
+        with patchers[0], patchers[1], mock.patch.object(Path, "open", deny_maps):
+            scan = scan_running_game_processes(
+                self.root,
+                processes=lambda: processes._iter_proc_processes(proc),
+            )
+        self.assertFalse(scan.complete)
+        self.assertEqual([item.pid for item in scan.matches], [905])
+
+    def test_maps_unexpected_read_error_is_incomplete_with_partial_match(self):
+        exe = str(self.root / "Game.exe")
+        proc, patchers = self._fake_proc({"906": exe})
+        (proc / "906" / "cmdline").write_bytes(b"/usr/bin/wine\x00")
+        real_open = Path.open
+        def broken_maps(path, *args, **kwargs):
+            if path.name == "cmdline":
+                return real_open(path, *args, **kwargs)
+            if path.name == "maps":
+                raise OSError(errno.EIO, "I/O error")
+            return real_open(path, *args, **kwargs)
+        with patchers[0], patchers[1], mock.patch.object(Path, "open", broken_maps):
+            scan = scan_running_game_processes(
+                self.root,
+                processes=lambda: processes._iter_proc_processes(proc),
+            )
+        self.assertFalse(scan.complete)
+        self.assertEqual([item.pid for item in scan.matches], [906])
 
     def test_proc_iterdir_failure_is_unavailable(self):
         with self.assertRaises(ProcessCheckError):

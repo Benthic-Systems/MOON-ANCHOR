@@ -259,19 +259,137 @@ def _snapshot_env(
         return None
 
 
+_STRUCTURAL_CATEGORIES = frozenset(_CATEGORY_ORDER)
+_STRUCTURAL_STATUSES = frozenset(_MARKERS)
+_STRUCTURAL_IMPACTS = frozenset(_IMPACTS)
+
+# Credential-bearing URL / structured-value patterns (case-insensitive).
+_URL_USERINFO_RE = re.compile(
+    r"[A-Za-z][A-Za-z0-9+.-]*://([^/@\s]+)@", re.IGNORECASE
+)
+_QUERY_CREDENTIAL_RE = re.compile(
+    r"[?&;]([^=&#;\s]*(?:pass|pwd|token|secret|key|auth|credential|apikey)"
+    r"[^=&#;\s]*)=([^&#;\s]+)",
+    re.IGNORECASE,
+)
+_STRUCTURED_CREDENTIAL_RE = re.compile(
+    r"(?:^|[\s,&;])([^=\s:&;]{0,40}(?:pass|pwd|token|secret|key|auth|"
+    r"credential|apikey)[^=\s:&;]{0,40})=([^\s,&;]+)",
+    re.IGNORECASE,
+)
+_MAX_REDACTION_INPUT = 2 * 1024 * 1024
+_MAX_POLICY_CHARS = 200000
+
+
+def _credential_components(item: str) -> set[str]:
+    """Extract userinfo, passwords, tokens and query credentials from values."""
+    parts: set[str] = set()
+    for match in _URL_USERINFO_RE.finditer(item):
+        userinfo = match.group(1)
+        parts.add(userinfo)
+        for component in userinfo.split(":"):
+            if component:
+                parts.add(component)
+    for pattern in (_QUERY_CREDENTIAL_RE, _STRUCTURED_CREDENTIAL_RE):
+        for match in pattern.finditer(item):
+            for group in match.groups():
+                if group and len(group.strip()) >= 3:
+                    parts.add(group.strip())
+    return parts
+
+
+class _RedactionPolicy:
+    """Immutable, per-invocation redaction engine built once from env.
+
+    Uses a whitespace-projected index map and one compiled alternation of all
+    known secrets, so arbitrarily long secrets with embedded whitespace match
+    in linear time without building pathological per-character regexes and
+    without re-scanning the entire secret set for every report field.
+    """
+
+    __slots__ = ("_pattern", "_safe")
+
+    def __init__(self, env: Mapping[str, str]):
+        self._safe = False
+        self._pattern = None
+        try:
+            secrets: set[str] = set()
+            for name, item in env.items():
+                if not isinstance(name, str) or not isinstance(item, str):
+                    return
+                if not item:
+                    continue
+                for candidate in (item, item.strip(), *_credential_components(item)):
+                    compact = "".join(candidate.split())
+                    if compact:
+                        secrets.add(compact)
+            if not secrets:
+                self._safe = True
+                self._pattern = re.compile(r"(?!x)x")
+                return
+            ordered = sorted(secrets, key=len, reverse=True)
+            total = sum(len(secret) for secret in ordered)
+            if total > _MAX_POLICY_CHARS:
+                # Environment too large for safe per-invocation preprocessing;
+                # fail closed rather than emit unredacted diagnostic text.
+                return
+            combined = "|".join(re.escape(secret) for secret in ordered)
+            self._pattern = re.compile(combined, re.IGNORECASE)
+            self._safe = True
+        except Exception:
+            self._safe = False
+            self._pattern = None
+
+    @property
+    def safe(self) -> bool:
+        return self._safe
+
+    def redact(self, text: object) -> str:
+        """Redact every known secret, tolerating whitespace/newlines anywhere."""
+        if not self._safe:
+            return _REDACTED_DETAIL
+        value = str(text)
+        if not value or self._pattern is None:
+            return value
+        if len(value) > _MAX_REDACTION_INPUT:
+            return _REDACTED_DETAIL
+        compact_chars: list[str] = []
+        positions: list[int] = []
+        for index, char in enumerate(value):
+            if not char.isspace():
+                compact_chars.append(char)
+                positions.append(index)
+        if not compact_chars:
+            return value
+        compact = "".join(compact_chars)
+        spans = [match.span() for match in self._pattern.finditer(compact)]
+        if not spans:
+            return value
+        pieces: list[str] = []
+        cursor = 0
+        for start, end in spans:
+            original_start = positions[start]
+            original_end = positions[end - 1] + 1
+            if original_start < cursor:
+                continue
+            pieces.append(value[cursor:original_start])
+            pieces.append("[redacted]")
+            cursor = original_end
+        pieces.append(value[cursor:])
+        return "".join(pieces)
+
+
 def _secret_values(env: Mapping[str, str]) -> set[str]:
-    """Collect every non-empty env value; no fixed sensitive-name list."""
+    """Collect every non-empty env value plus credential components."""
     values: set[str] = set()
     for name, item in env.items():
         if not isinstance(name, str) or not isinstance(item, str):
             raise ValueError("invalid environment entry")
-        if not item:
-            continue
-        stripped = item.strip()
-        if stripped:
-            values.add(stripped)
-        # Also cover values embedded inside benign-named variables.
-        values.add(item)
+        if item.strip():
+            values.add(item.strip())
+        if item:
+            values.add(item)
+        values.update(_credential_components(item))
     return {value for value in values if value}
 
 
@@ -280,36 +398,15 @@ def _secret_pattern(secret: str) -> re.Pattern[str]:
     compact = "".join(secret.split())
     if not compact:
         return re.compile(r"(?!)")
-    if len(compact) > 512:
-        # Avoid pathological regex construction for very long values; match
-        # the exact compact form literally as a fallback.
-        return re.compile(re.escape(compact))
     pattern = r"\s*".join(re.escape(char) for char in compact)
-    flags = re.IGNORECASE if len(compact) >= 6 else 0
-    return re.compile(pattern, flags)
+    return re.compile(pattern, re.IGNORECASE if len(compact) >= 6 else 0)
 
 
 def _redact_sensitive(text: object, env: Mapping[str, str] | None = None) -> str:
-    """Remove every environment-derived secret from diagnostic text.
-
-    Returns a generic placeholder rather than raw text when the environment
-    cannot be inspected reliably, so raw exception messages are never
-    exposed without established safe redaction.
-    """
-    value = str(text)
+    """Remove every environment-derived secret from diagnostic text."""
     if env is None or not isinstance(env, Mapping):
         return _REDACTED_DETAIL
-    try:
-        secrets = sorted(_secret_values(env), key=len, reverse=True)
-        patterns = [(secret, _secret_pattern(secret)) for secret in secrets]
-    except Exception:
-        return _REDACTED_DETAIL
-    for secret, pattern in patterns:
-        value = pattern.sub("[redacted]", value)
-        compact = "".join(secret.split())
-        if compact and compact != secret:
-            value = value.replace(compact, "[redacted]")
-    return value
+    return _RedactionPolicy(env).redact(text)
 
 
 def _bounded(
@@ -339,23 +436,35 @@ class _DoctorContext:
     repak: str | None
     repak_error: str | None
     processes: Callable[[], Iterable[tuple[int, object]]] | None
+    policy: _RedactionPolicy
 
     def redact(self, text: object) -> str:
-        return _redact_sensitive(text, self.env)
+        return self.policy.redact(text)
 
     def bound(self, text: object, limit: int = 300) -> str:
-        return _bounded(text, limit=limit, env=self.env)
+        value = " ".join(self.redact(text).split())
+        if len(value) <= limit:
+            return value
+        return value[: limit - 3] + "..."
 
 
 def _seal_check(check: DiagnosticCheck, context: _DoctorContext) -> DiagnosticCheck:
-    """Redact every string field of a check, not just its detail."""
-    return DiagnosticCheck(
-        context.redact(check.category),
-        context.redact(check.name),
-        context.redact(check.status),
-        context.redact(check.detail),
-        context.redact(check.impact),
-    )
+    """Validate structural fields and redact every free-text field."""
+    category = check.category if check.category in _STRUCTURAL_CATEGORIES else CATEGORY_RUNTIME
+    status = check.status if check.status in _STRUCTURAL_STATUSES else STATUS_UNKNOWN
+    impact = check.impact if check.impact in _STRUCTURAL_IMPACTS else IMPACT_REQUIRED
+    name = context.redact(check.name) or "Diagnostic check"
+    detail = context.redact(check.detail)
+    try:
+        return DiagnosticCheck(category, name, status, detail, impact)
+    except (TypeError, ValueError):
+        return DiagnosticCheck(
+            CATEGORY_RUNTIME,
+            "Diagnostic check",
+            STATUS_UNKNOWN,
+            _REDACTED_DETAIL,
+            impact=IMPACT_REQUIRED,
+        )
 
 
 def _seal_root(root: Path | None, context: _DoctorContext) -> Path | None:
@@ -364,7 +473,10 @@ def _seal_root(root: Path | None, context: _DoctorContext) -> Path | None:
     sealed = context.redact(str(root))
     if sealed == _REDACTED_DETAIL or "[redacted]" in sealed or "\x00" in sealed:
         return None
-    return Path(sealed)
+    try:
+        return Path(sealed)
+    except (OSError, TypeError, ValueError):
+        return None
 
 
 def _find_game_root(game_root, env, platform, steam_roots):
@@ -597,33 +709,51 @@ def _bounded_stream_read(pipe, limit, result, on_overflow=None):
             on_overflow()
 
 
-def _windows_handle_exited(kernel32, pid: int) -> bool:
-    """Verify a Windows process has exited using a fresh native handle."""
+def _windows_handle_exited(kernel32, process_or_pid) -> bool:
+    """Verify a Windows process has exited using a held handle when available."""
     import ctypes
     from ctypes import wintypes
 
-    handle = kernel32.OpenProcess(0x1000 | 0x00100000, 0, pid)
+    handle = getattr(process_or_pid, "_handle", None)
+    owned = False
     if not handle:
-        return True
+        pid = (
+            process_or_pid if isinstance(process_or_pid, int)
+            else getattr(process_or_pid, "pid", 0)
+        )
+        if pid <= 0:
+            return False
+        handle = kernel32.OpenProcess(0x1000 | 0x00100000, 0, pid)
+        owned = True
+    if not handle or handle == ctypes.c_void_p(-1).value:
+        # Failed OpenProcess is never proof of termination.
+        return False
     try:
         code = wintypes.DWORD(0)
         if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
             return False
         return int(code.value) != 259  # STILL_ACTIVE
     finally:
-        kernel32.CloseHandle(handle)
+        if owned:
+            kernel32.CloseHandle(handle)
 
 
 class _WindowsJob:
-    """Private Job Object with KILL_ON_JOB_CLOSE for one probe process."""
+    """Private Job Object with KILL_ON_JOB_CLOSE owning one probe process tree."""
 
     _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+    _JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = 1
+    _WAIT_OBJECT_0 = 0
+    _WAIT_TIMEOUT = 258
 
     def __init__(self, kernel32, ctypes, wintypes):
         self.kernel32 = kernel32
         self.ctypes = ctypes
         self.wintypes = wintypes
         self.job = None
+        self.closed = False
+        self._accounting_type = None
+        self._last_active_zero = False
 
     @classmethod
     def create(cls):
@@ -642,6 +772,15 @@ class _WindowsJob:
                 wintypes.HANDLE, wintypes.HANDLE,
             ]
             kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
+            kernel32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+            kernel32.TerminateJobObject.restype = wintypes.BOOL
+            kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+            kernel32.WaitForSingleObject.restype = wintypes.DWORD
+            kernel32.QueryInformationJobObject.argtypes = [
+                wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+                ctypes.POINTER(wintypes.DWORD),
+            ]
+            kernel32.QueryInformationJobObject.restype = wintypes.BOOL
             kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
             kernel32.CloseHandle.restype = wintypes.BOOL
             kernel32.OpenProcess.argtypes = [
@@ -689,6 +828,19 @@ class _WindowsJob:
                 ("PeakJobMemoryUsed", ctypes.c_size_t),
             ]
 
+        class JOBOBJECT_BASIC_ACCOUNTING_INFORMATION(ctypes.Structure):
+            _fields_ = [
+                ("TotalUserTime", ctypes.c_longlong),
+                ("TotalKernelTime", ctypes.c_longlong),
+                ("ThisPeriodTotalUserTime", ctypes.c_longlong),
+                ("ThisPeriodTotalKernelTime", ctypes.c_longlong),
+                ("TotalPageFaultCount", wintypes.DWORD),
+                ("TotalProcesses", wintypes.DWORD),
+                ("TotalTerminatedProcesses", wintypes.DWORD),
+                ("ActiveProcesses", wintypes.DWORD),
+            ]
+
+        job._accounting_type = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION
         handle = kernel32.CreateJobObjectW(None, None)
         if not handle or handle == ctypes.c_void_p(-1).value:
             return None
@@ -705,57 +857,108 @@ class _WindowsJob:
         return job
 
     def assign(self, process) -> bool:
+        handle = getattr(process, "_handle", None)
+        if not handle:
+            return False
         return bool(
-            self.kernel32.AssignProcessToJobObject(self.job, process._handle)
+            self.kernel32.AssignProcessToJobObject(self.job, handle)
         )
 
-    def close(self) -> None:
-        if self.job is not None:
-            try:
-                self.kernel32.CloseHandle(self.job)
-            except (OSError, ValueError):
-                pass
-            self.job = None
-
-    def verify_exited(self, pid: int) -> bool:
+    def active_processes(self) -> int | None:
+        """Query the job for its active descendant count (None if unverifiable)."""
+        if self.job is None or self._accounting_type is None:
+            return None
+        info = self._accounting_type()
+        needed = self.wintypes.DWORD(0)
         try:
-            return _windows_handle_exited(self.kernel32, pid)
+            ok = self.kernel32.QueryInformationJobObject(
+                self.job,
+                self._JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+                self.ctypes.byref(info),
+                self.ctypes.sizeof(info),
+                self.ctypes.byref(needed),
+            )
         except (AttributeError, OSError, ValueError):
+            return None
+        if not ok:
+            return None
+        return int(info.ActiveProcesses)
+
+    def close(self) -> bool:
+        """Terminate every process in the job, verify, then close the handle."""
+        if self.closed:
             return False
+        self.closed = True
+        if self.job is None:
+            return False
+        kernel32 = self.kernel32
+        try:
+            kernel32.TerminateJobObject(self.job, 1)
+        except (AttributeError, OSError, ValueError):
+            pass
+        try:
+            waited = kernel32.WaitForSingleObject(self.job, 3000)
+        except (AttributeError, OSError, ValueError):
+            waited = self._WAIT_TIMEOUT
+        active = self.active_processes()
+        self._last_active_zero = active == 0
+        handle = self.job
+        self.job = None
+        closed = False
+        try:
+            closed = bool(kernel32.CloseHandle(handle))
+        except (AttributeError, OSError, ValueError):
+            closed = False
+        # Success requires verified job signal, zero active processes from
+        # job accounting, and a successful CloseHandle. Failed process
+        # inspection never counts as proof of termination.
+        return bool(
+            closed
+            and waited == self._WAIT_OBJECT_0
+            and active == 0
+        )
+
+    def verify_exited(self, process) -> bool:
+        """Verify root termination via the retained handle and job accounting."""
+        if self.closed and self.job is None and not self._last_active_zero:
+            return False
+        return _windows_handle_exited(self.kernel32, process)
+
+
+
+class _ContainmentError(Exception):
+    """Raised when an isolated probe could not be safely terminated."""
 
 
 def _terminate_process_tree(process: subprocess.Popen) -> bool:
-    """Kill only this probe's process tree and verify termination."""
+    """Kill only this probe's tree using native handles and verify termination."""
     if sys.platform == "win32":
-        try:
-            completed = subprocess.run(
-                ["taskkill", "/T", "/F", "/PID", str(process.pid)],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                shell=False,
-                timeout=2,
-                check=False,
-            )
-            if completed.returncode not in (0, 128):
-                return False
-        except (OSError, subprocess.SubprocessError):
+        import ctypes
+        from ctypes import wintypes
+
+        handle = getattr(process, "_handle", None)
+        if not handle:
             return False
-    else:
         try:
-            os.killpg(process.pid, _SIGKILL)
-        except (OSError, AttributeError, ProcessLookupError):
-            pass
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+            kernel32.TerminateProcess.restype = wintypes.BOOL
+            terminated = bool(kernel32.TerminateProcess(handle, 1))
+            try:
+                process.wait(timeout=2)
+            except subprocess.SubprocessError:
+                return False
+            return terminated and _windows_handle_exited(kernel32, process)
+        except (AttributeError, OSError, ValueError):
+            return False
+    try:
+        os.killpg(process.pid, _SIGKILL)
+    except (OSError, AttributeError, ProcessLookupError):
+        pass
     try:
         process.wait(timeout=2)
     except subprocess.SubprocessError:
         return False
-    if sys.platform == "win32":
-        import ctypes
-        try:
-            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-            return _windows_handle_exited(kernel32, process.pid)
-        except (AttributeError, OSError, ValueError):
-            return False
     try:
         if process.poll() is None:
             return False
@@ -856,16 +1059,35 @@ def _contained_popen(executable: str, environment: dict[str, str]):
         except (OSError, ValueError):
             job.close()
             return None, None
-        # Assign before the suspended process begins meaningful work, then
-        # resume its primary thread. Fail closed if the thread handle is absent.
+        # The suspended child has exactly one owner: this job or verified
+        # termination via its retained process handle before any handle closes.
         try:
             if not job.assign(process):
                 raise OSError("could not assign probe to Job Object")
             if not _windows_resume_process(job.kernel32, process):
                 raise OSError("could not resume suspended probe")
-        except (AttributeError, OSError, ValueError):
-            job.close()
-            _terminate_process_tree(process)
+        except (AttributeError, OSError, ValueError) as exc:
+            terminated = _terminate_process_tree(process)
+            handle = getattr(process, "_handle", None)
+            if handle:
+                try:
+                    if hasattr(handle, "Close"):
+                        handle.Close()
+                    else:
+                        job.kernel32.CloseHandle(handle)
+                    process._handle = None
+                except (AttributeError, OSError, ValueError):
+                    terminated = False
+            job_closed = job.close()
+            for pipe in (process.stdout, process.stderr):
+                try:
+                    pipe.close()
+                except (AttributeError, OSError, ValueError):
+                    terminated = False
+            if not (terminated and job_closed):
+                raise _ContainmentError(
+                    "suspended probe cleanup could not be verified"
+                ) from exc
             return None, None
         return process, job
     try:
@@ -883,19 +1105,36 @@ def _contained_popen(executable: str, environment: dict[str, str]):
         # Verify the child leads its own process group before any killpg.
         if os.getpgid(process.pid) != process.pid:
             raise OSError("child was not isolated into its own process group")
-    except OSError:
-        try:
-            process.kill()
-            process.wait(timeout=1)
-        except (OSError, subprocess.SubprocessError):
-            pass
+    except OSError as exc:
+        terminated = _terminate_process_tree(process)
+        for pipe in (process.stdout, process.stderr):
+            try:
+                pipe.close()
+            except (AttributeError, OSError, ValueError):
+                terminated = False
+        if not terminated:
+            raise _ContainmentError(
+                "isolated probe cleanup could not be verified"
+            ) from exc
         return None, None
     return process, None
 
 
 def _cleanup_contained(process, containment, *, timeout: float = 2.0) -> bool:
-    """Close the containment primitive, reap the child, and verify cleanup."""
+    """Close containment, reap the child, and verify whole-tree termination."""
     verified = True
+    if containment is not None and sys.platform == "win32":
+        job_closed = containment.close()
+        root_exited = containment.verify_exited(process)
+        if not (job_closed and root_exited):
+            verified = False
+        try:
+            process.wait(timeout=timeout)
+        except subprocess.SubprocessError:
+            verified = False
+        if process.poll() is None:
+            verified = False
+        return verified
     if containment is not None:
         containment.close()
         if not containment.verify_exited(process.pid):
@@ -932,7 +1171,10 @@ def _tool_version(
     environment = _sanitized_environment(env)
     if environment is None or _snapshot_env(env) is None:
         return None, "version check could not run safely"
-    process, containment = _contained_popen(executable, environment)
+    try:
+        process, containment = _contained_popen(executable, environment)
+    except _ContainmentError as exc:
+        return None, str(exc)
     if process is None:
         return None, "version check could not be safely contained"
     stdout_result = {"data": b"", "oversized": False, "error": None, "closed": False}
@@ -1917,6 +2159,7 @@ def run_doctor(
         repak=repak,
         repak_error=repak_error,
         processes=processes,
+        policy=_RedactionPolicy(values),
     )
     checks: list[DiagnosticCheck] = []
     checks.extend(_installation_checks(root, root_error, context))

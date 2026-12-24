@@ -930,31 +930,30 @@ class BoundedSubprocessStressTests(_ContainedFakeProcessMixin, unittest.TestCase
         self.assertEqual(len(active), 2)
         self.assertTrue(all(not thread.is_alive() for thread in active))
 
-    def test_taskkill_fallback_checks_result_and_verifies_termination(self):
+    def test_native_handle_termination_checks_result_and_verifies_exit(self):
         process = _FakeProcess(b"", b"")
+        kernel = mock.Mock()
+        kernel.TerminateProcess.return_value = 1
         with (
             mock.patch.object(doctor_module.sys, "platform", "win32"),
-            mock.patch.object(
-                doctor_module.subprocess, "run",
-                return_value=subprocess.CompletedProcess([], 0),
-            ) as run,
+            mock.patch("ctypes.WinDLL", return_value=kernel),
             mock.patch.object(
                 doctor_module, "_windows_handle_exited", return_value=True,
             ) as exited,
         ):
             self.assertTrue(doctor_module._terminate_process_tree(process))
-        command = run.call_args.args[0]
-        self.assertEqual(command[:4], ["taskkill", "/T", "/F", "/PID"])
-        self.assertEqual(command[4], str(process.pid))
-        exited.assert_called_once()
+        kernel.TerminateProcess.assert_called_once_with(process._handle, 1)
+        exited.assert_called_once_with(kernel, process)
 
-    def test_taskkill_failure_is_not_reported_as_verified(self):
+    def test_native_termination_failure_is_not_reported_as_verified(self):
         process = _FakeProcess(b"", b"")
+        kernel = mock.Mock()
+        kernel.TerminateProcess.return_value = 0
         with (
             mock.patch.object(doctor_module.sys, "platform", "win32"),
+            mock.patch("ctypes.WinDLL", return_value=kernel),
             mock.patch.object(
-                doctor_module.subprocess, "run",
-                side_effect=OSError("taskkill failed"),
+                doctor_module, "_windows_handle_exited", return_value=True,
             ),
         ):
             self.assertFalse(doctor_module._terminate_process_tree(process))

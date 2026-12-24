@@ -101,11 +101,10 @@ def _extract_maps_paths(data: bytes) -> tuple[tuple[str, ...], bool]:
             path = path[: -len(" (deleted)")]
         if path in seen:
             continue
-        if path not in seen:
-            seen.add(path)
-            paths.append(path)
-            if len(paths) > _MAX_MAPS_PATHS:
-                truncated = True
+        seen.add(path)
+        paths.append(path)
+        if len(paths) > _MAX_MAPS_PATHS:
+            truncated = True
     return tuple(paths), truncated
 
 
@@ -126,35 +125,52 @@ def _is_wine_or_proton_process(
     return False
 
 
-# Windows system error codes used to classify process inspection failures.
-# Documented Win32 semantics (OpenProcess / QueryFullProcessImageNameW):
-#   18  ERROR_NO_MORE_FILES        normal Process32Next completion
-#    5  ERROR_ACCESS_DENIED        process exists but access is denied
-#    6  ERROR_INVALID_HANDLE       invalid handle; NOT proof of process exit
-#   60  ERROR_PROC_NOT_FOUND       process not found
+# Windows system error codes from WinError.h (0-499), verified against
+# Microsoft Learn documentation for OpenProcess / QueryFullProcessImageNameW /
+# CreateToolhelp32Snapshot / Process32NextW / GetExitCodeProcess:
+#    5  ERROR_ACCESS_DENIED          process exists but access is denied
+#    6  ERROR_INVALID_HANDLE         invalid handle; NOT proof of process exit
+#   18  ERROR_NO_MORE_FILES          normal Process32Next completion
+#   60  ERROR_BAD_REM_ADAP           remote adapter error; NOT proof of exit
 #   65  ERROR_NETWORK_ACCESS_DENIED  network access denied; NOT proof of exit
-#   87  ERROR_INVALID_PARAMETER    invalid PID (including System Idle Process 0)
-#                                  or process object no longer exists
-#  122  ERROR_INSUFFICIENT_BUFFER  image name buffer too small
-#  259  STILL_ACTIVE               GetExitCodeProcess result for a live process
+#   87  ERROR_INVALID_PARAMETER      invalid PID (including System Idle Process 0)
+#                                    or process object no longer exists
+#  122  ERROR_INSUFFICIENT_BUFFER    image name buffer too small
+#  127  ERROR_PROC_NOT_FOUND         specified procedure could not be found
+#  259  STILL_ACTIVE                 GetExitCodeProcess result for a live process
 #
-# Because ERROR_INVALID_PARAMETER and ERROR_INVALID_HANDLE are overloaded and
-# can also signal access/argument problems, an exit is only accepted when
-# corroborated by native evidence (see _windows_confirm_exited). Everything
-# else stays incomplete; an uncertain process is never classified as gone.
-_WINDOWS_ERROR_NO_MORE_FILES = 18
+# ERROR_PROC_NOT_FOUND is 127, not 60; 60 is ERROR_BAD_REM_ADAP. A PID that
+# vanished between Toolhelp32 snapshot and OpenProcess yields
+# ERROR_INVALID_PARAMETER (87) on Windows. ERROR_ACCESS_DENIED (5) means the
+# process exists and is inaccessible. Because error codes are overloaded, an
+# exit is accepted only with independently sufficient native evidence
+# (see _windows_corroborate_exit); every other outcome leaves the scan
+# incomplete, never proof of termination.
 _WINDOWS_ERROR_ACCESS_DENIED = 5
 _WINDOWS_ERROR_INVALID_HANDLE = 6
-_WINDOWS_ERROR_PROC_NOT_FOUND = 60
+_WINDOWS_ERROR_NO_MORE_FILES = 18
+_WINDOWS_ERROR_BAD_REM_ADAP = 60
 _WINDOWS_ERROR_NETWORK_ACCESS_DENIED = 65
 _WINDOWS_ERROR_INVALID_PARAMETER = 87
 _WINDOWS_ERROR_INSUFFICIENT_BUFFER = 122
+_WINDOWS_ERROR_PROC_NOT_FOUND = 127
 _WINDOWS_STILL_ACTIVE = 259
 _WINDOWS_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 _WINDOWS_SYNCHRONIZE = 0x00100000
-_WINDOWS_POSSIBLE_EXIT_ERRORS = frozenset(
-    (_WINDOWS_ERROR_PROC_NOT_FOUND, _WINDOWS_ERROR_INVALID_PARAMETER)
-)
+# Only ERROR_INVALID_PARAMETER from OpenProcess on a specific PID has
+# documented "process no longer exists" semantics. ERROR_PROC_NOT_FOUND is
+# a DLL-procedure code and is never accepted as process-exit proof.
+_WINDOWS_POSSIBLE_EXIT_ERRORS = frozenset((_WINDOWS_ERROR_INVALID_PARAMETER,))
+# Tri-state corroboration outcomes.
+_WINDOWS_EXIT_CONFIRMED = "confirmed"
+_WINDOWS_EXIT_UNCERTAIN = "uncertain"
+_WINDOWS_EXIT_INCOMPLETE = "incomplete"
+# Assertions against authoritative WinError.h numeric values.
+assert (_WINDOWS_ERROR_ACCESS_DENIED, _WINDOWS_ERROR_INVALID_HANDLE,
+        _WINDOWS_ERROR_NO_MORE_FILES, _WINDOWS_ERROR_BAD_REM_ADAP,
+        _WINDOWS_ERROR_NETWORK_ACCESS_DENIED, _WINDOWS_ERROR_INVALID_PARAMETER,
+        _WINDOWS_ERROR_INSUFFICIENT_BUFFER, _WINDOWS_ERROR_PROC_NOT_FOUND,
+        _WINDOWS_STILL_ACTIVE) == (5, 6, 18, 60, 65, 87, 122, 127, 259)
 # macOS errno values distinguishing natural termination from denial/failure.
 _MACOS_ESRCH = 3
 _MACOS_EPERM = 1
@@ -188,8 +204,14 @@ def _windows_entry_class(ctypes, wintypes):
     return PROCESSENTRY32W
 
 
-def _windows_process_in_snapshot(kernel32, snapshot_handle, target_pid: int) -> bool:
-    """Check whether a PID is still present in a fresh Toolhelp32 snapshot."""
+def _windows_process_in_snapshot(
+    kernel32, snapshot_handle, target_pid: int
+) -> bool | None:
+    """Check a fresh Toolhelp32 snapshot for a PID.
+
+    Returns True/False on complete enumeration, or None when the snapshot
+    could not be enumerated completely (never proof of absence).
+    """
     import ctypes
     from ctypes import wintypes
 
@@ -199,45 +221,56 @@ def _windows_process_in_snapshot(kernel32, snapshot_handle, target_pid: int) -> 
     entry = PROCESSENTRY32W()
     entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
     if not kernel32.Process32FirstW(snapshot_handle, ctypes.byref(entry)):
-        return False
+        return None
     while True:
         if int(entry.th32ProcessID) == target_pid:
             found = True
             break
         if not kernel32.Process32NextW(snapshot_handle, ctypes.byref(entry)):
+            if ctypes.get_last_error() != _WINDOWS_ERROR_NO_MORE_FILES:
+                return None
             break
     return found
 
 
-def _windows_confirm_exited(kernel32, pid: int, error: int) -> bool:
-    """Corroborate an ambiguous OpenProcess failure with native evidence.
+def _windows_corroborate_exit(kernel32, pid: int, error: int) -> str:
+    """Classify an OpenProcess failure using independently sufficient evidence.
 
-    Only ERROR_PROC_NOT_FOUND / ERROR_INVALID_PARAMETER are candidates, and
-    only when a fresh Toolhelp32 snapshot no longer lists the PID and a
-    repeated OpenProcess with the same access rights yields the same error.
-    PID 0 is the System Idle Process, never a game process.
+    Natural termination is confirmed only when (a) the error is
+    ERROR_INVALID_PARAMETER (87) on a specific PID, (b) a repeated OpenProcess
+    yields the same error, and (c) a *complete* fresh Toolhelp32 snapshot no
+    longer lists the PID. A failed or partially enumerated corroborating
+    snapshot returns _WINDOWS_EXIT_INCOMPLETE so the caller marks the scan
+    incomplete; inability to enumerate is never proof of exit.
     """
     import ctypes
-    from ctypes import wintypes
 
     if pid <= 0 or error not in _WINDOWS_POSSIBLE_EXIT_ERRORS:
-        return False
+        return _WINDOWS_EXIT_UNCERTAIN
     retry = kernel32.OpenProcess(
         _WINDOWS_PROCESS_QUERY_LIMITED_INFORMATION, 0, pid
     )
     retry_error = ctypes.get_last_error() if not retry else 0
     if retry:
         kernel32.CloseHandle(retry)
-        return False
+        return _WINDOWS_EXIT_UNCERTAIN
     if retry_error not in _WINDOWS_POSSIBLE_EXIT_ERRORS:
-        return False
+        return _WINDOWS_EXIT_UNCERTAIN
     fresh = kernel32.CreateToolhelp32Snapshot(0x00000002, 0)
     if not fresh or fresh == ctypes.c_void_p(-1).value:
-        return False
+        return _WINDOWS_EXIT_INCOMPLETE
     try:
-        return not _windows_process_in_snapshot(kernel32, fresh, pid)
+        present = _windows_process_in_snapshot(kernel32, fresh, pid)
+    except (AttributeError, OSError, ValueError):
+        return _WINDOWS_EXIT_INCOMPLETE
     finally:
-        kernel32.CloseHandle(fresh)
+        try:
+            kernel32.CloseHandle(fresh)
+        except (AttributeError, OSError, ValueError):
+            pass
+    if present is None:
+        return _WINDOWS_EXIT_INCOMPLETE
+    return _WINDOWS_EXIT_CONFIRMED if not present else _WINDOWS_EXIT_UNCERTAIN
 
 
 def _windows_handle_confirms_exit(kernel32, handle) -> bool:
@@ -318,6 +351,7 @@ def _iter_windows_processes() -> Iterator[tuple[int, tuple[str, ...]]]:
         inaccessible = 0
         unexpected: list[str] = []
         truncated = False
+        corroboration_incomplete = False
         while True:
             pid = int(entry.th32ProcessID)
             if pid:
@@ -358,10 +392,14 @@ def _iter_windows_processes() -> Iterator[tuple[int, tuple[str, ...]]]:
                     if error == _WINDOWS_ERROR_ACCESS_DENIED:
                         # The process stayed alive but cannot be opened.
                         inaccessible += 1
-                    elif not _windows_confirm_exited(kernel32, pid, error):
-                        unexpected.append(
-                            f"pid {pid}: OpenProcess failed (error {error})"
-                        )
+                    else:
+                        outcome = _windows_corroborate_exit(kernel32, pid, error)
+                        if outcome == _WINDOWS_EXIT_INCOMPLETE:
+                            corroboration_incomplete = True
+                        elif outcome == _WINDOWS_EXIT_UNCERTAIN:
+                            unexpected.append(
+                                f"pid {pid}: OpenProcess failed (error {error})"
+                            )
             if not kernel32.Process32NextW(snapshot, ctypes.byref(entry)):
                 if ctypes.get_last_error() != _WINDOWS_ERROR_NO_MORE_FILES:
                     truncated = True
@@ -370,6 +408,10 @@ def _iter_windows_processes() -> Iterator[tuple[int, tuple[str, ...]]]:
         if truncated:
             reasons.append(
                 "the process list ended before every entry was read"
+            )
+        if corroboration_incomplete:
+            reasons.append(
+                "a corroborating process snapshot could not be enumerated"
             )
         if inaccessible:
             reasons.append(
@@ -585,10 +627,28 @@ def _proc_entry_exists(entry: Path) -> bool:
 def _read_proc_file(
     path: Path, max_bytes: int, *, entry: Path | None = None
 ) -> bytes | None:
-    """Read a proc file, returning None only when the process disappeared."""
+    """Read a proc file to EOF within max_bytes, never silently truncating.
+
+    Returns None only when the process independently confirmed disappeared.
+    Exceeding max_bytes raises ProcessScanIncomplete so a partial mapping
+    list is never mistaken for a complete one.
+    """
     try:
         with path.open("rb") as handle:
-            return handle.read(max_bytes)
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                chunk = handle.read(min(65536, max_bytes + 1 - total))
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise ProcessScanIncomplete(
+                        f"cannot read {path}: exceeded the inspection limit "
+                        f"of {max_bytes} bytes"
+                    )
+                chunks.append(chunk)
+            return b"".join(chunks)
     except (FileNotFoundError, ProcessLookupError) as exc:
         if entry is not None and _proc_entry_exists(entry):
             raise ProcessScanIncomplete(

@@ -111,21 +111,30 @@ from moonanchor import LoadedMod, ContentRecord
 
 Platform exit classification:
 
-- Windows: `ERROR_PROC_NOT_FOUND` (60) and `ERROR_INVALID_PARAMETER` (87) from
-  `OpenProcess` count as natural exit only when corroborated by a fresh
-  Toolhelp32 snapshot lacking the PID and a repeated `OpenProcess` failure;
-  a query failure on a held handle counts as natural exit only when
-  `GetExitCodeProcess` reports a non-`STILL_ACTIVE` exit code.
-  `ERROR_INVALID_HANDLE` (6), `ERROR_NETWORK_ACCESS_DENIED` (65), and other
-  errors never prove termination and leave the scan incomplete.
+- Windows: WinError.h constants are `ERROR_ACCESS_DENIED` (5),
+  `ERROR_INVALID_HANDLE` (6), `ERROR_NO_MORE_FILES` (18),
+  `ERROR_BAD_REM_ADAP` (60), `ERROR_NETWORK_ACCESS_DENIED` (65),
+  `ERROR_INVALID_PARAMETER` (87), `ERROR_INSUFFICIENT_BUFFER` (122),
+  `ERROR_PROC_NOT_FOUND` (127, a DLL-procedure code, not 60), and
+  `STILL_ACTIVE` (259). Only `ERROR_INVALID_PARAMETER` (87) from
+  `OpenProcess` is an exit candidate, and only when corroborated by a
+  repeated `OpenProcess` failure and a **complete** fresh Toolhelp32
+  snapshot lacking the PID; a failed or partially enumerated corroborating
+  snapshot marks the scan incomplete. A query failure on a held handle counts
+  as natural exit only when `GetExitCodeProcess` reports a non-`STILL_ACTIVE`
+  exit code. `ERROR_INVALID_HANDLE` (6), `ERROR_BAD_REM_ADAP` (60),
+  `ERROR_NETWORK_ACCESS_DENIED` (65), `ERROR_PROC_NOT_FOUND` (127), and
+  other errors never prove termination.
 - macOS: `libproc` is loaded with `ctypes` errno support; `ESRCH` is natural
   exit, `EPERM`/`EACCES` are inaccessible, and other errno/type failures are
   unexpected. Native return values and buffers are initialized before calls.
-- Linux: `/proc/<pid>/maps` extraction is bounded at 4096 unique paths and
-  exceeding that limit marks the scan incomplete (never silently truncates).
-  A missing proc file is natural exit only when `/proc/<pid>/stat` shows the
-  process has disappeared; otherwise the scan is incomplete. Inaccessible
-  `exe`/`cmdline`/`maps` files and unexpected read errors also fail closed.
+- Linux: `/proc/<pid>/maps` is read to EOF within an 8 MiB bound and
+  extraction is bounded at 4096 unique paths; exceeding either limit raises
+  `ProcessScanIncomplete` (never silently truncates) while preserving
+  partial matches. A missing proc file is natural exit only when
+  `/proc/<pid>/stat` shows the process has disappeared; otherwise the scan
+  is incomplete. Inaccessible `exe`/`cmdline`/`maps` files and unexpected
+  read errors also fail closed.
 
 ## Updates
 

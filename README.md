@@ -162,9 +162,10 @@ full game release; support remains limited to the documented demo layout.
 The repak probe runs an external program you configure: MOON ANCHOR isolates
 it in a private Windows Job Object with kill-on-close (or its own POSIX
 process group), bounds each output stream to 4 KiB, passes only an explicit
-allowlist of non-secret environment variables, and verifies process-tree and
-reader-thread cleanup. It reports an unverified limitation rather than
-claiming success if containment cannot be established.
+allowlist of non-secret environment variables, and verifies whole-tree
+termination via job accounting and retained native handles plus reader-thread
+and pipe cleanup. It reports an unverified limitation rather than claiming
+success if containment or cleanup cannot be established.
 
 <a name="quick-start"></a>
 
