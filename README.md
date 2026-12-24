@@ -166,9 +166,15 @@ allowlist of non-secret environment variables, and verifies whole-tree
 termination via `JOBOBJECT_BASIC_ACCOUNTING_INFORMATION` (winnt.h field
 order: `ActiveProcesses` at offset 40, `TotalTerminatedProcesses` at offset
 44; 48 bytes total) and retained native handles plus independent stdout/stderr
-pipe-close verification and reader-thread completion. It reports an unverified
-limitation rather than claiming success if containment or cleanup cannot be
-established.
+pipe-close verification and reader-thread completion. On POSIX the child is
+confirmed to lead its own session/process group, the group is signaled only
+after verifying group leadership, the root is reaped, and group membership is
+inspected independently (Linux /proc stat pgrp; macOS killpg 0) before any
+success is reported. An unavailable inspection, surviving member or failed
+group signal never proves termination. Containment boundary: descendants that
+deliberately call setsid() or setpgid() leave the original process group and
+cannot be reached by group termination. It reports an unverified limitation
+rather than claiming success if containment or cleanup cannot be established.
 
 <a name="quick-start"></a>
 

@@ -518,6 +518,8 @@ class PipeCleanupTests(unittest.TestCase):
                 doctor_module.os, "kill", side_effect=ProcessLookupError, create=True))
             stack.enter_context(mock.patch.object(
                 doctor_module.os, "killpg", side_effect=ProcessLookupError, create=True))
+            stack.enter_context(mock.patch.object(
+                doctor_module, "_posix_group_members", return_value=(True, ())))
             stack.enter_context(mock.patch("subprocess.Popen", return_value=process))
             stack.enter_context(mock.patch.object(
                 doctor_module, "_contained_popen", return_value=(process, containment)))

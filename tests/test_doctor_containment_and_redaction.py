@@ -431,6 +431,11 @@ def _fake_containment(process):
             side_effect=ProcessLookupError("gone"), create=True,
         )
     )
+    stack.enter_context(
+        mock.patch.object(
+            doctor_module, "_posix_group_members", return_value=(True, ())
+        )
+    )
     stack.enter_context(mock.patch("subprocess.Popen", return_value=process))
     return stack
 

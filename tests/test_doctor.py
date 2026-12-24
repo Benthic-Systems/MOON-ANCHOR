@@ -713,6 +713,11 @@ class _ContainedFakeProcessMixin:
         )
         patcher4.start()
         self.addCleanup(patcher4.stop)
+        patcher5 = mock.patch.object(
+            doctor_module, "_posix_group_members", return_value=(True, ())
+        )
+        patcher5.start()
+        self.addCleanup(patcher5.stop)
 
 
 class RepakProbeTests(_ContainedFakeProcessMixin, unittest.TestCase):

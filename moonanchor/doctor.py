@@ -263,9 +263,33 @@ _STRUCTURAL_STATUSES = frozenset(_MARKERS)
 _STRUCTURAL_IMPACTS = frozenset(_IMPACTS)
 
 # Credential-bearing URL / structured-value patterns (case-insensitive).
-_URL_USERINFO_RE = re.compile(
-    r"[A-Za-z][A-Za-z0-9+.-]*://([^/@\s]+)@", re.IGNORECASE
-)
+_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*$")
+
+
+def _url_userinfo_matches(item: str) -> list[str]:
+    """Find URL userinfo in linear time without quadratic scheme backtracking."""
+    found: list[str] = []
+    start = 0
+    while True:
+        idx = item.find("://", start)
+        if idx < 0:
+            break
+        scheme_start = idx
+        while scheme_start > 0 and item[scheme_start - 1] in (
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+            "0123456789+-."
+        ):
+            scheme_start -= 1
+        scheme = item[scheme_start:idx]
+        if scheme and _SCHEME_RE.fullmatch(scheme):
+            tail = item[idx + 3:]
+            at = tail.find("@")
+            userinfo = tail[:at] if at >= 0 else ""
+            if userinfo and not any(ch.isspace() or ch in "/?" for ch in userinfo):
+                found.append(userinfo)
+        start = idx + 3
+    return found
+
 _QUERY_CREDENTIAL_RE = re.compile(
     r"[?&;]([^=&#;\s]*(?:pass|pwd|token|secret|key|auth|credential|apikey)"
     r"[^=&#;\s]*)=([^&#;\s]+)",
@@ -340,17 +364,29 @@ def _expand_credential_value(value: str) -> set[str]:
 
 
 def _credential_components(item: str) -> set[str]:
-    """Extract userinfo, passwords, tokens and nested query credentials."""
+    """Extract userinfo, passwords, tokens and nested query credentials.
+
+    Long values are inspected in overlapping bounded windows so a credential
+    positioned beyond _MAX_CREDENTIAL_SCAN is still extracted; total regex
+    work stays linear in the length of the input.
+    """
     if not _CREDENTIAL_HINT_RE.search(item):
         return set()
-    if len(item) > _MAX_CREDENTIAL_SCAN:
-        item = item[:_MAX_CREDENTIAL_SCAN]
     parts: set[str] = set()
-    for match in _URL_USERINFO_RE.finditer(item):
-        userinfo = match.group(1)
+    if len(item) > _MAX_CREDENTIAL_SCAN:
+        stride = _MAX_CREDENTIAL_SCAN - 4096
+        for start in range(0, len(item), stride):
+            parts.update(_credential_components_window(item[start:start + _MAX_CREDENTIAL_SCAN]))
+        return parts
+    return _credential_components_window(item)
+
+
+def _credential_components_window(item: str) -> set[str]:
+    parts: set[str] = set()
+    for userinfo in _url_userinfo_matches(item):
         parts.update(_expand_credential_value(userinfo))
         for component in userinfo.split(":"):
-            if component:
+            if len(component.strip()) >= _MIN_CREDENTIAL_COMPONENT:
                 parts.update(_expand_credential_value(component))
     for pattern in (_QUERY_CREDENTIAL_RE, _STRUCTURED_CREDENTIAL_RE):
         for match in pattern.finditer(item):
@@ -372,6 +408,43 @@ def _credential_components(item: str) -> set[str]:
                             parts.update(_expand_credential_value(group.strip()))
     return parts
 
+
+_COMMON_PATH_SEGMENTS = frozenset({
+    "bin", "usr", "lib", "lib64", "etc", "var", "tmp", "home", "users",
+    "root", "opt", "srv", "dev", "proc", "sys", "mnt", "media", "boot",
+    "windows", "system32", "syswow64", "program files", "program files (x86)",
+    "appdata", "local", "roaming", "temp", "scripts", "site-packages",
+    "python312", "python311", "python310", "python313", "venv", ".venv",
+    "include", "share", "doc", "docs", "src", "test", "tests", "dist",
+    "build", "cache", "game", "games", "moon anchor", "moon-anchor",
+})
+
+
+def _path_credential_segments(value: str) -> set[str]:
+    """Collect credential-looking path components from path-typed env values.
+
+    Ordinary system directory names are excluded so benign diagnostics are
+    never mangled, while segments with digits, hyphens, mixed case or
+    underscores (for example 'root-secret-5566') are protected even when they
+    appear only as a path component in an environment variable.
+    """
+    if "/" not in value and "\\" not in value:
+        return set()
+    found: set[str] = set()
+    for segment in re.split(r"[/\\]+", value):
+        cleaned = segment.strip()
+        if (
+            len(cleaned) < _MIN_CREDENTIAL_COMPONENT
+            or cleaned.casefold() in _COMMON_PATH_SEGMENTS
+        ):
+            continue
+        if _CREDENTIAL_HINT_RE.search(cleaned):
+            found.add(cleaned)
+            continue
+        # Only segments explicitly carrying a credential hint (for example
+        # 'root-secret-5566') are treated as secrets; ordinary directory names
+        # and random temp folder names must never corrupt diagnostic text.
+    return found
 
 class _RedactionPolicy:
     """Immutable, per-invocation redaction engine built once from env.
@@ -400,9 +473,13 @@ class _RedactionPolicy:
                 candidates = [item, item.strip()]
                 if len(item) <= _MAX_REDACTION_INPUT:
                     candidates.extend(_credential_components(item))
+                    candidates.extend(_path_credential_segments(item))
                 for candidate in candidates:
                     compact = "".join(candidate.split())
-                    if compact:
+                    # Short generic fragments such as "app" or "P" are not
+                    # credentials; retaining them would corrupt benign text and
+                    # structural fields without improving confidentiality.
+                    if len(compact) >= _MIN_CREDENTIAL_COMPONENT:
                         secrets.add(compact)
                 if len(secrets) > _MAX_COMPONENTS_PER_ENV * 4096:
                     return
@@ -1045,6 +1122,117 @@ class _WindowsJob:
 
 
 
+def _posix_group_members(
+    leader: int, proc_root: Path | None = None
+) -> tuple[bool, tuple[int, ...]]:
+    """Inspect an isolated process group without treating uncertainty as empty.
+
+    Returns ``(confirmed, members)``. ``confirmed`` is True only when the
+    platform inspection conclusively established the group's membership;
+    ``()`` then means no members remain. A failed or unreadable inspection
+    returns ``(False, ())`` so callers fail closed.
+    """
+    if leader <= 0:
+        return False, ()
+    if sys.platform.startswith("linux"):
+        proc = Path("/proc") if proc_root is None else proc_root
+        try:
+            entries = list(proc.iterdir())
+        except OSError:
+            return False, ()
+        members: list[int] = []
+        for entry in entries:
+            if not entry.name.isdigit():
+                continue
+            pid = int(entry.name)
+            try:
+                stat_text = (entry / "stat").read_text(
+                    encoding="utf-8", errors="replace"
+                )
+            except (FileNotFoundError, ProcessLookupError):
+                # A process that vanished during enumeration is gone, not an
+                # inspection failure; its group membership no longer exists.
+                continue
+            except OSError:
+                return False, ()
+            # comm is parenthesized and may contain spaces or parentheses;
+            # fields after the final ')' are space-separated starting at state.
+            closing = stat_text.rfind(")")
+            if closing < 0:
+                return False, ()
+            fields = stat_text[closing + 1:].split()
+            if len(fields) < 3:
+                return False, ()
+            try:
+                # field 3 after comm is pgrp (state=0, ppid=1, pgrp=2)
+                if int(fields[2]) == leader:
+                    members.append(pid)
+            except ValueError:
+                return False, ()
+        return True, tuple(members)
+    # macOS and other POSIX hosts: signal 0 probes group existence directly.
+    try:
+        os.killpg(leader, 0)
+    except ProcessLookupError:
+        return True, ()
+    except OSError:
+        return False, ()
+    return True, (-1,)
+
+
+class _PosixGroupContainment:
+    """Isolated POSIX process-group containment for a bounded probe.
+
+    The child is spawned with start_new_session=True and confirmed to lead
+    its own process group before any group signal is sent. Termination signals
+    are restricted to that leader's PGID; root reaping and group-membership
+    inspection are separate conditions, and an unavailable inspection is never
+    treated as proof of termination.
+
+    Containment boundary: a descendant that deliberately calls setsid() or
+    setpgid() escapes the original process group and is outside the reach
+    of killpg. Such an escape cannot be proven absent from group inspection
+    alone; it is documented as a limitation rather than claimed as contained.
+    """
+
+    def __init__(self, leader: int) -> None:
+        self.leader = int(leader)
+        self.closed = False
+
+    @classmethod
+    def create(cls, process: subprocess.Popen) -> "_PosixGroupContainment":
+        leader = int(process.pid)
+        if os.getpgid(leader) != leader:
+            raise OSError("child was not isolated into its own process group")
+        return cls(leader)
+
+    def close(self) -> bool:
+        """Signal only this isolated group; does not by itself prove exit."""
+        self.closed = True
+        try:
+            os.killpg(self.leader, _SIGKILL)
+        except ProcessLookupError:
+            return True
+        except OSError:
+            return False
+        return True
+
+    def verify_exited(self, pid: int | None = None) -> bool:
+        """Confirm no members remain in the isolated process group."""
+        confirmed, members = _posix_group_members(self.leader)
+        return confirmed and not members
+
+    def terminate(self, process: subprocess.Popen, *, timeout: float = 2.0) -> bool:
+        """Signal the group, reap the root, and confirm the group is empty."""
+        signaled = self.close()
+        try:
+            process.wait(timeout=timeout)
+        except subprocess.SubprocessError:
+            return False
+        if process.poll() is None:
+            return False
+        return signaled and self.verify_exited()
+
 class _ContainmentError(Exception):
     """Raised when an isolated probe could not be safely terminated."""
 
@@ -1070,23 +1258,42 @@ def _terminate_process_tree(process: subprocess.Popen) -> bool:
             return terminated and _windows_handle_exited(kernel32, process)
         except (AttributeError, OSError, ValueError):
             return False
+    leader = int(getattr(process, "pid", 0) or 0)
+    signaled = False
     try:
-        os.killpg(process.pid, _SIGKILL)
-    except (OSError, AttributeError, ProcessLookupError):
-        pass
+        # Never signal a process group this probe does not own.
+        if os.getpgid(leader) == leader:
+            try:
+                os.killpg(leader, _SIGKILL)
+            except ProcessLookupError:
+                pass
+            signaled = True
+        else:
+            # Root-only fallback; never killpg a foreign group. Group
+            # verification below will fail closed for surviving descendants.
+            try:
+                process.kill()
+            except OSError:
+                pass
+    except (OSError, AttributeError):
+        signaled = False
     try:
         process.wait(timeout=2)
     except subprocess.SubprocessError:
         return False
-    try:
-        if process.poll() is None:
-            return False
-        os.kill(process.pid, 0)
-    except ProcessLookupError:
-        return True
-    except OSError:
-        return False
-    return False
+    if process.poll() is not None:
+        try:
+            os.kill(process.pid, 0)
+        except ProcessLookupError:
+            root_gone = True
+        except OSError:
+            root_gone = False
+        else:
+            root_gone = False
+    else:
+        root_gone = False
+    confirmed, members = _posix_group_members(leader)
+    return signaled and root_gone and confirmed and not members
 
 
 def _windows_resume_process(kernel32, process) -> bool:
@@ -1222,8 +1429,7 @@ def _contained_popen(executable: str, environment: dict[str, str]):
         return None, None
     try:
         # Verify the child leads its own process group before any killpg.
-        if os.getpgid(process.pid) != process.pid:
-            raise OSError("child was not isolated into its own process group")
+        containment = _PosixGroupContainment.create(process)
     except OSError as exc:
         terminated = _terminate_process_tree(process)
         for pipe in (process.stdout, process.stderr):
@@ -1236,7 +1442,7 @@ def _contained_popen(executable: str, environment: dict[str, str]):
                 "isolated probe cleanup could not be verified"
             ) from exc
         return None, None
-    return process, None
+    return process, containment
 
 
 def _cleanup_contained(process, containment, *, timeout: float = 2.0) -> bool:
@@ -1255,16 +1461,32 @@ def _cleanup_contained(process, containment, *, timeout: float = 2.0) -> bool:
             verified = False
         return verified
     if containment is not None:
-        containment.close()
+        if not containment.close():
+            verified = False
+        try:
+            process.wait(timeout=timeout)
+        except subprocess.SubprocessError:
+            verified = False
+        if process.poll() is not None:
+            try:
+                os.kill(process.pid, 0)
+            except ProcessLookupError:
+                pass
+            except OSError:
+                verified = False
+            else:
+                verified = False
+        else:
+            verified = False
         if not containment.verify_exited(process.pid):
             verified = False
-    else:
-        try:
-            os.killpg(process.pid, _SIGKILL)
-        except ProcessLookupError:
-            pass
-        except (OSError, AttributeError):
-            verified = False
+        return verified
+    try:
+        os.killpg(process.pid, _SIGKILL)
+    except ProcessLookupError:
+        pass
+    except (OSError, AttributeError):
+        verified = False
     try:
         process.wait(timeout=timeout)
     except subprocess.SubprocessError:
@@ -1279,6 +1501,9 @@ def _cleanup_contained(process, containment, *, timeout: float = 2.0) -> bool:
         except OSError:
             verified = False
         else:
+            verified = False
+        confirmed, members = _posix_group_members(process.pid)
+        if not confirmed or members:
             verified = False
     return verified
 

@@ -693,11 +693,20 @@ def _read_proc_maps_partial(
                 chunks.append(chunk)
             return b"".join(chunks), None
     except (FileNotFoundError, ProcessLookupError) as exc:
+        partial = b"".join(chunks)
         if entry is not None and _proc_entry_exists(entry):
-            return b"".join(chunks), (
+            return partial, (
                 f"cannot read {path}: proc file missing while the process "
                 "still exists"
             )
+        if partial:
+            # The process disappeared after identifiable mapping bytes were
+            # already read; keep that evidence but mark the scan incomplete.
+            return partial, (
+                f"cannot read {path}: process disappeared after partial "
+                "mapping inspection"
+            )
+        # Confirmed natural disappearance before any mapping could be read.
         return None, None
     except OSError as exc:
         return b"".join(chunks), f"cannot read {path}: {exc}"
@@ -712,6 +721,7 @@ def _iter_proc_processes(
         raise ProcessCheckError(
             f"cannot inspect {proc_root} for running processes: {exc}"
         ) from exc
+    incomplete_reasons: list[str] = []
     for entry in entries:
         if not entry.name.isdigit():
             continue
@@ -771,12 +781,15 @@ def _iter_proc_processes(
                     )
             if maps_error is not None and incomplete_reason is None:
                 incomplete_reason = maps_error
-        # Preserve candidates identified before the failure, then report the
-        # incomplete enumeration so guards fail closed.
+        # Preserve candidates identified before the failure, then continue
+        # enumerating subsequent PIDs so one incomplete process never hides
+        # matches or failures elsewhere in /proc.
         if candidates:
             yield pid, tuple(candidates)
         if incomplete_reason is not None:
-            raise ProcessScanIncomplete(incomplete_reason)
+            incomplete_reasons.append(f"process {pid}: {incomplete_reason}")
+    if incomplete_reasons:
+        raise ProcessScanIncomplete("; ".join(incomplete_reasons))
 
 
 def iter_running_processes(
