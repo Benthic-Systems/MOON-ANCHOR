@@ -2053,14 +2053,26 @@ def _measure_directory(
 ) -> tuple[int, bool, str | None]:
     """Measure regular files within the bounded, read-only inspection tree."""
     total = 0
+    errors = 0
+    reasons: list[str] = []
+
+    def record_error(exc):
+        nonlocal errors
+        errors += 1
+        if len(reasons) < 5:
+            reasons.append(
+                "file or directory disappeared during traversal"
+                if isinstance(exc, FileNotFoundError) else _bounded(exc, env=env)
+            )
+
     try:
-        for _, info in iter_inspection_files(root):
+        for _, info in iter_inspection_files(root, on_error=record_error):
             if stat.S_ISREG(info.st_mode):
                 total += info.st_size
-    except FileNotFoundError:
-        return total, False, "file or directory disappeared during traversal"
     except (OSError, UnicodeError, ValueError) as exc:
-        return total, False, _bounded(exc, env=env)
+        record_error(exc)
+    if errors:
+        return total, False, "; ".join(reasons)
     return total, True, None
 
 

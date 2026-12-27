@@ -18,11 +18,16 @@ _TREE_MAX_DEPTH = 64
 _TREE_MAX_SECONDS = 10
 
 
-def iter_inspection_files(root: Path, *, reject_links: bool = False):
+class _InspectionLimitError(OSError):
+    """The remaining tree cannot be inspected within the configured bounds."""
+
+
+def iter_inspection_files(root: Path, *, reject_links: bool = False, on_error=None):
     """Yield file metadata within bounded, non-linked directory traversal.
 
-    Errors and limit exhaustion propagate so callers can report incomplete
-    evidence. No files are opened or modified.
+    Errors propagate unless on_error is supplied to record an incomplete
+    inspection and continue. Limit exhaustion always stops traversal.
+    No files are opened or modified.
     """
     def linked(path, info):
         return (stat.S_ISLNK(info.st_mode)
@@ -47,27 +52,40 @@ def iter_inspection_files(root: Path, *, reject_links: bool = False):
     while pending:
         directory, depth = pending.pop()
         if time.monotonic() > deadline:
-            raise OSError("directory inspection time limit exceeded")
-        with os.scandir(directory) as entries:
-            for entry in entries:
-                if time.monotonic() > deadline:
-                    raise OSError("directory inspection time limit exceeded")
-                count += 1
-                if count > _TREE_MAX_ENTRIES:
-                    raise OSError("directory inspection entry limit exceeded")
-                path = Path(entry.path)
-                check_encoding(path)
-                info = path.lstat()
-                if linked(path, info):
-                    if reject_links:
-                        raise OSError("directory inspection encountered a link or junction")
-                    continue
-                if stat.S_ISDIR(info.st_mode):
-                    if depth >= _TREE_MAX_DEPTH:
-                        raise OSError("directory inspection depth limit exceeded")
-                    pending.append((path, depth + 1))
-                else:
-                    yield path, info
+            raise _InspectionLimitError("directory inspection time limit exceeded")
+        try:
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    if time.monotonic() > deadline:
+                        raise _InspectionLimitError("directory inspection time limit exceeded")
+                    count += 1
+                    if count > _TREE_MAX_ENTRIES:
+                        raise _InspectionLimitError("directory inspection entry limit exceeded")
+                    try:
+                        path = Path(entry.path)
+                        check_encoding(path)
+                        info = path.lstat()
+                        if linked(path, info):
+                            if reject_links:
+                                raise OSError("directory inspection encountered a link or junction")
+                            continue
+                    except (OSError, UnicodeError, ValueError) as exc:
+                        if on_error is None:
+                            raise
+                        on_error(exc)
+                        continue
+                    if stat.S_ISDIR(info.st_mode):
+                        if depth >= _TREE_MAX_DEPTH:
+                            raise _InspectionLimitError("directory inspection depth limit exceeded")
+                        pending.append((path, depth + 1))
+                    else:
+                        yield path, info
+        except _InspectionLimitError:
+            raise
+        except (OSError, UnicodeError, ValueError) as exc:
+            if on_error is None:
+                raise
+            on_error(exc)
 
 
 def _root_digest(game_root: str | os.PathLike[str]) -> str:

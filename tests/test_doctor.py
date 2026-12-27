@@ -1091,16 +1091,27 @@ class FinalRemediationTests(_ContainedFakeProcessMixin, DoctorTestCase):
         (self.state / "a.bin").write_bytes(b"1234")
         disappearing = self.state / "gone.bin"
         disappearing.write_bytes(b"56789")
-        real_stat = Path.lstat
+        from contextlib import nullcontext
+        real_lstat = Path.lstat
+        real_scandir = os.scandir
         def stat_with_vanish(path, *args, **kwargs):
             if path == disappearing:
-                path.unlink()
-            return real_stat(path, *args, **kwargs)
-        with mock.patch.object(Path, "lstat", stat_with_vanish):
-            known, complete, reason = doctor_module._measure_directory(self.state, {})
-        self.assertEqual(known, 4)
-        self.assertFalse(complete)
-        self.assertIn("disappeared", reason)
+                raise FileNotFoundError("file vanished")
+            return real_lstat(path, *args, **kwargs)
+        for reverse in (False, True):
+            def ordered_scandir(path):
+                with real_scandir(path) as entries:
+                    ordered = sorted(entries, key=lambda entry: entry.name, reverse=reverse)
+                return nullcontext(iter(ordered))
+            with (
+                self.subTest(reverse=reverse),
+                mock.patch.object(Path, "lstat", stat_with_vanish),
+                mock.patch.object(os, "scandir", ordered_scandir),
+            ):
+                known, complete, reason = doctor_module._measure_directory(self.state, {})
+            self.assertEqual(known, 4)
+            self.assertFalse(complete)
+            self.assertIn("disappeared", reason)
 
     def test_measure_directory_detects_permission_failure_and_vanished_dir(self):
         self.state.mkdir()
