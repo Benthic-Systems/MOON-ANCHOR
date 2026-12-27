@@ -4,6 +4,13 @@ MOON ANCHOR for Windows
 This folder contains moonanchor.exe, the bundled repak.exe tool, and their
 licenses. Python is not required.
 
+Requirements
+  Use supported Windows 10 or 11 x64 and the Microsoft Visual C++ v14
+  x64 Redistributable version 14.44.35211.0 or newer. Obtain the latest
+  supported x64 package directly from Microsoft if needed.
+  https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist
+  The archive does not install or include the Microsoft redistributable.
+
 Desktop mod manager:
   Double-click moonanchor.exe (or run: moonanchor.exe gui) to open the
   desktop mod manager window. It shows installed mods and backups, installs

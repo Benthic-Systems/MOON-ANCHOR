@@ -193,6 +193,8 @@ schemas, and conflict rules. In summary:
   `1.x` deprecation policy respectively; `1.12.1` is a compatible patch
   release with the dialog button layout fix and beginner website guides.
 
+Proposed `1.14.0` adds read-only Doctor diagnostics, Workbench project management and optional loose script archive detection. Distribution authorization remains pending.
+
 ### Plugin API stability and beta status
 
 The third-party plugin API is in **community beta**: usable against the

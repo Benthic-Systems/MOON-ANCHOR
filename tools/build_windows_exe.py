@@ -29,6 +29,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 ENTRY_SCRIPT = ROOT / "tools" / "windows_exe_entry.py"
+WINDOWS_SPEC = ROOT / "tools" / "moonanchor_windows.spec"
 _QUICKSTART_SOURCE = ROOT / "tools" / "windows_quickstart.txt"
 _ASSETS_SOURCE_DIR = ROOT / "moonanchor" / "assets"
 _ASSET_FILES = ("logo.png", "logo-64.png")
@@ -175,6 +176,68 @@ def _reproducible_build_environment(
     return env
 
 
+def _python_license_source() -> Path:
+    """Locate the license supplied with the Python runtime being bundled."""
+    source = Path(sys.base_prefix) / "LICENSE.txt"
+    if not source.is_file():
+        raise WindowsExeError(f"missing Python runtime license: {source}")
+    return source
+
+
+# These hashes identify the OpenSSL and libffi DLLs in the verified
+# CPython 3.12.16+20261201 Windows standalone distribution.
+_RUNTIME_NOTICE_DLLS = {
+    "libffi-8.dll": "58fbee63b5522f617d9ccea994a05c43b2638dabf66ac267949cafbf178db000",
+    "libcrypto-3-x64.dll": "1ba421c57e9616284cdd3c229603c4bbf742b4651ce260a964119fb666dd613a",
+    "libssl-3-x64.dll": "ee91ccf667f24d31be70a1a7003eaf4351cc743434cb2ccca4a0f1515154a98c",
+}
+_RUNTIME_NOTICE_FILES = (
+    "libffi-3.8.2/LICENSE",
+    "openssl-3.5.10/LICENSE.txt",
+    "openssl-3.5.10/COPYRIGHT.txt",
+    "microsoft/REDISTRIBUTION.md",
+)
+
+
+def _stage_runtime_notices(built_dir: Path) -> None:
+    """Only attach version-specific notices to the verified runtime DLLs."""
+    for name, expected in _RUNTIME_NOTICE_DLLS.items():
+        dll = built_dir / "_internal" / name
+        if not dll.is_file() or _sha256_file(dll) != expected:
+            raise WindowsExeError(
+                f"unrecognized bundled {name}; verify runtime provenance and notices"
+            )
+    for relative in _RUNTIME_NOTICE_FILES:
+        source = ROOT / "licenses" / relative
+        if not source.is_file() or source.stat().st_size == 0:
+            raise WindowsExeError(f"missing runtime notice: {source}")
+        target = built_dir / "licenses" / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+
+
+def _verify_external_runtime(built_dir: Path) -> None:
+    """Reject Microsoft runtime files after PyInstaller collection."""
+    from PyInstaller.utils.win32.versioninfo import read_version_info_from_executable
+    sys.path.insert(0, str(ROOT / "tools"))
+    from windows_runtime_policy import is_prerequisite
+
+    for path in _iter_regular_files(built_dir):
+        if is_prerequisite(path.name):
+            raise WindowsExeError(f"bundled Windows prerequisite: {path.name}")
+        if path.suffix.lower() not in {".dll", ".pyd", ".exe"}:
+            continue
+        try:
+            info = read_version_info_from_executable(str(path))
+        except Exception as exc:
+            # These Windows errors mean the PE has no version resource.
+            if exc.args and exc.args[0] in (1812, 1813):
+                continue
+            raise WindowsExeError(f"cannot inspect runtime metadata: {path}") from exc
+        if info is not None and "microsoft corporation" in str(info).lower():
+            raise WindowsExeError(f"bundled Microsoft binary: {path.name}")
+
+
 def _repak_bundle_sources(
     repak_dir: str | os.PathLike[str],
 ) -> tuple[tuple[str, Path], ...]:
@@ -242,8 +305,8 @@ def build_windows_exe(
         raise WindowsExeError(
             f"checksum file already exists: {checksum_path}"
         )
-    if not ENTRY_SCRIPT.is_file():
-        raise WindowsExeError(f"missing entry script: {ENTRY_SCRIPT}")
+    if not ENTRY_SCRIPT.is_file() or not WINDOWS_SPEC.is_file():
+        raise WindowsExeError("missing Windows entry script or spec")
     if not _QUICKSTART_SOURCE.is_file():
         raise WindowsExeError(
             f"missing Windows quickstart file: {_QUICKSTART_SOURCE}"
@@ -274,31 +337,13 @@ def build_windows_exe(
         temp_root = Path(temp)
         dist_dir = temp_root / "dist"
         work_dir = temp_root / "work"
-        spec_dir = temp_root / "spec"
+        build_env["PYINSTALLER_CONFIG_DIR"] = str(temp_root / "pyinstaller-cache")
         command = [
-            python,
-            "-m",
-            "PyInstaller",
-            "--noconfirm",
-            "--clean",
-            "--onedir",
-            "--console",
-            "--name",
-            "moonanchor",
-            "--distpath",
-            str(dist_dir),
-            "--workpath",
-            str(work_dir),
-            "--specpath",
-            str(spec_dir),
-            "--paths",
-            str(ROOT),
-            "--collect-submodules",
-            "moonanchor",
-            "--add-data",
-            f"{_ASSETS_SOURCE_DIR}{os.pathsep}moonanchor/assets",
-            "--noupx",
-            str(ENTRY_SCRIPT),
+            python, "-m", "PyInstaller",
+            "--noconfirm", "--clean",
+            "--distpath", str(dist_dir),
+            "--workpath", str(work_dir),
+            str(WINDOWS_SPEC),
         ]
         try:
             result = subprocess.run(
@@ -325,8 +370,14 @@ def build_windows_exe(
                 f"PyInstaller did not create expected executable: {executable}"
             )
         shutil.copyfile(_QUICKSTART_SOURCE, built_dir / "QUICKSTART.txt")
+        shutil.copyfile(ROOT / "LICENSE", built_dir / "LICENSE.txt")
+        python_license = built_dir / "licenses" / "python" / "LICENSE.txt"
+        python_license.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(_python_license_source(), python_license)
+        _stage_runtime_notices(built_dir)
         if repak_sources is not None:
             _stage_repak_bundle(built_dir, repak_sources)
+        _verify_external_runtime(built_dir)
         staging_zip = temp_root / "bundle.zip"
         _write_deterministic_zip(
             built_dir, staging_zip, f"moonanchor-{version}-win64"

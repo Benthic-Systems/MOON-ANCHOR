@@ -4,6 +4,16 @@ All notable changes to MOON ANCHOR are documented here.
 
 ## [Unreleased]
 
+## [1.14.0] - date pending
+
+Release candidate. Publication and the release date remain pending.
+
+### Windows packaging
+- The Windows archive requires the official Microsoft Visual C++ v14 x64
+  Redistributable and supported Windows 10 or 11 x64. Obtain the runtime
+  directly from Microsoft. The archive no longer bundles Microsoft runtime
+  DLLs. See QUICKSTART.txt for the prerequisite link.
+
 ### Added
 - `moonanchor doctor`: a grouped, read-only diagnostic command for the
   detected Record installation with an explicit readiness model (ready,

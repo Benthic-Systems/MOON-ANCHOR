@@ -10,3 +10,6 @@
 *.pak binary
 *.uasset binary
 *.uexp binary
+# Reference material is retained in the checkout and omitted from source archives.
+/data/ap-planner export-ignore
+/tools/ap-planner export-ignore

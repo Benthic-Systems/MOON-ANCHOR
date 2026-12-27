@@ -57,10 +57,10 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-      - run: python -m pip install --disable-pip-version-check "pyinstaller==6.22.3"
+      - name: Prepare pinned Windows Python toolchain
+        shell: pwsh
+        run: ./tools/setup_windows_python.ps1
+      - run: python -m pip install --disable-pip-version-check -r tools/windows-build-requirements.txt
       - run: python -B tools/fetch_repak.py --output build\repak
       - run: python -B tools/build_windows_exe.py --output dist\windows --repak-dir build\repak --verify-reproducible
       - run: python -B tools/verify_checksums.py dist\windows --require "*.zip"

@@ -1,0 +1,8 @@
+OpenSSL 3.5.10
+
+Copyright (c) 1998-2026 The OpenSSL Project Authors
+Copyright (c) 1995-1998 Eric A. Young, Tim J. Hudson
+
+These copyright lines are from the upstream OpenSSL 3.5.10 README.md.
+The bundled DLLs also identify Copyright 1998-2026 The OpenSSL Authors.
+See LICENSE.txt for the Apache License 2.0.

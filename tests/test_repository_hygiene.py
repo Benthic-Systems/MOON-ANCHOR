@@ -31,6 +31,16 @@ class MarkdownLinkTests(unittest.TestCase):
     def test_relative_markdown_links_resolve(self):
         checked = 0
         missing: list[str] = []
+        attributes = ROOT / ".gitattributes"
+        scoped_archive = (
+            not (ROOT / ".git").exists()
+            and not (ROOT / "tools" / "ap-planner").exists()
+            and not (ROOT / "data" / "ap-planner").exists()
+            and attributes.is_file()
+            and "/tools/ap-planner export-ignore" in attributes.read_text(encoding="utf-8")
+            and "/data/ap-planner export-ignore" in attributes.read_text(encoding="utf-8")
+        )
+        excluded_roots = (ROOT / "tools" / "ap-planner", ROOT / "data" / "ap-planner")
         for document in markdown_documents():
             text = document.read_text(encoding="utf-8")
             text = FENCE_RE.sub("", text)
@@ -45,6 +55,10 @@ class MarkdownLinkTests(unittest.TestCase):
                 checked += 1
                 resolved = (document.parent / target).resolve()
                 if not resolved.exists():
+                    # These links refer to intentionally omitted planner inputs
+                    # in Git source archives. Full checkouts still verify them.
+                    if scoped_archive and any(resolved.is_relative_to(p) for p in excluded_roots):
+                        continue
                     missing.append(f"{document.relative_to(ROOT)}: {href}")
         self.assertGreater(checked, 20, "expected to check a meaningful number of links")
         self.assertEqual(missing, [], "broken relative Markdown links:\n" + "\n".join(missing))
@@ -80,11 +94,17 @@ class WorkflowHygieneTests(unittest.TestCase):
 
 
 class VersionReferenceHygieneTests(unittest.TestCase):
-    def test_homepage_and_history_docs_match_package_version(self):
+    def test_homepage_uses_published_version_and_docs_describe_candidate(self):
         version = moonanchor.__version__
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        stable = re.search(r"(?:Latest stable|Stable) \(`v([0-9]+\.[0-9]+\.[0-9]+)`\)", readme)
+        self.assertIsNotNone(stable, "README must identify the published stable version")
+        published = stable.group(1)
+        if f"Release candidate (`v{version}`)" in readme:
+            self.assertNotEqual(published, version, "candidate must not be marked stable")
         expectations = (
-            ("tools/website/landing.html", f"Framework + desktop manager / v{version} stable"),
-            ("tools/website/landing.html", f"<strong>v{version}</strong>"),
+            ("tools/website/landing.html", f"Framework + desktop manager / v{published} stable"),
+            ("tools/website/landing.html", f"<strong>v{published}</strong>"),
             ("docs/compatibility.md", f"`{version}`"),
             ("FRAMEWORK.md", f"`v{version}`"),
         )
