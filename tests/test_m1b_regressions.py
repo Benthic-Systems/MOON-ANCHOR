@@ -1,6 +1,7 @@
 """Synthetic regression fixtures for Doctor and installation guards."""
 import ctypes
 import io
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -8,7 +9,7 @@ import unittest
 from unittest import mock
 
 from moonanchor import AssetBundle
-from moonanchor import cli, doctor, processes
+from moonanchor import cli, doctor, paths, processes
 from moonanchor.cache import AssetCache
 from tests.test_doctor import DoctorTestCase
 from tests.test_process_contract import _FakeWinKernel
@@ -68,6 +69,65 @@ class SyntheticRegressions(unittest.TestCase):
             )
         self.assertFalse(result.complete)
         self.assertEqual([item.pid for item in result.matches], [102])
+
+    def test_only_positive_kernel_thread_evidence_is_excluded(self):
+        proc = self.base / "proc"
+        for pid, reported, flags in ((90001, 90001, 0x200000),
+                                     (90002, 90002, 0),
+                                     (90003, 12345, 0x200000)):
+            entry = proc / str(pid)
+            entry.mkdir(parents=True)
+            (entry / "stat").write_text(
+                f"{reported} (worker (test)) I 0 0 0 0 -1 {flags}\n",
+                encoding="ascii",
+            )
+        self.assertTrue(processes._confirmed_kernel_thread(proc / "90001"))
+        self.assertFalse(processes._confirmed_kernel_thread(proc / "90002"))
+        self.assertFalse(processes._confirmed_kernel_thread(proc / "90003"))
+        def missing(path, *args, **kwargs):
+            raise FileNotFoundError("no executable")
+        with mock.patch.object(os, "readlink", missing):
+            result = processes.scan_running_game_processes(
+                self.base / "game", processes=lambda: processes._iter_proc_processes(proc)
+            )
+        self.assertFalse(result.complete)
+        self.assertNotIn("90001", result.reason)
+        self.assertIn("90002", result.reason)
+        self.assertIn("90003", result.reason)
+
+    def test_inventory_limits_report_incomplete(self):
+        root = self.base / "state"
+        (root / "nested").mkdir(parents=True)
+        (root / "nested" / "file").write_bytes(b"x")
+        for limit, value in (("_TREE_MAX_ENTRIES", 1), ("_TREE_MAX_DEPTH", 0)):
+            with self.subTest(limit=limit), mock.patch.object(paths, limit, value):
+                self.assertFalse(doctor._measure_directory(root)[1])
+                self.assertIsNone(processes._windows_root_names(root))
+        with mock.patch.object(paths.time, "monotonic", side_effect=(0, 11)):
+            _, complete, reason = doctor._measure_directory(root, {})
+        self.assertFalse(complete)
+        self.assertIn("time limit", reason)
+        self.assertEqual(doctor._measure_directory(root), (1, True, None))
+
+    def test_malformed_unicode_paths_are_reported(self):
+        cache = AssetCache(self.base / "cache")
+        cache.write_asset("Record/A.uasset", AssetBundle({"A.uasset": b"data"}))
+        index = cache._load_index()
+        record = index["assets"].pop("Record/A.uasset")
+        record["files"]["bad\ud800.uasset"] = record["files"].pop("A.uasset")
+        index["assets"]["Record/A.uasset"] = record
+        cache.index_path.write_text(json.dumps(index, ensure_ascii=True), encoding="ascii")
+        report = cache.verify()
+        self.assertFalse(report.complete)
+        self.assertIn("UTF-8", report.detail)
+        self.assertFalse(doctor._measure_directory(self.base / "bad\ud800")[1])
+        for field in ("game_root", "state_dir", "cache_root", "repak_path"):
+            with self.subTest(field=field):
+                result = doctor.run_doctor(**{field: "bad\ud800"}, env={})
+                self.assertEqual(result.readiness, doctor.READINESS_NOT_READY)
+                self.assertIn("invalid", result.render())
+        result = doctor.run_doctor(env={"MOONANCHOR_RECORD_CATALOG": "bad\ud800"})
+        self.assertEqual(result.readiness, doctor.READINESS_NOT_READY)
 
     def test_cache_streams_and_checks_independent_bundles(self):
         cache = AssetCache(self.base / "cache")

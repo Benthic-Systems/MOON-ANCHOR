@@ -1091,12 +1091,12 @@ class FinalRemediationTests(_ContainedFakeProcessMixin, DoctorTestCase):
         (self.state / "a.bin").write_bytes(b"1234")
         disappearing = self.state / "gone.bin"
         disappearing.write_bytes(b"56789")
-        real_stat = Path.stat
+        real_stat = Path.lstat
         def stat_with_vanish(path, *args, **kwargs):
             if path == disappearing:
                 path.unlink()
             return real_stat(path, *args, **kwargs)
-        with mock.patch.object(Path, "stat", stat_with_vanish):
+        with mock.patch.object(Path, "lstat", stat_with_vanish):
             known, complete, reason = doctor_module._measure_directory(self.state, {})
         self.assertEqual(known, 4)
         self.assertFalse(complete)
@@ -1105,11 +1105,8 @@ class FinalRemediationTests(_ContainedFakeProcessMixin, DoctorTestCase):
     def test_measure_directory_detects_permission_failure_and_vanished_dir(self):
         self.state.mkdir()
         (self.state / "a.bin").write_bytes(b"1234")
-        real_walk = doctor_module.os.walk
-        def broken_walk(root, *args, **kwargs):
-            yield from real_walk(root, *args, **kwargs)
-            raise PermissionError("scan denied")
-        with mock.patch.object(doctor_module.os, "walk", broken_walk):
+        with mock.patch.object(doctor_module.os, "scandir",
+                               side_effect=PermissionError("scan denied")):
             known, complete, reason = doctor_module._measure_directory(self.state, {})
         self.assertFalse(complete)
         self.assertIn("scan denied", reason)
@@ -1119,10 +1116,18 @@ class FinalRemediationTests(_ContainedFakeProcessMixin, DoctorTestCase):
         (self.state / "a.bin").write_bytes(b"1234")
         target = self.base / "external.bin"
         target.write_bytes(b"99999999")
-        real_is_symlink = Path.is_symlink
-        def fake_is_symlink(path):
-            return path.name == "linked.bin" or real_is_symlink(path)
-        with mock.patch.object(Path, "is_symlink", fake_is_symlink):
+        linked = self.state / "linked.bin"
+        linked.write_bytes(b"excluded")
+        real_lstat = Path.lstat
+        def fake_lstat(path, *args, **kwargs):
+            info = real_lstat(path, *args, **kwargs)
+            if path == linked:
+                import stat
+                fields = list(info)
+                fields[0] = stat.S_IFLNK | 0o777
+                return os.stat_result(fields)
+            return info
+        with mock.patch.object(Path, "lstat", fake_lstat):
             known, complete, reason = doctor_module._measure_directory(self.state, {})
         self.assertEqual(known, 4)
         self.assertTrue(complete)

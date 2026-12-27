@@ -10,6 +10,7 @@ import re
 import sys
 
 from .contracts import strip_extended_path_prefix
+from .paths import iter_inspection_files
 
 
 class ProcessCheckError(ValueError):
@@ -296,22 +297,11 @@ def _windows_root_names(root: Path) -> set[str] | None:
     An incomplete inventory cannot establish that an inaccessible image is
     unrelated. Never follow reparse points while collecting this evidence.
     """
-    names: set[str] = set()
-    pending = [root]
     try:
-        while pending:
-            with os.scandir(pending.pop()) as entries:
-                for entry in entries:
-                    info = entry.stat(follow_symlinks=False)
-                    if getattr(info, "st_file_attributes", 0) & 0x400 or entry.is_symlink():
-                        return None
-                    if entry.is_dir(follow_symlinks=False):
-                        pending.append(Path(entry.path))
-                    else:
-                        names.add(entry.name.casefold())
-    except OSError:
+        return {path.name.casefold() for path, _ in
+                iter_inspection_files(root, reject_links=True)}
+    except (OSError, UnicodeError, ValueError):
         return None
-    return names
 
 
 def _iter_windows_processes(
@@ -468,6 +458,8 @@ def _iter_windows_processes(
             reasons.append(
                 f"{inaccessible} process image(s) could not be inspected"
             )
+        if inventory_attempted and root_names is None:
+            reasons.append("game root inventory was incomplete or exceeded inspection limits")
         if unexpected:
             reasons.append(
                 "unexpected Windows process inspection failure: "
@@ -675,6 +667,35 @@ def _proc_entry_exists(entry: Path) -> bool:
         return True
 
 
+_LINUX_PF_KTHREAD = 0x00200000
+
+
+def _confirmed_kernel_thread(entry: Path) -> bool:
+    """Accept only a matching proc stat PID with the kernel-thread flag.
+
+    Missing executable links or empty command lines alone prove nothing.
+    """
+    try:
+        raw = _read_proc_file(entry / "stat", 4096, entry=entry)
+        if raw is None:
+            return False
+        opening = raw.find(b" (")
+        closing = raw.rfind(b")")
+        if opening < 1 or closing <= opening or raw[:opening] != entry.name.encode("ascii"):
+            return False
+        fields = raw[closing + 1:].split()
+        if len(fields) < 7 or fields[0] not in (
+            b"R", b"S", b"D", b"Z", b"T", b"t", b"X", b"x", b"K", b"W", b"P", b"I"
+        ):
+            return False
+        for field in fields[1:6]:
+            int(field)
+        flags = int(fields[6])
+        return 0 <= flags <= 0xFFFFFFFF and bool(flags & _LINUX_PF_KTHREAD)
+    except (ProcessScanIncomplete, OSError, ValueError, UnicodeError):
+        return False
+
+
 def _read_proc_file(
     path: Path, max_bytes: int, *, entry: Path | None = None
 ) -> bytes | None:
@@ -789,6 +810,8 @@ def _iter_proc_processes(
         try:
             exe_target = os.readlink(entry / "exe")
         except (FileNotFoundError, ProcessLookupError) as exc:
+            if _confirmed_kernel_thread(entry):
+                continue
             if _proc_entry_exists(entry):
                 incomplete_reason = (
                     f"cannot inspect process {pid}: exe link missing while "
@@ -797,6 +820,8 @@ def _iter_proc_processes(
             else:
                 continue
         except OSError as exc:
+            if _confirmed_kernel_thread(entry):
+                continue
             incomplete_reason = f"cannot inspect process {pid}: {exc}"
         if exe_target is not None:
             suffix = " (deleted)"

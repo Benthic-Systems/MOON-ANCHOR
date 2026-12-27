@@ -52,7 +52,7 @@ from .cache import (
 )
 from .contracts import ContractError
 from .install import Installer, InstallError
-from .paths import default_state_dir
+from .paths import default_state_dir, iter_inspection_files
 from .processes import ProcessCheckError, scan_running_game_processes
 from .terminal import terminal_text
 
@@ -973,6 +973,8 @@ class _WindowsJob:
             return None
         job = cls(kernel32, ctypes, wintypes)
 
+        # Windows DWORD fields are always 32 bits, including in synthetic
+        # ABI tests hosted on systems where C unsigned long is 64 bits.
         class IO_COUNTERS(ctypes.Structure):
             _fields_ = [
                 (name, ctypes.c_ulonglong)
@@ -987,13 +989,13 @@ class _WindowsJob:
             _fields_ = [
                 ("PerProcessUserTimeLimit", ctypes.c_longlong),
                 ("PerJobUserTimeLimit", ctypes.c_longlong),
-                ("LimitFlags", wintypes.DWORD),
+                ("LimitFlags", ctypes.c_uint32),
                 ("MinimumWorkingSetSize", ctypes.c_size_t),
                 ("MaximumWorkingSetSize", ctypes.c_size_t),
-                ("ActiveProcessLimit", wintypes.DWORD),
+                ("ActiveProcessLimit", ctypes.c_uint32),
                 ("Affinity", ctypes.c_void_p),
-                ("PriorityClass", wintypes.DWORD),
-                ("SchedulingClass", wintypes.DWORD),
+                ("PriorityClass", ctypes.c_uint32),
+                ("SchedulingClass", ctypes.c_uint32),
             ]
 
         class JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
@@ -1008,16 +1010,16 @@ class _WindowsJob:
 
         class JOBOBJECT_BASIC_ACCOUNTING_INFORMATION(ctypes.Structure):
             # Exact winnt.h order: ActiveProcesses precedes
-            # TotalTerminatedProcesses. Size is 40 bytes on 32/64-bit.
+            # TotalTerminatedProcesses. Size is 48 bytes on 32/64-bit.
             _fields_ = [
                 ("TotalUserTime", ctypes.c_longlong),
                 ("TotalKernelTime", ctypes.c_longlong),
                 ("ThisPeriodTotalUserTime", ctypes.c_longlong),
                 ("ThisPeriodTotalKernelTime", ctypes.c_longlong),
-                ("TotalPageFaultCount", wintypes.DWORD),
-                ("TotalProcesses", wintypes.DWORD),
-                ("ActiveProcesses", wintypes.DWORD),
-                ("TotalTerminatedProcesses", wintypes.DWORD),
+                ("TotalPageFaultCount", ctypes.c_uint32),
+                ("TotalProcesses", ctypes.c_uint32),
+                ("ActiveProcesses", ctypes.c_uint32),
+                ("TotalTerminatedProcesses", ctypes.c_uint32),
             ]
 
         accounting = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION
@@ -2047,53 +2049,19 @@ def _dependency_checks(context: _DoctorContext) -> list[DiagnosticCheck]:
     return checks
 
 def _measure_directory(
-    root: Path, env: Mapping[str, str] | None
+    root: Path, env: Mapping[str, str] | None = None
 ) -> tuple[int, bool, str | None]:
-    """Measure regular files below ``root`` without repairing anything."""
+    """Measure regular files within the bounded, read-only inspection tree."""
     total = 0
-    complete = True
-    reasons: list[str] = []
     try:
-        if root.is_symlink() or root.is_junction():
-            return 0, False, "state directory is a link or junction"
-        for dirpath, dirnames, filenames in os.walk(
-            root, onerror=lambda exc: reasons.append(_bounded(exc, env=env)), followlinks=False
-        ):
-            retained_dirs: list[str] = []
-            for name in dirnames:
-                candidate = Path(dirpath) / name
-                try:
-                    if candidate.is_symlink() or candidate.is_junction():
-                        continue
-                    retained_dirs.append(name)
-                except OSError as exc:
-                    complete = False
-                    reasons.append(f"cannot inspect {candidate}: {_bounded(exc, env=env)}")
-            dirnames[:] = retained_dirs
-            for filename in filenames:
-                path = Path(dirpath) / filename
-                try:
-                    if path.is_symlink() or path.is_junction():
-                        continue
-                    info = path.stat()
-                except FileNotFoundError:
-                    complete = False
-                    reasons.append(f"{path} disappeared during traversal")
-                    continue
-                except OSError as exc:
-                    complete = False
-                    reasons.append(f"cannot inspect {path}: {_bounded(exc, env=env)}")
-                    continue
-                if not stat.S_ISREG(info.st_mode):
-                    continue
+        for _, info in iter_inspection_files(root):
+            if stat.S_ISREG(info.st_mode):
                 total += info.st_size
-    except OSError as exc:
-        complete = False
-        reasons.append(_bounded(exc, env=env))
-    if reasons:
-        complete = False
-    reason = "; ".join(reasons) if reasons else None
-    return total, complete, reason
+    except FileNotFoundError:
+        return total, False, "file or directory disappeared during traversal"
+    except (OSError, UnicodeError, ValueError) as exc:
+        return total, False, _bounded(exc, env=env)
+    return total, True, None
 
 
 def _directory_size(root: Path) -> int:
@@ -2472,6 +2440,28 @@ def run_doctor(
             impact=IMPACT_REQUIRED,
         )
         return DoctorReport(root=None, checks=(sealed,))
+    path_inputs = {
+        "game root": game_root if game_root is not None else values.get("MOONANCHOR_RECORD_DIR"),
+        "state directory": state_dir if state_dir is not None else values.get("MOONANCHOR_STATE_DIR"),
+        "cache directory": cache_root if cache_root is not None else values.get(_CACHE_ENV),
+        "repak": repak_path if repak_path is not None else values.get(_REPAK_ENV),
+        "catalog": values.get(_CATALOG_ENV),
+    }
+    for name, value in path_inputs.items():
+        if value is None:
+            continue
+        try:
+            text = os.fspath(value)
+            if not isinstance(text, str) or "\0" in text:
+                raise ValueError("invalid path")
+            text.encode("utf-8")
+        except (TypeError, ValueError, UnicodeError):
+            check = DiagnosticCheck(
+                CATEGORY_RUNTIME, "Path configuration", STATUS_FAILED,
+                f"invalid {name} path encoding or format",
+                impact=IMPACT_REQUIRED,
+            )
+            return DoctorReport(root=None, checks=(check,))
     root, root_error = _find_game_root(game_root, values, plat, steam_roots)
     if cache_root is not None:
         cache = Path(cache_root)

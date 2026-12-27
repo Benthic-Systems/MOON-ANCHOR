@@ -110,7 +110,8 @@ from moonanchor import LoadedMod, ContentRecord
   On Windows, access-denied System and CSRSS entries can be excluded only
   when a complete, link-free inventory of the selected root contains no
   matching filename. Other inaccessible images or an incomplete inventory
-  remain unverified.
+  remain unverified. Directory inspection is bounded by entry count, depth,
+  and elapsed time between filesystem operations.
 - `RunningProcess`, `ProcessCheckError`, `ProcessScanIncomplete`, `ProcessScan`.
 
 Platform exit classification:
@@ -139,6 +140,8 @@ Platform exit classification:
   `/proc/<pid>/stat` shows the process has disappeared; otherwise the scan
   is incomplete. Inaccessible `exe`/`cmdline`/`maps` files and unexpected
   read errors also fail closed.
+  A missing executable is excluded as a kernel thread only when the matching
+  PID's proc stat record explicitly carries the kernel-thread flag.
 
 ## Updates
 
