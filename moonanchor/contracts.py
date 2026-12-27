@@ -57,6 +57,10 @@ def validate_asset_path(path: object, *, allow_reserved: bool = False) -> str:
     """
     if not isinstance(path, str) or not path or len(path) > 1024:
         raise ContractError("asset path must be a non-empty string up to 1024 characters")
+    try:
+        path.encode("utf-8")
+    except UnicodeError as exc:
+        raise ContractError("asset path must be valid UTF-8 text") from exc
     if any(ord(char) < 32 or ord(char) == 127 for char in path):
         raise ContractError("asset path contains control characters")
     if any(char in _FORBIDDEN_PATH_CHARS for char in path):

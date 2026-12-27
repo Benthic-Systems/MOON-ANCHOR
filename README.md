@@ -109,6 +109,7 @@ From the extracted folder, you can also run individual commands in PowerShell:
 .\moonanchor.exe install path\to\mod --apply
 .\moonanchor.exe update-mod path\to\newer.moonmod --apply
 .\moonanchor.exe uninstall <mod-id> --apply
+.\moonanchor.exe doctor
 .\moonanchor.exe self-update --check
 ```
 
@@ -137,6 +138,45 @@ python -m venv moonanchor-env
 From a source checkout, install the same command with `python -m pip install .`,
 or run it directly with `python -B -m moonanchor`. Release gates and the
 tagging procedure are documented in [docs/releasing.md](docs/releasing.md).
+
+### Check your setup
+
+Run the read-only doctor before building or installing:
+
+```powershell
+python -B -m moonanchor doctor
+```
+
+It reports the detected game root and required files, the optional
+`Script.uep`, asset catalog and cache access, `repak` and Python
+availability, local state, and whether the game is running. It never changes
+game files, installs dependencies, cleans the cache, or makes network
+requests, and it prints only whether the pak encryption key is configured -
+never the key. The summary is one of ready, degraded, not-ready, or
+undetermined; the exit status is `1` for not-ready or undetermined and `0`
+for ready or degraded.
+An identified running game makes readiness not-ready and returns exit status
+`1`.
+
+Use `--game-root`, `--state-dir`, and `--repak` to point it at explicit
+locations. Detecting an installation does not verify compatibility with the
+full game release; support remains limited to the documented demo layout.
+The repak probe runs an external program you configure: MOON ANCHOR isolates
+it in a private Windows Job Object with kill-on-close (or its own POSIX
+process group), bounds each output stream to 4 KiB, passes only an explicit
+allowlist of non-secret environment variables, and verifies whole-tree
+termination via `JOBOBJECT_BASIC_ACCOUNTING_INFORMATION` (winnt.h field
+order: `ActiveProcesses` at offset 40, `TotalTerminatedProcesses` at offset
+44; 48 bytes total) and retained native handles plus independent stdout/stderr
+pipe-close verification and reader-thread completion. On POSIX the child is
+confirmed to lead its own session/process group, the group is signaled only
+after verifying group leadership, the root is reaped, and group membership is
+inspected independently (Linux /proc stat pgrp; macOS killpg 0) before any
+success is reported. An unavailable inspection, surviving member or failed
+group signal never proves termination. Containment boundary: descendants that
+deliberately call setsid() or setpgid() leave the original process group and
+cannot be reached by group termination. It reports an unverified limitation
+rather than claiming success if containment or cleanup cannot be established.
 
 <a name="quick-start"></a>
 

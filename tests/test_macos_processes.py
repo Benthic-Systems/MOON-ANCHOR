@@ -60,17 +60,24 @@ class MacProcessGuardTests(unittest.TestCase):
         other = current + 1000
         expected = absolute_test_path("Record.app/Contents/MacOS/Record")
         fake = FakeMacLibproc(
-            [0, -1, current, other, other + 1, other + 2],
+            [0, -1, current, other, other + 1],
             {
                 current: absolute_test_path("Other.app/Contents/MacOS/Other"),
                 other: expected,
                 other + 1: "relative/path",
-                other + 2: 0,
             },
         )
-        entries = list(processes._iter_macos_processes(fake))
-        self.assertEqual(entries, [(other, (expected,))])
+        scan = processes.scan_running_game_processes(
+            Path.cwd(),
+            processes=lambda: processes._iter_macos_processes(fake),
+        )
+        self.assertFalse(scan.complete)
+        self.assertEqual([item.pid for item in scan.matches], [other])
         self.assertEqual(fake.list_calls, 2)
+        # A provider yielding an absolute path is complete and keeps it.
+        clean = FakeMacLibproc([other], {other: expected})
+        entries = list(processes._iter_macos_processes(clean))
+        self.assertEqual(entries, [(other, (expected,))])
 
     def test_macos_provider_retries_growing_pid_buffer(self):
         class GrowLibproc(FakeMacLibproc):

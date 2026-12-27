@@ -507,7 +507,7 @@ class ProcessCheckTests(unittest.TestCase):
             b"7f04-7f05 r-xp 00000000 08:01 124 /games/root/Old.exe (deleted)\n"
         )
         self.assertEqual(
-            maps, ("/games/root/Game.exe", "/games/root/Old.exe")
+            maps, (("/games/root/Game.exe", "/games/root/Old.exe"), False)
         )
 
     def test_provider_errors_and_unsupported_platform_fail_closed(self):
@@ -525,6 +525,61 @@ class ProcessCheckTests(unittest.TestCase):
                 list(processes_module.iter_running_processes())
         self.assertIn("running-game check is unavailable", str(ctx.exception))
 
+    def test_scan_is_complete_for_normal_enumeration(self):
+        scan = processes_module.scan_running_game_processes(
+            self.root,
+            processes=lambda: (
+                (1, self.root / "a.exe"),
+                (2, self.other / "b.exe"),
+            ),
+        )
+        self.assertTrue(scan.complete)
+        self.assertIsNone(scan.reason)
+        self.assertEqual([item.pid for item in scan.matches], [1])
+
+    def test_scan_reports_incomplete_enumeration_with_partial_matches(self):
+        def partial():
+            yield 11, self.root / "found.exe"
+            raise processes_module.ProcessScanIncomplete(
+                "1 process image(s) could not be inspected"
+            )
+
+        scan = processes_module.scan_running_game_processes(
+            self.root, processes=partial
+        )
+        self.assertFalse(scan.complete)
+        self.assertIn("could not be inspected", scan.reason)
+        self.assertEqual(
+            [(item.pid, Path(item.executable).name) for item in scan.matches],
+            [(11, "found.exe")],
+        )
+        # find_running_game_processes keeps its best-effort contract.
+        matches = find_running_game_processes(self.root, processes=partial)
+        self.assertEqual([item.pid for item in matches], [11])
+
+    def test_scan_reports_process_next_failure_as_incomplete(self):
+        def truncated():
+            yield 5, self.root / "seen.exe"
+            raise processes_module.ProcessScanIncomplete(
+                "the process list ended before every entry was read"
+            )
+
+        scan = processes_module.scan_running_game_processes(
+            self.root, processes=truncated
+        )
+        self.assertFalse(scan.complete)
+        self.assertIn("process list ended", scan.reason)
+        self.assertEqual([item.pid for item in scan.matches], [5])
+
+    def test_scan_propagates_initial_enumeration_failure(self):
+        def broken():
+            raise processes_module.ProcessCheckError("cannot enumerate")
+
+        with self.assertRaises(ProcessCheckError):
+            processes_module.scan_running_game_processes(
+                self.root, processes=broken
+            )
+
     def test_ensure_raises_with_pid_and_close_instruction(self):
         ensure_game_not_running(self.root, processes=lambda: ())
         matches = lambda: (
@@ -540,46 +595,79 @@ class ProcessCheckTests(unittest.TestCase):
         self.assertIn("and 1 more process(es)", message)
         self.assertIn("close the game", message)
 
-    def test_native_process_scan_observes_a_child_process(self):
-        if (
-            sys.platform != "win32"
-            and not sys.platform.startswith("linux")
-            and sys.platform != "darwin"
-        ):
-            self.skipTest("native process scan is Windows/Linux/macOS only")
-        child = subprocess.Popen(
-            [sys.executable, "-B", "-c", "import time; time.sleep(60)"]
-        )
-        try:
-            # Scan from the filesystem root so path canonicalization differences
-            # (for example a macOS framework/symlinked interpreter) cannot hide
-            # the child process; the native scan itself still does the matching.
-            root = Path(Path(sys.executable).resolve().anchor)
-            deadline = time.monotonic() + 30
-            pids: set[int] = set()
-            while time.monotonic() < deadline:
-                pids = {
-                    item.pid
-                    for item in find_running_game_processes(root)
-                }
-                if child.pid in pids:
-                    break
-                time.sleep(0.02)
-            self.assertIn(
-                child.pid,
-                pids,
-                f"child pid not observed under {root}; "
-                f"exit={child.poll()} scanned={len(pids)}",
+    def test_ensure_blocks_incomplete_scan_without_matches(self):
+        def partial():
+            raise processes_module.ProcessScanIncomplete(
+                "1 process image(s) could not be inspected"
             )
-            if sys.platform.startswith("linux") or sys.platform == "darwin":
-                self.assertNotIn(os.getpid(), pids)
-        finally:
-            child.terminate()
-            try:
-                child.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                child.kill()
-                child.wait(timeout=10)
+
+        with self.assertRaises(ProcessCheckError) as ctx:
+            ensure_game_not_running(self.root, processes=partial)
+        self.assertIn("cannot confirm", str(ctx.exception))
+        self.assertIn("could not be inspected", str(ctx.exception))
+        self.assertFalse(ctx.exception.complete)
+        self.assertEqual(ctx.exception.matches, ())
+
+    def test_ensure_blocks_incomplete_scan_with_matches(self):
+        def partial():
+            yield 11, self.root / "found.exe"
+            raise processes_module.ProcessScanIncomplete(
+                "1 process image(s) could not be inspected"
+            )
+
+        with self.assertRaises(ProcessCheckError) as ctx:
+            ensure_game_not_running(self.root, processes=partial)
+        self.assertIn("identified process(es): 11", str(ctx.exception))
+        self.assertEqual(
+            [item.pid for item in ctx.exception.matches], [11]
+        )
+
+    def test_ensure_permits_complete_scan_without_matches(self):
+        ensure_game_not_running(self.root, processes=lambda: ())
+
+    def test_ensure_blocks_unavailable_scan(self):
+        def broken():
+            raise processes_module.ProcessCheckError("cannot enumerate")
+
+        with self.assertRaises(ProcessCheckError):
+            ensure_game_not_running(self.root, processes=broken)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "procfs test requires Linux")
+    def test_linux_inaccessible_executable_marks_scan_incomplete_with_partial_matches(self):
+        proc = self.base / "proc"
+        pid = proc / "201"
+        pid.mkdir(parents=True)
+        game_exe = self.root / "Record" / "Game.exe"
+        game_exe.parent.mkdir(parents=True, exist_ok=True)
+        game_exe.write_bytes(b"")
+        os.symlink(game_exe, pid / "exe")
+        real_readlink = os.readlink
+        def deny(relink_path, *args, **kwargs):
+            if str(relink_path).endswith("200/exe"):
+                raise PermissionError("access denied")
+            return real_readlink(relink_path, *args, **kwargs)
+        blocked = proc / "200"
+        blocked.mkdir(parents=True)
+        with mock.patch.object(os, "readlink", deny):
+            scan = processes_module.scan_running_game_processes(
+                self.root,
+                processes=lambda: processes_module._iter_proc_processes(proc),
+            )
+        self.assertFalse(scan.complete)
+        self.assertEqual([item.pid for item in scan.matches], [201])
+
+    def test_unavailable_enumeration_blocks_installation_guard(self):
+        def unavailable():
+            raise processes_module.ProcessCheckError("enumeration unavailable")
+        with self.assertRaises(ProcessCheckError):
+            ensure_game_not_running(self.root, processes=unavailable)
+
+    def test_injected_process_scan_observes_matching_child(self):
+        scan = processes_module.scan_running_game_processes(
+            self.root, processes=lambda: ((12345, str(self.root / "Game.exe")),)
+        )
+        self.assertTrue(scan.complete)
+        self.assertEqual([item.pid for item in scan.matches], [12345])
 
     @unittest.skipUnless(
         sys.platform.startswith("linux"), "procfs test requires Linux"

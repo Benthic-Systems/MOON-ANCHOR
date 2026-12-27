@@ -5,6 +5,24 @@ All notable changes to MOON ANCHOR are documented here.
 ## [Unreleased]
 
 ### Added
+- `moonanchor doctor`: a grouped, read-only diagnostic command for the
+  detected Record installation with an explicit readiness model (ready,
+  degraded, not-ready, undetermined). It reports required layout files,
+  optional `Script.uep` availability, profile and catalog usability, cache
+  integrity (existence, size and SHA-256 of every referenced blob), `repak`
+  and Python availability, verified local install and backup state, and
+  running-game status. `repak --version` runs with a short timeout, no
+  encryption key, and a sanitized environment; raw tool output is never
+  shown. It never modifies the installation or cache, installs dependencies,
+  cleans up files, performs network requests, or prints the pak encryption
+  key.
+- `AssetCache.verify()`: a read-only cache integrity scan reporting valid,
+  missing, corrupt, or inaccessible blobs with deduplicated physical bytes;
+  it never repairs, deletes, or rewrites anything.
+- `scan_running_game_processes()` and `ProcessScan`: report whether process
+  enumeration was complete while preserving partial matches; the Windows
+  provider marks inaccessible process images and truncated process lists as
+  incomplete.
 - Self-owned Unreal 4.27 sample project (`examples/unreal-sample`) with a
   portable C++17 manifest/content validation core shared by the Unreal loader
   and synthetic tests, a declarative JSON content import into fixed Unreal

@@ -22,6 +22,7 @@ from moonanchor import (
 from moonanchor.adapters.record import (
     AssetCatalog,
     LocResCodec,
+    MAX_SCRIPT_ARCHIVE_BYTES,
     McpkCodec,
     ProfileError,
     RecordProfile,
@@ -128,6 +129,26 @@ class RecordProfileTests(unittest.TestCase):
             profile.script_archive_path,
             self.root / "Record/Content/Script.uep",
         )
+
+    def test_script_archive_size_limit_matches_reader(self):
+        script = self.root / "Record/Content/Script.uep"
+        cases = (
+            ("below", MAX_SCRIPT_ARCHIVE_BYTES - 1, True),
+            ("at", MAX_SCRIPT_ARCHIVE_BYTES, True),
+            ("above", MAX_SCRIPT_ARCHIVE_BYTES + 1, False),
+        )
+        for label, size, expected in cases:
+            with self.subTest(label=label):
+                with open(script, "wb") as handle:
+                    handle.truncate(size)
+                profile = RecordProfile(self.root, cache_root=self.cache)
+                self.assertEqual(profile.has_script_archive, expected)
+                if expected:
+                    self.assertEqual(profile.script_archive_path, script)
+                else:
+                    self.assertIsNone(profile.script_archive_path)
+                    with self.assertRaises(ProfileError):
+                        profile.asset_source(include_script_archive=True)
 
     def test_fingerprint_handles_optional_script_archive(self):
         profile = RecordProfile(self.root, cache_root=self.cache)

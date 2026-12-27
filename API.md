@@ -90,10 +90,58 @@ from moonanchor import LoadedMod, ContentRecord
   `RunningProcess` entries whose executable/mappings are below the game root
   (Windows Toolhelp32, Linux `/proc` including Wine/Proton cmdline/maps,
   macOS `libproc` via `ctypes`; unsupported platforms and enumeration failures
-  fail closed).
+  fail closed). This keeps its best-effort tuple contract for existing
+  callers.
+- `scan_running_game_processes(game_root, *, processes=None)` -
+  `ProcessScan` with `matches` (partial matches are preserved), `complete`,
+  and `reason`. All three platform providers share one contract: complete
+  enumeration and natural process termination stay complete; inaccessible
+  process images, unexpected inspection failures, and truncated process lists
+  raise `ProcessScanIncomplete` after yielding what could be inspected, so
+  `complete` is False with partial matches retained. Unavailable enumeration
+  raises `ProcessCheckError`.
 - `ensure_game_not_running(game_root, *, processes=None)` -
-  `ProcessCheckError` when a visible game process is running.
-- `RunningProcess`, `ProcessCheckError`.
+  `ProcessCheckError` when a visible game process is running **or** when the
+  process scan is incomplete/unavailable (even with zero matches). Installation
+  guards in the CLI, GUI, and launcher all use this completeness-aware API.
+  Production guards always call the configured platform provider; no
+  environment variable can substitute a successful empty process scan.
+  Tests inject an explicit provider via `processes`.
+  On Windows, access-denied System and CSRSS entries can be excluded only
+  when a complete, link-free inventory of the selected root contains no
+  matching filename. Other inaccessible images or an incomplete inventory
+  remain unverified. Directory inspection is bounded by entry count, depth,
+  and elapsed time between filesystem operations.
+- `RunningProcess`, `ProcessCheckError`, `ProcessScanIncomplete`, `ProcessScan`.
+
+Platform exit classification:
+
+- Windows: WinError.h constants are `ERROR_ACCESS_DENIED` (5),
+  `ERROR_INVALID_HANDLE` (6), `ERROR_NO_MORE_FILES` (18),
+  `ERROR_BAD_REM_ADAP` (60), `ERROR_NETWORK_ACCESS_DENIED` (65),
+  `ERROR_INVALID_PARAMETER` (87), `ERROR_INSUFFICIENT_BUFFER` (122),
+  `ERROR_PROC_NOT_FOUND` (127, a DLL-procedure code, not 60), and
+  `STILL_ACTIVE` (259). Only `ERROR_INVALID_PARAMETER` (87) from
+  `OpenProcess` is an exit candidate, and only when corroborated by a
+  repeated `OpenProcess` failure and a **complete** fresh Toolhelp32
+  snapshot lacking the PID; a failed or partially enumerated corroborating
+  snapshot marks the scan incomplete. A query failure on a held handle counts
+  as natural exit only when `GetExitCodeProcess` reports a non-`STILL_ACTIVE`
+  exit code. `ERROR_INVALID_HANDLE` (6), `ERROR_BAD_REM_ADAP` (60),
+  `ERROR_NETWORK_ACCESS_DENIED` (65), `ERROR_PROC_NOT_FOUND` (127), and
+  other errors never prove termination.
+- macOS: `libproc` is loaded with `ctypes` errno support; `ESRCH` is natural
+  exit, `EPERM`/`EACCES` are inaccessible, and other errno/type failures are
+  unexpected. Native return values and buffers are initialized before calls.
+- Linux: `/proc/<pid>/maps` is read to EOF within an 8 MiB bound and
+  extraction is bounded at 4096 unique paths; exceeding either limit raises
+  `ProcessScanIncomplete` (never silently truncates) while preserving
+  partial matches. A missing proc file is natural exit only when
+  `/proc/<pid>/stat` shows the process has disappeared; otherwise the scan
+  is incomplete. Inaccessible `exe`/`cmdline`/`maps` files and unexpected
+  read errors also fail closed.
+  A missing executable is excluded as a kernel thread only when the matching
+  PID's proc stat record explicitly carries the kernel-thread flag.
 
 ## Updates
 
@@ -117,7 +165,14 @@ by `moonanchor self-update` and the desktop window:
 ## Assets and adapters
 
 - `AssetBundle`, `AssetInfo`, `AssetSource`.
-- `AssetCache`, `CacheError`.
+- `AssetCache`, `CacheError` - the local SHA-256 blob cache.
+  `AssetCache.verify()` is a read-only integrity scan returning
+  `CacheVerification` (`asset_count`, `references`, `blobs`, `complete`,
+  `detail`, `physical_bytes`, `state_counts()`); each `CacheBlobReport`
+  is `valid`, `missing`, `corrupt`, or `inaccessible` (constants
+  `BLOB_VALID`, `BLOB_MISSING`, `BLOB_CORRUPT`, `BLOB_INACCESSIBLE`).
+  Duplicate references are counted once for physical storage, and nothing is
+  repaired, deleted, or rewritten.
 - `Codec`, `GameProfile`, `ModOperation`.
 - `OperationConflictHandler`, `OperationDiagnosticHandler`,
   `OperationHandler`, `OperationPayloadHandler` (optional
@@ -174,8 +229,9 @@ loose-file installer backup/restore path; patch-pak packaging rejects that
 target.
 
 `RecordProfile.script_archive_path` is a read-only property with return
-type `Path | None`: the loose path only while a regular file exists there
-without any link or junction ancestor, otherwise `None`. Assigning to it is
+type `Path | None`: the loose path only while a regular file within
+`MAX_SCRIPT_ARCHIVE_BYTES` exists there without any link or junction
+ancestor, otherwise `None`. Assigning to it is
 not supported, and availability is evaluated against the current filesystem
 state on every access rather than snapshotted when the profile is constructed.
 `RecordProfile.has_script_archive` reflects that same current availability.
@@ -301,6 +357,29 @@ and support, and opens supported bundles through the same codecs as the
 creator. Extracted game content stays in the caller's local folder or
 `AssetCache`; project files store only references and hashes.
 
+## Diagnostics
+
+`moonanchor.doctor` backs the `moonanchor doctor` command:
+`run_doctor(*, game_root=None, state_dir=None, cache_root=None,
+repak_path=None, env=None, platform=None, steam_roots=None,
+processes=None)` runs every read-only check and returns a `DoctorReport`
+with `root`, `checks`, `checks_for(category)`, `readiness`,
+`readiness_text()`, and `render()`. Each `DiagnosticCheck` has a
+`category`, `name`, `status` (`ok`, `warn`, `unavailable`, `failed`,
+`skipped`, or `unknown`), `detail`, and `impact` (`required`,
+`optional`, or `info`). Readiness is `ready` when every required and
+optional check is `ok`, `degraded` when a required check warns or an
+optional check is not `ok`, `not-ready` when a required check failed or is
+unavailable, and `undetermined` when a required check is unknown or skipped
+(or no required check ran). Informational checks, including full-release
+compatibility (`unknown`), never change readiness. The keyword arguments
+are injectable for tests. The command never writes to the installation or
+cache, installs dependencies, cleans up files, performs network requests, or
+prints the pak encryption key. Its only subprocess is a bounded
+`repak --version` probe run without an encryption key and with sensitive
+environment variables removed; raw tool output is never included in the
+report.
+
 ## CLI
 
 Run via the installed `moonanchor` console script or `python -m moonanchor
@@ -328,6 +407,7 @@ Run via the installed `moonanchor` console script or `python -m moonanchor
 - `catalog install <catalog.json-or-https-url> <mod-id> [--download] [--repak <exe>] [--game-root <dir>] [--state-dir <dir>] [--apply]`
 - `plugins list [--group <group>] [--json]`
 - `creator [--repak <exe>]`
+- `doctor [--game-root <dir>] [--state-dir <dir>] [--repak <exe>]`
 - `project validate <project>`
 - `project assets <project>`
 - `project export <project> --output <bundle> [--repak <exe>] [--overwrite]`

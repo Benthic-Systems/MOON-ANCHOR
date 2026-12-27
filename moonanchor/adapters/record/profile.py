@@ -6,6 +6,7 @@ never writes into the game installation; the asset cache must live outside it.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 import hashlib
 import json
 import os
@@ -24,6 +25,7 @@ from ...contracts import (
 from .catalog import AssetCatalog, CatalogError
 from .repak import RepakCli
 from .source import (
+    MAX_SCRIPT_ARCHIVE_BYTES,
     CatalogAssetSource,
     ScriptArchiveAssetSource,
     ScriptArchiveError,
@@ -44,19 +46,66 @@ _ENV_CATALOG = "MOONANCHOR_RECORD_CATALOG"
 _EXE_RELATIVE = Path("Record/Binaries/Win64/Record-Win64-Shipping.exe")
 _PAK_RELATIVE = Path("Record/Content/Paks/Record-WindowsNoEditor.pak")
 _SCRIPT_RELATIVE = Path("Record/Content/Script.uep")
-# The loose script archive is optional: ordinary asset workflows only need the
-# executable and the main pak. It is required only by the explicit script route.
-_REQUIRED_LAYOUT_FILES = (_EXE_RELATIVE, _PAK_RELATIVE)
+# The executable and main pak are required; the loose script archive is
+# optional and only used by the explicit script-archive route.
 _VDF_MAX_BYTES = 1024 * 1024
 _VDF_PATH_RE = re.compile(r'^\s*"path"\s+"((?:[^"\\]|\\.)*)"\s*$')
 
 
+@dataclass(frozen=True)
+class RecordLayout:
+    """Expected file paths for one Fate/EXTRA Record installation layout."""
+
+    root: Path
+    executable: Path
+    pak: Path
+    script_archive: Path
+
+
+def record_layout(root: str | os.PathLike[str]) -> RecordLayout:
+    """Return the expected Record layout paths without checking the filesystem.
+
+    The executable and main pak are required for profile use; the script
+    archive is optional and only used by the explicit script-archive route.
+    """
+    if not isinstance(root, (str, os.PathLike)) or not str(root):
+        raise ProfileError("game root must be a non-empty path")
+    base = Path(root)
+    return RecordLayout(
+        root=base,
+        executable=base / _EXE_RELATIVE,
+        pak=base / _PAK_RELATIVE,
+        script_archive=base / _SCRIPT_RELATIVE,
+    )
+
+
+def available_script_archive(root: str | os.PathLike[str]) -> Path | None:
+    """Return the loose script archive path when it is safely usable.
+
+    The archive must be a regular file reached without any link or junction
+    component and within the ``ScriptArchiveAssetSource`` size limit.
+    """
+    candidate = record_layout(root).script_archive
+    try:
+        _assert_no_link_components(candidate, "loose script archive")
+        if not candidate.is_file():
+            return None
+        if candidate.stat().st_size > MAX_SCRIPT_ARCHIVE_BYTES:
+            return None
+        return candidate
+    except (OSError, ScriptArchiveError):
+        return None
+
+
 def _has_record_layout(root: Path) -> bool:
     try:
-        return root.is_dir() and all(
-            (root / item).is_file() for item in _REQUIRED_LAYOUT_FILES
+        layout = record_layout(root)
+        return (
+            root.is_dir()
+            and layout.executable.is_file()
+            and layout.pak.is_file()
         )
-    except OSError:
+    except (OSError, ProfileError):
         return False
 
 
@@ -279,16 +328,16 @@ class RecordProfile:
             raise ProfileError("catalog must be an AssetCatalog or None")
         self._catalog = catalog
 
+        layout = record_layout(self.root)
         required = {
-            "executable": self.root / _EXE_RELATIVE,
-            "pak": self.root / _PAK_RELATIVE,
+            "executable": layout.executable,
+            "pak": layout.pak,
         }
         for label, path in required.items():
             if not path.is_file():
                 raise ProfileError(f"missing {label}: {path}")
         self.executable_path = required["executable"]
         self.pak_path = required["pak"]
-        self._script_archive_path = self.root / _SCRIPT_RELATIVE
         self._catalog_fingerprint: str | None = None
         if self._catalog is not None and self._can_refresh_catalog():
             self._catalog_fingerprint = self.installation_fingerprint()
@@ -314,12 +363,7 @@ class RecordProfile:
         available only when it is a regular file reached without any link or
         junction component, matching ``ScriptArchiveAssetSource`` validation.
         """
-        candidate = self._script_archive_path
-        try:
-            _assert_no_link_components(candidate, "loose script archive")
-            return candidate if candidate.is_file() else None
-        except (OSError, ScriptArchiveError):
-            return None
+        return available_script_archive(self.root)
 
     @property
     def has_script_archive(self) -> bool:
@@ -373,23 +417,43 @@ class RecordProfile:
         self._catalog_fingerprint = current_fingerprint
         return catalog
 
+    def _fingerprint_script_archive(self) -> Path | None:
+        """Return Script.uep for fingerprinting, independent of reader limits.
+
+        Historical fingerprints included any regular loose script archive by
+        size and mtime, including archives larger than the reader's 256 MiB
+        limit. Fingerprint inclusion is deliberately distinct from
+        ``script_archive_path``, which enforces link and size checks for the
+        explicit script-archive route.
+        """
+        candidate = record_layout(self.root).script_archive
+        try:
+            # Historical M1-A used ``self.script_archive_path``: reject any
+            # symlink/junction component, but include any regular file
+            # regardless of size. Reader size limits remain separate.
+            _assert_no_link_components(candidate, "loose script archive")
+            return candidate if candidate.is_file() else None
+        except (OSError, ScriptArchiveError):
+            return None
+
     def installation_fingerprint(self) -> str:
         """Digest identifying this installation and its key archive files.
 
         Uses the resolved install path plus size/mtime of the executable and
-        pak, and of the script archive when it is present, so a replaced
-        install or updated pak invalidates cached assets without hashing the
-        multi-gigabyte pak.
+        pak, and of any regular script archive at the expected path, so a
+        replaced install or updated pak invalidates cached assets without
+        hashing the multi-gigabyte pak. An oversized regular Script.uep is
+        included here even though the script reader refuses to open it.
         """
         files = [
             ("exe", self.executable_path),
             ("pak", self.pak_path),
         ]
-        # Resolve availability exactly once: a second evaluation could observe
-        # the archive disappearing in between. Keep the script entry last so
+        # Resolve the optional archive exactly once: a second evaluation could
+        # observe it disappearing in between. Keep the script entry last so
         # installations that still have the loose archive produce the same
         # fingerprint as before it was optional.
-        script_archive = self.script_archive_path
+        script_archive = self._fingerprint_script_archive()
         if script_archive is not None:
             files.append(("script", script_archive))
         records = []
