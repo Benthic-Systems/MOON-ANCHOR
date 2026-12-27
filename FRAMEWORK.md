@@ -601,6 +601,8 @@ releases.
 
 ### Decision gates (complete through `v1.13.0`)
 
+The proposed `v1.14.0` adds Doctor diagnostics and Workbench project management. Release approval remains pending.
+
 1. **Distribution authorization:** resolved for `v1.0.0` on 2026-12-19 and
    recorded in `SCOPE.md`; the live Record acceptance checks passed
    (`docs/acceptance-record.md`). Publishing stays gated by
@@ -658,9 +660,7 @@ releases.
   splash assets bundled), `v1.11.0` added the desktop mod manager window
   (`moonanchor gui`, the default no-argument standalone launch) while
   keeping the terminal menu, and `v1.12.0` added verified application
-  self-updates and backup-preserving in-place mod updates. The self-owned
-  Unreal sample project remains future work
-  behind `ARCHITECTURE.md`.
+  self-updates and backup-preserving in-place mod updates. The self-owned Unreal sample is available in `examples/unreal-sample`.
 
 Current priorities, the full-release validation milestone, and optional future
 work are tracked in [ROADMAP.md](ROADMAP.md).

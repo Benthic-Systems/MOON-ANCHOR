@@ -115,7 +115,7 @@ class ReleaseMetadataTests(unittest.TestCase):
         self.assertIn(f"currently `{version}`", api)
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertRegex(
-            readme, rf"(?:Alpha|Beta|Stable) \(`v{re.escape(version)}`\)"
+            readme, rf"(?:Alpha|Beta|Stable|Release candidate) \(`v{re.escape(version)}`\)"
         )
         scope = (ROOT / "SCOPE.md").read_text(encoding="utf-8")
         self.assertIn(f"`v{version}`", scope)
@@ -268,7 +268,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
             "tools/release_notes.py",
             "SHA256SUMS",
             "SHA256SUMS-windows-exe",
-            "pyinstaller==6.22.3",
+            "tools/setup_windows_python.ps1",
+            "tools/windows-build-requirements.txt",
             "tools/fetch_repak.py",
             "tools/build_windows_exe.py",
             "--repak-dir build\\repak",
@@ -298,7 +299,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
             "python -B tools/verify_sdist.py dist",
             "python -B tools/verify_wheel.py dist",
             "windows-exe:",
-            'pyinstaller==6.22.3',
+            'tools/setup_windows_python.ps1',
+            'tools/windows-build-requirements.txt',
             "tools/fetch_repak.py",
             "tools/build_windows_exe.py",
             "--repak-dir build\\repak",
@@ -311,6 +313,14 @@ class ReleaseWorkflowTests(unittest.TestCase):
         ):
             with self.subTest(needle=needle):
                 self.assertIn(needle, tests_workflow)
+        requirements = (ROOT / "tools" / "windows-build-requirements.txt").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("pyinstaller==6.22.3", requirements.splitlines())
+        bootstrap = (ROOT / "tools" / "setup_windows_python.ps1").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("952f83b16f7e8023bac5e1c48dba9e4c1b9a14d63341eb5433c05869093acb97", bootstrap)
         self.assertNotIn('node-version: "20"', tests_workflow)
 
     def test_workflow_actions_are_pinned_to_commit_shas(self):

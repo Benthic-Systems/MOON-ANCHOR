@@ -1,7 +1,7 @@
 # MOON ANCHOR scope and boundaries
 
 MOON ANCHOR is a local-first, declarative content modding framework for
-Fate/EXTRA Record and compatible Unreal Engine 4 titles. It is a `v1.13.0`
+Fate/EXTRA Record and compatible Unreal Engine 4 titles. It is a proposed `v1.14.0`
 framework core plus an offline browser AP planner.
 
 ## In scope now
@@ -66,6 +66,9 @@ framework core plus an offline browser AP planner.
   verified remote bundle downloads (offline by default), a generated
   script-free static catalog browser page, plus optional bundle SHA-256
   pinning on install.
+- The Windows archive requires supported Windows 10 or 11 x64 and the
+  official Microsoft Visual C++ v14 x64 Redistributable. Microsoft runtime
+  DLLs are supplied by the target system.
 - An optional Windows standalone executable archive with reproducible
   same-toolchain builds (seeded PyInstaller hash/epoch and deterministic ZIP
   metadata), built and smoke-tested in CI from the same Python package; the
@@ -94,15 +97,20 @@ framework core plus an offline browser AP planner.
   bytecode, compression/encryption, or engine compatibility.
 - The core package stays stdlib-only. Optional adapters may invoke external
   tools.
-- No encryption keys, extracted game assets, decompiled scripts, or build
-  caches are committed.
+- The repository checkout retains planner reference artwork and data in
+  `data/ap-planner` and `tools/ap-planner`. These reference trees are excluded
+  from Git source archives and Python source distributions. Their presence in
+  a checkout does not establish redistribution rights. Do not distribute
+  extracted game assets, encryption keys, decompiled scripts, or build caches
+  in release packages.
 - Build and package steps write only to user-selected output/staging paths.
   Game files are written only by an explicit install step, which is dry-run
   by default and keeps backups and an uninstall record. Applying install or
   uninstall changes refuses while a visible process is running from the game
   root.
-- Base game assets are never bundled inside a distributed mod package or
-  framework release. Bundle archive members are validated and never extracted
+- Base game assets must not be bundled inside a distributed mod package or
+  framework release. Planner reference material retained in the checkout is
+  outside the scoped release archives. Bundle archive members are validated and never extracted
   to caller-controlled paths; the contained patch pak is re-verified with
   `repak` before apply.
 
@@ -146,3 +154,6 @@ separately and are not committed to the repository.
 - Game builds or engine versions outside the documented Fate/EXTRA Record demo
   layout and verified formats remain unverified; integration requires a
   supported route or written permission and safe, authorized validation.
+The proposed 1.14.0 release remains subject to confirmation of distribution
+authorization for the same scope and route. This preparation does not extend
+the recorded authorization.

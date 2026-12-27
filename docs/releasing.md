@@ -20,9 +20,10 @@ The live check runbook and evidence template live in
 2. **Verification:** the full Python suite and site/planner tests pass, and the
    live Record acceptance check status is recorded. Automated tests use
    synthetic fixtures and never modify an installed game.
-3. **Clean repository:** no encryption keys, extracted game assets, decompiled
-   scripts, private paths, or build caches are committed. Core stays
-   stdlib-only.
+3. **Clean release scope:** exclude retained planner reference material from
+   release archives and check all packages for extracted game assets, keys,
+   decompiled scripts, private paths and build caches. Core stays stdlib-only.
+   Confirm distribution rights for each included runtime.
 4. **Release notes:** `moonanchor.__version__`, `CHANGELOG.md` (new section
    at the top), `API.md`, `README.md`, and `SCOPE.md` agree on the version.
 
@@ -42,11 +43,47 @@ and `PYPI_AUTHORIZED=true` only after the PyPI trusted publisher is configured
 uploads the workflow artifacts, but does not create a GitHub Release or
 publish to PyPI.
 
+## Source archive scope
+
+Git source archives omit `data/ap-planner` and `tools/ap-planner` through
+`export-ignore`. These directories contain planner reference data and artwork
+whose release distribution rights require separate confirmation. The Python
+source distribution also prunes these directories. The files remain in the
+repository checkout. The website build and deployment use the checkout and
+are unchanged.
+
+The exported source can build the Python package and Windows standalone.
+The Windows builder includes version-matched libffi and OpenSSL notices from
+`licenses/` and rejects unrecognized DLL hashes. CI uses CPython 3.12.16 from
+Python standalone 20261201, verified against archive SHA-256
+`952f83b16f7e8023bac5e1c48dba9e4c1b9a14d63341eb5433c05869093acb97`.
+The libffi 3.8.2 license comes from the upstream v3.8.2 tag and the OpenSSL
+3.5.10 license and copyright lines from the openssl-3.5.10 tag.
+
+The Windows archive requires supported Windows 10 or 11 x64 and the official
+Microsoft Visual C++ v14 x64 Redistributable, version 14.44.35211.0 or newer.
+The PyInstaller spec leaves Windows API sets, UCRT and VC runtime files to
+the target system. The builder checks for those filenames and Microsoft
+version metadata. See [runtime guidance](../licenses/microsoft/REDISTRIBUTION.md).
+A different Python distribution requires verification of its DLL versions,
+provenance and notices. Test on a clean supported Windows system with the
+official prerequisite installed and without Python before publication. Test
+the missing-prerequisite experience separately. The build-host smoke test
+cannot establish either result.
+It does not contain the planner inputs needed for the website and planner
+builds or their tests. Use an authorized full checkout for those checks.
+GitHub-generated source archives follow the committed Git attributes.
+This does not restrict repository access, affect clones, or change older
+archives. Confirm repository visibility and distribution rights before any
+publication. Preserve the license notices for material included in packages.
+
 ## Cut a release
 
 1. Bump `__version__` in `moonanchor/__init__.py` and update the version
-   references in `API.md`, `README.md`, `SCOPE.md`,
-   `tools/website/landing.html`, and `CHANGELOG.md`.
+   references in `API.md`, `README.md`, `SCOPE.md`, and `CHANGELOG.md`.
+   Keep the candidate and latest published stable versions distinct. Update
+   the website version and its tests only after publication is authorized
+   and the release is available. A website change on main triggers Pages.
 2. Run the full checks:
 
    ```powershell
@@ -100,7 +137,7 @@ When `RELEASE_AUTHORIZED` is `true` and the `release` environment approves the
 deployment, the `publish` job creates the GitHub Release with those assets,
 including `moonanchor-<version>-win64.zip`, the stable `moonanchor-win64.zip`
 alias, and `SHA256SUMS-windows-exe` covering both names. The Windows archive
-includes `moonanchor.exe`, bundled pinned `repak.exe` and licenses, and
+includes `moonanchor.exe`, project and Python license notices, bundled pinned `repak.exe` and its licenses, and
 `QUICKSTART.txt`. Otherwise the artifacts remain available from the workflow
 run only. PyPI publishing is optional and disabled by default; it is a
 separate job with its own authorization that runs only after the GitHub

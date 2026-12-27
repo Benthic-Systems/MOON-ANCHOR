@@ -10,7 +10,8 @@ from moonanchor import LoadedMod, ContentRecord
 
 ## Version
 
-- `moonanchor.__version__` - package version string (currently `1.13.0`).
+- `moonanchor.__version__` - package version string (currently `1.14.0`,
+  the proposed release candidate).
 - `moonanchor.API_VERSION` - adapter contract version (currently `1`).
 
 ## Stability policy

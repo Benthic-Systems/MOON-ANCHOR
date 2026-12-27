@@ -33,6 +33,17 @@ class WindowsExeBuildTests(unittest.TestCase):
         cls.verify_tool = load_tool(
             "moonanchor_verify_windows_exe", "verify_windows_exe.py"
         )
+        license_patch = mock.patch.object(
+            cls.build_tool, "_python_license_source", return_value=ROOT / "LICENSE"
+        )
+        license_patch.start()
+        cls.addClassCleanup(license_patch.stop)
+        notices_patch = mock.patch.object(cls.build_tool, "_stage_runtime_notices")
+        notices_patch.start()
+        cls.addClassCleanup(notices_patch.stop)
+        runtime_patch = mock.patch.object(cls.build_tool, "_verify_external_runtime")
+        runtime_patch.start()
+        cls.addClassCleanup(runtime_patch.stop)
 
     def test_deterministic_archive_uses_fixed_metadata_and_sorted_names(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -265,13 +276,11 @@ class WindowsExeBuildTests(unittest.TestCase):
                 archive, checksum = self.build_tool.build_windows_exe(output)
             self.assertEqual(seen["env"]["PYTHONHASHSEED"], "0")
             self.assertEqual(seen["env"]["SOURCE_DATE_EPOCH"], "1766188800")
-            self.assertNotIn("--exclude-module", seen["command"])
-            self.assertIn("--add-data", seen["command"])
-            data_arg = seen["command"][
-                seen["command"].index("--add-data") + 1
-            ]
-            self.assertTrue(data_arg.endswith("moonanchor/assets"))
-            self.assertIn("moonanchor", data_arg)
+            self.assertEqual(
+                Path(seen["env"]["PYINSTALLER_CONFIG_DIR"]).name, "pyinstaller-cache"
+            )
+            self.assertEqual(seen["command"][-1], str(self.build_tool.WINDOWS_SPEC))
+            self.assertNotIn("--onefile", seen["command"])
             self.assertEqual(
                 archive.name,
                 f"moonanchor-{moonanchor.__version__}-win64.zip",
@@ -471,6 +480,8 @@ class WindowsExeBuildTests(unittest.TestCase):
             with zipfile.ZipFile(archive) as handle:
                 names = handle.namelist()
                 self.assertIn(f"{top}/QUICKSTART.txt", names)
+                self.assertEqual(handle.read(f"{top}/LICENSE.txt"), (ROOT / "LICENSE").read_bytes())
+                self.assertEqual(handle.read(f"{top}/licenses/python/LICENSE.txt"), (ROOT / "LICENSE").read_bytes())
                 self.assertIn(f"{top}/repak.exe", names)
                 self.assertEqual(
                     handle.read(f"{top}/repak.exe"), payloads["repak.exe"]

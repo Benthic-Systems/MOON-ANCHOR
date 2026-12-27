@@ -12,6 +12,8 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+from windows_runtime_policy import is_prerequisite
 _VERSION_RE = re.compile(r"^moonanchor-([^-]+)-win64\.zip$")
 _EXPECTED_VALIDATE = "Valid format 1.0.0; checked 1 content file(s)"
 _EXPECTED_REPAK_VERSION = "repak_cli 0.2.3"
@@ -56,6 +58,8 @@ def _safe_members(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
             or any(part in ("", ".", "..") for part in name.split("/"))
         ):
             raise WindowsExeVerifyError(f"unsafe archive member: {name!r}")
+        if is_prerequisite(name):
+            raise WindowsExeVerifyError(f"bundled Windows prerequisite: {name!r}")
         if name in seen:
             raise WindowsExeVerifyError(f"duplicate archive member: {name!r}")
         seen.add(name)

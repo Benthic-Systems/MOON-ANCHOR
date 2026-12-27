@@ -35,7 +35,8 @@ validates, builds, and installs them safely, and never executes mod content.
 
 ## Status
 
-Stable (`v1.13.0`). The user-local live Record acceptance checks passed: the
+Latest stable (`v1.13.0`). Release candidate (`v1.14.0`), pending approval.
+The user-local live Record acceptance checks passed: the
 title-flow DataTable patch-pak override and the loose `Script.uep` startup
 probe (see [docs/acceptance-record.md](docs/acceptance-record.md)). Valid
 `Script.uep` payload/script compatibility remains unverified. Distribution
@@ -59,8 +60,14 @@ Download
 [`moonanchor-win64.zip`](https://github.com/Benthic-Systems/MOON-ANCHOR/releases/latest/download/moonanchor-win64.zip)
 from the [latest release](https://github.com/Benthic-Systems/MOON-ANCHOR/releases/latest)
 (or the versioned `moonanchor-<version>-win64.zip`), verify it against
-`SHA256SUMS-windows-exe`, unzip it, and double-click `moonanchor.exe`. The
-archive includes the pinned `repak.exe` tool with its licenses and
+`SHA256SUMS-windows-exe`, unzip it, and double-click `moonanchor.exe`.
+
+The archive requires supported Windows 10 or 11 x64 and the Microsoft
+Visual C++ v14 x64 Redistributable version 14.44.35211.0 or newer. Obtain it
+directly from [Microsoft's supported downloads](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
+if needed. The archive does not include or install the redistributable.
+
+The archive includes the pinned `repak.exe` tool with its licenses and
 `QUICKSTART.txt`. The [project site](https://benthic-systems.github.io/MOON-ANCHOR/)
 also links the AP Planner, which runs directly in a browser with no
 installation.
@@ -131,7 +138,7 @@ and install it into a virtual environment:
 
 ```powershell
 python -m venv moonanchor-env
-.\moonanchor-env\Scripts\python -m pip install .\moonanchor-1.13.0-py3-none-any.whl
+.\moonanchor-env\Scripts\python -m pip install .\moonanchor-1.14.0-py3-none-any.whl
 .\moonanchor-env\Scripts\moonanchor --version
 ```
 

@@ -1,1 +1,7 @@
 recursive-include tools/website/test-fixtures *.json
+
+recursive-include licenses *
+
+# Keep planner reference material out of Python source distributions.
+prune data/ap-planner
+prune tools/ap-planner
