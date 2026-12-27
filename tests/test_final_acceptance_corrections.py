@@ -1,4 +1,4 @@
-"""Regressions for final M1-B acceptance findings (P1/P2 reliability)."""
+"""M1-B reliability regression tests."""
 from __future__ import annotations
 
 from dataclasses import asdict
@@ -41,7 +41,7 @@ from moonanchor.processes import (
 
 
 # ---------------------------------------------------------------------------
-# P1-1: Windows Job accounting structure
+# Windows Job accounting structure
 # ---------------------------------------------------------------------------
 
 class WindowsJobAccountingTests(unittest.TestCase):
@@ -169,7 +169,7 @@ class WindowsJobAccountingTests(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# P1-2 & P3: Credential redaction and long-secret truncation
+# Credential redaction and long-secret truncation
 # ---------------------------------------------------------------------------
 
 class CredentialAndLongSecretTests(unittest.TestCase):
@@ -316,7 +316,7 @@ class CredentialAndLongSecretTests(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# P2-3 & P2-4: Linux mapping-path cap and partial matches
+# Linux mapping-path cap and partial matches
 # ---------------------------------------------------------------------------
 
 class LinuxMappingTests(unittest.TestCase):
@@ -489,7 +489,7 @@ class LinuxMappingTests(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# P2-5: Pipe cleanup must fail closed
+# Pipe cleanup must fail closed
 # ---------------------------------------------------------------------------
 
 class PipeCleanupTests(unittest.TestCase):
@@ -599,7 +599,7 @@ class PipeCleanupTests(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# P2-6: Descendant verification outcomes (never accept uncertainty)
+# Descendant verification outcomes (never accept uncertainty)
 # ---------------------------------------------------------------------------
 
 class DescendantOutcomeTests(unittest.TestCase):

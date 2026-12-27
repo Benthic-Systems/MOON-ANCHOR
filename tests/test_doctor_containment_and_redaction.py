@@ -738,7 +738,7 @@ class NativeWindowsContainmentRegressionTests(unittest.TestCase):
 
 
 class FindingRemediationTests(unittest.TestCase):
-    """Deterministic regressions for P1-3..P2-8 remediation."""
+    """Deterministic containment and redaction regressions."""
 
     def test_suspended_child_owner_and_cleanup_failure_reporting(self):
         process = _FakeProcess(stdout=b"", stderr=b"")
