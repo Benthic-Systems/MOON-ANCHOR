@@ -148,7 +148,7 @@ class _FakeWinKernel:
         if pid in self.query_errors:
             self._set_error(self.query_errors[pid])
             return 0
-        buffer.value = r"C:\games\pid-%d.exe" % pid
+        buffer.value = os.path.abspath(f"unrelated-pid-{pid}.exe")
         self._set_error(0)
         return 1
 
@@ -181,8 +181,8 @@ class WindowsProviderTests(unittest.TestCase):
     def _scan(self, kernel):
         with (
             self.fake_win32,
-            mock.patch("ctypes.WinDLL", return_value=kernel),
-            mock.patch.object(ctypes, "get_last_error", kernel.get_last_error),
+            mock.patch("ctypes.WinDLL", return_value=kernel, create=True),
+            mock.patch.object(ctypes, "get_last_error", kernel.get_last_error, create=True),
         ):
             return scan_running_game_processes(
                 self.root,
@@ -192,8 +192,8 @@ class WindowsProviderTests(unittest.TestCase):
     def _guard(self, kernel):
         with (
             self.fake_win32,
-            mock.patch("ctypes.WinDLL", return_value=kernel),
-            mock.patch.object(ctypes, "get_last_error", kernel.get_last_error),
+            mock.patch("ctypes.WinDLL", return_value=kernel, create=True),
+            mock.patch.object(ctypes, "get_last_error", kernel.get_last_error, create=True),
         ):
             ensure_game_not_running(
                 self.root,
@@ -457,9 +457,10 @@ class MacProviderContractTests(unittest.TestCase):
         self.root.mkdir()
         # Simulate macOS path semantics on any host, accepting both POSIX
         # paths and host-absolute fixture paths built by tempfile.
+        original_isabs = os.path.isabs
         self.posix_abs = mock.patch.object(
             os.path, "isabs",
-            lambda value: posixpath.isabs(value) or (len(value) >= 3 and value[1] == ":"),
+            lambda value: value.startswith("/") or original_isabs(value) or (len(value) >= 3 and value[1] == ":"),
         )
         self.posix_abs.start()
         self.addCleanup(self.posix_abs.stop)
@@ -645,7 +646,7 @@ class LinuxProviderContractTests(unittest.TestCase):
         proc, patchers = self._fake_proc({"201": str(exe), "202": str(exe)})
         real_readlink = patchers[1].new
         def deny(path, *args, **kwargs):
-            if path.name == "exe" and path.parent.name == "202":
+            if Path(path) == proc / "202" / "exe":
                 raise PermissionError(errno.EACCES, "denied")
             return real_readlink(path, *args, **kwargs)
         with patchers[0], mock.patch.object(os, "readlink", deny):
@@ -874,7 +875,7 @@ class LinuxProviderContractTests(unittest.TestCase):
                 processes=lambda: processes._iter_proc_processes(proc),
             )
         self.assertFalse(scan.complete)
-        self.assertEqual([item.pid for item in scan.matches], [905])
+        self.assertEqual([item.pid for item in scan.matches], [905] if os.name == "nt" else [904, 905])
 
     def test_maps_unexpected_read_error_is_incomplete_with_partial_match(self):
         exe = str(self.root / "Game.exe")

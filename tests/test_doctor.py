@@ -486,7 +486,7 @@ class CacheIntegrityTests(DoctorTestCase):
 
     def test_inaccessible_blob_is_reported(self):
         self.write_asset()
-        real_read = Path.read_bytes
+        real_read = Path.open
         cache = self.cache
 
         def deny(path, *args, **kwargs):
@@ -498,7 +498,7 @@ class CacheIntegrityTests(DoctorTestCase):
                 raise PermissionError("denied")
             return real_read(path, *args, **kwargs)
 
-        with mock.patch.object(Path, "read_bytes", deny):
+        with mock.patch.object(Path, "open", deny):
             verification = AssetCache(self.cache).verify()
         self.assertEqual(
             verification.state_counts().get(BLOB_INACCESSIBLE), 1
@@ -615,7 +615,7 @@ class LocalStateTests(DoctorTestCase):
 
 
 class RuntimeTests(DoctorTestCase):
-    def test_running_game_degrades(self):
+    def test_running_game_blocks_readiness(self):
         self.write_cached_asset()
         with mock.patch.object(
             doctor_module, "_tool_version", return_value=("0.2.3", None)
@@ -624,9 +624,9 @@ class RuntimeTests(DoctorTestCase):
                 processes=lambda: ((4242, str(self.root / EXE)),)
             )
         item = self.check(report, CATEGORY_RUNTIME, "Game process")
-        self.assertEqual(item.status, STATUS_WARN)
+        self.assertEqual(item.status, STATUS_FAILED)
         self.assertIn("4242", item.detail)
-        self.assertEqual(report.readiness, READINESS_DEGRADED)
+        self.assertEqual(report.readiness, READINESS_NOT_READY)
 
     def test_incomplete_scan_is_degraded_and_keeps_partial_matches(self):
         self.write_cached_asset()
@@ -941,7 +941,7 @@ class BoundedSubprocessStressTests(_ContainedFakeProcessMixin, unittest.TestCase
         kernel.TerminateProcess.return_value = 1
         with (
             mock.patch.object(doctor_module.sys, "platform", "win32"),
-            mock.patch("ctypes.WinDLL", return_value=kernel),
+            mock.patch("ctypes.WinDLL", return_value=kernel, create=True),
             mock.patch.object(
                 doctor_module, "_windows_handle_exited", return_value=True,
             ) as exited,
@@ -956,7 +956,7 @@ class BoundedSubprocessStressTests(_ContainedFakeProcessMixin, unittest.TestCase
         kernel.TerminateProcess.return_value = 0
         with (
             mock.patch.object(doctor_module.sys, "platform", "win32"),
-            mock.patch("ctypes.WinDLL", return_value=kernel),
+            mock.patch("ctypes.WinDLL", return_value=kernel, create=True),
             mock.patch.object(
                 doctor_module, "_windows_handle_exited", return_value=True,
             ),

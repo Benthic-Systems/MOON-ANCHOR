@@ -34,6 +34,9 @@ _LOCK_FILE = ".lock"
 _BLOBS_DIR = "blobs"
 _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
 _MAX_INDEX_BYTES = 64 * 1024 * 1024
+_VERIFY_CHUNK_BYTES = 64 * 1024
+_VERIFY_CACHE_BYTES = 8 * 1024 * 1024
+_VERIFY_CACHE_ITEM_BYTES = 1024 * 1024
 _THREAD_LOCK = threading.RLock()
 _LOCK_TIMEOUT = 30.0
 BLOB_VALID = "valid"
@@ -230,7 +233,8 @@ class AssetCache:
         if not self._index_path.exists():
             return {"version": _INDEX_VERSION, "assets": {}}
         try:
-            raw = self._index_path.read_bytes()
+            with self._index_path.open("rb") as handle:
+                raw = handle.read(_MAX_INDEX_BYTES + 1)
         except OSError as exc:
             raise CacheError(f"cannot read cache index {self._index_path}: {exc}") from exc
         if len(raw) > _MAX_INDEX_BYTES:
@@ -270,7 +274,7 @@ class AssetCache:
             size = file_record.get("size")
             if not isinstance(file_digest, str) or not _SHA256_RE.fullmatch(file_digest):
                 raise CacheError(f"invalid file digest for {asset_path!r}")
-            if not _is_int(size) or size < 0:
+            if not _is_int(size) or not 0 <= size < 2**64:
                 raise CacheError(f"invalid file size for {asset_path!r}")
             total += size
         if record.get("size") != total:
@@ -369,7 +373,7 @@ class AssetCache:
         return bundle
 
 
-    def _verify_blob(self, digest: str, size: int) -> CacheBlobReport:
+    def _verify_blob(self, digest: str, size: int, consume=None) -> CacheBlobReport:
         blob_path = self._blob_path(digest)
         try:
             if blob_path.is_symlink():
@@ -394,17 +398,29 @@ class AssetCache:
                 BLOB_CORRUPT,
                 f"size mismatch: metadata {size}, file {info.st_size}",
             )
+        hasher = hashlib.sha256()
+        count = 0
         try:
-            data = blob_path.read_bytes()
+            with blob_path.open("rb") as handle:
+                while True:
+                    chunk = handle.read(min(_VERIFY_CHUNK_BYTES, size + 1 - count))
+                    if not chunk:
+                        break
+                    count += len(chunk)
+                    if count > size:
+                        break
+                    hasher.update(chunk)
+                    if consume is not None:
+                        consume(chunk)
         except OSError as exc:
             return CacheBlobReport(
                 digest, size, BLOB_INACCESSIBLE, f"cannot read blob: {exc}"
             )
-        if len(data) != size:
+        if count != size:
             return CacheBlobReport(
                 digest, size, BLOB_CORRUPT, "read size does not match metadata"
             )
-        if hashlib.sha256(data).hexdigest() != digest:
+        if hasher.hexdigest() != digest:
             return CacheBlobReport(digest, size, BLOB_CORRUPT, "SHA-256 mismatch")
         return CacheBlobReport(digest, size, BLOB_VALID)
 
@@ -438,10 +454,22 @@ class AssetCache:
                     inconsistent.add(digest)
                 else:
                     sizes.setdefault(digest, size)
-        blobs = tuple(
-            self._verify_blob(digest, size)
-            for digest, size in sorted(sizes.items())
-        )
+        # Retain a bounded amount of verified data for shared small blobs.
+        # Larger blobs are streamed again into each bundle hash.
+        cached: dict[str, bytes] = {}
+        retained = 0
+        reports = []
+        for digest, size in sorted(sizes.items()):
+            capture = (bytearray() if size <= _VERIFY_CACHE_ITEM_BYTES
+                       and retained + size <= _VERIFY_CACHE_BYTES else None)
+            report = self._verify_blob(
+                digest, size, capture.extend if capture is not None else None
+            )
+            reports.append(report)
+            if report.state == BLOB_VALID and capture is not None:
+                cached[digest] = bytes(capture)
+                retained += size
+        blobs = tuple(reports)
         blob_states = {blob.digest: blob.state for blob in blobs}
         bundle_digest_mismatches = 0
         reconstruction_failures = 0
@@ -450,27 +478,34 @@ class AssetCache:
             details.append(
                 f"{len(inconsistent)} blob(s) have inconsistent size metadata"
             )
-        if all(blob.state == BLOB_VALID for blob in blobs):
-            for asset_path, record in index["assets"].items():
-                referenced = tuple(
-                    file_record["sha256"]
-                    for file_record in record["files"].values()
-                )
-                if any(
-                    blob_states.get(digest) != BLOB_VALID
-                    for digest in referenced
-                ):
-                    continue
-                try:
-                    self._read_record(asset_path, record)
-                except CacheError as exc:
-                    message = str(exc)
-                    if "bundle digest mismatch" in message:
-                        bundle_digest_mismatches += 1
-                    else:
-                        reconstruction_failures += 1
-                except (ContractError, OSError, ValueError):
-                    reconstruction_failures += 1
+        for asset_path, record in index["assets"].items():
+            referenced = tuple(
+                file_record["sha256"]
+                for file_record in record["files"].values()
+            )
+            if any(
+                digest in inconsistent or blob_states.get(digest) != BLOB_VALID
+                for digest in referenced
+            ):
+                continue
+            hasher = hashlib.sha256()
+            valid = True
+            for file_path, file_record in sorted(record["files"].items()):
+                encoded = file_path.encode("utf-8")
+                hasher.update(len(encoded).to_bytes(4, "big"))
+                hasher.update(encoded)
+                size = file_record["size"]
+                hasher.update(size.to_bytes(8, "big"))
+                digest = file_record["sha256"]
+                if digest in cached:
+                    hasher.update(cached[digest])
+                elif self._verify_blob(digest, size, hasher.update).state != BLOB_VALID:
+                    valid = False
+                    break
+            if not valid:
+                reconstruction_failures += 1
+            elif hasher.hexdigest() != record["digest"]:
+                bundle_digest_mismatches += 1
         if bundle_digest_mismatches:
             details.append(
                 f"{bundle_digest_mismatches} bundle digest mismatch(es)"

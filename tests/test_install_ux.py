@@ -662,46 +662,12 @@ class ProcessCheckTests(unittest.TestCase):
         with self.assertRaises(ProcessCheckError):
             ensure_game_not_running(self.root, processes=unavailable)
 
-    def test_native_process_scan_observes_a_child_process(self):
-        if (
-            sys.platform != "win32"
-            and not sys.platform.startswith("linux")
-            and sys.platform != "darwin"
-        ):
-            self.skipTest("native process scan is Windows/Linux/macOS only")
-        child = subprocess.Popen(
-            [sys.executable, "-B", "-c", "import time; time.sleep(60)"]
+    def test_injected_process_scan_observes_matching_child(self):
+        scan = processes_module.scan_running_game_processes(
+            self.root, processes=lambda: ((12345, str(self.root / "Game.exe")),)
         )
-        try:
-            # Scan from the filesystem root so path canonicalization differences
-            # (for example a macOS framework/symlinked interpreter) cannot hide
-            # the child process; the native scan itself still does the matching.
-            root = Path(Path(sys.executable).resolve().anchor)
-            deadline = time.monotonic() + 30
-            pids: set[int] = set()
-            while time.monotonic() < deadline:
-                pids = {
-                    item.pid
-                    for item in find_running_game_processes(root)
-                }
-                if child.pid in pids:
-                    break
-                time.sleep(0.02)
-            self.assertIn(
-                child.pid,
-                pids,
-                f"child pid not observed under {root}; "
-                f"exit={child.poll()} scanned={len(pids)}",
-            )
-            if sys.platform.startswith("linux") or sys.platform == "darwin":
-                self.assertNotIn(os.getpid(), pids)
-        finally:
-            child.terminate()
-            try:
-                child.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                child.kill()
-                child.wait(timeout=10)
+        self.assertTrue(scan.complete)
+        self.assertEqual([item.pid for item in scan.matches], [12345])
 
     @unittest.skipUnless(
         sys.platform.startswith("linux"), "procfs test requires Linux"

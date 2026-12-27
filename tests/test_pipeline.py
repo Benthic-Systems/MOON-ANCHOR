@@ -889,7 +889,7 @@ class CliPipelineTests(unittest.TestCase):
         # into the real CLI guard path; never via an environment variable.
         bootstrap = (
             "import moonanchor.cli as cli, moonanchor.processes as processes; "
-            "processes.iter_running_processes = lambda: (); "
+            "processes.iter_running_processes = lambda **kwargs: (); "
             "raise SystemExit(cli.main(%r))" % (list(arguments),)
         )
         return subprocess.run(

@@ -1169,7 +1169,7 @@ def _posix_group_members(
                     members.append(pid)
             except ValueError:
                 return False, ()
-        return True, tuple(members)
+        return True, tuple(sorted(members))
     # macOS and other POSIX hosts: signal 0 probes group existence directly.
     try:
         os.killpg(leader, 0)
@@ -2054,6 +2054,8 @@ def _measure_directory(
     complete = True
     reasons: list[str] = []
     try:
+        if root.is_symlink() or root.is_junction():
+            return 0, False, "state directory is a link or junction"
         for dirpath, dirnames, filenames in os.walk(
             root, onerror=lambda exc: reasons.append(_bounded(exc, env=env)), followlinks=False
         ):
@@ -2061,7 +2063,7 @@ def _measure_directory(
             for name in dirnames:
                 candidate = Path(dirpath) / name
                 try:
-                    if candidate.is_symlink():
+                    if candidate.is_symlink() or candidate.is_junction():
                         continue
                     retained_dirs.append(name)
                 except OSError as exc:
@@ -2071,7 +2073,7 @@ def _measure_directory(
             for filename in filenames:
                 path = Path(dirpath) / filename
                 try:
-                    if path.is_symlink():
+                    if path.is_symlink() or path.is_junction():
                         continue
                     info = path.stat()
                 except FileNotFoundError:
@@ -2408,10 +2410,10 @@ def _runtime_checks(context: _DoctorContext) -> list[DiagnosticCheck]:
             DiagnosticCheck(
                 CATEGORY_RUNTIME,
                 "Game process",
-                STATUS_WARN,
+                STATUS_FAILED,
                 f"running process(es): {pids}{more}; close the game before "
                 "installing or removing mods",
-                impact=IMPACT_OPTIONAL,
+                impact=IMPACT_REQUIRED,
             )
         ]
     return [

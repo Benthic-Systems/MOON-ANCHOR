@@ -76,7 +76,8 @@ class RealPosixContainmentTests(unittest.TestCase):
             "    os._exit(0)\n"
         )
         script = self.base / "probe.py"
-        script.write_text(code, encoding="utf-8")
+        script.write_text(f"#!{sys.executable}\n" + code, encoding="utf-8")
+        script.chmod(0o700)
         return script
 
     def _run(self, mode):

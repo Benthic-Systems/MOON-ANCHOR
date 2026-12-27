@@ -218,6 +218,8 @@ class HistoricalM1AFingerprintComparisonTests(unittest.TestCase):
         real_content = self.base / "real-content"
         real_content.mkdir()
         (real_content / "Script.uep").write_bytes(b"uep")
+        (real_content / "Paks").mkdir()
+        (real_content / "Paks" / "Record-WindowsNoEditor.pak").write_bytes(b"pak")
         content_dir = self.root / "Record" / "Content"
         import shutil
         shutil.rmtree(content_dir)

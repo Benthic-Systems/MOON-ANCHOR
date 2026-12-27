@@ -290,7 +290,33 @@ def _windows_handle_confirms_exit(kernel32, handle) -> bool:
     return int(code.value) != _WINDOWS_STILL_ACTIVE
 
 
-def _iter_windows_processes() -> Iterator[tuple[int, tuple[str, ...]]]:
+def _windows_root_names(root: Path) -> set[str] | None:
+    """Inventory names under the selected root for snapshot-name exclusions.
+
+    An incomplete inventory cannot establish that an inaccessible image is
+    unrelated. Never follow reparse points while collecting this evidence.
+    """
+    names: set[str] = set()
+    pending = [root]
+    try:
+        while pending:
+            with os.scandir(pending.pop()) as entries:
+                for entry in entries:
+                    info = entry.stat(follow_symlinks=False)
+                    if getattr(info, "st_file_attributes", 0) & 0x400 or entry.is_symlink():
+                        return None
+                    if entry.is_dir(follow_symlinks=False):
+                        pending.append(Path(entry.path))
+                    else:
+                        names.add(entry.name.casefold())
+    except OSError:
+        return None
+    return names
+
+
+def _iter_windows_processes(
+    game_root: Path | None = None,
+) -> Iterator[tuple[int, tuple[str, ...]]]:
     if sys.platform != "win32":
         return
     import ctypes
@@ -355,6 +381,25 @@ def _iter_windows_processes() -> Iterator[tuple[int, tuple[str, ...]]]:
         unexpected: list[str] = []
         truncated = False
         corroboration_incomplete = False
+        root_names: set[str] | None = None
+        inventory_attempted = False
+
+        def unrelated_snapshot_name() -> bool:
+            nonlocal root_names, inventory_attempted
+            name = entry.szExeFile
+            if (game_root is None or not isinstance(name, str) or not name
+                    or len(name) >= 259 or any(c in name for c in "\\/:\0")):
+                return False
+            # Windows documents System and CSRSS as access-denied cases.
+            # Names alone are insufficient because another image can share
+            # the same basename.
+            if name.casefold() not in {"system", "csrss.exe"}:
+                return False
+            if not inventory_attempted:
+                inventory_attempted = True
+                root_names = _windows_root_names(game_root)
+            return root_names is not None and name.casefold() not in root_names
+
         while True:
             pid = int(entry.th32ProcessID)
             if pid:
@@ -383,7 +428,8 @@ def _iter_windows_processes() -> Iterator[tuple[int, tuple[str, ...]]]:
                             # termination; otherwise the image is uncertain.
                             if not _windows_handle_confirms_exit(kernel32, handle):
                                 if error == _WINDOWS_ERROR_ACCESS_DENIED:
-                                    inaccessible += 1
+                                    if not unrelated_snapshot_name():
+                                        inaccessible += 1
                                 else:
                                     unexpected.append(
                                         f"pid {pid}: image query failed (error {error})"
@@ -393,8 +439,10 @@ def _iter_windows_processes() -> Iterator[tuple[int, tuple[str, ...]]]:
                 else:
                     error = ctypes.get_last_error()
                     if error == _WINDOWS_ERROR_ACCESS_DENIED:
-                        # The process stayed alive but cannot be opened.
-                        inaccessible += 1
+                        # Snapshot names can exclude an unrelated image only
+                        # when a complete root inventory rules out its name.
+                        if not unrelated_snapshot_name():
+                            inaccessible += 1
                     else:
                         outcome = _windows_corroborate_exit(kernel32, pid, error)
                         if outcome == _WINDOWS_EXIT_INCOMPLETE:
@@ -737,32 +785,31 @@ def _iter_proc_processes(
                 candidates.append(value)
 
         exe_target: str | None = None
+        incomplete_reason: str | None = None
         try:
             exe_target = os.readlink(entry / "exe")
         except (FileNotFoundError, ProcessLookupError) as exc:
             if _proc_entry_exists(entry):
-                raise ProcessScanIncomplete(
+                incomplete_reason = (
                     f"cannot inspect process {pid}: exe link missing while "
                     "the process still exists"
-                ) from exc
-            continue
+                )
+            else:
+                continue
         except OSError as exc:
-            raise ProcessScanIncomplete(
-                f"cannot inspect process {pid}: {exc}"
-            ) from exc
+            incomplete_reason = f"cannot inspect process {pid}: {exc}"
         if exe_target is not None:
             suffix = " (deleted)"
             if exe_target.endswith(suffix):
                 exe_target = exe_target[: -len(suffix)]
             add(exe_target)
-        incomplete_reason: str | None = None
         cmdline: bytes | None = None
         try:
             cmdline = _read_proc_file(
                 entry / "cmdline", 64 * 1024, entry=entry
             )
         except ProcessScanIncomplete as exc:
-            incomplete_reason = str(exc)
+            incomplete_reason = incomplete_reason or str(exc)
         if cmdline is not None and _is_wine_or_proton_process(exe_target, cmdline):
             if cmdline:
                 for candidate in _extract_cmdline_paths(cmdline):
@@ -793,11 +840,11 @@ def _iter_proc_processes(
 
 
 def iter_running_processes(
-    proc_root: Path | None = None,
+    proc_root: Path | None = None, *, game_root: Path | None = None,
 ) -> Iterator[tuple[int, tuple[str, ...]]]:
     """Yield ``(pid, candidate_paths)`` entries visible to this process."""
     if sys.platform == "win32":
-        yield from _iter_windows_processes()
+        yield from _iter_windows_processes(game_root)
     elif sys.platform.startswith("linux"):
         yield from _iter_proc_processes(
             Path("/proc") if proc_root is None else proc_root
@@ -847,7 +894,10 @@ def scan_running_game_processes(
     root_key = _normalize_path(game_root)
     # Production guards always call the actual configured platform provider;
     # tests inject an explicit provider via the ``processes`` argument.
-    provider = iter_running_processes if processes is None else processes
+    if processes is None and sys.platform == "win32":
+        provider = lambda: iter_running_processes(game_root=Path(root_key))
+    else:
+        provider = iter_running_processes if processes is None else processes
     matches: list[RunningProcess] = []
     seen_pids: set[int] = set()
     incomplete: str | None = None

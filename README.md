@@ -155,6 +155,8 @@ requests, and it prints only whether the pak encryption key is configured -
 never the key. The summary is one of ready, degraded, not-ready, or
 undetermined; the exit status is `1` for not-ready or undetermined and `0`
 for ready or degraded.
+An identified running game makes readiness not-ready and returns exit status
+`1`.
 
 Use `--game-root`, `--state-dir`, and `--repak` to point it at explicit
 locations. Detecting an installation does not verify compatibility with the

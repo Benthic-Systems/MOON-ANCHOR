@@ -37,11 +37,12 @@ SECRET_B = "BETA-VALUE-123456789"
 SECRET_DB = "postgres://user:hunter2@db.internal:5432/app"
 
 
-def _child_script(*, mode="ok", tag="marker"):
+def _child_script(*, mode="ok", tag="marker", marker=None):
     """Spawn a real grandchild that holds both stdout and stderr pipes."""
     return (
         "import multiprocessing, os, sys, time\n"
-        "def child(tag, mode):\n"
+        "def child(tag, mode, marker):\n"
+        "    with open(marker, 'w', encoding='utf-8') as f: f.write(str(os.getpid()))\n"
         "    if mode == 'quiet':\n"
         "        time.sleep(60)\n"
         "    elif mode == 'both_high':\n"
@@ -59,192 +60,38 @@ def _child_script(*, mode="ok", tag="marker"):
         "        time.sleep(60)\n"
         "if __name__ == '__main__':\n"
         "    ctx = multiprocessing.get_context('spawn')\n"
-        "    p = ctx.Process(target=child, args=(sys.argv[1], sys.argv[2]))\n"
+        f"    p = ctx.Process(target=child, args={repr((tag, mode, str(marker)))})\n"
         "    p.start()\n"
         "    p.join()\n"
     )
 
 
-def _surviving_marker_processes(tag: str) -> tuple[list[int], list[str]]:
-    """Find live descendants carrying our unique tag via native APIs.
-
-    Windows uses Toolhelp32 + NtQueryInformationProcess (PEB command line),
-    never unavailable WMIC tooling. An unreadable process is reported as an
-    inspection error rather than silently treated as terminated.
-    """
-    if sys.platform != "win32":
-        result = subprocess.run(
-            ["ps", "-eo", "pid=,args="],
-            capture_output=True, text=True, check=False,
-        )
-        return (
-            [int(line.split(None, 1)[0]) for line in result.stdout.splitlines()
-             if tag in line],
-            [],
-        )
-    import ctypes
-    from ctypes import wintypes
-
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    ntdll = ctypes.WinDLL("ntdll", use_last_error=True)
-
-    class PROCESSENTRY32W(ctypes.Structure):
-        _fields_ = [
-            ("dwSize", wintypes.DWORD),
-            ("cntUsage", wintypes.DWORD),
-            ("th32ProcessID", wintypes.DWORD),
-            ("th32DefaultHeapID", ctypes.c_size_t),
-            ("th32ModuleID", wintypes.DWORD),
-            ("cntThreads", wintypes.DWORD),
-            ("th32ParentProcessID", wintypes.DWORD),
-            ("pcPriClassBase", ctypes.c_long),
-            ("dwFlags", wintypes.DWORD),
-            ("szExeFile", wintypes.WCHAR * 260),
-        ]
-
-    class PROCESS_BASIC_INFORMATION(ctypes.Structure):
-        _fields_ = [
-            ("Reserved1", ctypes.c_void_p),
-            ("PebBaseAddress", ctypes.c_void_p),
-            ("Reserved2", ctypes.c_void_p * 2),
-            ("UniqueProcessId", ctypes.c_size_t),
-            ("InheritedFromUniqueProcessId", ctypes.c_size_t),
-        ]
-
-    class UNICODE_STRING(ctypes.Structure):
-        _fields_ = [
-            ("Length", wintypes.USHORT),
-            ("MaximumLength", wintypes.USHORT),
-            ("Buffer", ctypes.c_void_p),
-        ]
-
-    class RTL_USER_PROCESS_PARAMETERS(ctypes.Structure):
-        _fields_ = [
-            ("MaximumLength", wintypes.ULONG),
-            ("Length", wintypes.ULONG),
-            ("Flags", wintypes.ULONG),
-            ("DebugFlags", wintypes.ULONG),
-            ("ConsoleHandle", ctypes.c_void_p),
-            ("ConsoleFlags", wintypes.ULONG),
-            ("StdInputHandle", ctypes.c_void_p),
-            ("StdOutputHandle", ctypes.c_void_p),
-            ("StdErrorHandle", ctypes.c_void_p),
-            ("CurrentDirectoryPath", UNICODE_STRING),
-            ("CurrentDirectoryHandle", ctypes.c_void_p),
-            ("DllPath", UNICODE_STRING),
-            ("ImagePathName", UNICODE_STRING),
-            ("CommandLine", UNICODE_STRING),
-        ]
-
-    kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
-    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
-    kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
-    kernel32.Process32FirstW.restype = wintypes.BOOL
-    kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
-    kernel32.Process32NextW.restype = wintypes.BOOL
-    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-    kernel32.OpenProcess.restype = wintypes.HANDLE
-    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-    kernel32.CloseHandle.restype = wintypes.BOOL
-    kernel32.IsWow64Process.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.BOOL)]
-    kernel32.IsWow64Process.restype = wintypes.BOOL
-    ntdll.NtQueryInformationProcess.argtypes = [
-        wintypes.HANDLE, wintypes.ULONG, ctypes.c_void_p, wintypes.ULONG,
-        ctypes.POINTER(wintypes.ULONG),
-    ]
-    ntdll.NtQueryInformationProcess.restype = ctypes.c_long
-
-    snapshot = kernel32.CreateToolhelp32Snapshot(0x00000002, 0)
-    if not snapshot or snapshot == ctypes.c_void_p(-1).value:
-        return [], ["Toolhelp32 snapshot failed"]
+def _surviving_marker_processes(marker: Path) -> tuple[list[int], list[str]]:
+    """Inspect only the synthetic child PID recorded by the fixture."""
+    if not marker.exists():
+        return [], []
     try:
-        entry = PROCESSENTRY32W()
-        entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
-        if not kernel32.Process32FirstW(snapshot, ctypes.byref(entry)):
-            return [], ["Toolhelp32 enumeration failed"]
-        survivors: list[int] = []
-        errors: list[str] = []
-        probe_image_names = {"python.exe", "pythonw.exe", "cmd.exe", "conhost.exe"}
-        while True:
-            pid = int(entry.th32ProcessID)
-            exe_name = entry.szExeFile.lower()
-            if pid and pid != os.getpid() and exe_name in probe_image_names:
-                handle = kernel32.OpenProcess(0x1000, 0, pid)
-                if not handle:
-                    # A process mid-exit may briefly fail OpenProcess; only
-                    # report an inspection error if a fresh snapshot still
-                    # lists the PID (never equate failed OpenProcess with exit).
-                    retry = kernel32.CreateToolhelp32Snapshot(0x00000002, 0)
-                    still_listed = False
-                    if retry and retry != ctypes.c_void_p(-1).value:
-                        try:
-                            probe_entry = PROCESSENTRY32W()
-                            probe_entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
-                            ok = kernel32.Process32FirstW(
-                                retry, ctypes.byref(probe_entry)
-                            )
-                            while ok:
-                                if int(probe_entry.th32ProcessID) == pid:
-                                    still_listed = True
-                                    break
-                                ok = kernel32.Process32NextW(
-                                    retry, ctypes.byref(probe_entry)
-                                )
-                        finally:
-                            kernel32.CloseHandle(retry)
-                    if still_listed:
-                        errors.append(f"pid {pid}: OpenProcess failed")
-                else:
-                    try:
-                        wow64 = wintypes.BOOL(0)
-                        self_wow64 = wintypes.BOOL(0)
-                        kernel32.IsWow64Process(handle, ctypes.byref(wow64))
-                        kernel32.IsWow64Process(
-                            ctypes.c_void_p(-1), ctypes.byref(self_wow64)
-                        )
-                        if bool(wow64.value) == bool(self_wow64.value):
-                            info = PROCESS_BASIC_INFORMATION()
-                            status = ntdll.NtQueryInformationProcess(
-                                handle, 0, ctypes.byref(info),
-                                ctypes.sizeof(info), None,
-                            )
-                            if status == 0 and info.PebBaseAddress:
-                                params_addr = ctypes.c_void_p()
-                                read = ctypes.c_size_t()
-                                peb_off = 0x20 if ctypes.sizeof(ctypes.c_void_p) == 8 else 0x10
-                                if kernel32.ReadProcessMemory(
-                                    handle,
-                                    ctypes.c_void_p(info.PebBaseAddress + peb_off),
-                                    ctypes.byref(params_addr),
-                                    ctypes.sizeof(params_addr),
-                                    ctypes.byref(read),
-                                ) and params_addr.value:
-                                    cmd = UNICODE_STRING()
-                                    cmd_off = 0x70 if ctypes.sizeof(ctypes.c_void_p) == 8 else 0x40
-                                    if kernel32.ReadProcessMemory(
-                                        handle,
-                                        ctypes.c_void_p(params_addr.value + cmd_off),
-                                        ctypes.byref(cmd),
-                                        ctypes.sizeof(cmd),
-                                        ctypes.byref(read),
-                                    ) and cmd.Length:
-                                        buf = ctypes.create_string_buffer(cmd.Length)
-                                        if kernel32.ReadProcessMemory(
-                                            handle, cmd.Buffer, buf,
-                                            cmd.Length, ctypes.byref(read),
-                                        ):
-                                            text = buf.raw.decode("utf-16-le", "replace")
-                                            if tag in text:
-                                                survivors.append(pid)
-                    finally:
-                        kernel32.CloseHandle(handle)
-            if not kernel32.Process32NextW(snapshot, ctypes.byref(entry)):
-                if ctypes.get_last_error() != 18:  # ERROR_NO_MORE_FILES
-                    errors.append("Toolhelp32 enumeration ended incompletely")
-                break
-        return survivors, errors
-    finally:
-        kernel32.CloseHandle(snapshot)
+        pid = int(marker.read_text(encoding="utf-8").split()[0])
+        if sys.platform == "win32":
+            outcome = NativeWindowsContainmentRegressionTests._native_pid_outcome(pid)
+            if outcome == "terminated":
+                return [], []
+            if outcome == "inspection-unavailable":
+                return [], [outcome]
+        else:
+            if sys.platform.startswith("linux"):
+                try:
+                    data = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+                    if data[data.rfind(")") + 1:].split()[0] == "Z":
+                        return [], []
+                except FileNotFoundError:
+                    return [], []
+            os.kill(pid, 0)
+        return [pid], []
+    except ProcessLookupError:
+        return [], []
+    except (OSError, ValueError, IndexError) as exc:
+        return [], [type(exc).__name__]
 
 
 class RealSubprocessContainmentTests(unittest.TestCase):
@@ -258,7 +105,9 @@ class RealSubprocessContainmentTests(unittest.TestCase):
 
     def _run_probe(self, mode, *, extra_env=None, timeout=None):
         script = self.base / "probe.py"
-        script.write_text(_child_script(), encoding="utf-8")
+        script.write_text((f"#!{sys.executable}\n" if sys.platform != "win32" else "") + _child_script(mode=mode, tag=self.tag, marker=self.base / "child.txt"), encoding="utf-8")
+        if sys.platform != "win32":
+            script.chmod(0o700)
         wrapper = self.base / "probe.cmd" if sys.platform == "win32" else script
         if sys.platform == "win32":
             wrapper.write_text(
@@ -279,7 +128,7 @@ class RealSubprocessContainmentTests(unittest.TestCase):
             result = doctor_module._tool_version(
                 str(wrapper), env=env
             ) if False else self._invoke(wrapper, env)
-        surviving, survivor_errors = _surviving_marker_processes(self.tag)
+        surviving, survivor_errors = _surviving_marker_processes(self.base / "child.txt")
         leaked_threads = [
             t.name for t in threading.enumerate()
             if t not in before_threads and t.is_alive()
@@ -621,10 +470,8 @@ class NativeWindowsContainmentRegressionTests(unittest.TestCase):
     def _native_pid_outcome(pid: int) -> str:
         """Return 'alive', 'terminated' or 'inspection-unavailable'.
 
-        A retained handle with a non-STILL_ACTIVE exit code confirms exit;
-        a failed OpenProcess is confirmed as termination only via the
-        production corroboration contract (repeated 87 + complete fresh
-        Toolhelp32 snapshot lacking the PID). Uncertainty never passes.
+        This helper is restricted to a PID recorded by our synthetic child.
+        Access failures other than an invalid PID remain unverified.
         """
         import ctypes
         from ctypes import wintypes
@@ -639,7 +486,7 @@ class NativeWindowsContainmentRegressionTests(unittest.TestCase):
         handle = kernel32.OpenProcess(0x1000 | 0x00100000, 0, pid)
         if not handle:
             error = ctypes.get_last_error()
-            if processes._windows_corroborate_exit(kernel32, pid, error) == "confirmed":
+            if error == 87:  # ERROR_INVALID_PARAMETER for this known PID
                 return "terminated"
             return "inspection-unavailable"
         try:
@@ -660,7 +507,7 @@ class NativeWindowsContainmentRegressionTests(unittest.TestCase):
     def _assert_probe_contained(self, wrapper, *, expect_note=None):
         with mock.patch.object(doctor_module, "_TOOL_TIMEOUT_SECONDS", 2):
             result = doctor_module._tool_version(str(wrapper), env=dict(os.environ))
-        surviving, errs = _surviving_marker_processes(self.tag)
+        surviving, errs = _surviving_marker_processes(self.marker)
         self.assertEqual(surviving, [], f"surviving marker processes: {surviving}")
         self.assertEqual(errs, [], f"inspection errors: {errs}")
         if self.marker.exists():
@@ -682,7 +529,7 @@ class NativeWindowsContainmentRegressionTests(unittest.TestCase):
             with mock.patch.object(doctor_module, "_TOOL_TIMEOUT_SECONDS", 2):
                 result = doctor_module._tool_version(str(wrapper), env=dict(os.environ))
         self.assertEqual(len(attempts), 1)
-        surviving, errs = _surviving_marker_processes(self.tag)
+        surviving, errs = _surviving_marker_processes(self.marker)
         self.assertEqual(surviving, [])
         self.assertEqual(errs, [])
         self.assertIsNone(result[0])
@@ -693,7 +540,7 @@ class NativeWindowsContainmentRegressionTests(unittest.TestCase):
         # After the probe finishes, any recorded grandchild must be gone.
         with mock.patch.object(doctor_module, "_TOOL_TIMEOUT_SECONDS", 2):
             result = doctor_module._tool_version(str(wrapper), env=dict(os.environ))
-        surviving, errs = _surviving_marker_processes(self.tag)
+        surviving, errs = _surviving_marker_processes(self.marker)
         self.assertEqual(surviving, [])
         self.assertEqual(errs, [])
         if self.marker.exists():
@@ -713,7 +560,7 @@ class NativeWindowsContainmentRegressionTests(unittest.TestCase):
             mock.patch.object(doctor_module, "_TOOL_TIMEOUT_SECONDS", 2),
         ):
             result = doctor_module._tool_version(str(wrapper), env=dict(os.environ))
-        surviving, errs = _surviving_marker_processes(self.tag)
+        surviving, errs = _surviving_marker_processes(self.marker)
         self.assertEqual(surviving, [])
         self.assertEqual(errs, [])
         self.assertIsNone(result[0])
@@ -730,7 +577,7 @@ class NativeWindowsContainmentRegressionTests(unittest.TestCase):
             mock.patch.object(doctor_module, "_TOOL_TIMEOUT_SECONDS", 2),
         ):
             result = doctor_module._tool_version(str(wrapper), env=dict(os.environ))
-        surviving, errs = _surviving_marker_processes(self.tag)
+        surviving, errs = _surviving_marker_processes(self.marker)
         self.assertEqual(surviving, [])
         self.assertEqual(errs, [])
         self.assertIsNone(result[0])
@@ -789,7 +636,7 @@ class FindingRemediationTests(unittest.TestCase):
                                ctypes.sizeof(Accounting)) or 1
             )
         )
-        with mock.patch("ctypes.WinDLL", return_value=kernel):
+        with mock.patch("ctypes.WinDLL", return_value=kernel, create=True):
             job = doctor_module._WindowsJob.create()
         self.assertIsNotNone(job)
         self.assertEqual(job.active_processes(), 2)

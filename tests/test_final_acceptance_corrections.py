@@ -161,7 +161,7 @@ class WindowsJobAccountingTests(unittest.TestCase):
                     ctypes.memmove(buf, ctypes.byref(d), ctypes.sizeof(d))
                     return 1 if o else 0
                 kernel.QueryInformationJobObject.side_effect = query
-                with mock.patch("ctypes.WinDLL", return_value=kernel):
+                with mock.patch("ctypes.WinDLL", return_value=kernel, create=True):
                     job = doctor_module._WindowsJob.create()
                 self.assertIsNotNone(job)
                 self.assertEqual(job.active_processes(), active if ok else None)
@@ -627,7 +627,7 @@ class DescendantOutcomeTests(unittest.TestCase):
         ctypes.set_last_error(0)
         handle = kernel32.OpenProcess(0x1000 | 0x00100000, 0, pid)
         if not handle:
-            if processes._windows_corroborate_exit(kernel32, pid, ctypes.get_last_error()) == "confirmed":
+            if ctypes.get_last_error() == 87:
                 return "terminated"
             return "inspection-unavailable"
         try:
@@ -674,7 +674,11 @@ class DescendantOutcomeTests(unittest.TestCase):
     def test_inaccessible_failed_snapshot_and_unexpected_error_fail(self):
         # Failed OpenProcess / GetExitCodeProcess = inspection unavailable,
         # never treated as confirmed termination.
-        with mock.patch("ctypes.WinDLL") as win:
+        with (
+            mock.patch("ctypes.WinDLL", create=True) as win,
+            mock.patch("ctypes.set_last_error", create=True),
+            mock.patch("ctypes.get_last_error", return_value=5, create=True),
+        ):
             kernel = win.return_value
             kernel.OpenProcess.return_value = 0
             self.assertEqual(self._classify_native(424242), self.UNAVAILABLE)

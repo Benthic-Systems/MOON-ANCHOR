@@ -107,6 +107,10 @@ from moonanchor import LoadedMod, ContentRecord
   Production guards always call the configured platform provider; no
   environment variable can substitute a successful empty process scan.
   Tests inject an explicit provider via `processes`.
+  On Windows, access-denied System and CSRSS entries can be excluded only
+  when a complete, link-free inventory of the selected root contains no
+  matching filename. Other inaccessible images or an incomplete inventory
+  remain unverified.
 - `RunningProcess`, `ProcessCheckError`, `ProcessScanIncomplete`, `ProcessScan`.
 
 Platform exit classification:
