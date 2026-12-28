@@ -2444,6 +2444,7 @@ class ModCreatorWindow:
         self._root = root
         self._session = session
         self._project = project
+        self._studio_preview = None
         self._browser_window: AssetBrowserWindow | None = None
         self._health_window: ProjectHealthWindow | None = None
         self._review_window: EditReviewWindow | None = None
@@ -2876,6 +2877,12 @@ class ModCreatorWindow:
             command=self.open_edit_review,
         )
         review.pack(side="right")
+        from .studio_preview import studio_preview_available
+        if studio_preview_available():
+            ttk.Button(
+                health_row, text="Studio preview...", style="CreatorSecondary.TButton",
+                command=self.open_studio_preview,
+            ).pack(side="right", padx=(0, 6))
         health = ttk.Button(
             health_row,
             text="Health...",
@@ -2883,6 +2890,42 @@ class ModCreatorWindow:
             command=self.open_project_health,
         )
         health.pack(side="right", padx=(0, 6))
+
+    def open_studio_preview(self) -> None:
+        """Open a read-only preview of explicitly selected synthetic files."""
+        from .studio_preview import PreviewError, PreviewSession, read_selection
+
+        paths = filedialog.askopenfilenames(
+            parent=self._window, title="Select synthetic Studio JSON, atlas and image pages",
+            filetypes=(("Studio inputs", "*.json *.atlas *.png *.jpg *.jpeg *.webp"),
+                       ("All files", "*.*")),
+        )
+        if not paths:
+            return
+        if not messagebox.askyesno(
+            "Read-only Studio preview",
+            "Open snapshots of these selected synthetic files in your browser? "
+            "They will be available to a temporary loopback preview for up to 15 minutes. "
+            "No project or export files will be changed.",
+            parent=self._window,
+        ):
+            return
+        try:
+            preview = PreviewSession(read_selection(paths))
+        except (PreviewError, OSError) as exc:
+            messagebox.showerror("Studio preview", str(exc), parent=self._window)
+            return
+        if self._studio_preview is not None:
+            self._studio_preview.close()
+        self._studio_preview = preview
+        try:
+            opened = webbrowser.open(preview.url)
+        except (OSError, webbrowser.Error):
+            opened = False
+        if not opened:
+            preview.close()
+            self._studio_preview = None
+            messagebox.showerror("Studio preview", "Could not open a browser.", parent=self._window)
 
     def _project_path_text(self) -> str:
         if self._project is None:
@@ -3105,6 +3148,9 @@ class ModCreatorWindow:
             )
 
     def _close_aux_windows(self) -> None:
+        if self._studio_preview is not None:
+            self._studio_preview.close()
+            self._studio_preview = None
         for name in ("_health_window", "_review_window"):
             window = getattr(self, name)
             if window is not None and window.exists():
