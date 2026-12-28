@@ -36,6 +36,8 @@ STUDIO_FILE_SHA256 = {
 }
 MAX_TOTAL = 64 * 1024 * 1024
 MAX_FILE = 16 * 1024 * 1024
+MAX_BUNDLED_FILE = 256 * 1024
+MAX_BUNDLED_TOTAL = 2 * 1024 * 1024
 MAX_PAGES = 16
 MAX_SIDE = 4096
 MAX_PIXELS = 16_777_216
@@ -173,18 +175,44 @@ def studio_preview_available(root: Path | None = None) -> bool:
     return True
 
 
+def _read_bundled_file(path: Path, limit: int) -> bytes:
+    """Read a bounded regular file for subsequent integrity verification."""
+    before = path.lstat()
+    if not stat.S_ISREG(before.st_mode) or getattr(before, "st_file_attributes", 0) & 0x400:
+        raise PreviewError("A bundled Studio file is not a regular file.")
+    if before.st_size > limit:
+        raise PreviewError("Bundled Studio files exceed the preview size limit.")
+    with path.open("rb") as stream:
+        if not os.path.samestat(before, os.fstat(stream.fileno())):
+            raise PreviewError("A bundled Studio file changed while it was read.")
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise PreviewError("Bundled Studio files exceed the preview size limit.")
+    return data
+
+
 def _static_files(root: Path) -> dict[str, tuple[str, bytes]]:
     files = {}
+    remaining = MAX_BUNDLED_TOTAL
+
+    def read(relative: str) -> bytes:
+        nonlocal remaining
+        data = _read_bundled_file(root / relative, min(MAX_BUNDLED_FILE, remaining))
+        remaining -= len(data)
+        return data
+
     try:
+        verified = {}
         for relative, expected in STUDIO_FILE_SHA256.items():
-            if not secrets.compare_digest(hashlib.sha256((root / relative).read_bytes()).hexdigest(), expected):
+            data = read(relative)
+            if not secrets.compare_digest(hashlib.sha256(data).hexdigest(), expected):
                 raise PreviewError("A bundled Studio file does not match the pinned integrity.")
+            verified[relative] = data
         for route, relative in STATIC.items():
-            mime = ("text/html; charset=utf-8" if route.endswith(".html") else
-                    "text/css; charset=utf-8" if route.endswith(".css") else "text/javascript; charset=utf-8")
-            files[route] = (mime, (root / relative).read_bytes())
-        source = root / TWICE_SOURCE
-        manifest = (source / "SHA256SUMS.json").read_bytes()
+            mime = ("text/html; charset=utf-8" if route.endswith(".html")
+                    else "text/css; charset=utf-8" if route.endswith(".css") else "text/javascript; charset=utf-8")
+            files[route] = (mime, verified[relative])
+        manifest = read(TWICE_SOURCE + "/SHA256SUMS.json")
         actual = hashlib.sha256(manifest).hexdigest()
         if not secrets.compare_digest(actual, TWICE_MANIFEST_SHA256):
             raise PreviewError("The bundled TWICE source manifest does not match the pinned integrity.")
@@ -195,7 +223,7 @@ def _static_files(root: Path) -> dict[str, tuple[str, bytes]]:
             if (not relative.startswith("src/") or path.suffix != ".js"
                     or path.is_absolute() or ".." in path.parts or "\\" in relative):
                 raise PreviewError("Invalid TWICE source manifest entry.")
-            data = (source / path).read_bytes()
+            data = read(TWICE_SOURCE + "/" + relative)
             if not secrets.compare_digest(hashlib.sha256(data).hexdigest(), expected):
                 raise PreviewError("A bundled TWICE source file does not match the pinned integrity.")
             files["twice/" + relative] = ("text/javascript; charset=utf-8", data)
