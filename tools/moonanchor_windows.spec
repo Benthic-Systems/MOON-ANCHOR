@@ -13,7 +13,10 @@ a = Analysis(
     [str(root / "tools" / "windows_exe_entry.py")],
     pathex=[str(root)],
     binaries=[],
-    datas=[(str(root / "moonanchor" / "assets"), "moonanchor/assets")],
+    datas=[
+        (str(root / "moonanchor" / "assets"), "moonanchor/assets"),
+        (str(root / "moonanchor" / "studio_assets"), "moonanchor/studio_assets"),
+    ],
     hiddenimports=collect_submodules("moonanchor"),
     hookspath=[],
     runtime_hooks=[],

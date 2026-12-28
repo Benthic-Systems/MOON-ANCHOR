@@ -553,6 +553,34 @@ class WorkbenchProjectTests(unittest.TestCase):
         self.assertEqual(project.edits(), ())
         self.assertEqual(project.session.operations(), [])
 
+    def test_studio_preview_leaves_export_unchanged(self):
+        from moonanchor.studio_preview import PreviewSession, read_selection
+        from tests.test_studio_preview import synthetic_files
+
+        repak = FakeRepak({})
+        project = self.new_project(repak=repak)
+        project.add_asset_file(self.dt_path, target=DT_TARGET)
+        field = self.field(project, "Alpha.Level")
+        project.set_field_text(field.field_id, "9")
+        manifest = project.session.write_project(self.base / "expected-studio")
+        expected = build_mod(manifest, MemoryAssetSource({DT_TARGET: self.datatable_bundle}), record_registry())
+        repak.hashes = {item.path: item.sha256 for item in expected.files}
+        before = project.to_dict()
+        first = project.export_bundle(self.base / "before.moonmod", project_dir=self.base / "export-before")
+        fixture = self.base / "studio"
+        fixture.mkdir()
+        paths = synthetic_files(fixture)
+        selected = read_selection(paths)
+        preview = PreviewSession(selected)
+        try:
+            self.assertEqual(project.to_dict(), before)
+        finally:
+            preview.close()
+        second = project.export_bundle(self.base / "after.moonmod", project_dir=self.base / "export-after")
+        self.assertEqual(first.path.read_bytes(), second.path.read_bytes())
+        self.assertEqual(project.to_dict(), before)
+        self.assertEqual(tuple(path.read_bytes() for path in paths), tuple(item.data for item in selected))
+
     def test_manifest_generation_and_bundle_export(self):
         repak = FakeRepak({})
         project = self.new_project(repak=repak)

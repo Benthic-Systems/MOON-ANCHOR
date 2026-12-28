@@ -57,12 +57,26 @@ def _run(command: list[str], cwd: Path, timeout: int = 120) -> subprocess.Comple
     return result
 
 
-def verify_sdist(sdist: Path, version: str) -> str:
+def verify_sdist(sdist: Path, version: str, *, offline: bool = False) -> str:
     with tempfile.TemporaryDirectory(prefix="moonanchor-sdist-") as temp:
         root = Path(temp)
         env_dir = root / "venv"
         venv.EnvBuilder(with_pip=True, clear=True).create(env_dir)
         python = _venv_python(env_dir)
+        install_source = sdist.resolve()
+        if offline:
+            # Use the caller's installed build backend without contacting an index.
+            wheels = root / "wheels"
+            wheels.mkdir()
+            _run([
+                sys.executable, "-m", "pip", "wheel", "--no-index", "--no-cache-dir",
+                "--no-build-isolation", "--no-deps", "--wheel-dir", str(wheels),
+                str(install_source),
+            ], cwd=root, timeout=300)
+            built = list(wheels.glob("moonanchor-*.whl"))
+            if len(built) != 1:
+                raise RuntimeError("sdist did not produce exactly one wheel")
+            install_source = built[0]
         _run(
             [
                 str(python),
@@ -71,7 +85,7 @@ def verify_sdist(sdist: Path, version: str) -> str:
                 "install",
                 "--no-deps",
                 "--disable-pip-version-check",
-                str(sdist.resolve()),
+                str(install_source),
             ],
             cwd=root,
             timeout=300,
@@ -109,6 +123,9 @@ def verify_sdist(sdist: Path, version: str) -> str:
                 "console script version mismatch: "
                 f"{version_output.stdout.strip()!r}"
             )
+        studio_output = _run([str(console), "creator", "--check-studio"], cwd=verify_cwd)
+        if studio_output.stdout.strip() != "Studio preview resources verified.":
+            raise RuntimeError("installed sdist Studio verification failed")
         validate_output = _run(
             [
                 str(console),
@@ -136,10 +153,12 @@ def main(argv: list[str] | None = None) -> int:
         default=Path("dist"),
         help="distribution directory containing one moonanchor sdist",
     )
+    parser.add_argument("--offline", action="store_true",
+                        help="build with the caller's installed backend without accessing an index")
     args = parser.parse_args(argv)
     try:
         sdist, version = find_sdist(args.dist)
-        print(verify_sdist(sdist, version))
+        print(verify_sdist(sdist, version, offline=args.offline))
     except (
         OSError,
         RuntimeError,

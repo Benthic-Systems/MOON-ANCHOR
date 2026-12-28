@@ -19,9 +19,21 @@ import threading
 from typing import Iterable
 from urllib.parse import urlsplit
 
-STUDIO = Path(__file__).resolve().parents[1] / "tools" / "spine-viewer" / "studio"
+STUDIO = Path(__file__).resolve().parent / "studio_assets"
 TWICE_MANIFEST_SHA256 = "720820ad91552ba36efb24cc295c883954e408203df1e1e1bcbc61c1fb5044b3"
 TWICE_SOURCE = "vendor/twice-0.1.1"
+STUDIO_FILE_SHA256 = {
+    "backends/contract.js": "49a890ace097051b2243999cac50003ad0e7d907e4fa98da18c13348644998ec",
+    "backends/property-keys.js": "0695e1cbd488c284d31b08c072eaa57ebf4115345844df2e3d06c6eddce5efba",
+    "backends/track-compositor.js": "d2217298760b013aa7d1e3044283a2e62cf0c938483129ce4a2c2eff416729d7",
+    "backends/twice-backend.js": "c7ef350933a8e8cc7ab1a24a72114527c94d0038517702d37fa2c1470636e319",
+    "library/native-manifest.js": "db7dbab371d2aa67b1bd8702af92b34e2e71c03a0ab72191ab1c10c0fbb1908b",
+    "vendor/twice-0.1.1/LICENSE": "2beddbc4dd313aedef7d54d32498a3517b68f2d8c6cba3f84b33be78a9aa1d6f",
+    "vendor/twice-0.1.1/NOTICE.md": "8cfb53d8eb9acbce91491c421aa47fd49b28048d4d5b82ddcc96160e3119e23a",
+    "workbench-preview/index.html": "c44a3ad5026bbda9be081fe7ac7a844ee91bfc840df6dd985721e2549c458391",
+    "workbench-preview/preview.css": "c47f5ef34feb02c0ca903c0e8896763bfb086e691ce83fba12818d7d34d21f96",
+    "workbench-preview/preview.js": "f95744a142c2d41c647fed2119fbf90c4cecbc7dc558ea20c3849ae3bfa9481b",
+}
 MAX_TOTAL = 64 * 1024 * 1024
 MAX_FILE = 16 * 1024 * 1024
 MAX_PAGES = 16
@@ -152,15 +164,21 @@ def read_selection(paths: Iterable[str | os.PathLike[str]]) -> tuple[SelectedFil
 
 
 def studio_preview_available(root: Path | None = None) -> bool:
-    """The source-only preview is not offered by packages without its files."""
+    """Hide the preview when its required packaged files are absent."""
     source = STUDIO if root is None else root
-    return ((source / TWICE_SOURCE / "SHA256SUMS.json").is_file()
-            and all((source / relative).is_file() for relative in STATIC.values()))
+    try:
+        _static_files(source)
+    except PreviewError:
+        return False
+    return True
 
 
 def _static_files(root: Path) -> dict[str, tuple[str, bytes]]:
     files = {}
     try:
+        for relative, expected in STUDIO_FILE_SHA256.items():
+            if not secrets.compare_digest(hashlib.sha256((root / relative).read_bytes()).hexdigest(), expected):
+                raise PreviewError("A bundled Studio file does not match the pinned integrity.")
         for route, relative in STATIC.items():
             mime = ("text/html; charset=utf-8" if route.endswith(".html") else
                     "text/css; charset=utf-8" if route.endswith(".css") else "text/javascript; charset=utf-8")
@@ -182,7 +200,7 @@ def _static_files(root: Path) -> dict[str, tuple[str, bytes]]:
                 raise PreviewError("A bundled TWICE source file does not match the pinned integrity.")
             files["twice/" + relative] = ("text/javascript; charset=utf-8", data)
     except OSError as exc:
-        raise PreviewError("Studio preview files are unavailable in this source checkout.") from exc
+        raise PreviewError("Studio preview files are unavailable.") from exc
     return files
 
 

@@ -166,6 +166,9 @@ def verify_windows_exe(
                 "executable version output mismatch: "
                 f"{version_output.stdout.strip()!r}"
             )
+        studio_output = _run([str(executable), "creator", "--check-studio"], root)
+        if studio_output.stdout.strip() != "Studio preview resources verified.":
+            raise WindowsExeVerifyError("executable Studio verification failed")
         sample = root / "lantern"
         shutil.copytree(ROOT / "examples" / "lantern", sample)
         validate_output = _run(
