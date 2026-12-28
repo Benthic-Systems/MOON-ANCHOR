@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Workbench · Studio preview</title>
+  <link rel="stylesheet" href="./preview.css">
+  <script type="importmap">{"imports":{"@benthic-systems/twice":"../twice/src/index.js"}}</script>
+  <script type="module" src="./preview.js"></script>
+</head>
+<body>
+  <main>
+    <h1>Character Studio preview</h1>
+    <p>Read-only synthetic preview · TWICE v0.1.1</p>
+    <canvas id="frame" width="384" height="384" aria-label="Character preview"></canvas>
+    <p id="status" role="status">Loading selected files…</p>
+    <div class="controls">
+      <label>Animation <select id="animation" disabled></select></label>
+      <button id="play" disabled>Play</button>
+      <label>Time <input id="time" type="range" min="0" max="1" step="0.01" value="0" disabled></label>
+      <output id="seconds">0.00 s</output>
+      <button id="capture" disabled>Capture PNG</button>
+      <button id="close">Close preview</button>
+    </div>
+  </main>
+</body>
+</html>

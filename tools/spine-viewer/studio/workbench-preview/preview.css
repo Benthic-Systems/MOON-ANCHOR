@@ -1,0 +1,7 @@
+:root { color-scheme: dark; font-family: system-ui, sans-serif; }
+body { margin: 0; background: #161820; color: #e9eaf1; }
+main { max-width: 48rem; margin: 2rem auto; padding: 0 1rem; }
+canvas { display: block; max-width: 100%; background: #252936; border: 1px solid #505563; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
+button, select { padding: .45rem .7rem; }
+#status { min-height: 1.5em; }
