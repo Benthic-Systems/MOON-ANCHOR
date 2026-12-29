@@ -1,5 +1,7 @@
 # Workbench Studio preview
 
+> Packaging statements on this page describe merged `main` source after `v1.14.0`. The published `v1.14.0` artifacts do not include these Studio changes; a separately versioned release is pending.
+
 **Studio preview...** appears on the Workbench project bar
 in the desktop Mod Creator. It is intended for synthetic Spine 3.8 JSON, atlas
 and image fixtures. It does not edit the project, export a bundle, install a

@@ -1,6 +1,6 @@
 # MOON ANCHOR roadmap
 
-Status snapshot: 2026-12-21, latest stable release `v1.13.0`. The supported
+Status snapshot: 2026-12-29, latest stable release `v1.14.0` (published 2026-12-28). Post-release changes on `main` are merged source, not a new distribution release. The supported
 scope remains Fate/EXTRA Record on the documented demo layout
 (`docs/compatibility.md`). Items after the next milestone are candidates, not
 commitments.
@@ -18,19 +18,12 @@ commitments.
 
 ## Modding Workbench
 
-- **Milestone 2 implemented on main (pending release):** versioned
-  `.moonproject` projects with local asset references and hash-pinned edits; a
-  searchable Asset Browser over Record catalogs, local folders, and the
-  configured game profile; multi-asset Mod Creator integration; `.locres`
-  localization editing; project undo/redo, presets, conflict surfacing, and
-  project-to-`.moonmod` export. Project management V2 extends this with
-  asset-level undo/redo, hash-verified relinking, stale edit review, atomic
-  local crash recovery, and a linked project health summary. Character Studio
-  and TWICE integration remain future milestones.
+- **Studio preview packaging merged on main after `v1.14.0` (pending release):** The read-only synthetic Spine preview and pinned TWICE runtime are included in merged source packaging checks. Installed-wheel Windows acceptance passed with synthetic inputs, playback, PNG export, and clean shutdown. A non-publishing Release workflow rehearsal and the CI executable smoke test passed on the current main commit. Interactive synthetic acceptance of the exact Windows executable passed (native picker, default browser, playback, PNG capture and clean exit). The Studio packaging changes are not part of published `v1.14.0` artifacts.
+- **Workbench Milestone 2 and Project Management V2 shipped in `v1.14.0`:** versioned `.moonproject` projects with local asset references and hash-pinned edits; a searchable Asset Browser over Record catalogs, local folders, and the configured game profile; multi-asset Mod Creator integration; `.locres` localization editing; project undo/redo, presets, conflict surfacing, and project-to-`.moonmod` export. Project Management V2 adds asset-level undo/redo, hash-verified relinking, stale edit review, atomic local crash recovery, and a linked project health summary. Full Character Studio and game-derived asset integration remain future milestones.
 
 ## Shipped
 
-- Public download and install roadmap complete through `v1.13.0`:
+- Public download and install roadmap complete through `v1.14.0`:
   stdlib-only wheel/sdist releases, checksummed GitHub Release assets,
   deterministic `.moonmod` bundles, static catalog and hosting support, and
   optional reproducible same-toolchain Windows standalone archives with a

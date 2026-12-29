@@ -16,6 +16,10 @@ synthetic fixtures and tests are supported.
 | Node.js | 24 (optional) | Only for the browser AP planner build/tests |
 | `repak` | Bundled on Windows; optional external binary elsewhere | Required for patch-pak packaging, `bundle`, `install-pak`, and bundle installation; bundled in the Windows standalone archive and discovered beside the executable, otherwise resolved from `--repak`, `MOONANCHOR_REPAK`, or `PATH` |
 
+## Workbench Studio preview
+
+The merged `main` source packages the read-only synthetic Spine preview and its pinned TWICE runtime in wheel, source distribution, and Windows executable builds. Installed-wheel native Windows acceptance passed with synthetic fixtures, playback, PNG export, and clean shutdown. Interactive synthetic acceptance of the exact Windows executable also passed on the tested Windows host (native picker, default browser, playback, PNG export and clean exit). These post-`v1.14.0` source changes are not part of the published `v1.14.0` artifacts. Preview validation does not establish compatibility with game-derived assets or full-game support.
+
 ## Record profile and formats
 
 - **Install layout:** `Record/Binaries/Win64/Record-Win64-Shipping.exe` and
@@ -193,7 +197,7 @@ schemas, and conflict rules. In summary:
   `1.x` deprecation policy respectively; `1.12.1` is a compatible patch
   release with the dialog button layout fix and beginner website guides.
 
-Proposed `1.14.0` adds read-only Doctor diagnostics, Workbench project management and optional loose script archive detection. Distribution authorization remains pending.
+`v1.14.0` was published on 2026-12-28. It includes read-only Doctor diagnostics, Workbench Milestone 2 and Project Management V2, and optional loose script archive detection. The post-release Workbench Studio preview packaging changes on `main` are not part of the published `v1.14.0` artifacts.
 
 ### Plugin API stability and beta status
 
