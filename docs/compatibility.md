@@ -197,7 +197,7 @@ schemas, and conflict rules. In summary:
   `1.x` deprecation policy respectively; `1.12.1` is a compatible patch
   release with the dialog button layout fix and beginner website guides.
 
-`v1.14.0` was published on 2026-12-28. It includes read-only Doctor diagnostics, Workbench Milestone 2 and Project Management V2, and optional loose script archive detection. The post-release Workbench Studio preview packaging changes on `main` are not part of the published `v1.14.0` artifacts.
+Package `1.14.0` (release tag `v1.14.0`) was published on 2026-12-28. It includes read-only Doctor diagnostics, Workbench Milestone 2 and Project Management V2, and optional loose script archive detection. The post-release Workbench Studio preview packaging changes on `main` are not part of the published `v1.14.0` artifacts.
 
 ### Plugin API stability and beta status
 
