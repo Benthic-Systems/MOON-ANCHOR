@@ -618,6 +618,8 @@ class WindowsExeBuildTests(unittest.TestCase):
                 handle.writestr(f"{top}/moonanchor.exe", b"fake exe")
 
             def fake_run(command, **kwargs):
+                if command[1:] == ["creator", "--check-studio"]:
+                    return subprocess.CompletedProcess(command, 0, "Studio preview resources verified.\n", "")
                 if command[1] == "--version":
                     return subprocess.CompletedProcess(
                         command, 0, "moonanchor 1.0.0\n", ""
@@ -641,7 +643,7 @@ class WindowsExeBuildTests(unittest.TestCase):
             ):
                 message = self.verify_tool.verify_windows_exe(archive)
             self.assertIn("Verified Windows executable archive", message)
-            self.assertEqual(run.call_count, 2)
+            self.assertEqual(run.call_count, 3)
             self.assertEqual(
                 Path(run.call_args_list[0].args[0][0]).name, "moonanchor.exe"
             )
@@ -674,6 +676,8 @@ class WindowsExeBuildTests(unittest.TestCase):
                     return subprocess.CompletedProcess(
                         command, 0, "repak_cli 0.2.3\n", ""
                     )
+                if command[1:] == ["creator", "--check-studio"]:
+                    return subprocess.CompletedProcess(command, 0, "Studio preview resources verified.\n", "")
                 if command[1] == "--version":
                     return subprocess.CompletedProcess(
                         command, 0, "moonanchor 1.0.0\n", ""
@@ -699,7 +703,7 @@ class WindowsExeBuildTests(unittest.TestCase):
                     archive, require_repak=True
                 )
             self.assertIn("Verified Windows executable archive", message)
-            self.assertEqual(run.call_count, 3)
+            self.assertEqual(run.call_count, 4)
             self.assertEqual(
                 Path(run.call_args_list[0].args[0][0]).name, "repak.exe"
             )

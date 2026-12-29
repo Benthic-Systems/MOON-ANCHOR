@@ -1,6 +1,8 @@
 recursive-include tools/website/test-fixtures *.json
 
 recursive-include licenses *
+recursive-include moonanchor/studio_assets *
+include tools/reproducible_sdist.py
 
 # Keep planner reference material out of Python source distributions.
 prune data/ap-planner

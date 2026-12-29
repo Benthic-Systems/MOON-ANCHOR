@@ -108,6 +108,9 @@ def verify_wheel(wheel: Path, version: str) -> str:
                 "console script version mismatch: "
                 f"{version_output.stdout.strip()!r}"
             )
+        studio_output = _run([str(console), "creator", "--check-studio"], cwd=verify_cwd)
+        if studio_output.stdout.strip() != "Studio preview resources verified.":
+            raise RuntimeError("installed wheel Studio verification failed")
         validate_output = _run(
             [
                 str(console),

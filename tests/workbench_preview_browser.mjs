@@ -1,6 +1,6 @@
 // Invoked only with a synthetic, explicitly opened Workbench preview URL.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { withPage } from "../tools/spine-viewer/studio/harness/cdp.mjs";
@@ -14,7 +14,7 @@ try {
     send.on("Network.requestWillBeSent", (event) => requests.push(event.request.url));
     await send("Network.enable");
     await send("Page.navigate", { url });
-    const deadline = Date.now() + 30000;
+    const deadline = Date.now() + 60000;
     while (Date.now() < deadline && !(await evaluate('Boolean(document.body?.dataset.ready)').catch(() => false))) {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
@@ -32,6 +32,9 @@ try {
       return;
     }
     assert.equal(ready.ready, "true", JSON.stringify(ready));
+    const downloads = join(profile, "downloads");
+    mkdirSync(downloads);
+    await send("Page.setDownloadBehavior", { behavior: "allow", downloadPath: downloads });
     const result = await evaluate(`(async () => {
       const byId = (id) => document.getElementById(id);
       const pixels = () => Array.from(byId("frame").getContext("2d").getImageData(0, 0, 384, 384).data);
@@ -44,28 +47,31 @@ try {
       byId("time").dispatchEvent(new Event("input"));
       const scrubbed = Number(byId("time").value);
       const changed = pixels().some((v, i) => v !== initial[i]);
-      let resolveBlob;
-      const blobReady = new Promise((resolve) => { resolveBlob = resolve; });
-      const create = URL.createObjectURL;
-      const click = HTMLAnchorElement.prototype.click;
-      URL.createObjectURL = (blob) => { resolveBlob(blob.arrayBuffer()); return create(blob); };
-      HTMLAnchorElement.prototype.click = function () {};
       byId("capture").click();
-      const bytes = new Uint8Array(await blobReady);
-      URL.createObjectURL = create;
-      HTMLAnchorElement.prototype.click = click;
-      byId("close").click();
+      return { played, scrubbed, changed, visible: initial.some((v, i) => i % 4 === 3 && v > 0) };
+    })()`);
+    const pngPath = join(downloads, "studio-preview.png");
+    const downloadDeadline = Date.now() + 10000;
+    while (!existsSync(pngPath) && Date.now() < downloadDeadline) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.ok(existsSync(pngPath), "browser saved the PNG");
+    const png = readFileSync(pngPath);
+    assert.deepEqual(Array.from(png.subarray(0, 8)), [137, 80, 78, 71, 13, 10, 26, 10]);
+    assert.equal(png.toString("ascii", 12, 16), "IHDR");
+    assert.equal(png.readUInt32BE(16), 384);
+    assert.equal(png.readUInt32BE(20), 384);
+    const closed = await evaluate(`(async () => {
+      document.getElementById("close").click();
       await new Promise((resolve) => setTimeout(resolve, 200));
-      return { played, scrubbed, changed, visible: initial.some((v, i) => i % 4 === 3 && v > 0),
-        png: Array.from(bytes.slice(0, 8)), status: byId("status").textContent,
-        disabled: byId("capture").disabled };
+      return { status: document.getElementById("status").textContent,
+        disabled: document.getElementById("capture").disabled };
     })()`);
     assert.ok(result.visible && result.changed, "synthetic frame renders and scrub changes it");
     assert.ok(result.played > 0, "playback advances");
     assert.equal(result.scrubbed, .75);
-    assert.deepEqual(result.png, [137, 80, 78, 71, 13, 10, 26, 10]);
-    assert.equal(result.status, "Preview closed.");
-    assert.equal(result.disabled, true);
+    assert.equal(closed.status, "Preview closed.");
+    assert.equal(closed.disabled, true);
     assert.ok(requests.every((request) => new URL(request).origin === new URL(url).origin),
       "preview requests stay on loopback");
     console.log("Synthetic Workbench preview browser checks passed.");

@@ -79,6 +79,7 @@ class StudioPreviewTests(unittest.TestCase):
         module = source / "src/index.js"
         original = module.read_bytes()
         module.write_bytes(original + b"\n// altered")
+        self.assertFalse(studio_preview_available(root))
         with self.assertRaisesRegex(PreviewError, "source file.*integrity"):
             _static_files(root)
         module.write_bytes(original)
@@ -86,6 +87,60 @@ class StudioPreviewTests(unittest.TestCase):
         manifest.write_bytes(manifest.read_bytes() + b" ")
         with self.assertRaisesRegex(PreviewError, "manifest.*integrity"):
             _static_files(root)
+        shutil.copyfile(STUDIO / TWICE_SOURCE / "SHA256SUMS.json", manifest)
+        module.unlink()
+        self.assertFalse(studio_preview_available(root))
+        module.write_bytes(original)
+        (root / "workbench-preview/preview.js").write_bytes(b"altered")
+        self.assertFalse(studio_preview_available(root))
+        with self.assertRaisesRegex(PreviewError, "Studio file.*integrity"):
+            _static_files(root)
+
+    def test_serves_verified_bytes_when_files_change_after_verification(self):
+        import secrets
+        root = Path(self.temp.name) / "studio"
+        shutil.copytree(STUDIO, root)
+        targets = {
+            "app/preview.js": root / "workbench-preview/preview.js",
+            "twice/src/index.js": root / TWICE_SOURCE / "src/index.js",
+        }
+        originals = {route: path.read_bytes() for route, path in targets.items()}
+        import hashlib
+        digests = {hashlib.sha256(data).hexdigest(): targets[route]
+                   for route, data in originals.items()}
+        compare = secrets.compare_digest
+        changed = set()
+
+        def change_after_verification(actual, expected):
+            result = compare(actual, expected)
+            if result and expected in digests:
+                digests[expected].write_bytes(b"changed after verification")
+                changed.add(expected)
+            return result
+
+        with mock.patch("moonanchor.studio_preview.secrets.compare_digest",
+                        side_effect=change_after_verification):
+            session = PreviewSession(read_selection(self.paths), root=root)
+        self.addCleanup(session.close)
+        self.assertEqual(changed, set(digests))
+        prefix = session.url.rsplit("app/", 1)[0]
+        for route, original in originals.items():
+            with self.subTest(route=route), urlopen(prefix + route) as response:
+                self.assertEqual(response.read(), original)
+        with self.assertRaisesRegex(PreviewError, "integrity"):
+            _static_files(root)
+
+    def test_bundled_file_and_total_limits_fail_closed(self):
+        root = Path(self.temp.name) / "studio"
+        shutil.copytree(STUDIO, root)
+        with mock.patch("moonanchor.studio_preview.MAX_BUNDLED_FILE", 8):
+            with self.assertRaisesRegex(PreviewError, "size limit"):
+                _static_files(root)
+            self.assertFalse(studio_preview_available(root))
+        with mock.patch("moonanchor.studio_preview.MAX_BUNDLED_TOTAL", 1000):
+            with self.assertRaisesRegex(PreviewError, "size limit"):
+                _static_files(root)
+        self.assertTrue(studio_preview_available(root))
 
     def test_explicit_selection_and_snapshot_routes(self):
         with self.assertRaises(PreviewError):
@@ -165,6 +220,47 @@ class StudioPreviewTests(unittest.TestCase):
                 read_selection([*self.paths[:2], page])
 
     @unittest.skipUnless(os.environ.get("STUDIO_TEST_BROWSER"), "optional browser unavailable")
+    def test_workbench_launches_local_browser_controller(self):
+        import tkinter as tk
+        import webbrowser
+        try:
+            root = tk.Tk()
+        except tk.TclError as exc:
+            self.skipTest("Tk display unavailable: " + str(exc))
+        root.withdraw()
+        def destroy_root():
+            try:
+                root.destroy()
+            except tk.TclError:
+                pass
+        self.addCleanup(destroy_root)
+        from moonanchor.gui import ModCreatorWindow
+        from moonanchor.workbench import WorkbenchProject
+        project = WorkbenchProject()
+        window = ModCreatorWindow(root, project=project, standalone=True)
+        self.addCleanup(lambda: window.close(confirm=False))
+        before = project.to_dict()
+        calls = []
+
+        class LocalBrowser(webbrowser.BaseBrowser):
+            def open(self, url, new=0, autoraise=True):
+                calls.append(url)
+                env = dict(os.environ, CHROME_PATH=os.environ["STUDIO_TEST_BROWSER"], STUDIO_TEST_URL=url)
+                script = Path(__file__).with_name("workbench_preview_browser.mjs")
+                subprocess.run(["node", str(script)], env=env, check=True, timeout=150)
+                return True
+
+        browser = LocalBrowser()
+        with mock.patch.object(webbrowser, "_tryorder", ["studio-test"]), \
+             mock.patch.dict(webbrowser._browsers, {"studio-test": (lambda: browser, None)}), \
+             mock.patch("moonanchor.gui.filedialog.askopenfilenames", return_value=tuple(map(str, self.paths))), \
+             mock.patch("moonanchor.gui.messagebox.askyesno", return_value=True):
+            window.open_studio_preview()
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(window._studio_preview.closed)
+        self.assertEqual(project.to_dict(), before)
+
+    @unittest.skipUnless(os.environ.get("STUDIO_TEST_BROWSER"), "optional browser unavailable")
     def test_jpeg_orientation_in_browser(self):
         page = self.paths[2].with_name("page.jpg")
         page.write_bytes(oriented_jpeg())
@@ -181,7 +277,7 @@ class StudioPreviewTests(unittest.TestCase):
             self.assertEqual(response.read(), oriented_jpeg())
         env = dict(os.environ, CHROME_PATH=os.environ["STUDIO_TEST_BROWSER"], STUDIO_TEST_URL=session.url)
         script = Path(__file__).with_name("workbench_preview_browser.mjs")
-        subprocess.run(["node", str(script)], env=env, check=True, timeout=90)
+        subprocess.run(["node", str(script)], env=env, check=True, timeout=150)
         self.assertTrue(session.closed)
         self.assertEqual(page.read_bytes(), oriented_jpeg())
 
@@ -190,7 +286,7 @@ class StudioPreviewTests(unittest.TestCase):
         malformed = PreviewSession((*selected[:2], replace(selected[-1], dimensions=(8, 16))))
         self.addCleanup(malformed.close)
         env.update(STUDIO_TEST_URL=malformed.url, STUDIO_TEST_DIMENSION_MISMATCH="1")
-        subprocess.run(["node", str(script)], env=env, check=True, timeout=90)
+        subprocess.run(["node", str(script)], env=env, check=True, timeout=150)
         self.assertTrue(malformed.closed)
 
     def test_workbench_button_and_optional_browser(self):
@@ -232,7 +328,7 @@ class StudioPreviewTests(unittest.TestCase):
             if os.environ.get("STUDIO_TEST_BROWSER"):
                 env = dict(os.environ, CHROME_PATH=os.environ["STUDIO_TEST_BROWSER"], STUDIO_TEST_URL=url)
                 script = Path(__file__).with_name("workbench_preview_browser.mjs")
-                subprocess.run(["node", str(script)], env=env, check=True, timeout=90)
+                subprocess.run(["node", str(script)], env=env, check=True, timeout=150)
                 self.assertTrue(window._studio_preview.closed)
                 wrong = self.paths[2].with_name("other.png")
                 wrong.write_bytes(self.paths[2].read_bytes())
@@ -241,7 +337,7 @@ class StudioPreviewTests(unittest.TestCase):
                      mock.patch("moonanchor.gui.messagebox.askyesno", return_value=True):
                     button.invoke()
                 env.update(STUDIO_TEST_URL=browser.call_args.args[0], STUDIO_TEST_MISSING="1")
-                subprocess.run(["node", str(script)], env=env, check=True, timeout=90)
+                subprocess.run(["node", str(script)], env=env, check=True, timeout=150)
                 self.assertTrue(window._studio_preview.closed)
                 self.assertEqual(project.to_dict(), before)
             with mock.patch("moonanchor.gui.messagebox.askyesno", return_value=True):

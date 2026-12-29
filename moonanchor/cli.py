@@ -147,6 +147,8 @@ def build_parser():
         help="open the desktop Mod Creator window",
     )
     creator.add_argument("--repak", type=Path, default=None)
+    creator.add_argument("--check-studio", action="store_true",
+                         help="verify installed Studio preview resources without opening the editor")
 
     doctor = commands.add_parser(
         "doctor",
@@ -1175,6 +1177,12 @@ def _run_doctor(args) -> int:
 
 
 def _run_creator(args) -> int:
+    if args.check_studio:
+        from .studio_preview import _static_files, STUDIO
+
+        _static_files(STUDIO)
+        print("Studio preview resources verified.")
+        return 0
     from .gui import GuiUnavailableError, run_creator
 
     try:
