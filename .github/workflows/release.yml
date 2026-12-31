@@ -113,8 +113,11 @@ jobs:
           path: dist-windows/
           if-no-files-found: error
 
+  macos-compatibility:
+    uses: ./.github/workflows/macos-compatibility.yml
+
   publish:
-    needs: [build, windows-exe]
+    needs: [build, windows-exe, macos-compatibility]
     if: ${{ github.event_name == 'push' && vars.RELEASE_AUTHORIZED == 'true' }}
     runs-on: ubuntu-latest
     environment: release

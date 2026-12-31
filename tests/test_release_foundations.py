@@ -278,7 +278,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
             "--require-repak",
             "moonanchor-win64.zip",
             "sha256sum -c SHA256SUMS-windows-exe",
-            "needs: [build, windows-exe]",
+            "needs: [build, windows-exe, macos-compatibility]",
+            "uses: ./.github/workflows/macos-compatibility.yml",
             "gh release create",
             "environment: release",
             "github.event_name == 'push'",
@@ -293,7 +294,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
             ROOT / ".github" / "workflows" / "tests.yml"
         ).read_text(encoding="utf-8")
         for needle in (
-            "os: [ubuntu-latest, windows-latest, macos-latest]",
+            "os: [ubuntu-latest, windows-latest]",
             'python-version: ["3.12", "3.14"]',
             "python -m build",
             "python -B tools/verify_sdist.py dist",
@@ -313,6 +314,23 @@ class ReleaseWorkflowTests(unittest.TestCase):
         ):
             with self.subTest(needle=needle):
                 self.assertIn(needle, tests_workflow)
+        macos_workflow = (
+            ROOT / ".github" / "workflows" / "macos-compatibility.yml"
+        ).read_text(encoding="utf-8")
+        for needle in (
+            "name: macOS Compatibility",
+            'cron: "17 6 * * 1"',
+            "workflow_dispatch:",
+            "workflow_call:",
+            "runs-on: macos-latest",
+            'python-version: ["3.12", "3.14"]',
+            "python -B -m unittest discover -s tests",
+            "python -B tools/reproducible_sdist.py dist --check",
+            "python -B tools/verify_sdist.py dist",
+            "python -B tools/verify_wheel.py dist",
+        ):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, macos_workflow)
         requirements = (ROOT / "tools" / "windows-build-requirements.txt").read_text(
             encoding="utf-8"
         )
@@ -331,6 +349,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         for relative in (
             ".github/workflows/release.yml",
             ".github/workflows/tests.yml",
+            ".github/workflows/macos-compatibility.yml",
         ):
             text = (ROOT / relative).read_text(encoding="utf-8")
             uses = [
@@ -340,7 +359,13 @@ class ReleaseWorkflowTests(unittest.TestCase):
             self.assertTrue(uses, relative)
             for line in uses:
                 with self.subTest(workflow=relative, line=line.strip()):
-                    self.assertRegex(line, pattern)
+                    if "uses: ./" in line:
+                        self.assertRegex(
+                            line,
+                            r"^\s*(?:- )?uses: \./\.github/workflows/[a-z-]+\.yml$",
+                        )
+                    else:
+                        self.assertRegex(line, pattern)
 
     def test_verify_wheel_rejects_missing_or_ambiguous_wheels(self):
         script = ROOT / "tools" / "verify_wheel.py"
