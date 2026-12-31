@@ -1,0 +1,85 @@
+{
+  "skeleton": {
+    "spine": "3.8.99",
+    "width": 32,
+    "height": 32
+  },
+  "bones": [
+    {
+      "name": "root"
+    },
+    {
+      "name": "arm",
+      "parent": "root",
+      "x": 10
+    }
+  ],
+  "slots": [
+    {
+      "name": "body",
+      "bone": "root",
+      "attachment": "tile"
+    },
+    {
+      "name": "hand",
+      "bone": "arm",
+      "attachment": "tip"
+    }
+  ],
+  "skins": [
+    {
+      "name": "default",
+      "attachments": {
+        "body": {
+          "tile": {
+            "type": "region",
+            "width": 16,
+            "height": 8
+          }
+        },
+        "hand": {
+          "tip": {
+            "type": "region",
+            "path": "tip-region",
+            "width": 8,
+            "height": 8
+          }
+        }
+      }
+    }
+  ],
+  "animations": {
+    "swing": {
+      "bones": {
+        "arm": {
+          "rotate": [
+            {
+              "time": 0,
+              "angle": 0
+            },
+            {
+              "time": 1,
+              "angle": 45
+            }
+          ]
+        }
+      }
+    },
+    "rest": {
+      "bones": {
+        "arm": {
+          "rotate": [
+            {
+              "time": 0,
+              "angle": 0
+            },
+            {
+              "time": 2,
+              "angle": -20
+            }
+          ]
+        }
+      }
+    }
+  }
+}
