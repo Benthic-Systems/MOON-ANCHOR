@@ -14,6 +14,11 @@
     <p>Read-only synthetic preview · TWICE v0.1.1</p>
     <canvas id="frame" width="384" height="384" aria-label="Character preview"></canvas>
     <p id="status" role="status">Loading selected files…</p>
+    <details id="health">
+      <summary>Preview health <span id="issue-count"></span></summary>
+      <p>Checks cover the selected files and current frame. Other poses and animations may reveal additional issues.</p>
+      <ul id="issues"></ul>
+    </details>
     <div class="controls">
       <label>Animation <select id="animation" disabled></select></label>
       <button id="play" disabled>Play</button>

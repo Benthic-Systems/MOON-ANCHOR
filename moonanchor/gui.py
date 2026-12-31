@@ -2832,7 +2832,7 @@ class ModCreatorWindow:
         self._undo_button.pack(side="right", padx=(0, 6))
         save_as = ttk.Button(
             bar,
-            text="Save As...",
+            text="Save As",
             style="CreatorSecondary.TButton",
             command=self.save_project_as,
         )
@@ -2846,7 +2846,7 @@ class ModCreatorWindow:
         save.pack(side="right", padx=(0, 6))
         open_button = ttk.Button(
             bar,
-            text="Open...",
+            text="Open",
             style="CreatorSecondary.TButton",
             command=self.open_project,
         )
@@ -2872,20 +2872,29 @@ class ModCreatorWindow:
         self._health_label.pack(side="left", fill="x", expand=True)
         review = ttk.Button(
             health_row,
-            text="Review edits...",
+            text="Review edits",
             style="CreatorSecondary.TButton",
             command=self.open_edit_review,
         )
         review.pack(side="right")
         from .studio_preview import studio_preview_available
-        if studio_preview_available():
-            ttk.Button(
-                health_row, text="Studio preview...", style="CreatorSecondary.TButton",
-                command=self.open_studio_preview,
-            ).pack(side="right", padx=(0, 6))
+        studio_row = tk.Frame(header, bg=BG)
+        studio_row.pack(fill="x", pady=(4, 0))
+        studio_available = studio_preview_available()
+        ttk.Button(
+            studio_row, text="Studio preview", style="CreatorSecondary.TButton",
+            command=self.open_studio_preview,
+            state="normal" if studio_available else "disabled",
+        ).pack(side="left", padx=(0, 8))
+        tk.Label(
+            studio_row,
+            text=("Read-only Spine 3.8 JSON, atlas and image preview" if studio_available
+                  else "Studio resources unavailable. Run creator --check-studio to verify the package."),
+            bg=BG, fg=MUTED, anchor="w", font=(self._mono, 8),
+        ).pack(side="left", fill="x", expand=True)
         health = ttk.Button(
             health_row,
-            text="Health...",
+            text="Health",
             style="CreatorSecondary.TButton",
             command=self.open_project_health,
         )
@@ -3447,7 +3456,7 @@ class ModCreatorWindow:
         ).pack(side="left")
         self._browse_asset_button = ttk.Button(
             row1,
-            text="Browse...",
+            text="Browse",
             style="CreatorSecondary.TButton",
             command=self.browse_asset_file,
         )
@@ -3480,7 +3489,7 @@ class ModCreatorWindow:
         self._add_asset_button.pack(side="right")
         self._browse_assets_button = ttk.Button(
             row2,
-            text="Asset browser...",
+            text="Asset browser",
             style="CreatorSecondary.TButton",
             command=self.open_asset_browser,
         )
@@ -3816,7 +3825,7 @@ class ModCreatorWindow:
             self._apply_preset_button.pack(side="left", padx=(8, 0))
             self._save_preset_button = ttk.Button(
                 preset_row,
-                text="Save preset...",
+                text="Save preset",
                 style="CreatorSecondary.TButton",
                 command=self.save_preset,
             )
@@ -3841,7 +3850,7 @@ class ModCreatorWindow:
         self._preflight_button.pack(side="left")
         self._export_button = ttk.Button(
             toolbar,
-            text="Export .moonmod...",
+            text="Export .moonmod",
             style="CreatorPrimary.TButton",
             command=self.export_bundle_dialog,
         )
@@ -4682,7 +4691,7 @@ class ProjectHealthWindow:
         buttons.pack(fill="x", padx=20, pady=(8, 14))
         self._relink_button = ttk.Button(
             buttons,
-            text="Relink asset...",
+            text="Relink asset",
             style="CreatorSecondary.TButton",
             command=self._relink_selected,
             state="disabled",
@@ -4690,7 +4699,7 @@ class ProjectHealthWindow:
         self._relink_button.pack(side="left")
         self._review_button = ttk.Button(
             buttons,
-            text="Review edit...",
+            text="Review edit",
             style="CreatorSecondary.TButton",
             command=self._review_selected,
             state="disabled",
@@ -5141,7 +5150,7 @@ class AssetBrowserWindow:
         load = ttk.Button(row, text="Load", command=self._load_folder)
         load.pack(side="left")
         browse = ttk.Button(
-            row, text="Browse...", command=self._browse_folder
+            row, text="Browse", command=self._browse_folder
         )
         browse.pack(side="left", padx=(6, 0))
         row2 = tk.Frame(source, bg=SURFACE)
@@ -5154,7 +5163,7 @@ class AssetBrowserWindow:
         profile.pack(side="left")
         catalog = ttk.Button(
             row2,
-            text="Open catalog file...",
+            text="Open catalog file",
             command=self._load_catalog,
         )
         catalog.pack(side="left", padx=(6, 0))

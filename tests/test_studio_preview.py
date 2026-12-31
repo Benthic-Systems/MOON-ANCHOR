@@ -289,6 +289,27 @@ class StudioPreviewTests(unittest.TestCase):
         subprocess.run(["node", str(script)], env=env, check=True, timeout=150)
         self.assertTrue(malformed.closed)
 
+        # Keep the atlas and selected-image manifest aligned at 8x16 so browser
+        # decoding runs. The actual synthetic JPEG SOF remains 16x8; that must
+        # be rejected by the post-decode exact-size guard, not the header check.
+        decoded_atlas = replace(
+            selected[1], data=selected[1].data.replace(b"size: 16,8", b"size: 8,16")
+        )
+        decoded_selection = (
+            selected[0], decoded_atlas, replace(selected[-1], dimensions=(8, 16))
+        )
+        self.assertEqual(image_dimensions(oriented_jpeg(), ".jpg"), (16, 8))
+        self.assertEqual(decoded_selection[-1].dimensions, (8, 16))
+        decoded_mismatch = PreviewSession(decoded_selection)
+        self.addCleanup(decoded_mismatch.close)
+        env.pop("STUDIO_TEST_DIMENSION_MISMATCH", None)
+        env.update(
+            STUDIO_TEST_URL=decoded_mismatch.url,
+            STUDIO_TEST_DECODED_DIMENSION_MISMATCH="1",
+        )
+        subprocess.run(["node", str(script)], env=env, check=True, timeout=150)
+        self.assertTrue(decoded_mismatch.closed)
+
     def test_workbench_button_and_optional_browser(self):
         try:
             import tkinter as tk
@@ -313,7 +334,7 @@ class StudioPreviewTests(unittest.TestCase):
                 yield child
                 yield from widgets(child)
         button = next(w for w in widgets(root)
-                      if w.winfo_class() == "TButton" and w.cget("text") == "Studio preview...")
+                      if w.winfo_class() == "TButton" and w.cget("text") == "Studio preview")
         with mock.patch("moonanchor.gui.filedialog.askopenfilenames", return_value=tuple(map(str, self.paths))), \
              mock.patch("moonanchor.gui.messagebox.askyesno", return_value=False), \
              mock.patch("moonanchor.gui.webbrowser.open", return_value=True) as browser:
