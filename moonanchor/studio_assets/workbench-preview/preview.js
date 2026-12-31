@@ -1,5 +1,5 @@
 import { createTwiceBackend } from "../backends/twice-backend.js";
-import { pageNamesFromAtlas } from "../library/native-manifest.js";
+import { inspectInputs, issueText, MAX_VISIBLE_ISSUES } from "./health.js";
 
 const element = (id) => document.getElementById(id);
 const canvas = element("frame");
@@ -17,6 +17,29 @@ let frameId = 0;
 let lastTime = 0;
 let lastRender = 0;
 let totalPixels = 0;
+let inputIssues = [];
+let healthSignature = "";
+
+function showHealth(renderIssues = []) {
+  const issues = [...inputIssues, ...renderIssues];
+  const signature = JSON.stringify(issues.map((issue) => [issue.severity, issueText(issue)]));
+  if (signature === healthSignature) return;
+  healthSignature = signature;
+  const list = element("issues");
+  list.replaceChildren();
+  for (const issue of issues.slice(0, MAX_VISIBLE_ISSUES)) {
+    const item = document.createElement("li");
+    item.textContent = issue.severity + " · " + issueText(issue);
+    list.append(item);
+  }
+  if (issues.length > MAX_VISIBLE_ISSUES) {
+    const item = document.createElement("li");
+    item.textContent = (issues.length - MAX_VISIBLE_ISSUES) + " additional diagnostics omitted.";
+    list.append(item);
+  }
+  element("issue-count").textContent = "(" + issues.length + ")";
+  if (issues.length) element("health").open = true;
+}
 
 async function get(url, method = "GET") {
   const response = await fetch(new URL(url, location.href), { method, cache: "no-store" });
@@ -28,6 +51,7 @@ function draw() {
   backend.render();
   const frame = backend.capture();
   context.putImageData(new ImageData(frame.data, frame.width, frame.height), 0, 0);
+  showHealth(backend.diagnostics().renderEntries);
   const entry = backend.entry(0);
   const seconds = entry?.time ?? 0;
   time.value = String(seconds);
@@ -148,14 +172,15 @@ async function load() {
   const manifest = await (await get("../input/manifest")).json();
   const skeletonJson = await (await get(manifest.skeleton)).json();
   const atlasText = await (await get(manifest.atlas)).text();
-  const names = pageNamesFromAtlas(atlasText);
-  if (!names.length || names.some((name) => /[\\/]/.test(name) || name === "." || name === "..")) {
-    throw new Error("The atlas must name image pages by filename only.");
-  }
   const selected = new Map(manifest.pages.map((page) => [page.name, page]));
-  const missing = names.filter((name) => !selected.has(name));
-  if (missing.length) throw new Error("Missing selected image pages: " + missing.join(", "));
-  if (selected.size !== names.length) throw new Error("Select only the images named in the atlas.");
+  const inspection = inspectInputs(skeletonJson, atlasText, manifest.pages);
+  inputIssues = inspection.issues;
+  showHealth();
+  if (!inspection.valid) {
+    const first = inputIssues.find((issue) => issue.severity === "error");
+    throw new Error(first.message + " Review Preview health, then reopen with corrected files.");
+  }
+  const names = inspection.names;
   const pages = new Map();
   for (const name of names) pages.set(name, await decodePage(selected.get(name)));
   if (closed) return;
@@ -174,7 +199,9 @@ async function load() {
     time.max = String(backend.duration(info.animations[0]));
   }
   draw();
-  status.textContent = "Ready · " + info.bones + " bones · read-only";
+  const hasIssues = inputIssues.length || backend.diagnostics().renderEntries.length;
+  status.textContent = (hasIssues ? "Preview has diagnostics · " : "Ready · ")
+    + info.bones + " bones · Spine " + info.spineVersion + " · read-only";
   document.body.dataset.ready = "true";
 }
 
@@ -218,5 +245,6 @@ load().catch((error) => {
   if (closed) return;
   release();
   status.textContent = error.message || "Could not load the selected files.";
+  element("health").open = true;
   document.body.dataset.ready = "error";
 });

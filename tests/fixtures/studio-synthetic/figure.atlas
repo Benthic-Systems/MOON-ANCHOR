@@ -1,0 +1,23 @@
+body.png
+size: 16,16
+format: RGBA8888
+filter: Nearest,Nearest
+repeat: none
+tile
+  xy: 0,0
+  size: 16,8
+  orig: 16,8
+  offset: 0,0
+  index: -1
+
+hand.png
+size: 8,8
+format: RGBA8888
+filter: Nearest,Nearest
+repeat: none
+tip-region
+  xy: 0,0
+  size: 8,8
+  orig: 8,8
+  offset: 0,0
+  index: -1

@@ -10,6 +10,7 @@ import {
   unpremultiplyPixels,
 } from "@benthic-systems/twice";
 import { CAPABILITIES, createBackendInfo } from "./contract.js";
+import { assertStudioAtlas } from "../library/native-manifest.js";
 import { animationPropertyKeys } from "./property-keys.js";
 import { createTrackCompositor } from "./track-compositor.js";
 
@@ -183,7 +184,7 @@ export function createTwiceBackend({ mode = "cpu", canvas = null, width = DEFAUL
         throw new TypeError("CharacterSource requires skeletonJson and atlasText");
       }
       const nextSkeleton = parseSkeletonJson(source.skeletonJson);
-      const nextAtlas = parseAtlas(source.atlasText);
+      const nextAtlas = assertStudioAtlas(parseAtlas(source.atlasText));
       if (!nextSkeleton.ok) throw new Error("TWICE rejected the skeleton with " + (nextSkeleton.summary.error ?? 0) + " error(s)");
       const nextPages = toPageMap(source.pages);
       skinNames = pickSkins(nextSkeleton);
@@ -382,6 +383,7 @@ export function createTwiceBackend({ mode = "cpu", canvas = null, width = DEFAUL
       model: skeleton ? skeleton.summary : null,
       render: frame ? frame.diagnostics.summary() : null,
       pose: pose ? pose.diagnostics.slice(0, 50) : [],
+      renderEntries: frame ? frame.diagnostics.entries.slice(0, 100) : [],
     }),
     dispose: () => {
       if (disposed) return;

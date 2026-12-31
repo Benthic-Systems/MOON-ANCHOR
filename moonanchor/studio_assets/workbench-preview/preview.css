@@ -5,3 +5,6 @@ canvas { display: block; max-width: 100%; background: #252936; border: 1px solid
 .controls { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
 button, select { padding: .45rem .7rem; }
 #status { min-height: 1.5em; }
+#health { margin: .75rem 0; overflow-wrap: anywhere; }
+#health summary { cursor: pointer; }
+#issues { max-height: 15rem; overflow: auto; }

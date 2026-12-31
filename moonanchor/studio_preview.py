@@ -26,13 +26,14 @@ STUDIO_FILE_SHA256 = {
     "backends/contract.js": "49a890ace097051b2243999cac50003ad0e7d907e4fa98da18c13348644998ec",
     "backends/property-keys.js": "0695e1cbd488c284d31b08c072eaa57ebf4115345844df2e3d06c6eddce5efba",
     "backends/track-compositor.js": "d2217298760b013aa7d1e3044283a2e62cf0c938483129ce4a2c2eff416729d7",
-    "backends/twice-backend.js": "c7ef350933a8e8cc7ab1a24a72114527c94d0038517702d37fa2c1470636e319",
-    "library/native-manifest.js": "db7dbab371d2aa67b1bd8702af92b34e2e71c03a0ab72191ab1c10c0fbb1908b",
+    "backends/twice-backend.js": "7baea71057a94efa9a757c0f41ad27565e58bba09764bc96853280afeea14b54",
+    "library/native-manifest.js": "231aa62f8b0e821e0fce7754fae1b484ff7769db04865e7ac6351863625ea696",
     "vendor/twice-0.1.1/LICENSE": "2beddbc4dd313aedef7d54d32498a3517b68f2d8c6cba3f84b33be78a9aa1d6f",
     "vendor/twice-0.1.1/NOTICE.md": "8cfb53d8eb9acbce91491c421aa47fd49b28048d4d5b82ddcc96160e3119e23a",
-    "workbench-preview/index.html": "c44a3ad5026bbda9be081fe7ac7a844ee91bfc840df6dd985721e2549c458391",
-    "workbench-preview/preview.css": "c47f5ef34feb02c0ca903c0e8896763bfb086e691ce83fba12818d7d34d21f96",
-    "workbench-preview/preview.js": "f95744a142c2d41c647fed2119fbf90c4cecbc7dc558ea20c3849ae3bfa9481b",
+    "workbench-preview/index.html": "7022fad44202ce1f189712b6524dd518f62ff114958025aa845dfe4c0b2fcabd",
+    "workbench-preview/preview.css": "3c23859991cdd351704aebea92bca001f315d37d22522d1e5f1d441edaf5183e",
+    "workbench-preview/health.js": "c1e5b82c00ed5c987d21c65b55eb9e4cf3b39a6308669724ae6fe7cdf49f3840",
+    "workbench-preview/preview.js": "181158acf9cf6534f6c8b9ff3549baa2e202f47ae1b1e0c2363c76ad182cc974",
 }
 MAX_TOTAL = 64 * 1024 * 1024
 MAX_FILE = 16 * 1024 * 1024
@@ -45,6 +46,7 @@ IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
 STATIC = {
     "app/index.html": "workbench-preview/index.html",
     "app/preview.js": "workbench-preview/preview.js",
+    "app/health.js": "workbench-preview/health.js",
     "app/preview.css": "workbench-preview/preview.css",
     **{f"backends/{name}": f"backends/{name}" for name in
        ("twice-backend.js", "contract.js", "property-keys.js", "track-compositor.js")},

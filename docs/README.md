@@ -20,6 +20,7 @@ Use these guides for authoring, extending and reviewing the framework.
 - [Security](security.md). Explains security boundaries.
 - [Catalog hosting](catalog-hosting.md). Describes static catalog layouts and publishing.
 - [Record live acceptance runbook](acceptance-record.md). Covers the local in-game check.
+- [Full-release synthetic baseline and checklist](full-release-synthetic-baseline.md). Maps the existing generated fixture suites to issue #113 and records the evidence still needed for the full release.
 - [Operation expansion design](operation-expansion-design.md). Describes array lifecycle, map, reference-collection, and opaque raw replacement rules.
 - [MCPK script editing decision](mcpk-script-editing-decision.md). Records the approved Option B decision, implemented `mcpk.replace_entry` rules, 2026-12-20 live probe evidence, and remaining limits for `Script.uep` editing.
 - [Framework](../FRAMEWORK.md). Describes the architecture and milestones.

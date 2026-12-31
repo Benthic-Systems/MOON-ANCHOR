@@ -19,11 +19,16 @@ try {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     const ready = await evaluate('({ready: document.body.dataset.ready, status: document.getElementById("status").textContent})');
-    if (process.env.STUDIO_TEST_MISSING || process.env.STUDIO_TEST_DIMENSION_MISMATCH) {
+    if (process.env.STUDIO_TEST_MISSING || process.env.STUDIO_TEST_DIMENSION_MISMATCH
+        || process.env.STUDIO_TEST_DECODED_DIMENSION_MISMATCH) {
       assert.equal(ready.ready, "error");
-      assert.match(ready.status, process.env.STUDIO_TEST_DIMENSION_MISMATCH
-        ? /Decoded image dimensions differ from the selected header/
-        : /Missing selected image pages: page\.png/);
+      if (process.env.STUDIO_TEST_DECODED_DIMENSION_MISMATCH) {
+        assert.match(ready.status, /Decoded image dimensions differ from the selected header\./);
+      } else {
+        assert.match(ready.status, process.env.STUDIO_TEST_DIMENSION_MISMATCH
+          ? /Atlas page "page\.jpg" declares 16×8; selected image is 8×16\. Select the matching image or correct the atlas\. Review Preview health, then reopen with corrected files\./
+          : /Missing selected image pages: page\.png/);
+      }
       assert.equal(await evaluate('document.getElementById("capture").disabled'), true);
       await evaluate('document.getElementById("close").click()');
       await new Promise((resolve) => setTimeout(resolve, 200));

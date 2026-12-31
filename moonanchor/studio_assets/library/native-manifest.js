@@ -5,6 +5,29 @@ export function isNativeSpineVersion(version) {
   return typeof version === "string" && /^3\.8\./.test(version);
 }
 
+const MAX_PREVIEW_PAGE_SIDE = 4096;
+
+/** Enforce the Workbench preview's image and atlas page size contract. */
+export function assertStudioAtlas(atlas) {
+  if (!atlas || !Array.isArray(atlas.pages) || !Array.isArray(atlas.diagnostics)) {
+    throw new TypeError("Studio preview requires a parsed atlas.");
+  }
+  if (atlas.hasErrors) {
+    const errors = atlas.diagnostics.filter((item) => item.severity === "error").length;
+    const error = new Error("TWICE rejected the atlas with " + errors + " error(s)");
+    error.code = "STUDIO_ATLAS_INVALID";
+    throw error;
+  }
+  if (atlas.pages.some((page) => !Number.isInteger(page.width) || !Number.isInteger(page.height)
+      || page.width <= 0 || page.height <= 0
+      || page.width > MAX_PREVIEW_PAGE_SIDE || page.height > MAX_PREVIEW_PAGE_SIDE)) {
+    const error = new Error("Studio preview atlas page sides must be integers from 1 to 4096.");
+    error.code = "STUDIO_ATLAS_PAGE_SIZE_LIMIT";
+    throw error;
+  }
+  return atlas;
+}
+
 export function pageNamesFromAtlas(atlasText) {
   const names = [];
   for (const raw of String(atlasText ?? "").split(/\r?\n/)) {
