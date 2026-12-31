@@ -6,7 +6,7 @@ The package version is single-sourced from `moonanchor.__version__`; the
 
 ## Release gates
 
-Do not push a release tag until these are resolved:
+Do not push a new release tag until these gates are resolved for that candidate. `v1.14.0` was published on 2026-12-28; changes merged to `main` after that publication remain source changes until a separately versioned release is authorized and published.
 
 The live check runbook and evidence template live in
 [docs/acceptance-record.md](acceptance-record.md).
@@ -14,9 +14,7 @@ The live check runbook and evidence template live in
 1. **Distribution authorization:** `SCOPE.md` requires a supported route or
    written permission plus safe, authorized validation for Fate/EXTRA Record
    integration before public distribution. Status is recorded in `SCOPE.md`
-   (confirmed for `v1.0.0` on 2026-12-19). Until authorization is recorded,
-   the release workflow is repository-ready only and no public release tag
-   should be pushed.
+   (confirmed for `v1.0.0` on 2026-12-19). That record is historical evidence; confirm applicable distribution authorization and safe validation for each release candidate before tagging.
 2. **Verification:** the full Python suite and site/planner tests pass, and the
    live Record acceptance check status is recorded. Automated tests use
    synthetic fixtures and never modify an installed game.
@@ -196,8 +194,9 @@ To disable PyPI publishing again, delete `PYPI_AUTHORIZED` or set it to
 ### Non-publishing rehearsal
 
 A `workflow_dispatch` run of the Release workflow is the rehearsal. Because
-both publishing jobs require a tag push, it builds, tests, and verifies the
-wheel and sdist without uploading anything:
+both publishing jobs require a tag push, the rehearsal builds, tests, and verifies
+the packages and uploads the release-assets and windows-exe workflow artifacts.
+It skips GitHub Release publication and PyPI publication:
 
 1. Run **Release** from the Actions tab against a branch (not a tag).
 2. Confirm the `publish` and `pypi-publish` jobs are skipped.
@@ -215,12 +214,12 @@ wheel and sdist without uploading anything:
    validates the package metadata without contacting PyPI.
 
 The rehearsal does not exercise the `pypi` environment approval, because
-that only happens on an authorized tag push. Treat the first authorized tag
+that only happens on an authorized tag push. Treat each authorized tag
 push as a supervised production run.
 
-## Release candidate and 1.0 gate
+## Historical release candidate and 1.0 gate
 
-Before tagging the final `1.0.0` release:
+The following gate applied before tagging the final `1.0.0` release:
 
 1. resolve distribution authorization and complete the user-local live Record
    acceptance check, recording the result;

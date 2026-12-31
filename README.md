@@ -35,7 +35,7 @@ validates, builds, and installs them safely, and never executes mod content.
 
 ## Status
 
-Latest stable (`v1.13.0`). Release candidate (`v1.14.0`), pending approval.
+Stable (`v1.14.0`). Published 2026-12-28. Current `main` contains post-release Workbench Studio preview packaging changes; these are merged source and are not part of the published `v1.14.0` artifacts. Studio packaging is pending a separately versioned, gated release.
 The user-local live Record acceptance checks passed: the
 title-flow DataTable patch-pak override and the loose `Script.uep` startup
 probe (see [docs/acceptance-record.md](docs/acceptance-record.md)). Valid

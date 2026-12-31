@@ -4,15 +4,18 @@ All notable changes to MOON ANCHOR are documented here.
 
 ## [Unreleased]
 
-## [1.14.0] - date pending
+### Added
+- Workbench Studio preview runtime packaging and pinned integrity checks on `main` after `v1.14.0`. This post-release source change is not included in the published artifacts. CI executable smoke checks and installed-wheel synthetic acceptance passed; interactive synthetic acceptance of the exact Windows executable also passed (non-publishing Release rehearsal at `27aca70`).
 
-Release candidate. Publication and the release date remain pending.
+## [1.14.0] - 2026-12-28
 
 ### Windows packaging
 - The Windows archive requires the official Microsoft Visual C++ v14 x64
   Redistributable and supported Windows 10 or 11 x64. Obtain the runtime
   directly from Microsoft. The archive no longer bundles Microsoft runtime
-  DLLs. See QUICKSTART.txt for the prerequisite link.
+  DLLs. See QUICKSTART.txt for the prerequisite link. The release CI and
+  executable smoke checks passed; fresh-machine validation of the VC++
+  prerequisite and upgrade testing remained outstanding at publication.
 
 ### Added
 - `moonanchor doctor`: a grouped, read-only diagnostic command for the
